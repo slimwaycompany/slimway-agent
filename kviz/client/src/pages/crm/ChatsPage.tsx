@@ -94,7 +94,7 @@ function mediaUrl(msg: Message): string {
 
 // ── Message bubble ─────────────────────────────────────────────────────────────
 
-function MessageBubble({ msg, onImageClick }: { msg: Message; onImageClick: (url: string) => void }) {
+function MessageBubble({ msg, onImageClick, onRetry }: { msg: Message; onImageClick: (url: string) => void; onRetry?: () => void }) {
   const isOut = msg.direction === 'out';
   const bubbleStyle: React.CSSProperties = {
     maxWidth: '72%',
@@ -179,8 +179,11 @@ function MessageBubble({ msg, onImageClick }: { msg: Message; onImageClick: (url
             </span>
           )}
         </div>
+        {msg.status === 'error' && onRetry && (
+          <button onClick={onRetry} style={{ display: 'block', marginTop: 4, fontSize: 11, color: 'var(--danger)', background: 'none', border: 'none', cursor: 'pointer', padding: 0, fontFamily: 'inherit', textDecoration: 'underline' }}>Повторить</button>
+        )}
         {msg.error_text && (
-          <div style={{ fontSize: 11, color: 'var(--danger)', marginTop: 2 }}>{msg.error_text}</div>
+          <div style={{ fontSize: 11, color: 'var(--danger)', marginTop: 2, opacity: 0.8 }}>{msg.error_text}</div>
         )}
       </div>
     </div>
@@ -290,11 +293,11 @@ export default function ChatsPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, filter]);
 
-  // Live updates
+  // Live updates — merge without clearing to avoid list flash
   useLive(['chats'], () => {
-    setChats([]); setChatsBefore(null); setChatsHasMore(true);
     loadChats(true);
-    if (activeChatId) loadMessages(activeChatId, true);
+    const cid = activeChatIdRef.current;
+    if (cid) loadNewMessages(cid);
   });
 
   // Open chat from URL param (?phone= or ?chat=)
@@ -357,15 +360,40 @@ export default function ChatsPage() {
     });
   }
 
+  // ── Load new messages (after last) ───────────────────────────────────────────
+
+  const activeChatIdRef = useRef(activeChatId);
+  activeChatIdRef.current = activeChatId;
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+
+  async function loadNewMessages(chatId: string) {
+    const msgs = messagesRef.current;
+    if (!msgs.length) { loadMessages(chatId, true); return; }
+    const lastSentAt = msgs[msgs.length - 1].sent_at;
+    const { ok, data } = await api('GET', `/kviz/api/chats/${chatId}/messages?after=${encodeURIComponent(lastSentAt)}`);
+    if (!ok) return;
+    const rows = data as Message[];
+    if (!rows.length) return;
+    setMessages(prev => {
+      const existing = new Set(prev.map(m => m.id));
+      return [...prev, ...rows.filter(m => !existing.has(m.id))];
+    });
+    api('POST', `/kviz/api/chats/${chatId}/read`).then(() => {
+      setChats(prev => prev.map(c => c.id === chatId ? { ...c, unread_count: 0 } : c));
+    });
+  }
+
   // ── Send text message ─────────────────────────────────────────────────────────
 
-  async function sendText() {
-    if (!activeChatId || !text.trim() || sending) return;
+  async function sendText(overrideText?: string) {
+    const t = overrideText ?? text.trim();
+    if (!activeChatId || !t || sending) return;
     setSending(true);
-    const { ok, data } = await api('POST', `/kviz/api/chats/${activeChatId}/send`, { text: text.trim() });
+    const { ok, data } = await api('POST', '/kviz/api/chats/send', { chat_id: activeChatId, text: t });
     setSending(false);
     if (!ok) { toast.error((data as { error?: string }).error || 'Ошибка отправки'); return; }
-    setText('');
+    if (!overrideText) setText('');
     loadMessages(activeChatId, true);
   }
 
@@ -375,8 +403,9 @@ export default function ChatsPage() {
     if (!activeChatId) return;
     const fd = new FormData();
     fd.append('file', file);
+    fd.append('chat_id', activeChatId);
     setSending(true);
-    const { ok, data } = await api('POST', `/kviz/api/chats/${activeChatId}/send-media`, fd);
+    const { ok, data } = await api('POST', '/kviz/api/chats/send-media', fd);
     setSending(false);
     if (!ok) { toast.error((data as { error?: string }).error || 'Ошибка отправки файла'); return; }
     loadMessages(activeChatId, true);
@@ -514,7 +543,8 @@ export default function ChatsPage() {
                       </div>
                     );
                   }
-                  acc.push(<MessageBubble key={msg.id} msg={msg} onImageClick={setLightbox} />);
+                  const canRetry = msg.direction === 'out' && msg.status === 'error' && msg.type === 'text' && !!msg.text;
+                  acc.push(<MessageBubble key={msg.id} msg={msg} onImageClick={setLightbox} onRetry={canRetry ? () => sendText(msg.text!) : undefined} />);
                   return acc;
                 }, [])}
                 <div ref={messagesEndRef} />

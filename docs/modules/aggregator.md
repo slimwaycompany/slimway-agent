@@ -109,6 +109,12 @@
 7. Что нужно проверить у Wazzup для Казахстана: оплата, налоги, работает ли WABA у студии, как обстоит дело с ограничением Meta.
 
 ## Сделано
+### 30.11.2026 · task 118.2 · отправка 404, реалтайм SSE
+- **`src/http/kviz.ts`**: `event: live\n` добавлен перед `data:` — SSE реалтайм работает во всех вкладках (был сломан с задачи 111 — событие шло как `message`, а `shell-app.js` слушал `addEventListener('live', ...)`).
+- **`src/http/chats.ts`**: `POST /chats/send` и `POST /chats/send-media` — `effectiveChannelId = chatRow.channel_id || aggr.channel_id`; ранняя проверка `!aggr.channel_id` убрана (чат уже содержит channel_id). Для нового чата по номеру телефона guard `!aggr.channel_id` остался. `processMessage`: при первом входящем сообщении, если `crm_aggregator_settings.channel_id` пуст, сохраняется `msg.channelId`. `GET /chats/:id/messages`: добавлен параметр `after` (возвращает новые сообщения по возрастанию).
+- **`public/shell-app.js`**: при SSE live-событии `topic='chats'` сразу `pollChatsUnread()`.
+- **`kviz/client/src/pages/crm/ChatsPage.tsx`**: `sendText` → `/kviz/api/chats/send` с `{chat_id, text}`; `sendFile` → `/kviz/api/chats/send-media` с `chat_id` в FormData. `loadNewMessages` — инкрементальная подгрузка сообщений через `?after=`. `useLive` больше не делает `setChats([])` (устранено мигание). Кнопка «Повторить» у сообщений с `status=error, type=text`.
+
 ### 30.11.2026 · task 118.1 · фикс агрегатора Wazzup
 - **`src/http/chats.ts`**: поле `msg.messageId` (не `msg.id`), `contact.avatarUri` (не `contact.avatar`), `processStatus` читает `st.messageId` и `st.error.description`; `wazMsgId=null` когда поле отсутствует, idempotency guard только при `wazMsgId != null`; echo+crmMessageId обновляет existing row; `cleanupEmptyWazzupIds()` разовая чистка при старте; диагностический лог первых 20 тел с маскировкой телефонов. `GET /chats` join: `crm_clients!client_id(id, full_name, phone)` (не `name, surname, patronymic`). Search: guard `digits.length >= 4`, добавлен поиск по `full_name`. `updated_by` → `session!.id` (UUID, не имя). `GET /crm/aggregator/webhook-status` — новый эндпоинт (`url_display`, `matches`, `last_inbound_at`). POST webhook: читает вебхук назад через `getWebhook()` и возвращает `url_display`.
 - **`src/core/wazzup/api.ts`**: `getChannels()` поддерживает массив и `{channels:[]}`. `getWebhook()` — новая функция.
@@ -131,6 +137,7 @@
 - Предварительное сравнение: Wazzup24, Green-API, ChatPlace, SendPulse, Umnico. Цены с сайтов, для Казахстана не проверены.
 
 ## Открытые баги
+- **30.11.2026 после 118.1 (фикс — ТЗ 118.2, `docs/tasks/118-2-chats-send-realtime-fix.md`):** вебхук работает, входящие сохраняются. Отправка 404: клиент шлёт `/chats/:id/send`, сервер ждёт `/chats/send`; отправка требует `channel_id` в настройках вместо канала чата. Реалтайм не работает нигде: `/kviz/api/live` пишет `data:` без `event: live`, оболочка слушает `live`.
 - Нет.
 
 ## Следующее

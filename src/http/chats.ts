@@ -547,6 +547,10 @@ async function processMessage(msg: Record<string, unknown>): Promise<void> {
       .maybeSingle();
 
     if (aggrSettings) {
+      // Auto-save channelId to settings if not set yet
+      if (!aggrSettings.channel_id && channelId) {
+        void supabase.from('crm_aggregator_settings').update({ channel_id: channelId }).eq('branch_id', BRANCH_ID);
+      }
       await sendAutoReply({ ...refreshedChat, ...chatUpd }, aggrSettings as unknown as Record<string, unknown>);
     }
   }
@@ -724,17 +728,21 @@ export function buildChatsRouter(): Router {
     if (!requirePerm(req, res, 'chats.main', 'view', session)) return;
 
     try {
-      const { before, limit } = req.query as Record<string, string>;
+      const { before, after, limit } = req.query as Record<string, string>;
       const lim = Math.min(Number(limit) || 50, 100);
 
       let q = supabase
         .from('crm_chat_messages')
         .select('id, direction, type, text, content_url, storage_path, mime_type, file_name, status, error_text, is_auto, author_name, author_user_id, sent_at, is_echo')
         .eq('chat_uuid', req.params.id)
-        .order('sent_at', { ascending: false })
         .limit(lim);
 
-      if (before) q = q.lt('sent_at', before);
+      if (after) {
+        q = q.gt('sent_at', after).order('sent_at', { ascending: true });
+      } else {
+        q = q.order('sent_at', { ascending: false });
+        if (before) q = q.lt('sent_at', before);
+      }
 
       const { data, error } = await q;
       if (error) { res.status(500).json({ error: error.message }); return; }
@@ -793,7 +801,6 @@ export function buildChatsRouter(): Router {
         .eq('branch_id', BRANCH_ID)
         .maybeSingle();
 
-      if (!aggr?.channel_id) { res.status(400).json({ error: 'Канал Wazzup не настроен' }); return; }
       if (!process.env.WAZZUP_API_KEY) { res.status(400).json({ error: 'Ключ Wazzup не задан' }); return; }
 
       let chatRow: Record<string, unknown> | null = null;
@@ -814,6 +821,7 @@ export function buildChatsRouter(): Router {
         if (existing) {
           chatRow = existing;
         } else {
+          if (!aggr?.channel_id) { res.status(400).json({ error: 'Канал Wazzup не настроен' }); return; }
           // Create new chat
           const { data: created } = await supabase
             .from('crm_chats')
@@ -825,6 +833,10 @@ export function buildChatsRouter(): Router {
       }
 
       if (!chatRow) { res.status(404).json({ error: 'Чат не найден' }); return; }
+
+      // Use chat's own channel_id, fall back to settings
+      const effectiveChannelId = (chatRow.channel_id as string | null) || (aggr?.channel_id ?? null);
+      if (!effectiveChannelId) { res.status(400).json({ error: 'Канал Wazzup не настроен' }); return; }
 
       // Insert pending message
       const { data: msgRow, error: msgErr } = await supabase
@@ -847,7 +859,7 @@ export function buildChatsRouter(): Router {
 
       try {
         wazId = await sendMessage({
-          channelId: aggr.channel_id as string,
+          channelId: effectiveChannelId,
           chatType: chatRow.chat_type as string,
           chatId: chatRow.chat_id as string,
           text,
@@ -896,12 +908,13 @@ export function buildChatsRouter(): Router {
         .eq('branch_id', BRANCH_ID)
         .maybeSingle();
 
-      if (!aggr?.channel_id || !process.env.WAZZUP_API_KEY) {
-        res.status(400).json({ error: 'Канал Wazzup не настроен' }); return;
-      }
+      if (!process.env.WAZZUP_API_KEY) { res.status(400).json({ error: 'Ключ Wazzup не задан' }); return; }
 
       const { data: chatRow } = await supabase.from('crm_chats').select('*').eq('id', chat_id).maybeSingle();
       if (!chatRow) { res.status(404).json({ error: 'Чат не найден' }); return; }
+
+      const effectiveChannelId = (chatRow.channel_id as string | null) || (aggr?.channel_id ?? null);
+      if (!effectiveChannelId) { res.status(400).json({ error: 'Канал Wazzup не настроен' }); return; }
 
       let buf = file.buffer;
       let mime = file.mimetype;
@@ -949,7 +962,7 @@ export function buildChatsRouter(): Router {
 
       try {
         wazId = await sendMessage({
-          channelId: aggr.channel_id as string,
+          channelId: effectiveChannelId,
           chatType: chatRow.chat_type as string,
           chatId: chatRow.chat_id as string,
           contentUri,
@@ -967,7 +980,7 @@ export function buildChatsRouter(): Router {
       if (caption?.trim() && finalStatus === 'sent') {
         try {
           const captionWazId = await sendMessage({
-            channelId: aggr.channel_id as string,
+            channelId: effectiveChannelId,
             chatType: chatRow.chat_type as string,
             chatId: chatRow.chat_id as string,
             text: caption.trim(),

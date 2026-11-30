@@ -160,7 +160,7 @@ function buildRouter(): Router {
     const ping = setInterval(() => { try { res.write(':ping\n\n'); } catch {} }, 25_000);
 
     const onEvent = (e: unknown) => {
-      try { res.write(`data: ${JSON.stringify(e)}\n\n`); } catch {}
+      try { res.write(`event: live\ndata: ${JSON.stringify(e)}\n\n`); } catch {}
     };
     liveBus.on('live', onEvent);
 

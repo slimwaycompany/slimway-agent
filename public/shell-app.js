@@ -560,6 +560,7 @@
         try {
           var d = JSON.parse(ev.data);
           broadcastLive({ type: 'live', topic: d.topic, id: d.id, action: d.action, by: d.by });
+          if (d.topic === 'chats') pollChatsUnread();
         } catch (e) {}
       });
       es.onerror = function () {

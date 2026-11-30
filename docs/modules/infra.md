@@ -38,6 +38,10 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 30.11.2026 · task 118.2 · фикс SSE event name: `event: live` теперь пишется явно
+- **`src/http/kviz.ts`**: `onEvent` писал `data: {...}\n\n` без строки `event:`, браузер доставлял как тип `message`; `shell-app.js` слушал `addEventListener('live', ...)` → ни одно событие не доходило до вкладок. Исправлено: `event: live\ndata: ${...}\n\n`. Это устранило поломку реалтайма во всех вкладках (воронка, расписание, чаты и др.).
+- **`public/shell-app.js`**: при live-событии `topic='chats'` сразу вызывать `pollChatsUnread()` (не ждать 30-секундного таймера).
+
 ### 27.11.2026 · task 111 · SSE realtime: liveBus, /kviz/api/live, relay в shell-app.js
 
 **`src/core/liveBus.ts`** (новый): `EventEmitter` с `setMaxListeners(300)`, функция `emitLive({topic, id?, action?, by?})`.
