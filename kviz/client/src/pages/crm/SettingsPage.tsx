@@ -4577,6 +4577,7 @@ interface NavGroupDef   { id: string;  label: string; sections: NavSectionDef[] 
 
 interface AggSettings { has_key: boolean; channel_id: string | null; create_leads: boolean; greeting_enabled: boolean; greeting_text: string | null; offhours_enabled: boolean; offhours_text: string | null; repeat_gap_hours: number; webhook_set_at: string | null }
 interface WzChannel { id: string; name: string; transport: string; state: string }
+interface WzWebhookStatus { url_display: string | null; matches: boolean; last_inbound_at: string | null }
 
 function AggregatorSection() {
   const canEdit = usePerm('settings.aggregator', 'edit');
@@ -4585,24 +4586,43 @@ function AggregatorSection() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [saved, setSaved] = useState(false);
-  const [form, setForm] = useState<Partial<AggSettings>>({});
+  const [form, setForm] = useState<Partial<AggSettings & { channel_id: string | null }>>({});
+  const [webhookStatus, setWebhookStatus] = useState<WzWebhookStatus | null>(null);
+  const [checkingWh, setCheckingWh] = useState(false);
 
   async function load() {
     const [rs, rc] = await Promise.all([
       api('GET', '/kviz/api/crm/aggregator/settings'),
       api('GET', '/kviz/api/crm/aggregator/channels'),
     ]);
-    if (rs.ok) { setSettings(rs.data); setForm({ greeting_enabled: rs.data.greeting_enabled, greeting_text: rs.data.greeting_text ?? '', offhours_enabled: rs.data.offhours_enabled, offhours_text: rs.data.offhours_text ?? '', repeat_gap_hours: rs.data.repeat_gap_hours ?? 24 }); }
-    if (rc.ok) setChannels(rc.data.channels ?? []);
+    let chList: WzChannel[] = [];
+    if (rc.ok) { chList = rc.data.channels ?? []; setChannels(chList); }
+    if (rs.ok) {
+      setSettings(rs.data);
+      // auto-select channel_id if empty and single WhatsApp channel exists
+      let cid = rs.data.channel_id ?? null;
+      if (!cid) {
+        const wzChans = chList.filter((c: WzChannel) => c.transport?.toLowerCase().includes('whatsapp') || c.transport === 'waba');
+        if (wzChans.length === 1) cid = wzChans[0].id;
+      }
+      setForm({ channel_id: cid, greeting_enabled: rs.data.greeting_enabled, greeting_text: rs.data.greeting_text ?? '', offhours_enabled: rs.data.offhours_enabled, offhours_text: rs.data.offhours_text ?? '', repeat_gap_hours: rs.data.repeat_gap_hours ?? 24 });
+    }
   }
   useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function checkWebhook() {
+    setCheckingWh(true);
+    const r = await api('GET', '/kviz/api/crm/aggregator/webhook-status');
+    setCheckingWh(false);
+    if (r.ok) setWebhookStatus(r.data);
+  }
 
   async function registerWebhook() {
     setBusy(true); setErr('');
     const r = await api('POST', '/kviz/api/crm/aggregator/webhook', {});
     setBusy(false);
     if (!r.ok) { setErr(r.data?.error || 'Ошибка'); return; }
-    toast.success('Webhook зарегистрирован'); await load();
+    toast.success('Webhook зарегистрирован'); await load(); checkWebhook();
   }
 
   async function save() {
@@ -4617,6 +4637,8 @@ function AggregatorSection() {
 
   if (!settings) return <div style={{ color: 'var(--text-3)', padding: 24 }}>Загрузка…</div>;
 
+  const whatsappChannels = channels.filter(c => c.transport?.toLowerCase().includes('whatsapp') || c.transport === 'waba');
+
   return (
     <div style={S.section}>
       {/* Key status */}
@@ -4625,13 +4647,27 @@ function AggregatorSection() {
         <div style={{ fontSize: 13, color: settings.has_key ? 'var(--success, #22c55e)' : 'var(--danger)' }}>
           {settings.has_key ? '✓ Ключ задан в Render Environment' : '✗ WAZZUP_API_KEY не задан в Render Environment'}
         </div>
-        <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 4 }}>
-          Webhook: {settings.webhook_set_at ? `зарегистрирован ${new Date(settings.webhook_set_at).toLocaleDateString('ru-RU')}` : 'не зарегистрирован'}
+        <div style={{ fontSize: 12, marginTop: 6, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' as const }}>
+          <span style={{ color: settings.webhook_set_at ? 'var(--success, #22c55e)' : '#d97706' }}>
+            {settings.webhook_set_at ? `Вебхук подключён ${new Date(settings.webhook_set_at).toLocaleDateString('ru-RU')}` : 'Вебхук не подключён'}
+          </span>
+          {canEdit && settings.has_key && (
+            <button style={{ ...S.addBtn, fontSize: 12, padding: '3px 10px' }} onClick={registerWebhook} disabled={busy}>
+              {busy ? 'Регистрация…' : 'Подключить вебхук'}
+            </button>
+          )}
+          {settings.has_key && (
+            <button style={{ ...S.addBtn, fontSize: 12, padding: '3px 10px', background: 'var(--surface-2, #f1f5f9)' }} onClick={checkWebhook} disabled={checkingWh}>
+              {checkingWh ? 'Проверка…' : 'Проверить вебхук'}
+            </button>
+          )}
         </div>
-        {canEdit && settings.has_key && (
-          <button style={{ ...S.addBtn, marginTop: 10, fontSize: 12 }} onClick={registerWebhook} disabled={busy}>
-            {busy ? 'Регистрация…' : 'Зарегистрировать webhook'}
-          </button>
+        {webhookStatus && (
+          <div style={{ marginTop: 10, padding: '8px 12px', background: 'var(--surface-2, #f8fafc)', borderRadius: 8, fontSize: 12, color: 'var(--text-2)' }}>
+            <div>Адрес в Wazzup: <span style={{ fontFamily: 'monospace', color: 'var(--text-1, var(--text))' }}>{webhookStatus.url_display || '—'}</span></div>
+            <div style={{ marginTop: 4 }}>Совпадает с нашим: <span style={{ color: webhookStatus.matches ? 'var(--success, #22c55e)' : '#d97706' }}>{webhookStatus.matches ? 'да ✓' : 'нет ✗'}</span></div>
+            <div style={{ marginTop: 4 }}>Последнее входящее сообщение: {webhookStatus.last_inbound_at ? new Date(webhookStatus.last_inbound_at).toLocaleString('ru-RU') : 'нет данных'}</div>
+          </div>
         )}
       </div>
 
@@ -4651,6 +4687,17 @@ function AggregatorSection() {
             ))}
           </div>
       }
+
+      {/* Channel selector */}
+      {whatsappChannels.length > 1 && (
+        <div style={{ marginBottom: 16 }}>
+          <label style={S.label}>Канал для исходящих сообщений</label>
+          <select style={S.inp} value={form.channel_id ?? ''} onChange={e => setForm(p => ({ ...p, channel_id: e.target.value || null }))} disabled={!canEdit}>
+            <option value=''>— выбрать —</option>
+            {whatsappChannels.map(ch => <option key={ch.id} value={ch.id}>{ch.name || ch.id}</option>)}
+          </select>
+        </div>
+      )}
 
       {/* Bot settings */}
       <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 12 }}>Автоответы</div>

@@ -21,7 +21,7 @@
 | CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 30.11.2026 | task 116: booking_tag_ids, GET /bookings/:id/details, BookingDetailModal редизайн 5 блоков, ПКМ «Заявка в воронке» |
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 30.11.2026 | task 116: fetchAll в движке автоматизации, дубли заявок по phone, back-fill client_id, кнопка «Включить» |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |
-| Агрегатор мессенджеров | `modules/aggregator.md` | Агрегатор мессенджеров | 🟡 | 30.11.2026 | task 118: Wazzup webhook+chats.ts, ChatsPage, AggregatorSection в Настройках, кнопки 💬 Чат; ждёт SQL+env от Сергея |
+| Агрегатор мессенджеров | `modules/aggregator.md` | Агрегатор мессенджеров | 🟡 | 30.11.2026 | task 118.1: фикс messageId/avatarUri/full_name/updated_by, channels array, webhook-status эндпоинт, Настройки Агрегатора с кнопкой «Проверить вебхук»; ждёт SQL+env |
 | UX/UI (дизайн-система, оболочка, мобильная) | `modules/ui.md` | UX/UI | 🟡 | 19.11.2026 | task 71: меню кружка поверх iframe (#top-bar stacking context fix) |
 | Контроль менеджеров | `modules/control.md` | Контроль | 🟡 | 18.11.2026 | task 66: каталог проверок, линейки ролей (версии), движок v2, конструктор в Настройках, API, temp экран |
 | Telegram-бот клиентов | `modules/telegram-bot.md` | Telegram-бот клиентов | 🟡 | 17.11.2026 | task 60: InBody детальный экран — 4 блока (состав/до цели/с прошлого/со старта), навигация ‹/›, ideal_weight |

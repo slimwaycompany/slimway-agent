@@ -16,11 +16,22 @@ import { supabase } from '../db/supabase';
 import { getSession, getSessionWithPerms, requirePerm, can } from './auth';
 import { emitLive } from '../core/liveBus';
 import { normalizePhoneKz } from '../core/phone';
-import { getChannels, setWebhook, sendMessage } from '../core/wazzup/api';
+import { getChannels, setWebhook, sendMessage, getWebhook } from '../core/wazzup/api';
 
 const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
 const TZ = 'Asia/Yekaterinburg';
 const execFileP = promisify(execFile);
+
+// Diagnostic: log first 20 webhook bodies after server start (remove after verified in prod)
+let _webhookLogCount = 0;
+function maskPhones(s: string): string { return s.replace(/\b7\d{7}(\d{4})\b/g, '7xxx$1'); }
+
+async function cleanupEmptyWazzupIds(): Promise<void> {
+  try {
+    const { error } = await supabase.from('crm_chat_messages').update({ wazzup_message_id: null }).eq('wazzup_message_id', '');
+    if (error) console.error('[wazzup] cleanupEmptyWazzupIds error', error.message);
+  } catch (e) { console.error('[wazzup] cleanupEmptyWazzupIds error', e); }
+}
 
 // ── In-process lock for new chat + lead creation (prevent race on simultaneous messages) ──
 const chatLocks = new Set<string>();
@@ -414,14 +425,14 @@ async function processMessage(msg: Record<string, unknown>): Promise<void> {
 
   const channelId  = String(msg.channelId ?? '');
   const isEcho     = Boolean(msg.isEcho);
-  const wazMsgId   = String(msg.id ?? '');
+  const wazMsgId   = msg.messageId ? String(msg.messageId) : null;
   const dateTime   = String(msg.dateTime ?? new Date().toISOString());
   const msgType    = mapType(String(msg.type ?? 'unknown'));
   const textContent = msg.text ? String(msg.text) : null;
   const contentUri = msg.contentUri ? String(msg.contentUri) : null;
   const contact    = msg.contact as Record<string, unknown> | null;
   const contactName = contact?.name ? String(contact.name) : null;
-  const avatarUrl  = contact?.avatar ? String(contact.avatar) : null;
+  const avatarUrl  = contact?.avatarUri ? String(contact.avatarUri) : null;
   const authorName = msg.authorName ? String(msg.authorName) : (isEcho ? 'WhatsApp (телефон)' : null);
   const fileName   = msg.fileName  ? String(msg.fileName) : (msgType + '.' + (msgType === 'audio' ? 'ogg' : msgType === 'image' ? 'jpg' : 'bin'));
 
@@ -429,16 +440,30 @@ async function processMessage(msg: Record<string, unknown>): Promise<void> {
   const chat = await findOrCreateChat(channelId, chatType, chatIdRaw, contactName, avatarUrl);
   if (!chat) return;
 
-  // Check idempotency by wazzup_message_id
-  const { data: existing } = await supabase
-    .from('crm_chat_messages')
-    .select('id')
-    .eq('wazzup_message_id', wazMsgId)
-    .maybeSingle();
+  // Check idempotency by wazzup_message_id (only if non-empty)
+  if (wazMsgId) {
+    const { data: existing } = await supabase
+      .from('crm_chat_messages')
+      .select('id')
+      .eq('wazzup_message_id', wazMsgId)
+      .maybeSingle();
+    if (existing) return;
+  }
 
-  if (existing) {
-    // Echo for our own sent message: just update wazzup_message_id if matching crmMessageId
-    return;
+  // Echo with crmMessageId: our own sent message is coming back — update wazzup_message_id, skip insert
+  if (isEcho && msg.crmMessageId) {
+    const crmId = String(msg.crmMessageId);
+    const { data: ownMsg } = await supabase
+      .from('crm_chat_messages')
+      .select('id, wazzup_message_id')
+      .eq('id', crmId)
+      .maybeSingle();
+    if (ownMsg) {
+      if (!ownMsg.wazzup_message_id && wazMsgId) {
+        await supabase.from('crm_chat_messages').update({ wazzup_message_id: wazMsgId, status: 'sent' }).eq('id', crmId);
+      }
+      return;
+    }
   }
 
   // Handle media: download and store (image, audio, sticker, document) — not video
@@ -452,18 +477,19 @@ async function processMessage(msg: Record<string, unknown>): Promise<void> {
       finalMime = mime;
       let uploadBuf = buf;
 
+      const uploadId = wazMsgId || `msg_${Date.now()}`;
       if (msgType === 'audio') {
         // Convert to ogg/opus for WhatsApp compatibility in playback
         const inExt = fileName.split('.').pop() || 'webm';
         const ogg = await toOggOpus(buf, inExt);
-        if (ogg) { uploadBuf = ogg; finalMime = 'audio/ogg'; finalFileName = wazMsgId + '.ogg'; }
-        else finalFileName = wazMsgId + '.' + (inExt);
+        if (ogg) { uploadBuf = ogg; finalMime = 'audio/ogg'; finalFileName = uploadId + '.ogg'; }
+        else finalFileName = uploadId + '.' + (inExt);
       } else {
         const ext = mime.split('/').pop()?.split(';')[0] || 'bin';
-        finalFileName = wazMsgId + '.' + ext;
+        finalFileName = uploadId + '.' + ext;
       }
 
-      storagePath = await uploadToStorage(chat.id as string, wazMsgId, uploadBuf, finalMime || mime, finalFileName);
+      storagePath = await uploadToStorage(chat.id as string, uploadId, uploadBuf, finalMime || mime, finalFileName);
     } catch (e) {
       console.error('[wazzup] media download error', String(e));
     }
@@ -476,7 +502,7 @@ async function processMessage(msg: Record<string, unknown>): Promise<void> {
   const { error: insertErr } = await supabase.from('crm_chat_messages').insert({
     branch_id: BRANCH_ID,
     chat_uuid: chat.id,
-    wazzup_message_id: wazMsgId,
+    wazzup_message_id: wazMsgId ?? null,
     direction,
     type: msgType,
     text: textContent,
@@ -530,14 +556,18 @@ async function processMessage(msg: Record<string, unknown>): Promise<void> {
 
 // ── Process webhook status update ─────────────────────────────────────────────
 async function processStatus(st: Record<string, unknown>): Promise<void> {
-  const wazMsgId = String(st.id ?? '');
+  const wazMsgId = st.messageId ? String(st.messageId) : null;
+  if (!wazMsgId) return;
   const rawStatus = String(st.status ?? '');
   const statusMap: Record<string, string> = { sent: 'sent', delivered: 'delivered', read: 'read', failed: 'error', error: 'error' };
   const status = statusMap[rawStatus];
   if (!status) return;
 
   const upd: Record<string, unknown> = { status };
-  if (status === 'error') upd.error_text = st.errorDescription ? String(st.errorDescription) : 'Ошибка отправки';
+  if (status === 'error') {
+    const errObj = st.error as Record<string, unknown> | null;
+    upd.error_text = errObj?.description ? String(errObj.description) : (errObj?.error ? String(errObj.error) : 'Ошибка отправки');
+  }
 
   const { data } = await supabase
     .from('crm_chat_messages')
@@ -563,12 +593,21 @@ export function buildWebhookRoute(app: import('express').Application): void {
     const secret = process.env.WAZZUP_WEBHOOK_SECRET;
     const incoming = req.query.secret as string | undefined;
 
-    if (!secret || incoming !== secret) { res.status(401).end(); return; }
+    if (!secret || incoming !== secret) {
+      console.warn('[wazzup] webhook 401: bad secret from', req.ip);
+      res.status(401).end(); return;
+    }
 
     const body = req.body as Record<string, unknown>;
 
     // Wazzup test ping
     if (body.test) { res.status(200).json({ ok: true }); return; }
+
+    // Diagnostic: log first 20 webhook bodies after server start (remove after verified in prod)
+    if (_webhookLogCount < 20) {
+      _webhookLogCount++;
+      console.log('[wazzup] webhook body', maskPhones(JSON.stringify(body).slice(0, 2000)));
+    }
 
     // Respond immediately, process in background
     res.status(200).end();
@@ -606,7 +645,7 @@ export function buildChatsRouter(): Router {
           id, contact_name, phone, avatar_url, unread_count,
           last_message_preview, last_message_at, last_direction,
           client_id, lead_id,
-          client:crm_clients!client_id(id, name, surname, patronymic),
+          client:crm_clients!client_id(id, full_name, phone),
           lead:crm_leads!lead_id(id, stage_id, funnel_id, crm_funnel_stages!stage_id(name))
         `)
         .eq('branch_id', BRANCH_ID)
@@ -621,9 +660,21 @@ export function buildChatsRouter(): Router {
       if (search) {
         const s = search.trim();
         const digits = s.replace(/\D/g, '');
-        // Search by contact name, client name, or phone
-        q = (q as Parameters<typeof q.or>[0] extends string ? typeof q : typeof q)
-          .or(`contact_name.ilike.%${s}%,phone.ilike.%${digits}%`);
+
+        // Find client IDs matching by name first
+        let clientIds: string[] = [];
+        const { data: matchClients } = await supabase
+          .from('crm_clients')
+          .select('id')
+          .eq('branch_id', BRANCH_ID)
+          .ilike('full_name', `%${s}%`)
+          .limit(50);
+        clientIds = (matchClients || []).map(c => c.id as string);
+
+        const orParts = [`contact_name.ilike.%${s}%`];
+        if (digits.length >= 4) orParts.push(`phone.ilike.%${digits}%`);
+        if (clientIds.length > 0) orParts.push(`client_id.in.(${clientIds.join(',')})`);
+        q = (q as typeof q & { or: (s: string) => typeof q }).or(orParts.join(','));
       }
 
       const { data, error } = await q;
@@ -994,7 +1045,7 @@ export function buildChatsRouter(): Router {
     try {
       const body = req.body as Record<string, unknown>;
       const allowed = ['channel_id','create_leads','lead_funnel_id','lead_stage_id','lead_ad_source_id','greeting_enabled','greeting_text','offhours_enabled','offhours_text','repeat_gap_hours'];
-      const upd: Record<string, unknown> = { updated_at: new Date().toISOString(), updated_by: session!.display_name };
+      const upd: Record<string, unknown> = { updated_at: new Date().toISOString(), updated_by: session!.id };
 
       for (const k of allowed) if (k in body) upd[k] = body[k];
 
@@ -1044,14 +1095,59 @@ export function buildChatsRouter(): Router {
 
     try {
       await setWebhook(url);
-      await supabase.from('crm_aggregator_settings').update({
+      const { error: whUpd } = await supabase.from('crm_aggregator_settings').update({
         webhook_set_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
-        updated_by: session!.display_name,
+        updated_by: session!.id,
       }).eq('branch_id', BRANCH_ID);
-      res.json({ ok: true });
+      if (whUpd) console.error('[wazzup] webhook_set_at update error', whUpd.message);
+
+      // Read back webhook URL to confirm (strip secret from display)
+      const whData = await getWebhook();
+      let urlDisplay: string | null = null;
+      if (whData?.webhooksUri) {
+        try { const p = new URL(whData.webhooksUri); urlDisplay = p.hostname + p.pathname; } catch {}
+      }
+      res.json({ ok: true, url_display: urlDisplay });
     } catch (e) { res.status(500).json({ error: `Ошибка Wazzup: ${String(e)}` }); }
   });
+
+  r.get('/kviz/api/crm/aggregator/webhook-status', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'settings.aggregator', 'view', session)) return;
+
+    if (!process.env.WAZZUP_API_KEY) { res.json({ has_key: false }); return; }
+
+    try {
+      const whData = await getWebhook();
+      let url_display: string | null = null;
+      let matches = false;
+
+      if (whData?.webhooksUri) {
+        try {
+          const p = new URL(whData.webhooksUri);
+          url_display = p.hostname + p.pathname;
+          const base = process.env.PUBLIC_BASE_URL || 'https://slimway-agent.onrender.com';
+          const ourPath = new URL(base + '/hooks/wazzup').pathname;
+          matches = p.pathname === ourPath;
+        } catch {}
+      }
+
+      const { data: lastMsg } = await supabase
+        .from('crm_chat_messages')
+        .select('sent_at')
+        .eq('branch_id', BRANCH_ID)
+        .eq('direction', 'in')
+        .order('sent_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      res.json({ has_key: true, url_display, matches, last_inbound_at: lastMsg?.sent_at ?? null });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // Clean up any empty-string wazzup_message_id rows left by earlier bug
+  void cleanupEmptyWazzupIds();
 
   return r;
 }

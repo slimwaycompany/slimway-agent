@@ -6,7 +6,7 @@
 Выбрать и подключить агрегатор мессенджеров (Wazzup24 или аналог) с публичным API и вебхуками: WhatsApp, Instagram, Telegram и другие каналы в одном месте. Переписка и события идут в нашу систему (CRM, воронка лидов, Скриптолог, Контроль, напоминания) и перестают зависеть от ФитБейс Чата.
 
 ## Статус
-🟡 базовый агрегатор реализован (30.11.2026). Ожидает SQL и env от Сергея перед проверкой на проде.
+🟡 базовый агрегатор реализован, баги вебхука/полей исправлены (30.11.2026). Ожидает SQL и env от Сергея перед проверкой на проде.
 
 ## Где код
 - **`src/http/chats.ts`** — весь бэкенд агрегатора: Wazzup API-клиент (`getChannels`, `sendMessage`, `setWebhook`, `downloadMedia`), нормализатор `normalizePhoneKz`, `buildWebhookRoute` (POST `/hooks/wazzup`), `buildChatsRouter` (10+ эндпоинтов `/kviz/api/chats/*` и `/kviz/api/crm/aggregator/*`)
@@ -109,6 +109,12 @@
 7. Что нужно проверить у Wazzup для Казахстана: оплата, налоги, работает ли WABA у студии, как обстоит дело с ограничением Meta.
 
 ## Сделано
+### 30.11.2026 · task 118.1 · фикс агрегатора Wazzup
+- **`src/http/chats.ts`**: поле `msg.messageId` (не `msg.id`), `contact.avatarUri` (не `contact.avatar`), `processStatus` читает `st.messageId` и `st.error.description`; `wazMsgId=null` когда поле отсутствует, idempotency guard только при `wazMsgId != null`; echo+crmMessageId обновляет existing row; `cleanupEmptyWazzupIds()` разовая чистка при старте; диагностический лог первых 20 тел с маскировкой телефонов. `GET /chats` join: `crm_clients!client_id(id, full_name, phone)` (не `name, surname, patronymic`). Search: guard `digits.length >= 4`, добавлен поиск по `full_name`. `updated_by` → `session!.id` (UUID, не имя). `GET /crm/aggregator/webhook-status` — новый эндпоинт (`url_display`, `matches`, `last_inbound_at`). POST webhook: читает вебхук назад через `getWebhook()` и возвращает `url_display`.
+- **`src/core/wazzup/api.ts`**: `getChannels()` поддерживает массив и `{channels:[]}`. `getWebhook()` — новая функция.
+- **`kviz/client/src/pages/crm/ChatsPage.tsx`**: интерфейс `Chat.client.full_name`, `clientName()` читает `full_name`.
+- **`kviz/client/src/pages/crm/SettingsPage.tsx`**: `AggregatorSection` — показывает статус вебхука (цвет: зелёный/жёлтый), кнопка «Проверить вебхук» (GET webhook-status → `url_display`, `matches`, `last_inbound_at`), кнопка переименована «Подключить вебхук»; автоматически подставляет единственный WhatsApp-канал в `channel_id` при первой загрузке; выпадающий список каналов если их >1.
+
 ### 30.11.2026 · task 118 · базовый Wazzup-агрегатор
 - **Webhook**: `POST /hooks/wazzup?secret=…` — проверка секрета, ответ 200 сразу, разбор в фоне: нормализация телефона, сохранение чата/сообщения, скачивание медиа в bucket (кроме видео), автопривязка к `crm_clients`/`crm_leads`, автоответы (приветствие + вне рабочего времени через `crm_day_hours`), создание заявки в «Неразобранных», `emitLive('chats')`. Дубли заявок — chatLocks Set. echo-сообщения сохраняются как исходящие.
 - **API**: 10+ эндпоинтов `/kviz/api/chats/*` (список чатов с фильтрами/поиском, сообщения с пагинацией, отправка текста/медиа/голосового, загрузка медиа, отметка прочитанным, привязка к клиенту, unread-count) + `/kviz/api/crm/aggregator/*` (настройки, каналы, регистрация webhook).

@@ -65,8 +65,15 @@ function request<T>(method: string, path: string, body?: unknown, attempt = 0): 
 }
 
 export async function getChannels(): Promise<WazzupChannel[]> {
-  const data = await request<{ channels: WazzupChannel[] }>('GET', '/channels');
-  return data.channels ?? [];
+  const data = await request<WazzupChannel[] | { channels?: WazzupChannel[] }>('GET', '/channels');
+  if (Array.isArray(data)) return data;
+  return (data as { channels?: WazzupChannel[] }).channels ?? [];
+}
+
+export async function getWebhook(): Promise<{ webhooksUri?: string } | null> {
+  try {
+    return await request<{ webhooksUri?: string }>('GET', '/webhooks');
+  } catch { return null; }
 }
 
 export async function setWebhook(url: string): Promise<void> {

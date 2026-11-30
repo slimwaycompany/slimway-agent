@@ -18,7 +18,7 @@ interface Chat {
   last_direction: 'in' | 'out' | null;
   client_id: string | null;
   lead_id: string | null;
-  client?: { id: string; name: string; surname: string | null; patronymic: string | null } | null;
+  client?: { id: string; full_name: string; phone: string | null } | null;
   lead?: { id: string; stage_id: string | null; funnel_id: string | null; crm_funnel_stages?: { name: string } | null } | null;
 }
 
@@ -65,10 +65,7 @@ function fmtListTime(iso: string | null): string {
 }
 
 function clientName(chat: Chat): string {
-  if (chat.client) {
-    const parts = [chat.client.name, chat.client.surname].filter(Boolean);
-    return parts.join(' ') || chat.contact_name || chat.phone;
-  }
+  if (chat.client) return chat.client.full_name || chat.contact_name || chat.phone;
   return chat.contact_name || chat.phone;
 }
 
