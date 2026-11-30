@@ -7,19 +7,19 @@
 | Модуль | Файл | Чат в claude.ai | Статус | Обновлено | Последнее изменение |
 |---|---|---|---|---|---|
 | Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 27.11.2026 | task 111: SSE realtime — liveBus.ts, GET /kviz/api/live (5 потоков/сессию), relay EventSource в shell-app.js → postMessage всем iframe |
-| Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 27.11.2026 | task 114: добавлено право settings.fb_sync (Синк с Fitbase), пресет company_manager |
+| Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 30.11.2026 | task 116: право clients.dietitian (edit), пресет dietitian |
 | Агент воронки Fitbase | `modules/agent.md` | Агент и овчарка | 🟢 | 12.11.2026 | task 48: syncVisits date_to fix (Fitbase требует date_to для /schedule-registration) |
 | Овчарка (окно уведомлений) | `modules/ovcharka.md` | Агент и овчарка | 🟢 | 19.11.2026 | task 72: sw.js не перехватывает navigate-запросы — FetchEvent network error исправлен |
 | Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 25.11.2026 | task 96: убрана кнопка «Закрытие смены» — перенесена в Кассу |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 26.11.2026 | task 108Б: интервал замеров из params.days метки, timerLabel(intervalDays) в карточке клиента |
-| Отчёты | `modules/reports.md` | Отчёты | 🟢 | 26.11.2026 | task 107: план-факт (срез) по продавцу = кассир Fitbase, возврат у продавца исходной продажи |
+| Отчёты | `modules/reports.md` | Отчёты | 🟢 | 30.11.2026 | task 116: фикс author_name в DietNote; GET /dietitian/work-report исправлен (author_name колонка) |
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 17.11.2026 | task 64: живой фон (blob-анимация), тени/стекло/покачивание, переходы слайдов, точки, прогресс, блик, вспышка, эффекты в редакторе |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 16.11.2026 | task 48-4: trial_24h без подарка; safeDeleteDelayed — cancelled только после OK/404 |
-| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 27.11.2026 | task 114.3: без дублей бронь+история в /visits и /bookings — fitbase_reg_id фильтрация |
+| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 30.11.2026 | task 116: manager_user_id при создании клиента, dietitian_user_id + права clients.dietitian, GET /crm/users/dietitians |
 | CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 26.11.2026 | task 108A: печать закрытия смены — Excel-шаблон один в один (closingDocHtml → TEMPLATE + placeholders, branch info в closing_doc) |
-| CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟡 | 27.11.2026 | task 114.3: будущие записи date_to+180д, needs_split→пул, makeItemSessions, без дублей в карточке (⚠️ нужен SQL 114) |
-| CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 30.11.2026 | task 115: движок автоматизации — алиас plan в loadClientData, пробные по plan_id/training_name, клиенты без заявки из crm_client_plans, пачки 150, ошибки в лог |
+| CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 30.11.2026 | task 116: booking_tag_ids, GET /bookings/:id/details, BookingDetailModal редизайн 5 блоков, ПКМ «Заявка в воронке» |
+| CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 30.11.2026 | task 116: fetchAll в движке автоматизации, дубли заявок по phone, back-fill client_id, кнопка «Включить» |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |
 | Агрегатор мессенджеров | `modules/aggregator.md` | Агрегатор мессенджеров | ⚪ | 24.11.2026 | модуль заведён: сравнение Wazzup24, Green-API, ChatPlace, SendPulse, Umnico; вопросы Сергею |
 | UX/UI (дизайн-система, оболочка, мобильная) | `modules/ui.md` | UX/UI | 🟡 | 19.11.2026 | task 71: меню кружка поверх iframe (#top-bar stacking context fix) |

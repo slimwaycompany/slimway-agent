@@ -63,6 +63,22 @@ function inBatches<T>(items: T[], size: number): T[][] {
   return out;
 }
 
+async function fetchAll<T>(
+  q: { range(from: number, to: number): PromiseLike<{ data: T[] | null; error: { message: string } | null }> },
+): Promise<T[]> {
+  const all: T[] = [];
+  let from = 0;
+  for (;;) {
+    const { data, error } = await q.range(from, from + 999);
+    if (error) { console.error('[crm-automation] fetchAll:', error.message); throw new Error(error.message); }
+    if (!data?.length) break;
+    all.push(...data);
+    if (data.length < 1000) break;
+    from += 1000;
+  }
+  return all;
+}
+
 export async function loadAutomationSettings(branchId: string): Promise<AutomationSettingsData> {
   const { data } = await supabase.from('crm_settings')
     .select('key,value').eq('branch_id', branchId)
@@ -88,11 +104,12 @@ export async function loadClientData(clientIds: string[], branchId: string): Pro
   // Batch: client plans with plan details and items; alias avoids the "crm_plans!plan_id" key bug
   const cpRaw: Record<string, unknown>[] = [];
   for (const batch of inBatches(clientIds, 150)) {
-    const { data, error } = await supabase.from('crm_client_plans')
-      .select('id,client_id,plan_id,source,kind,name,status,valid_until,extra_until,sessions_left,price,purchased_at,plan:crm_plans!plan_id(id,kind,is_free_booking,is_system,price,name),crm_client_plan_items(sessions_left,is_unlimited)')
-      .in('client_id', batch).not('status', 'in', '(cancelled)').order('purchased_at', { ascending: false });
-    if (error) { console.error('[crm-automation] client_plans:', error.message); throw new Error(error.message); }
-    cpRaw.push(...(data as Record<string, unknown>[]));
+    const rows = await fetchAll<Record<string, unknown>>(
+      supabase.from('crm_client_plans')
+        .select('id,client_id,plan_id,source,kind,name,status,valid_until,extra_until,sessions_left,price,purchased_at,plan:crm_plans!plan_id(id,kind,is_free_booking,is_system,price,name),crm_client_plan_items(sessions_left,is_unlimited)')
+        .in('client_id', batch).not('status', 'in', '(cancelled)').order('purchased_at', { ascending: false }),
+    );
+    cpRaw.push(...rows);
   }
 
   const plans = new Map<string, ClientPlanRow[]>();
@@ -125,24 +142,26 @@ export async function loadClientData(clientIds: string[], branchId: string): Pro
     plans.get(cid)!.push(row);
   }
 
-  // Batch: attended bookings (plan_id for direct trial check)
+  // Batch: attended bookings (plan_id for direct trial check; paginate — heavy table)
   const bkRaw: Record<string, unknown>[] = [];
   for (const batch of inBatches(clientIds, 150)) {
-    const { data, error } = await supabase.from('crm_bookings')
-      .select('client_id,booking_date,status,kind,client_plan_id,plan_id')
-      .in('client_id', batch).in('status', ['attended']);
-    if (error) { console.error('[crm-automation] bookings:', error.message); throw new Error(error.message); }
-    bkRaw.push(...(data as Record<string, unknown>[]));
+    const rows = await fetchAll<Record<string, unknown>>(
+      supabase.from('crm_bookings')
+        .select('client_id,booking_date,status,kind,client_plan_id,plan_id')
+        .in('client_id', batch).in('status', ['attended']).order('id'),
+    );
+    bkRaw.push(...rows);
   }
 
-  // Batch: attended visits (training_name for Fitbase trial detection)
+  // Batch: attended visits (training_name for Fitbase trial detection; paginate)
   const visitRaw: Record<string, unknown>[] = [];
   for (const batch of inBatches(clientIds, 150)) {
-    const { data, error } = await supabase.from('crm_visit_history')
-      .select('client_id,visit_at,status,training_name')
-      .in('client_id', batch).eq('status', 'attended');
-    if (error) { console.error('[crm-automation] visit_history:', error.message); throw new Error(error.message); }
-    visitRaw.push(...(data as Record<string, unknown>[]));
+    const rows = await fetchAll<Record<string, unknown>>(
+      supabase.from('crm_visit_history')
+        .select('client_id,visit_at,status,training_name')
+        .in('client_id', batch).eq('status', 'attended').order('id'),
+    );
+    visitRaw.push(...rows);
   }
 
   // Compute lastVisitMs and trialAttendedNoPurchase per client
@@ -202,10 +221,11 @@ export async function loadLeadTasks(leadIds: string[], branchId: string): Promis
   if (!leadIds.length) return new Map();
   const rows: Record<string, unknown>[] = [];
   for (const batch of inBatches(leadIds, 150)) {
-    const { data, error } = await supabase.from('crm_lead_tasks')
-      .select('lead_id,due_at,status').in('lead_id', batch).eq('branch_id', branchId);
-    if (error) { console.error('[crm-automation] lead_tasks:', error.message); throw new Error(error.message); }
-    rows.push(...(data as Record<string, unknown>[]));
+    const batchRows = await fetchAll<Record<string, unknown>>(
+      supabase.from('crm_lead_tasks')
+        .select('lead_id,due_at,status').in('lead_id', batch).eq('branch_id', branchId).order('id'),
+    );
+    rows.push(...batchRows);
   }
   const m = new Map<string, LeadTaskRow[]>();
   for (const t of rows) {

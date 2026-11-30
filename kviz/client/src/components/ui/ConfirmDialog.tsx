@@ -1,14 +1,15 @@
-﻿import * as Dialog from '@radix-ui/react-dialog';
+import * as Dialog from '@radix-ui/react-dialog';
 
 interface Props {
   message: string;
   onConfirm: () => void;
   onClose: () => void;
   confirmLabel?: string;
+  danger?: boolean;
 }
 
 /** Shared confirm dialog — replaces inline ConfirmModal components. */
-export function ConfirmDialog({ message, onConfirm, onClose, confirmLabel = 'Удалить' }: Props) {
+export function ConfirmDialog({ message, onConfirm, onClose, confirmLabel = 'Удалить', danger = true }: Props) {
   return (
     <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
       <Dialog.Portal>
@@ -28,7 +29,7 @@ export function ConfirmDialog({ message, onConfirm, onClose, confirmLabel = 'У�
               <Dialog.Close asChild>
                 <button className="ui-btn ui-btn-secondary" onClick={onClose}>Отмена</button>
               </Dialog.Close>
-              <button className="ui-btn ui-btn-danger" onClick={onConfirm}>
+              <button className={`ui-btn ${danger ? 'ui-btn-danger' : 'ui-btn-primary'}`} onClick={onConfirm}>
                 {confirmLabel}
               </button>
             </div>

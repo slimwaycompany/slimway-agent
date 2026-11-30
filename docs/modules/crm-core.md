@@ -16,8 +16,9 @@
 - `crm_branches` — филиалы (сейчас один `00000000-0000-0000-0000-000000000001`)
 - `crm_settings` — key/value настройки (`lessons.no_show_burns_session`, `schedule.day_start` 07:00, `schedule.day_end` 23:00, `schedule.step_minutes` 30)
 - `crm_ad_sources` — рекламные источники (`requires_referrer`)
-- `crm_clients` — клиенты: ФИО, phone (цифры 7XXXXXXXXXX), birth_date, ad_source_id, referrer_client_id, iin (12 цифр), id_issued_by, id_valid_until, photo_path (bucket `crm-client-photos`), contraindications, profile_complete, source (manual / fitbase_import), fitbase_client_id, is_deleted; **+ gender ('female'|'male'|null), address, skirt_size ('XS'|'S'|'M'|'L'|'XL'|'XXL'|'XXXL'|null), device_settings (jsonb {device_type_code:{vacu,ik}}), important_note, instagram, tiktok, email (task 87)**
-- `crm_client_tags` — личные метки клиентов: id, branch_id, name, color, is_active, created_at (task 86)
+- `crm_clients` — клиенты: ФИО, phone (цифры 7XXXXXXXXXX), birth_date, ad_source_id, referrer_client_id, iin (12 цифр), id_issued_by, id_valid_until, photo_path (bucket `crm-client-photos`), contraindications, profile_complete, source (manual / fitbase_import), fitbase_client_id, is_deleted; **+ gender ('female'|'male'|null), address, skirt_size ('XS'|'S'|'M'|'L'|'XL'|'XXL'|'XXXL'|null), device_settings (jsonb {device_type_code:{vacu,ik}}), important_note, instagram, tiktok, email (task 87)**; **+ manager_user_id uuid, dietitian_user_id uuid, dietitian_assigned_at timestamptz (task 116)**
+- `crm_dietitian_notes` — заметки диетолога: id, branch_id, client_id, author_user_id, author_name, text, is_deleted bool, created_at, updated_at (task 116)
+- `crm_client_tags` — личные метки клиентов: id, branch_id, name, color, short_name, sort, card_style (none|fill|outline), only_dietitian bool, is_active, created_at; **+ emoji (task 116)**
 - `crm_client_tag_links` — id, client_id, tag_id, created_at (task 86)
 - `crm_client_comments` — id, client_id, text, author, created_at, updated_at (task 86)
 - `crm_payment_methods` — kind: cash / cashless / deposit / bonus (депозит и бонусы системные)
@@ -57,6 +58,20 @@
 - **Дубли аппаратов в составе (task 90, 24.11):** один аппарат не может повторяться ни внутри пула, ни между пулом и обычной строкой. Проверяется и на клиенте (`savePlan`, `SplitDialog`), и на сервере (`validateItems`, `/split`).
 
 ## Сделано
+### 30.11.2026 · task 116 · Роль диетолога, manager_user_id, новые права
+
+**`src/http/crm.ts`**:
+- `POST /clients` теперь сохраняет `manager_user_id: session.id` при создании клиента.
+- `PATCH /clients/:id` переведён на `getSessionWithPerms`; добавлена ветка для `dietitian_user_id` — требует права `clients.dietitian`, обновляет `dietitian_assigned_at`, пишет комментарий `kind:'dietitian'` в `crm_client_comments`.
+- Новый `GET /crm/users/dietitians` — возвращает активных пользователей с `position_id` = позиция `code='dietitian'` из `app_positions`; всегда включает текущего назначенного диетолога (параметр `current_id`).
+
+**`kviz/client/src/pages/crm/ClientsPage.tsx`**:
+- Интерфейс `ClientFull` расширен полями `manager_user_id`, `dietitian_user_id`, `dietitian_assigned_at`.
+- В левой колонке карточки: строка «Менеджер» (display_name из `allUsers`), строка «Диетолог» — выпадающий список при праве `clients.dietitian`, иначе только имя.
+- Загрузка `dietitianUsers` через `GET /crm/users/dietitians?current_id=<id>` после загрузки данных клиента.
+
+**SQL** (выполнен ранее): `crm_clients` + `manager_user_id uuid`, `dietitian_user_id uuid`, `dietitian_assigned_at timestamptz`; `crm_dietitian_notes (id, branch_id, client_id, author_user_id, author_name, text, is_deleted, created_at, updated_at)`.
+
 ### 27.11.2026 · task 114.3 · Записи клиента без дублей бронь+история
 
 **`src/http/crm.ts`** — два обработчика:
@@ -246,6 +261,16 @@
 - (нет известных)
 
 ## Следующее
+- **30.11.2026 — единые метки и ответственный диетолог (обсуждаем, ТЗ не собирать до «собирай»).** Сергей:
+  - Объединить цветовые этикетки брони (`crm_booking_labels`, Настройки → Занятия и расписание) с метками (Настройки → Метки: `crm_client_auto_labels` + `crm_client_tags`). Одна настройка, логика: автоматические и ручные.
+  - У клиента три ответственных: **менеджер** (кто завёл клиента в систему), **кассир** (кто продал абонемент — относится только к абонементу), **диетолог** (новое поле). Решение 25.11 «диетолога и кассира пока не разделять» этим заменяется.
+  - Две новые метки, которые ставятся **только из отчёта диетолога**: «Смена меню», «Требует внимания» (название/цвет меняются в Настройках).
+  - Подробности отчётов — reports.md (30.11), ПКМ в Расписании — crm-schedule.md (30.11).
+  - **Решения Сергея 30.11:**
+    - Метки: одна метка на клиента (этикетка «Замер тела» и автометка «Замер тела» — одно и то же); на брони видна сама; ручные можно ставить и на клиента, и на конкретную запись. Автометки показываются эмодзи, ручные — цветными насечками (вид в Расписании — crm-schedule.md 30.11). В Настройках у каждой метки должен быть смайлик (для авто) / цвет (для ручных).
+    - Диетолога назначают **вручную** (КК и отчёт диетолога), в списке — сотрудники с должностью «Диетолог».
+    - Менеджер (кто завёл) у клиентов из Fitbase — **пока пусто**.
+    - «Смена меню» / «Требует внимания» снимает диетолог вручную; видны везде (КК, Расписание, заявка).
 - **27.11.2026 — ошибки импорта истории (прогон 23.11, записано, в «финальный переход»):** 2 договора клиента 168 (contract 560, 561) не встали — `crm_client_plans.purchased_at` NOT NULL, а в Fitbase дата пустая (подставлять дату создания договора); возврат клиента 4 (step 115, услуга item 36) без найденной продажи.
 - **27.11.2026 — ФИНАЛЬНЫЙ ПЕРЕХОД С FITBASE (записано, ТЗ не собирать до «собирай»).** Одним пакетом перенести из Fitbase всё, что ещё живёт только там, и выключить синки с Fitbase: клиенты, визиты клиентов (в карточку), примерное расписание (в наше Расписание), покупки/абонементы, InBody и замеры, прочие синки. Общий список — `docs/QUEUE.md`, строка «Финальный переход». Здесь: **визиты клиентов в карточку клиента** — сейчас визитов нет ни у одного клиента (Сергей, 27.11), хотя импорт истории (`fitbaseHistoryImport.ts`, `crm_visit_history`) их должен был тянуть — разобраться, почему пусто; клиенты — дотянуть недостающих; без визитов не работает автоматизация воронок (условия «последний визит», «пришла на пробное»).
 - **(на паузе, 26.11.2026) Право на изменение дат абонемента** (`crm.plan_edit_dates`) — не входило в задачу 109, отложено.

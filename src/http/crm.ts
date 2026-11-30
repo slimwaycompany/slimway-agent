@@ -1631,6 +1631,7 @@ export function buildCrmRouter(): Router {
         email: !b.email ? null : String(b.email).trim().toLowerCase() || null,
         profile_complete, source: 'manual',
         status: 'active', is_deleted: false, created_by: session.display_name,
+        manager_user_id: session.id,
       }).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       await writeAudit('client', data.id, 'create', session.display_name);
@@ -1664,8 +1665,8 @@ export function buildCrmRouter(): Router {
   });
 
   r.patch('/kviz/api/crm/clients/:id', async (req, res) => {
-    if (!requireAuth(req, res)) return;
-    const session = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     try {
       const b = req.body as Record<string, unknown>;
       const upd: Record<string, unknown> = { updated_at: new Date().toISOString() };
@@ -1699,6 +1700,14 @@ export function buildCrmRouter(): Router {
       }
       // device_settings NOT NULL — never store null
       if (b.device_settings !== undefined) upd.device_settings = (b.device_settings && typeof b.device_settings === 'object') ? b.device_settings : {};
+      // Dietitian assignment — requires clients.dietitian permission
+      let dietitianChanged = false;
+      if (b.dietitian_user_id !== undefined) {
+        if (!can(session, 'clients.dietitian', 'edit')) { res.status(403).json({ error: 'Нет права назначать диетолога' }); return; }
+        upd.dietitian_user_id = b.dietitian_user_id ?? null;
+        upd.dietitian_assigned_at = b.dietitian_user_id ? new Date().toISOString() : null;
+        dietitianChanged = true;
+      }
       // Compute profile_complete from merged state
       const { data: cur } = await supabase.from('crm_clients').select('full_name,phone,birth_date,iin,id_issued_by,id_valid_until,ad_source_id,referrer_client_id').eq('id', req.params.id).single();
       if (cur) {
@@ -1708,6 +1717,13 @@ export function buildCrmRouter(): Router {
       const { data, error } = await supabase.from('crm_clients').update(upd).eq('id', req.params.id).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       await writeAudit('client', req.params.id, b.is_deleted === true ? 'archive' : 'update', session.display_name);
+      if (dietitianChanged) {
+        const dietName = b.dietitian_user_id
+          ? (await supabase.from('app_users').select('display_name').eq('id', b.dietitian_user_id).single()).data?.display_name ?? '—'
+          : null;
+        const text = dietName ? `Диетолог назначен: ${dietName}` : 'Диетолог снят';
+        await supabase.from('crm_client_comments').insert({ client_id: req.params.id, kind: 'dietitian', text, author: session.display_name });
+      }
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -1784,6 +1800,25 @@ export function buildCrmRouter(): Router {
       const { data, error } = await supabase.from('app_users').select('id,display_name,role').order('display_name');
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json(data);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Dietitian users list (for dietitian selector) ────────────────────────────
+  r.get('/kviz/api/crm/users/dietitians', async (req, res) => {
+    if (!requireAuth(req, res)) return;
+    try {
+      const currentId = String(req.query.current_id ?? '');
+      const { data: pos } = await supabase.from('app_positions').select('id').eq('code', 'dietitian').maybeSingle();
+      const posId = (pos as Record<string,unknown> | null)?.id as string | null;
+      const { data: users } = await supabase.from('app_users').select('id,display_name')
+        .eq('is_active', true).eq('position_id', posId ?? '').order('display_name');
+      let result = (users ?? []) as Record<string,unknown>[];
+      // Include current assigned even if no longer dietitian
+      if (currentId && !result.find(u => u.id === currentId)) {
+        const { data: cur } = await supabase.from('app_users').select('id,display_name').eq('id', currentId).maybeSingle();
+        if (cur) result = [...result, cur as Record<string,unknown>];
+      }
+      res.json(result);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -2679,7 +2714,7 @@ export function buildCrmRouter(): Router {
     if (!requireAuth(req, res)) return;
     try {
       const { data, error } = await supabase.from('crm_client_tags')
-        .select('id,name,color,is_active').eq('branch_id', BRANCH_ID).eq('is_active', true).order('name');
+        .select('id,name,short_name,color,card_style,only_dietitian,sort,is_active').eq('branch_id', BRANCH_ID).eq('is_active', true).order('sort').order('name');
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json([...SYSTEM_TAG_DEFS, ...(data ?? [])]);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -2692,9 +2727,14 @@ export function buildCrmRouter(): Router {
       const b = req.body as Record<string, unknown>;
       if (!b.name || !String(b.name).trim()) { res.status(400).json({ error: 'Укажите название' }); return; }
       if (b.color && !/^#[0-9a-fA-F]{6}$/.test(String(b.color))) { res.status(400).json({ error: 'Цвет: #RRGGBB' }); return; }
+      if (b.card_style !== undefined && !['none','fill','outline'].includes(String(b.card_style))) { res.status(400).json({ error: 'card_style: none|fill|outline' }); return; }
       const { data, error } = await supabase.from('crm_client_tags').insert({
         branch_id: BRANCH_ID, name: String(b.name).trim(),
         color: b.color ? String(b.color) : '#6366f1', is_active: true,
+        short_name: b.short_name ? String(b.short_name).trim().slice(0, 4) : null,
+        card_style: b.card_style ? String(b.card_style) : 'none',
+        only_dietitian: Boolean(b.only_dietitian ?? false),
+        sort: b.sort !== undefined ? Number(b.sort) : 0,
       }).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json(data);
@@ -2708,10 +2748,17 @@ export function buildCrmRouter(): Router {
       const b = req.body as Record<string, unknown>;
       const upd: Record<string, unknown> = {};
       if (b.name !== undefined) upd.name = String(b.name).trim();
+      if (b.short_name !== undefined) upd.short_name = b.short_name ? String(b.short_name).trim().slice(0, 4) : null;
       if (b.color !== undefined) {
         if (!/^#[0-9a-fA-F]{6}$/.test(String(b.color))) { res.status(400).json({ error: 'Цвет: #RRGGBB' }); return; }
         upd.color = String(b.color);
       }
+      if (b.card_style !== undefined) {
+        if (!['none','fill','outline'].includes(String(b.card_style))) { res.status(400).json({ error: 'card_style: none|fill|outline' }); return; }
+        upd.card_style = String(b.card_style);
+      }
+      if (b.only_dietitian !== undefined) upd.only_dietitian = Boolean(b.only_dietitian);
+      if (b.sort !== undefined) upd.sort = Number(b.sort);
       if (b.is_active !== undefined) upd.is_active = Boolean(b.is_active);
       const { data, error } = await supabase.from('crm_client_tags').update(upd).eq('id', req.params.id).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
@@ -3222,13 +3269,14 @@ export function buildCrmRouter(): Router {
 
       const clientIdsForDay = [...new Set((bookingsRaw || []).map((b: Record<string,unknown>) => b.client_id as string).filter(Boolean))];
 
-      // Parallel: clients, plans, items, booking-labels, client-tag-links
-      const [clientsRes, plansRes, itemsRes, labelsRes, tagLinksRes] = await Promise.all([
+      // Parallel: clients, plans, items, booking-labels, client-tag-links, booking-tag-links
+      const [clientsRes, plansRes, itemsRes, labelsRes, tagLinksRes, bookingTagLinksRes] = await Promise.all([
         clientIdsForDay.length ? supabase.from('crm_clients').select('id,full_name,phone').in('id', clientIdsForDay) : Promise.resolve({ data: [] }),
         bookingIds.length ? supabase.from('crm_plans').select('id,name').in('id', [...new Set((bookingsRaw||[]).map((b:Record<string,unknown>) => b.plan_id as string).filter(Boolean))]) : Promise.resolve({ data: [] }),
         bookingIds.length ? supabase.from('crm_client_plan_items').select('id,sessions_left,sessions_total').in('id', (bookingsRaw||[]).map((b:Record<string,unknown>) => b.client_plan_item_id as string).filter(Boolean)) : Promise.resolve({ data: [] }),
         bookingIds.length ? supabase.from('crm_booking_label_links').select('booking_id,label_id,crm_booking_labels(id,name,color,sort,short_name)').in('booking_id', bookingIds) : Promise.resolve({ data: [] }),
         clientIdsForDay.length ? supabase.from('crm_client_tag_links').select('client_id,tag_id').in('client_id', clientIdsForDay) : Promise.resolve({ data: [] }),
+        bookingIds.length ? supabase.from('crm_booking_tag_links').select('booking_id,tag_id').in('booking_id', bookingIds) : Promise.resolve({ data: [] }),
       ]);
 
       const clientMap = new Map((clientsRes.data||[]).map((c:Record<string,unknown>) => [c.id, c]));
@@ -3258,29 +3306,48 @@ export function buildCrmRouter(): Router {
         };
       });
 
-      // Collect unique tag ids to fetch tag details
-      const tagIds = [...new Set((tagLinksRes.data || []).map((l: Record<string,unknown>) => l.tag_id as string))];
+      // Collect all unique tag ids (client tags + booking-specific tags)
+      const tagIds = [...new Set([
+        ...(tagLinksRes.data || []).map((l: Record<string,unknown>) => l.tag_id as string),
+        ...(bookingTagLinksRes.data || []).map((l: Record<string,unknown>) => l.tag_id as string),
+      ])];
 
       // Second parallel: auto-labels + tag rows
       const [autoLabelsMap, tagRowsRes] = await Promise.all([
         batchAutoLabelsForDay(bookingsForLabel),
-        tagIds.length ? supabase.from('crm_client_tags').select('id,name,color').in('id', tagIds).eq('is_active', true) : Promise.resolve({ data: [] as Record<string,unknown>[] }),
+        tagIds.length ? supabase.from('crm_client_tags').select('id,name,short_name,color,card_style,only_dietitian').in('id', tagIds).eq('is_active', true) : Promise.resolve({ data: [] as Record<string,unknown>[] }),
       ]);
 
-      // Build client → tags map
-      const tagRowMap = new Map<string, Record<string,unknown>>();
-      for (const t of (tagRowsRes.data || []) as Record<string,unknown>[]) tagRowMap.set(t.id as string, t);
-      const clientTagsMap = new Map<string, { id: string; name: string; color: string }[]>();
+      type TagRow = { id: string; name: string; short_name: string | null; color: string; card_style: string | null; only_dietitian: boolean | null };
+      const tagRowMap = new Map<string, TagRow>();
+      for (const t of (tagRowsRes.data || []) as Record<string,unknown>[]) tagRowMap.set(t.id as string, t as TagRow);
+
+      // client → tags map
+      const clientTagsMap = new Map<string, TagRow[]>();
       for (const link of (tagLinksRes.data || []) as Record<string,unknown>[]) {
         const cid = link.client_id as string;
         const tag = tagRowMap.get(link.tag_id as string);
         if (!tag) continue;
         if (!clientTagsMap.has(cid)) clientTagsMap.set(cid, []);
-        clientTagsMap.get(cid)!.push({ id: link.tag_id as string, name: tag.name as string, color: tag.color as string });
+        clientTagsMap.get(cid)!.push(tag);
+      }
+
+      // booking → booking-specific tags map
+      const bookingTagsMap = new Map<string, TagRow[]>();
+      for (const link of (bookingTagLinksRes.data || []) as Record<string,unknown>[]) {
+        const bid = link.booking_id as string;
+        const tag = tagRowMap.get(link.tag_id as string);
+        if (!tag) continue;
+        if (!bookingTagsMap.has(bid)) bookingTagsMap.set(bid, []);
+        bookingTagsMap.get(bid)!.push(tag);
       }
 
       const bookings = (bookingsRaw || []).map((b: Record<string, unknown>) => {
         const item = b.client_plan_item_id ? itemMap.get(b.client_plan_item_id as string) : null;
+        const clientTags = clientTagsMap.get(b.client_id as string) ?? [];
+        const bookingTags = bookingTagsMap.get(b.id as string) ?? [];
+        const clientTagIdSet = new Set(clientTags.map(t => t.id));
+        const tags = [...clientTags, ...bookingTags.filter(t => !clientTagIdSet.has(t.id))];
         return {
           ...b,
           client: clientMap.get(b.client_id as string) ?? null,
@@ -3289,7 +3356,8 @@ export function buildCrmRouter(): Router {
           sessions_total: (item as Record<string,unknown> | null)?.sessions_total ?? null,
           labels: (labelsMap[b.id as string] || []).sort((a: unknown, b: unknown) => ((a as Record<string,unknown>).sort as number) - ((b as Record<string,unknown>).sort as number)),
           auto_labels: autoLabelsMap.get(b.id as string) ?? [],
-          client_tags: clientTagsMap.get(b.client_id as string) ?? [],
+          tags,
+          booking_tag_ids: bookingTags.map(t => t.id),
         };
       });
 
@@ -3616,7 +3684,7 @@ export function buildCrmRouter(): Router {
     if (!requirePerm(req, res, 'settings.client_tags', 'view', session)) return;
     try {
       const { data, error } = await supabase.from('crm_client_auto_labels')
-        .select('code,name,short_name,color,sort,is_active,params').order('sort');
+        .select('code,name,short_name,color,sort,is_active,params,emoji,card_style').order('sort');
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json(data || []);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -3652,6 +3720,11 @@ export function buildCrmRouter(): Router {
         upd.color = String(b.color);
       }
       if (b.sort !== undefined) upd.sort = Number(b.sort);
+      if (b.emoji !== undefined) upd.emoji = b.emoji ? String(b.emoji).trim() : null;
+      if (b.card_style !== undefined) {
+        if (!['none','fill','outline'].includes(String(b.card_style))) { res.status(400).json({ error: 'card_style: none|fill|outline' }); return; }
+        upd.card_style = String(b.card_style);
+      }
 
       // Validate and merge params
       if (b.params !== undefined && typeof b.params === 'object') {
@@ -3836,8 +3909,8 @@ export function buildCrmRouter(): Router {
     const session = await getSessionWithPerms(req);
     if (!requirePerm(req, res, 'schedule.book', 'edit', session)) return;
     try {
-      const { label_ids } = req.body as { label_ids: number[] };
-      if (!Array.isArray(label_ids)) { res.status(400).json({ error: 'label_ids должен быть массивом' }); return; }
+      const { tag_ids } = req.body as { tag_ids: string[] };
+      if (!Array.isArray(tag_ids)) { res.status(400).json({ error: 'tag_ids должен быть массивом' }); return; }
       // Apply to all non-cancelled bookings in the same group
       const { data: bk } = await supabase.from('crm_bookings').select('group_id').eq('id', req.params.id).single();
       const groupId = (bk as Record<string,unknown> | null)?.group_id as string | null;
@@ -3848,13 +3921,13 @@ export function buildCrmRouter(): Router {
         if (grp?.length) bookingIds = (grp as { id: string }[]).map(b => b.id);
       }
       for (const bid of bookingIds) {
-        await supabase.from('crm_booking_label_links').delete().eq('booking_id', bid);
+        await supabase.from('crm_booking_tag_links').delete().eq('booking_id', bid);
       }
-      if (label_ids.length) {
+      if (tag_ids.length) {
         const rows = bookingIds.flatMap(bid =>
-          label_ids.map(lid => ({ booking_id: bid, label_id: lid, set_by: session.display_name }))
+          tag_ids.map(tid => ({ booking_id: bid, tag_id: tid }))
         );
-        await supabase.from('crm_booking_label_links').insert(rows);
+        await supabase.from('crm_booking_tag_links').insert(rows);
       }
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -4457,6 +4530,252 @@ export function buildCrmRouter(): Router {
       if (error) { console.error('[close-with-doc]', error); res.status(500).json({ error: 'Не удалось закрыть смену' }); return; }
       res.json({ ok: true, closing_no: closingNo, closing_doc });
     } catch (e) { console.error('[close-with-doc]', e); res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Dietitian reports ────────────────────────────────────────────────────────
+
+  r.get('/kviz/api/crm/reports/dietitian/clients', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'reports.dietitian', 'view', session)) return;
+    try {
+      const q = String(req.query.q || '').trim();
+      let clientQ = supabase.from('crm_clients')
+        .select('id,full_name,phone,dietitian_user_id,manager_user_id')
+        .eq('branch_id', BRANCH_ID).eq('is_deleted', false)
+        .not('dietitian_user_id', 'is', null);
+      if (q) {
+        const digits = q.replace(/\D/g, '');
+        clientQ = digits.length >= 4
+          ? clientQ.or(`full_name.ilike.%${q}%,phone.ilike.%${digits}%`)
+          : clientQ.ilike('full_name', `%${q}%`);
+      }
+      const { data: clients, error } = await clientQ.order('full_name').limit(100);
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      if (!clients?.length) { res.json([]); return; }
+
+      const clientIds = clients.map((c: Record<string,unknown>) => c.id as string);
+      const userIds = [...new Set([
+        ...(clients as Record<string,unknown>[]).map(c => c.dietitian_user_id as string | null).filter(Boolean) as string[],
+        ...(clients as Record<string,unknown>[]).map(c => c.manager_user_id as string | null).filter(Boolean) as string[],
+      ])];
+
+      const [tagsRes, usersRes, plansRes, notesRes] = await Promise.all([
+        supabase.from('crm_client_tag_links').select('client_id,crm_client_tags(id,name,color)').in('client_id', clientIds),
+        userIds.length ? supabase.from('app_users').select('id,display_name').in('id', userIds) : Promise.resolve({ data: [] }),
+        supabase.from('crm_client_plans').select('client_id,crm_plans(name)').in('client_id', clientIds).in('status', ['active']).limit(1),
+        supabase.from('crm_dietitian_notes').select('client_id,created_at').in('client_id', clientIds).order('created_at', { ascending: false }),
+      ]);
+
+      const tagsByClient = new Map<string, { id: string; name: string; color: string }[]>();
+      for (const tl of (tagsRes.data || []) as Record<string,unknown>[]) {
+        const cid = tl.client_id as string;
+        const tag = tl.crm_client_tags as Record<string,unknown> | null;
+        if (!tag) continue;
+        if (!tagsByClient.has(cid)) tagsByClient.set(cid, []);
+        tagsByClient.get(cid)!.push({ id: tag.id as string, name: tag.name as string, color: tag.color as string });
+      }
+      const userMap = new Map<string, string>();
+      for (const u of (usersRes.data || []) as Record<string,unknown>[]) userMap.set(u.id as string, u.display_name as string);
+      const activePlanByClient = new Map<string, string>();
+      for (const p of (plansRes.data || []) as Record<string,unknown>[]) {
+        const cid = p.client_id as string;
+        if (!activePlanByClient.has(cid)) activePlanByClient.set(cid, (p.crm_plans as Record<string,unknown>)?.name as string || '');
+      }
+      const lastNoteByClient = new Map<string, string>();
+      for (const n of (notesRes.data || []) as Record<string,unknown>[]) {
+        const cid = n.client_id as string;
+        if (!lastNoteByClient.has(cid)) lastNoteByClient.set(cid, n.created_at as string);
+      }
+
+      res.json((clients as Record<string,unknown>[]).map(c => ({
+        id: c.id,
+        full_name: c.full_name,
+        phone: c.phone,
+        dietitian_name: c.dietitian_user_id ? (userMap.get(c.dietitian_user_id as string) ?? null) : null,
+        manager_name: c.manager_user_id ? (userMap.get(c.manager_user_id as string) ?? null) : null,
+        tags: tagsByClient.get(c.id as string) ?? [],
+        last_note_at: lastNoteByClient.get(c.id as string) ?? null,
+        active_plan: activePlanByClient.get(c.id as string) ?? null,
+      })));
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.get('/kviz/api/crm/reports/dietitian/clients/:id/notes', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'reports.dietitian', 'view', session)) return;
+    try {
+      const { data, error } = await supabase.from('crm_dietitian_notes')
+        .select('id,text,author_name,author_user_id,created_at').eq('client_id', req.params.id).eq('is_deleted', false)
+        .order('created_at', { ascending: false });
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      res.json(data || []);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.post('/kviz/api/crm/reports/dietitian/clients/:id/notes', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'reports.dietitian', 'edit', session)) return;
+    try {
+      const { text } = req.body as { text: string };
+      if (!text?.trim()) { res.status(400).json({ error: 'Текст обязателен' }); return; }
+      const { data, error } = await supabase.from('crm_dietitian_notes').insert({
+        client_id: req.params.id, text: String(text).trim(),
+        author_name: session!.display_name, branch_id: BRANCH_ID,
+      }).select().single();
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      res.json(data);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.delete('/kviz/api/crm/reports/dietitian/clients/:id/notes/:noteId', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'reports.dietitian', 'edit', session)) return;
+    try {
+      const { error } = await supabase.from('crm_dietitian_notes').delete()
+        .eq('id', req.params.noteId).eq('client_id', req.params.id);
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.get('/kviz/api/crm/reports/dietitian/work', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'reports.dietitian_work', 'view', session)) return;
+    try {
+      const from = String(req.query.from || '').slice(0, 10);
+      const to   = String(req.query.to   || '').slice(0, 10);
+      if (!from || !to) { res.status(400).json({ error: 'from и to обязательны' }); return; }
+
+      const { data: clients } = await supabase.from('crm_clients')
+        .select('id,dietitian_user_id').eq('branch_id', BRANCH_ID).eq('is_deleted', false)
+        .not('dietitian_user_id', 'is', null);
+      if (!clients?.length) { res.json([]); return; }
+
+      const dietitianIds = [...new Set((clients as Record<string,unknown>[]).map(c => c.dietitian_user_id as string))];
+      const clientsByDietitian = new Map<string, string[]>();
+      for (const c of clients as Record<string,unknown>[]) {
+        const did = c.dietitian_user_id as string;
+        if (!clientsByDietitian.has(did)) clientsByDietitian.set(did, []);
+        clientsByDietitian.get(did)!.push(c.id as string);
+      }
+
+      const [usersRes, notesRes] = await Promise.all([
+        supabase.from('app_users').select('id,display_name').in('id', dietitianIds),
+        supabase.from('crm_dietitian_notes')
+          .select('client_id,author_name,created_at')
+          .gte('created_at', from + 'T00:00:00+05:00')
+          .lte('created_at', to   + 'T23:59:59+05:00'),
+      ]);
+
+      const userMap = new Map<string, string>();
+      for (const u of (usersRes.data || []) as Record<string,unknown>[]) userMap.set(u.id as string, u.display_name as string);
+
+      const notesByClientId = new Map<string, { created_at: string }[]>();
+      for (const n of (notesRes.data || []) as Record<string,unknown>[]) {
+        const cid = n.client_id as string;
+        if (!notesByClientId.has(cid)) notesByClientId.set(cid, []);
+        notesByClientId.get(cid)!.push({ created_at: n.created_at as string });
+      }
+
+      res.json(dietitianIds.map(did => {
+        const cids = clientsByDietitian.get(did) || [];
+        const notes = cids.flatMap(cid => notesByClientId.get(cid) || []);
+        const sortedNotes = notes.sort((a, b) => b.created_at.localeCompare(a.created_at));
+        return {
+          dietitian_id: did,
+          dietitian_name: userMap.get(did) ?? did,
+          clients_count: cids.length,
+          notes_count: notes.length,
+          last_note_at: sortedNotes[0]?.created_at ?? null,
+        };
+      }).sort((a, b) => b.notes_count - a.notes_count));
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Booking details (for redesigned modal) ────────────────────────────────────
+  r.get('/kviz/api/crm/schedule/bookings/:id/details', async (req, res) => {
+    if (!requireAuth(req, res)) return;
+    try {
+      const { data: booking } = await supabase.from('crm_bookings')
+        .select('id,client_id,client_plan_id,plan_id,note').eq('id', req.params.id).single();
+      if (!booking) { res.status(404).json({ error: 'Запись не найдена' }); return; }
+      const clientId = (booking as Record<string,unknown>).client_id as string | null;
+      if (!clientId) { res.json({ plan: null, inbody: null, measures: null, dietitian: null, lead_id: null }); return; }
+
+      // Active plan
+      const planRes = await supabase.from('crm_client_plans')
+        .select('id,name,plan_id,status,valid_until,sessions_left,sessions_total,purchased_at,activated_at,source')
+        .eq('client_id', clientId).in('status', ['active', 'not_activated'])
+        .order('purchased_at', { ascending: false }).limit(1);
+      const activePlanRaw = (planRes.data ?? [])[0] as Record<string,unknown> | undefined;
+      let plan: Record<string,unknown> | null = null;
+      if (activePlanRaw) {
+        plan = { ...activePlanRaw };
+        if (activePlanRaw.plan_id) {
+          const { data: pr } = await supabase.from('crm_plans').select('name').eq('id', activePlanRaw.plan_id).single();
+          if (pr) plan.name = (pr as Record<string,unknown>).name;
+        }
+      }
+
+      // Body client for InBody + measures
+      const bodyRes = await supabase.from('body_clients').select('id,phone_digits').eq('crm_client_id', clientId).limit(1);
+      const bodyClient = (bodyRes.data ?? [])[0] as Record<string,unknown> | undefined;
+      const bodyClientId = bodyClient?.id as string | null ?? null;
+      const bodyPhone = bodyClient?.phone_digits as string | null ?? null;
+
+      // Client phone fallback
+      const { data: clientRow } = await supabase.from('crm_clients').select('phone,dietitian_user_id').eq('id', clientId).single();
+      const phoneForInBody = bodyPhone ?? (clientRow?.phone as string | null ?? null);
+
+      // InBody last + first within active plan period
+      let inbody: Record<string,unknown> | null = null;
+      if (phoneForInBody) {
+        const activationDate = activePlanRaw?.activated_at as string | null ?? activePlanRaw?.purchased_at as string | null ?? null;
+        const ibQuery = supabase.from('inbody_tests').select('tested_at,weight,pbf').eq('phone_digits', phoneForInBody).order('tested_at', { ascending: false });
+        const { data: ibRows } = await ibQuery;
+        if (ibRows?.length) {
+          const last = ibRows[0] as Record<string,unknown>;
+          const startRows = activationDate ? (ibRows as Record<string,unknown>[]).filter(r => (r.tested_at as string) >= activationDate.slice(0, 10)) : ibRows as Record<string,unknown>[];
+          const first = startRows.length > 1 ? startRows[startRows.length - 1] : null;
+          inbody = { last: { tested_at: last.tested_at, weight: last.weight, pbf: last.pbf }, first: first ? { tested_at: first.tested_at, weight: first.weight, pbf: first.pbf } : null };
+        }
+      }
+
+      // Measures last + first
+      let measures: Record<string,unknown> | null = null;
+      if (bodyClientId) {
+        const activationDate = activePlanRaw?.activated_at as string | null ?? activePlanRaw?.purchased_at as string | null ?? null;
+        const { data: mAll } = await supabase.from('body_measurements').select('measured_at,total_cm').eq('client_id', bodyClientId).order('measured_at', { ascending: false });
+        if (mAll?.length) {
+          const last = mAll[0] as Record<string,unknown>;
+          const startRows = activationDate ? (mAll as Record<string,unknown>[]).filter(r => (r.measured_at as string) >= activationDate.slice(0, 10)) : mAll as Record<string,unknown>[];
+          const first = startRows.length > 1 ? startRows[startRows.length - 1] : null;
+          measures = { last: { measured_at: last.measured_at, total_cm: last.total_cm }, first: first ? { measured_at: first.measured_at, total_cm: first.total_cm } : null };
+        }
+      }
+
+      // Measure intervals
+      const { data: alRows } = await supabase.from('crm_client_auto_labels').select('code,params').in('code', ['measure_inbody', 'measure_body']);
+      const intervalMap: Record<string, number> = {};
+      for (const row of alRows ?? []) intervalMap[(row as Record<string,unknown>).code as string] = Number(((row as Record<string,unknown>).params as Record<string,unknown>)?.days ?? 30);
+
+      // Dietitian
+      let dietitian: Record<string,unknown> | null = null;
+      const dId = clientRow?.dietitian_user_id as string | null ?? null;
+      if (dId) {
+        const [dUserRes, dNoteRes] = await Promise.all([
+          supabase.from('app_users').select('display_name').eq('id', dId).single(),
+          supabase.from('crm_dietitian_notes').select('created_at').eq('client_id', clientId).eq('is_deleted', false).order('created_at', { ascending: false }).limit(1),
+        ]);
+        dietitian = { name: (dUserRes.data as Record<string,unknown> | null)?.display_name ?? null, last_note_at: (dNoteRes.data ?? [])[0]?.created_at ?? null };
+      }
+
+      // Lead
+      const { data: lead } = await supabase.from('crm_leads').select('id').eq('client_id', clientId).eq('is_archived', false).order('created_at', { ascending: false }).limit(1);
+      const lead_id = (lead ?? [])[0]?.id ?? null;
+
+      res.json({ plan, inbody, measures, inbody_interval_days: intervalMap['measure_inbody'] ?? 30, body_interval_days: intervalMap['measure_body'] ?? 30, dietitian, lead_id });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
   return r;

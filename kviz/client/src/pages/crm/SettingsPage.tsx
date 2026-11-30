@@ -2243,7 +2243,7 @@ function LeadTagsSection() {
 
 // ── CRM: Client Tags ───────────────────────────────────────────────────────────
 
-interface ClientTagRow { id: string; name: string; color: string | null; is_system: boolean; is_active: boolean }
+interface ClientTagRow { id: string; name: string; short_name: string | null; color: string | null; card_style: string; only_dietitian: boolean; sort: number; is_system: boolean; is_active: boolean }
 
 const AL_PARAM_LABELS: Record<string, Record<string, string>> = {
   new_client:    { visits: 'Визитов до «нового»' },
@@ -2260,14 +2260,17 @@ interface AutoLabelNameEdit { name: string; short_name: string }
 
 function LabelsSection() {
   const [tags, setTags]       = useState<ClientTagRow[]>([]);
-  const [autoLabels, setAutoLabels] = useState<{ code: string; name: string; short_name: string; color: string; sort: number; is_active: boolean; params: Record<string,number> }[]>([]);
+  const [autoLabels, setAutoLabels] = useState<{ code: string; name: string; short_name: string; color: string; sort: number; is_active: boolean; params: Record<string,number>; emoji: string | null; card_style: string | null }[]>([]);
   const [autoEdits, setAutoEdits]   = useState<Record<string, Record<string, string>>>({});
   const [nameEdits, setNameEdits]   = useState<Record<string, AutoLabelNameEdit>>({});
   const [inbodyDays, setInbodyDays] = useState('7');
   const [bodyDays, setBodyDays]     = useState('7');
-  const [err, setErr]       = useState('');
-  const [newName, setNewName] = useState('');
+  const [err, setErr]         = useState('');
+  const [newName, setNewName]   = useState('');
   const [newColor, setNewColor] = useState('#02BDB6');
+  const [newShortName, setNewShortName] = useState('');
+  const [newCardStyle, setNewCardStyle] = useState<'none'|'fill'|'outline'>('none');
+  const [newOnlyDietitian, setNewOnlyDietitian] = useState(false);
 
   async function load() {
     const [tagsR, alR] = await Promise.all([
@@ -2329,9 +2332,13 @@ function LabelsSection() {
 
   async function createTag() {
     if (!newName.trim()) return;
-    const { ok, data } = await api('POST', '/kviz/api/crm/client-tags', { name: newName.trim(), color: newColor });
+    const { ok, data } = await api('POST', '/kviz/api/crm/client-tags', {
+      name: newName.trim(), color: newColor,
+      short_name: newShortName.trim() || null,
+      card_style: newCardStyle, only_dietitian: newOnlyDietitian,
+    });
     if (!ok) { setErr(data?.error ?? 'Ошибка'); return; }
-    setNewName(''); load();
+    setNewName(''); setNewShortName(''); load();
   }
 
   async function delTag(tag: ClientTagRow) {
@@ -2421,6 +2428,22 @@ function LabelsSection() {
                         {row.is_active ? 'Вкл' : 'Выкл'}
                       </label>
                     )}
+                  {/* Emoji */}
+                  <input
+                    style={{ ...S.inp, width: 50, fontSize: 16, textAlign: 'center', padding: '2px 4px' }}
+                    value={row.emoji ?? ''}
+                    placeholder="🏷"
+                    title="Эмодзи"
+                    onChange={e => setAutoLabels(prev => prev.map(r => r.code === row.code ? { ...r, emoji: e.target.value } : r))}
+                    onBlur={e => saveAL(row.code, { emoji: e.target.value || null })} />
+                  {/* Card style */}
+                  <select value={row.card_style ?? 'none'}
+                    style={{ ...S.inp, width: 100, padding: '3px 6px', fontSize: 11 }}
+                    onChange={e => { const v = e.target.value; setAutoLabels(prev => prev.map(r => r.code === row.code ? { ...r, card_style: v } : r)); saveAL(row.code, { card_style: v }); }}>
+                    <option value="none">— карточка</option>
+                    <option value="fill">Заливка</option>
+                    <option value="outline">Контур</option>
+                  </select>
                   {/* Color */}
                   <input type="color" value={row.color}
                     style={{ width: 32, height: 24, padding: 1, border: '1px solid var(--border)', borderRadius: 4, cursor: 'pointer', flexShrink: 0 }}
@@ -2453,18 +2476,33 @@ function LabelsSection() {
         <div style={S.subTitle}>Ручные метки</div>
         {err && <div style={{ ...S.errBox, marginTop: 8 }}>{err}<button style={{ marginLeft: 8, background: 'none', border: 'none', cursor: 'pointer' }} onClick={() => setErr('')}>✕</button></div>}
         <div style={{ display: 'flex', gap: 8, marginTop: 10, marginBottom: 12, flexWrap: 'wrap' }}>
-          <input style={{ ...S.inp, flex: 1, minWidth: 160 }} placeholder="Название метки" value={newName}
+          <input style={{ ...S.inp, flex: 1, minWidth: 140 }} placeholder="Название метки" value={newName}
             onChange={e => setNewName(e.target.value)} onKeyDown={e => e.key === 'Enter' && createTag()} />
+          <input style={{ ...S.inp, width: 70 }} placeholder="Аббр." maxLength={4} value={newShortName}
+            onChange={e => setNewShortName(e.target.value)} title="Краткое название (1–4 знака)" />
           <input type="color" value={newColor} onChange={e => setNewColor(e.target.value)}
             style={{ width: 36, height: 36, padding: 2, border: '1px solid var(--border)', borderRadius: 6, cursor: 'pointer' }} title="Цвет метки" />
+          <select value={newCardStyle} onChange={e => setNewCardStyle(e.target.value as 'none'|'fill'|'outline')} style={{ ...S.inp, width: 110 }}>
+            <option value="none">— стиль карточки</option>
+            <option value="fill">Заливка</option>
+            <option value="outline">Контур</option>
+          </select>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, whiteSpace: 'nowrap' }}>
+            <input type="checkbox" checked={newOnlyDietitian} onChange={e => setNewOnlyDietitian(e.target.checked)} />
+            Только диетолог
+          </label>
           <button style={S.addBtn} onClick={createTag}>+ Метка</button>
         </div>
         <div style={S.list}>
           {tags.map(t => (
             <div key={t.id} style={S.row}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, flexWrap: 'wrap' }}>
                 {t.color && <span style={{ width: 12, height: 12, borderRadius: '50%', background: t.color, flexShrink: 0 }} />}
-                <span style={{ fontSize: 13, color: 'var(--text)' }}>{t.name}{t.is_system && <span style={S.badge}>системная</span>}</span>
+                <span style={{ fontSize: 13, color: 'var(--text)', fontWeight: 500 }}>{t.name}</span>
+                {t.short_name && <span style={{ fontSize: 11, color: 'var(--text-3)' }}>[{t.short_name}]</span>}
+                {t.card_style !== 'none' && <span style={S.badge}>{t.card_style === 'fill' ? 'заливка' : 'контур'}</span>}
+                {t.only_dietitian && <span style={{ ...S.badge, background: '#ede9fe', color: '#7c3aed' }}>диетолог</span>}
+                {t.is_system && <span style={S.badge}>системная</span>}
               </div>
               {!t.is_system && <button style={S.delBtn} onClick={() => delTag(t)}>Удалить</button>}
             </div>
@@ -4764,34 +4802,8 @@ function ClassesSection() {
         </div>
       )}
 
-      {/* Booking labels */}
-      <div style={{ marginTop: 28 }}>
-        <div style={S.subheader}>
-          <div style={S.subTitle}>Цветовые этикетки</div>
-          <button style={S.addBtn} onClick={() => setEditLabel('new')}>+ Добавить</button>
-        </div>
-        <div style={S.list}>
-          {labels.length === 0 && <div style={S.empty}>Нет этикеток</div>}
-          {labels.map(l => (
-            <div key={l.id} style={S.row}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
-                <span style={{ width: 14, height: 14, borderRadius: '50%', background: l.color, flexShrink: 0, border: '1px solid var(--border)' }} />
-                <span style={{ fontSize: 13, fontWeight: 500 }}>{l.name}</span>
-                {!l.is_active && <span style={S.badge}>Выкл</span>}
-                {l.is_system && <span style={{ ...S.badge, background: 'var(--primary-soft)', color: 'var(--primary)' }}>Системная</span>}
-                <span style={{ fontSize: 11, color: 'var(--text-3)' }}>#{l.sort}</span>
-              </div>
-              <div style={S.rowActions}>
-                <button style={S.editBtn} onClick={() => setEditLabel(l)}>Изм.</button>
-                {!l.is_system && <button style={S.delBtn} onClick={() => deleteLabel(l.id, l.name)}>Удалить</button>}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div style={{ marginTop: 20, fontSize: 12, color: 'var(--text-2)' }}>
-        Автометки клиента — в разделе <strong>«Метки»</strong>.
+      <div style={{ marginTop: 20, padding: '12px 16px', background: 'var(--primary-soft,#e0faf9)', borderRadius: 8, fontSize: 13, color: 'var(--text,#1a202c)' }}>
+        Цветовые этикетки брони и автометки клиента перенесены в раздел <strong>«Метки»</strong>.
       </div>
 
       {/* Label form modal */}

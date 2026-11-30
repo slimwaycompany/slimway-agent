@@ -92,6 +92,8 @@ interface ClientFull extends ClientRow {
   important_note: string | null; skirt_size: string | null;
   device_settings: Record<string, { vacu?: number; ik?: number }> | null;
   instagram: string | null; tiktok: string | null; email: string | null;
+  manager_user_id: string | null; dietitian_user_id: string | null;
+  dietitian_assigned_at: string | null;
 }
 
 interface DeviceType { code: string; name: string }
@@ -730,8 +732,11 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
   const [importantForm, setImportantForm] = useState<{ skirt_size: string; device_settings: Record<string, { vacu: string; ik: string }>; contraindications: string }>({ skirt_size: '', device_settings: {}, contraindications: '' });
   const [deviceTypes, setDeviceTypes] = useState<DeviceType[]>([]);
   const [referrerName, setReferrerName] = useState<string | null>(null);
+  const [dietitianUsers, setDietitianUsers] = useState<{ id: string; display_name: string }[]>([]);
+  const [allUsers, setAllUsers] = useState<{ id: string; display_name: string }[]>([]);
 
   const canEdit = role === 'admin' || role === 'manager';
+  const canAssignDietitian = usePerm('clients.dietitian', 'edit');
 
   const loadSummary = useCallback(() => {
     fetch(`/kviz/api/crm/clients/${clientId}/summary`, { credentials: 'include' })
@@ -784,6 +789,9 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
     ]).then(([cd, bd]) => {
       setClient(cd as ClientFull);
       setBalance(bd as ClientBalance);
+      const dId = (cd as ClientFull).dietitian_user_id;
+      fetch(`/kviz/api/crm/users/dietitians${dId ? `?current_id=${dId}` : ''}`, { credentials: 'include' })
+        .then(r => r.json()).then(d => { if (Array.isArray(d)) setDietitianUsers(d); }).catch(() => {});
       if ((cd as ClientFull).photo_path) {
         fetch(`/kviz/api/crm/clients/${clientId}/photo-url`, { credentials: 'include' })
           .then(r => r.json()).then(d => { if (d.url) setPhotoUrl(d.url); }).catch(() => {});
@@ -818,6 +826,9 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
       .then(r => r.json()).then(d => { if (Array.isArray(d)) setAllTags(d); }).catch(() => {});
     fetch('/kviz/api/crm/device-types', { credentials: 'include' })
       .then(r => r.json()).then(d => { if (Array.isArray(d)) setDeviceTypes(d); }).catch(() => {});
+    fetch('/kviz/api/crm/users', { credentials: 'include' })
+      .then(r => r.json()).then(d => { if (Array.isArray(d)) setAllUsers(d); }).catch(() => {});
+    // dietitian users loaded after client data arrives (see Promise.all.then below)
     fetch('/kviz/api/crm/client-auto-labels', { credentials: 'include' })
       .then(r => r.json()).then((d: unknown[]) => {
         if (!Array.isArray(d)) return;
@@ -992,6 +1003,35 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
                 {summary && <div><span style={{ color: 'var(--text-2)' }}>Визитов: </span>{summary.visits_attended_total}</div>}
                 {summary?.last_visit_at && <div><span style={{ color: 'var(--text-2)' }}>Последний: </span>{fmtDate(summary.last_visit_at)}</div>}
                 {summary && (summary.ltv ?? 0) > 0 && <div><span style={{ color: 'var(--text-2)' }}>LTV: </span><b style={{ color: 'var(--primary)' }}>{summary.ltv.toLocaleString('ru-RU')} ₸</b></div>}
+                {/* Manager + Dietitian */}
+                {client.manager_user_id && (
+                  <div><span style={{ color: 'var(--text-2)' }}>Менеджер: </span>
+                    {allUsers.find(u => u.id === client.manager_user_id)?.display_name ?? '—'}
+                  </div>
+                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ color: 'var(--text-2)' }}>Диетолог: </span>
+                  {canAssignDietitian ? (
+                    <select style={{ fontSize: 13, border: '1px solid var(--border)', borderRadius: 4, padding: '1px 4px', background: 'var(--surface)' }}
+                      value={client.dietitian_user_id ?? ''}
+                      onChange={async e => {
+                        const val = e.target.value || null;
+                        const r = await fetch(`/kviz/api/crm/clients/${clientId}`, {
+                          method: 'PATCH', credentials: 'include',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ dietitian_user_id: val }),
+                        });
+                        const d = await r.json();
+                        if (r.ok) { setClient(d as ClientFull); loadFeed(); toast.success('Диетолог обновлён'); }
+                        else toast.error((d as { error?: string }).error ?? 'Ошибка');
+                      }}>
+                      <option value="">—</option>
+                      {dietitianUsers.map(u => <option key={u.id} value={u.id}>{u.display_name}</option>)}
+                    </select>
+                  ) : (
+                    <span>{dietitianUsers.find(u => u.id === client.dietitian_user_id)?.display_name ?? allUsers.find(u => u.id === client.dietitian_user_id)?.display_name ?? (client.dietitian_user_id ? '—' : 'не назначен')}</span>
+                  )}
+                </div>
               </div>
 
               {/* Соцсети */}

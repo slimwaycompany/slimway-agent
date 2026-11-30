@@ -41,15 +41,16 @@ export const PERM_CATALOG: PermBlock[] = [
   {
     key: 'clients', label: 'Клиенты', icon: '👥',
     rows: [
-      { key: 'clients.list',      label: 'Список и анкета',       kind: 'row' },
-      { key: 'clients.phone',     label: 'Видит телефон',         kind: 'action', parent: 'clients.list' },
-      { key: 'clients.documents', label: 'Видит ИИН и документы', kind: 'action', parent: 'clients.list' },
-      { key: 'clients.export',    label: 'Выгрузка в Excel',      kind: 'action', parent: 'clients.list' },
-      { key: 'clients.delete',    label: 'Удаление клиента',      kind: 'action', parent: 'clients.list' },
-      { key: 'clients.plans',     label: 'Абонементы клиента',    kind: 'row' },
-      { key: 'clients.sales',     label: 'Продажи клиента',       kind: 'row' },
-      { key: 'clients.import',    label: 'Импорт из Fitbase',     kind: 'row' },
-      { key: 'clients.log',       label: 'Системный журнал',      kind: 'row' },
+      { key: 'clients.list',       label: 'Список и анкета',       kind: 'row' },
+      { key: 'clients.phone',      label: 'Видит телефон',         kind: 'action', parent: 'clients.list' },
+      { key: 'clients.documents',  label: 'Видит ИИН и документы', kind: 'action', parent: 'clients.list' },
+      { key: 'clients.export',     label: 'Выгрузка в Excel',      kind: 'action', parent: 'clients.list' },
+      { key: 'clients.delete',     label: 'Удаление клиента',      kind: 'action', parent: 'clients.list' },
+      { key: 'clients.plans',      label: 'Абонементы клиента',    kind: 'row' },
+      { key: 'clients.sales',      label: 'Продажи клиента',       kind: 'row' },
+      { key: 'clients.import',     label: 'Импорт из Fitbase',     kind: 'row' },
+      { key: 'clients.log',        label: 'Системный журнал',      kind: 'row' },
+      { key: 'clients.dietitian',  label: 'Назначать диетолога',   kind: 'action', parent: 'clients.list' },
     ],
   },
   {
@@ -97,6 +98,8 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'reports.fact_day',      label: 'Факт дня',                 kind: 'row' },
       { key: 'reports.day_rhythm',    label: 'Дневной такт',             kind: 'row' },
       { key: 'reports.daily_metrics', label: 'Метрики по дням',          kind: 'row' },
+      { key: 'reports.dietitian',     label: 'Отчёт диетолога',          kind: 'row', hasSeeAll: true },
+      { key: 'reports.dietitian_work', label: 'Работа диетолога',        kind: 'row' },
     ],
   },
   ...(KVIZ_TAB_VISIBLE ? [{
@@ -197,6 +200,12 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('control.review'),
     v('settings.control_schedule'),
   ],
+  dietitian: [
+    e('reports.dietitian'),
+    v('reports.measures'), v('reports.inbody'),
+    v('schedule.main'), v('schedule.book'), v('schedule.attend'),
+    v('clients.list'), v('clients.phone'), v('clients.plans'),
+  ],
   branch_manager: [
     e('manager.tasks', true), e('manager.shift'), e('manager.cash_closing'), e('manager.templates'),
     e('schedule.main'), e('schedule.book'), e('schedule.reschedule_future'), e('schedule.attend'),
@@ -214,6 +223,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('settings.devices'), e('settings.abonements'), e('settings.services'),
     e('settings.products'), e('settings.promos'), e('settings.classes'), e('settings.branch'),
     e('settings.client_tags'), e('settings.kassa_passwords'), e('settings.tv'),
+    e('reports.dietitian', true), v('reports.dietitian_work'), e('clients.dietitian'),
   ],
   company_manager: [
     v('manager.tasks', true), v('manager.shift'), v('manager.cash_closing'), v('manager.templates'),
@@ -235,5 +245,6 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('settings.client_tags'), e('settings.funnels'), e('settings.lead_tags'), e('settings.task_types'), e('settings.lost_reasons'),
     e('settings.fb_users'), e('settings.scriptolog'), e('settings.control'), e('settings.tv'),
     e('settings.automation'), e('settings.fb_sync'),
+    e('reports.dietitian', true), v('reports.dietitian_work'), e('clients.dietitian'),
   ],
 };

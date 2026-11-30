@@ -529,7 +529,7 @@ export default function AutomationSettings() {
       // Fetch preview count
       const { ok, data } = await api('POST', `/kviz/api/crm/automation/rules/${rule.id}/preview`);
       const count = ok ? (data as { total: number }).total : 0;
-      const confirmed = await showConfirm(`Правило начнёт переносить заявки. Последняя проверка: ${count} заявок. Включить?`);
+      const confirmed = await showConfirm(`Правило начнёт переносить заявки. Последняя проверка: ${count} заявок. Включить?`, { okText: 'Включить', danger: false });
       if (!confirmed) return;
     }
     const { ok, data } = await api('PATCH', `/kviz/api/crm/automation/rules/${rule.id}`, { mode });

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useContext, useRef, useMemo } from 'react';
 import { CalendarPlus, SlidersHorizontal } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import * as ContextMenu from '@radix-ui/react-context-menu';
 import { PermContext, usePerm } from '../../lib/permContext';
 import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
@@ -19,8 +20,8 @@ interface DayBlock {
   virtual_devices?: VirtualDevice[];
 }
 interface BookingLabel { id: number; name: string; color: string; sort: number; short_name?: string | null }
-interface AutoLabelData { code: string; name: string; short_name: string; color: string; sort: number }
-interface ClientTagData { id: string; name: string; color: string }
+interface AutoLabelData { code: string; name: string; short_name: string; color: string; sort: number; emoji: string | null; card_style: string | null }
+interface ClientTagData { id: string; name: string; short_name: string | null; color: string; card_style: string | null; only_dietitian: boolean | null }
 interface BookingData {
   id: string; group_id: string; booking_date: string;
   starts_at: string; ends_at: string;
@@ -35,7 +36,8 @@ interface BookingData {
   sessions_left: number | null; sessions_total: number | null;
   labels: BookingLabel[];
   auto_labels: AutoLabelData[];
-  client_tags: ClientTagData[];
+  tags: ClientTagData[];
+  booking_tag_ids: string[];
 }
 interface NearbyBooking {
   id: string; booking_date: string; starts_at: string;
@@ -86,8 +88,18 @@ function nowLineOffset(dayStart: string): number | null {
   if (nowMins < startMins) return null;
   return (nowMins - startMins) * PX_PER_MIN;
 }
-function cardBgColor(b: BookingData): string | null {
-  return b.labels[0]?.color ?? b.auto_labels[0]?.color ?? null;
+function cardFillColor(b: BookingData): string | null {
+  if (b.status === 'attended') return '#22c55e';
+  if (['cancelled','no_show','late_cancel'].includes(b.status)) return '#7f1d1d';
+  const fill = b.auto_labels.find(a => a.card_style === 'fill');
+  if (fill) return fill.color;
+  return null;
+}
+function cardOutlineColor(b: BookingData): string | null {
+  const a = b.auto_labels.find(al => al.card_style === 'outline');
+  if (a) return a.color;
+  const t = (b.tags || []).find(t => t.card_style === 'outline');
+  return t?.color ?? null;
 }
 function textOnHex(hex: string | null): string {
   if (!hex) return 'var(--text)';
@@ -125,17 +137,16 @@ const DEV_W  = 96;
 const HDR_H  = 26;
 const BLK_H  = 32;
 
-// ── LabelBadge ───────────────────────────────────────────────────────────────
+// ── LabelBadge (used in detail modal) ────────────────────────────────────────
 
-function LabelBadge({ label, onCard }: { label: BookingLabel; onCard: boolean }) {
+function LabelBadge({ label }: { label: BookingLabel; onCard?: boolean }) {
   const fg = textOnHex(label.color);
-  const border = onCard ? '1px solid rgba(255,255,255,0.5)' : '1px solid rgba(0,0,0,0.15)';
   return (
     <span title={label.name} style={{
       display: 'inline-block', background: label.color, color: fg,
       height: 14, padding: '0 4px', borderRadius: 3,
       fontWeight: 700, fontSize: 9, lineHeight: '14px',
-      border, whiteSpace: 'nowrap', flexShrink: 0,
+      border: '1px solid rgba(0,0,0,0.15)', whiteSpace: 'nowrap', flexShrink: 0,
     }}>
       {label.short_name ?? label.name.slice(0, 4)}
     </span>
@@ -145,53 +156,49 @@ function LabelBadge({ label, onCard }: { label: BookingLabel; onCard: boolean })
 // ── BookingCard ───────────────────────────────────────────────────────────────
 
 function BookingCard({ b, showTime }: { b: BookingData; showTime?: boolean }) {
-  const bg = cardBgColor(b);
-  const isRed = ['no_show', 'late_cancel', 'cancelled'].includes(b.status);
-  const cardBg = isRed ? '#7f1d1d' : (bg ?? 'var(--surface)');
-  const cardFg = isRed ? '#ffffff' : textOnHex(bg);
-  const hasColorBg = isRed || !!bg;
+  const fillColor = cardFillColor(b);
+  const outlineColor = cardOutlineColor(b);
+  const isMuted = ['cancelled','no_show','late_cancel'].includes(b.status);
+  const cardBg = fillColor ?? 'var(--surface)';
+  const cardFg = fillColor ? textOnHex(fillColor) : 'var(--text)';
 
-  // All chips: booking labels → client tags → auto labels; show max 3, "+N" for overflow
-  const allChips = [
-    ...b.labels.map(l => ({ key: `l${l.id}`, name: l.name, short: l.short_name ?? l.name.slice(0, 4), color: l.color })),
-    ...(b.client_tags || []).map(t => ({ key: `t${t.id}`, name: t.name, short: t.name.slice(0, 2), color: t.color })),
-    ...(b.auto_labels || []).map(a => ({ key: `a${a.code}`, name: a.name, short: a.short_name, color: a.color })),
-  ];
-  const shown = allChips.slice(0, 3);
-  const overflow = allChips.length > 3 ? allChips.length - 3 : 0;
-  const overflowTitle = overflow > 0 ? allChips.slice(3).map(c => c.name).join(', ') : '';
+  const emojis = (b.auto_labels || []).map(a => a.emoji).filter(Boolean) as string[];
+  const shownEmojis = emojis.slice(0, 4);
+  const emojiOverflow = emojis.length > 4 ? emojis.length - 4 : 0;
+
+  const notchTags = (b.tags || []).slice(0, 5);
 
   return (
-    <div style={{ background: cardBg, borderRadius: 4, padding: '2px 4px', height: '100%', boxSizing: 'border-box', overflow: 'hidden', cursor: 'pointer' }}>
-      <div style={{ fontWeight: 700, fontSize: 11, color: cardFg, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', lineHeight: 1.3 }}>
+    <div style={{
+      background: cardBg, borderRadius: 4, padding: '2px 4px 2px 4px',
+      height: '100%', boxSizing: 'border-box', overflow: 'hidden', cursor: 'pointer',
+      position: 'relative',
+      border: outlineColor ? `2px solid ${outlineColor}` : undefined,
+      opacity: isMuted ? 0.65 : 1,
+    }}>
+      {/* Notches at right edge */}
+      {notchTags.length > 0 && (
+        <div style={{ position: 'absolute', top: 2, right: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
+          {notchTags.map(t => (
+            <div key={t.id} title={t.name} style={{ width: 3, height: 10, borderRadius: 2, background: t.color, flexShrink: 0 }} />
+          ))}
+        </div>
+      )}
+      <div style={{ fontWeight: 700, fontSize: 11, color: cardFg, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', lineHeight: 1.3, paddingRight: notchTags.length > 0 ? 7 : 0 }}>
         {b.client?.full_name ?? '—'}
       </div>
-      {b.note && <div style={{ fontSize: 10, color: cardFg, opacity: 0.85, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.note}</div>}
+      {shownEmojis.length > 0 && (
+        <div style={{ fontSize: 10, lineHeight: 1.2, overflow: 'hidden', whiteSpace: 'nowrap', paddingRight: notchTags.length > 0 ? 7 : 0 }}>
+          {shownEmojis.join('')}{emojiOverflow > 0 ? `+${emojiOverflow}` : ''}
+        </div>
+      )}
       <div style={{ fontSize: 10, color: cardFg, opacity: 0.75, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
         {b.plan_name ?? (b.kind === 'free' ? '⚡ Бесплатно' : '—')}
       </div>
-      <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap', marginTop: 1, alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap', alignItems: 'center' }}>
-          <span style={{ fontSize: 9, fontWeight: 700, color: cardFg, opacity: 0.9 }} title={STATUS_LABEL[b.status]}>{STATUS_ICON[b.status]}</span>
-          {shown.map(c => (
-            <span key={c.key} title={c.name} style={{
-              display: 'inline-block', background: c.color, color: textOnHex(c.color),
-              height: 14, padding: '0 4px', borderRadius: 3,
-              fontWeight: 700, fontSize: 9, lineHeight: '14px',
-              border: hasColorBg ? '1px solid rgba(255,255,255,0.5)' : '1px solid rgba(0,0,0,0.15)',
-              whiteSpace: 'nowrap', flexShrink: 0,
-            }}>{c.short}</span>
-          ))}
-          {overflow > 0 && (
-            <span title={overflowTitle} style={{
-              display: 'inline-block', background: 'rgba(0,0,0,0.25)', color: cardFg,
-              height: 14, padding: '0 4px', borderRadius: 3,
-              fontWeight: 700, fontSize: 9, lineHeight: '14px', flexShrink: 0,
-            }}>+{overflow}</span>
-          )}
-        </div>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 1 }}>
+        <span style={{ fontSize: 9, fontWeight: 700, color: cardFg, opacity: 0.9 }} title={STATUS_LABEL[b.status]}>{STATUS_ICON[b.status]}</span>
         {showTime && (
-          <span style={{ fontSize: 9, color: cardFg, opacity: 0.7, flexShrink: 0 }}>{bookingSlotTime(b.starts_at)}</span>
+          <span style={{ fontSize: 9, color: cardFg, opacity: 0.7 }}>{bookingSlotTime(b.starts_at)}</span>
         )}
       </div>
     </div>
@@ -493,6 +500,29 @@ function BookingFormPanel({
 
 // ── BookingDetailModal ────────────────────────────────────────────────────────
 
+type BookingDetails = {
+  plan: { name: string; sessions_left: number | null; sessions_total: number | null; valid_until: string | null; source: string } | null;
+  inbody: { last: { tested_at: string; weight: number | null; pbf: number | null }; first: { tested_at: string; weight: number | null; pbf: number | null } | null } | null;
+  measures: { last: { measured_at: string; total_cm: number | null }; first: { measured_at: string; total_cm: number | null } | null } | null;
+  inbody_interval_days: number; body_interval_days: number;
+  dietitian: { name: string | null; last_note_at: string | null } | null;
+  lead_id: string | null;
+};
+
+function daysAgo(iso: string | null): number | null {
+  if (!iso) return null;
+  const ms = Date.now() - new Date(iso).getTime();
+  return Math.floor(ms / 86400000);
+}
+function daysUntil(iso: string | null): number | null {
+  if (!iso) return null;
+  const ms = new Date(iso).getTime() - Date.now();
+  return Math.floor(ms / 86400000);
+}
+function fmtDate(iso: string): string {
+  return new Date(iso).toLocaleDateString('ru', { day: '2-digit', month: '2-digit', year: '2-digit' });
+}
+
 function BookingDetailModal({
   booking, allBookings, canBook, canAttend, canRescheduleFuture, isAdmin,
   onClose, onDone, onRefresh, onClientPopup,
@@ -502,8 +532,8 @@ function BookingDetailModal({
   onClose: () => void; onDone: (changed: boolean) => void; onRefresh: () => void;
   onClientPopup: () => void;
 }) {
-  const [labels, setLabels]       = useState<{ id: number; name: string; color: string; short_name?: string | null; sort: number; is_active: boolean }[]>([]);
-  const [selLabels, setSelLabels] = useState(new Set(booking.labels.map(l => l.id)));
+  const navigate = useNavigate();
+  const [det, setDet]             = useState<BookingDetails | null>(null);
   const [note, setNote]           = useState(booking.note ?? '');
   const [trainer, setTrainer]     = useState(booking.trainer ?? '');
   const [users, setUsers]         = useState<{ display_name: string }[]>([]);
@@ -511,17 +541,24 @@ function BookingDetailModal({
   const [onlyThis, setOnlyThis]   = useState(false);
   const [showMove, setShowMove]   = useState(false);
   const [showCancel, setShowCancel] = useState(false);
+  const [showTrainer, setShowTrainer] = useState(false);
+  const [showTagPicker, setShowTagPicker] = useState(false);
   const [moveDate, setMoveDate]   = useState(booking.booking_date);
   const [moveTime, setMoveTime]   = useState(bookingSlotTime(booking.starts_at));
   const [cancelReason, setCancelReason] = useState('');
   const [forceEarly, setForceEarly]     = useState(false);
+  const [allTags, setAllTags]     = useState<ClientTagData[]>([]);
+  const [selTagIds, setSelTagIds] = useState<Set<string>>(new Set(booking.booking_tag_ids ?? []));
 
   const group = allBookings.filter(b => b.group_id === booking.group_id).sort((a, b) => a.starts_at.localeCompare(b.starts_at));
 
   useEffect(() => {
-    apiJ('GET', '/kviz/api/crm/booking-labels').then(({ ok, data }) => { if (ok) setLabels(data as typeof labels); });
+    fetch(`/kviz/api/crm/schedule/bookings/${booking.id}/details`, { credentials: 'include' })
+      .then(r => r.ok ? r.json() : null).then(d => { if (d) setDet(d); }).catch(() => {});
+    fetch('/kviz/api/crm/client-tags', { credentials: 'include' })
+      .then(r => r.json()).then((d: ClientTagData[]) => { if (Array.isArray(d)) setAllTags(d.filter(t => !t.only_dietitian && (t as Record<string,unknown>).is_active !== false)); }).catch(() => {});
     fetch('/kviz/api/crm/users', { credentials: 'include' }).then(r => r.json()).then(setUsers).catch(() => {});
-  }, []);
+  }, [booking.id]);
 
   async function setStatus(status: string) {
     setBusy(status);
@@ -531,14 +568,15 @@ function BookingDetailModal({
     else toast.error((data as { error: string }).error);
   }
 
-  async function saveLabels() {
-    const { ok, data } = await apiJ('PUT', `/kviz/api/crm/schedule/bookings/${booking.id}/labels`, { label_ids: [...selLabels] });
+  async function saveTagsForBooking(tagIds: string[]) {
+    const { ok, data } = await apiJ('PUT', `/kviz/api/crm/schedule/bookings/${booking.id}/labels`, { tag_ids: tagIds, only_this: onlyThis });
     if (!ok) toast.error((data as { error: string }).error);
+    else onRefresh();
   }
 
   async function saveNote() {
     const { ok, data } = await apiJ('PATCH', `/kviz/api/crm/schedule/bookings/${booking.id}`, { note, trainer });
-    if (ok) { toast.success('Сохранено'); onRefresh(); }
+    if (ok) { setShowTrainer(false); onRefresh(); }
     else toast.error((data as { error: string }).error);
   }
 
@@ -564,159 +602,272 @@ function BookingDetailModal({
   const isCancelled = ['cancelled', 'late_cancel'].includes(booking.status);
   const isAttended  = ['attended', 'no_show'].includes(booking.status);
 
+  const statusColors: Record<string, string> = {
+    booked: '#94a3b8', confirmed: '#3b82f6', attended: '#22c55e',
+    no_show: '#ef4444', late_cancel: '#f97316', cancelled: '#94a3b8',
+  };
+  const statusBg = statusColors[booking.status] ?? '#94a3b8';
+
+  // Plan block
+  const planInfo = det?.plan ?? (booking.plan_name ? { name: booking.plan_name, sessions_left: booking.sessions_left, sessions_total: booking.sessions_total, valid_until: null, source: 'manual' } : null);
+  const daysLeft = planInfo?.valid_until ? daysUntil(planInfo.valid_until) : null;
+
+  // Progress block
+  const ib = det?.inbody;
+  const ms = det?.measures;
+  const ibDaysAgo = ib?.last ? daysAgo(ib.last.tested_at) : null;
+  const bodyDaysAgo = ms?.last ? daysAgo(ms.last.measured_at) : null;
+  const ibDaysUntil = ibDaysAgo !== null ? (det!.inbody_interval_days - ibDaysAgo) : null;
+  const bodyDaysUntil = bodyDaysAgo !== null ? (det!.body_interval_days - bodyDaysAgo) : null;
+
+  const isMobile = typeof window !== 'undefined' && window.innerWidth <= 640;
+
   return (
     <div style={SS.overlay} onClick={onClose}>
-      <div style={{ ...SS.modal, maxHeight: '90vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>{booking.client?.full_name ?? '—'}</h3>
-          <div style={{ display: 'flex', gap: 6 }}>
-            <button style={{ ...SS.smallBtn, fontSize: 11 }} onClick={onClientPopup}>Карточка клиента</button>
+      <div style={{
+        background: 'var(--surface,#fff)', borderRadius: isMobile ? '16px 16px 0 0' : 12,
+        padding: 20, width: '100%', maxWidth: 560, maxHeight: isMobile ? '92dvh' : '90vh',
+        overflowY: 'auto', boxShadow: '0 20px 60px rgba(0,0,0,.2)',
+        boxSizing: 'border-box' as const, fontSize: 15,
+        ...(isMobile ? { position: 'fixed', bottom: 0, left: 0, right: 0, maxWidth: '100%' } : {}),
+      }} onClick={e => e.stopPropagation()}>
+
+        {/* Block 1: Header */}
+        <div style={{ marginBottom: 14 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 6 }}>
+            <button style={{ background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', padding: 0, fontFamily: 'inherit' }}
+              onClick={onClientPopup}>
+              <div style={{ fontSize: 22, fontWeight: 600, color: 'var(--text,#1a202c)', lineHeight: 1.2 }}>{booking.client?.full_name ?? '—'}</div>
+            </button>
             <button style={SS.iconBtn} onClick={onClose}>✕</button>
           </div>
-        </div>
-
-        {/* Group bookings */}
-        <div style={{ marginBottom: 12 }}>
-          {group.map(b => (
-            <div key={b.id} style={{ display: 'flex', gap: 8, fontSize: 13, padding: '4px 0', borderBottom: '1px solid var(--border)' }}>
-              <span style={{ color: 'var(--text-2)', minWidth: 48 }}>{bookingSlotTime(b.starts_at)}</span>
-              <span style={{ flex: 1 }}>{b.device_type_code} · {b.phase === 'active' ? 'А' : b.phase === 'finishing' ? 'З' : '—'}</span>
-              <span style={{ color: 'var(--text-2)', fontSize: 12 }}>{STATUS_LABEL[b.status]}</span>
+          {booking.client?.phone && (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 14, color: 'var(--text-2)' }}>{booking.client.phone}</span>
+              <button style={{ ...SS.smallBtn, fontSize: 12 }} onClick={() => { navigator.clipboard.writeText(booking.client!.phone!); toast.info('Скопировано'); }}>Копировать</button>
+              <a href={`tel:${booking.client.phone}`} style={{ ...SS.smallBtn, fontSize: 12, textDecoration: 'none', color: 'inherit' }}>Позвонить</a>
+              <a href={`https://wa.me/${booking.client.phone.replace(/\D/g, '')}`} target="_blank" rel="noreferrer"
+                style={{ ...SS.smallBtn, fontSize: 12, textDecoration: 'none', color: '#25D366', background: '#d1fae5' }}>WhatsApp</a>
             </div>
-          ))}
-        </div>
-
-        {/* Plan/sessions info */}
-        {booking.plan_name && (
-          <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>
-            {booking.plan_name}
-            {booking.sessions_left !== null && <> · осталось: {booking.sessions_left}/{booking.sessions_total}</>}
-          </div>
-        )}
-
-        {/* Status buttons */}
-        {canAttend && !isCancelled && group.length >= 2 && (
-          <label style={SS.checkLabel}>
-            <input type="checkbox" checked={onlyThis} onChange={e => setOnlyThis(e.target.checked)} />
-            Только эта запись
-          </label>
-        )}
-        {canAttend && !isCancelled && (
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
-            {!isAttended && booking.status !== 'confirmed' && (
-              <button style={SS.smallBtn} disabled={!!busy} onClick={() => setStatus('confirmed')}>Подтверждено</button>
-            )}
-            {!isAttended && (
-              <button style={{ ...SS.smallBtn, background: 'var(--success)', color: '#fff' }} disabled={!!busy} onClick={() => setStatus('attended')}>Пришёл</button>
-            )}
-            {!isAttended && (
-              <button style={{ ...SS.smallBtn, background: 'var(--danger)', color: '#fff' }} disabled={!!busy} onClick={() => setStatus('no_show')}>Не пришёл</button>
-            )}
-            {isAttended && (
-              <button style={SS.smallBtn} disabled={!!busy} onClick={() => setStatus('booked')}>Вернуть в «Записан»</button>
-            )}
-          </div>
-        )}
-
-        {/* Move */}
-        {canBook && !isCancelled && !isAttended && (
-          <div style={{ marginBottom: 10 }}>
-            <button style={SS.smallBtn} onClick={() => setShowMove(!showMove)}>Перенести</button>
-            {showMove && (
-              <div style={{ marginTop: 8, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-                <div>
-                  <label style={SS.lbl}>Дата</label>
-                  <input type="date" style={SS.inp} value={moveDate} onChange={e => setMoveDate(e.target.value)}
-                    {...(!canRescheduleFuture ? { min: todayISO(), max: todayISO() } : {})} />
-                </div>
-                <div>
-                  <label style={SS.lbl}>Время</label>
-                  <input type="time" step={60} style={SS.inp} value={moveTime} onChange={e => setMoveTime(e.target.value)} />
-                </div>
-                <button style={{ ...SS.smallBtn, background: 'var(--primary)', color: '#fff' }} disabled={busy === 'move'} onClick={doMove}>
-                  {busy === 'move' ? '…' : 'Перенести'}
-                </button>
-                {!canRescheduleFuture && <span style={{ fontSize: 11, color: 'var(--text-3)', alignSelf: 'center' }}>Перенос только на сегодня</span>}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Cancel */}
-        {canBook && !isCancelled && (
-          <div style={{ marginBottom: 12 }}>
-            <button style={{ ...SS.smallBtn, color: 'var(--danger)' }} onClick={() => setShowCancel(!showCancel)}>Отменить…</button>
-            {showCancel && (
-              <div style={{ marginTop: 8 }}>
-                <input style={SS.inp} placeholder="Причина отмены (обязательно)" value={cancelReason} onChange={e => setCancelReason(e.target.value)} />
-                {isAdmin && (
-                  <label style={SS.checkLabel}>
-                    <input type="checkbox" checked={forceEarly} onChange={e => setForceEarly(e.target.checked)} />
-                    Считать ранней отменой
-                  </label>
-                )}
-                <button style={{ ...SS.smallBtn, background: 'var(--danger)', color: '#fff', marginTop: 6 }}
-                  disabled={busy === 'cancel'} onClick={doCancel}>
-                  {busy === 'cancel' ? '…' : 'Подтвердить отмену'}
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Client auto-labels + tags */}
-        {((booking.auto_labels?.length ?? 0) > 0 || (booking.client_tags?.length ?? 0) > 0) && (
-          <div style={{ marginBottom: 10 }}>
-            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 6 }}>Метки клиента</div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {(booking.auto_labels || []).map(al => (
-                <span key={al.code} style={{ display: 'inline-flex', alignItems: 'center', background: al.color + '22', color: al.color, padding: '2px 8px', borderRadius: 6, border: `1px solid ${al.color}44`, fontSize: 12, fontWeight: 600 }}>
-                  {al.name}
-                </span>
-              ))}
-              {(booking.client_tags || []).map(t => (
-                <span key={t.id} style={{ display: 'inline-flex', alignItems: 'center', background: t.color + '22', color: t.color, padding: '2px 8px', borderRadius: 6, border: `1px solid ${t.color}44`, fontSize: 12, fontWeight: 600 }}>
+          )}
+          {/* Emoji row (auto-labels) */}
+          {(booking.auto_labels?.length ?? 0) > 0 && (
+            <div style={{ fontSize: 18, marginBottom: 6 }} title={(booking.auto_labels || []).map(a => a.name).join(', ')}>
+              {(booking.auto_labels || []).slice(0, 4).map(a => a.emoji ?? '').filter(Boolean).join(' ')}
+            </div>
+          )}
+          {/* Tag chips */}
+          {(booking.tags?.length ?? 0) > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+              {(booking.tags || []).map(t => (
+                <span key={t.id} style={{ padding: '2px 8px', borderRadius: 20, fontSize: 12, fontWeight: 600,
+                  background: t.color + '22', color: t.color,
+                  ...(t.card_style === 'outline' ? { border: `2px solid ${t.color}` } : {}) }}>
                   {t.name}
                 </span>
               ))}
             </div>
+          )}
+        </div>
+
+        {/* Block 2: Status + time */}
+        <div style={{ marginBottom: 14, padding: '10px 12px', borderRadius: 8, background: statusBg + '18', border: `1px solid ${statusBg}44` }}>
+          <div style={{ fontWeight: 700, color: statusBg, fontSize: 14, marginBottom: 4 }}>{STATUS_LABEL[booking.status] ?? booking.status}</div>
+          <div style={{ fontSize: 13, color: 'var(--text-2)' }}>
+            {group.map(b => `${bookingSlotTime(b.starts_at)} ${b.device_type_code}`).join(' → ')}
+          </div>
+        </div>
+
+        {/* Block 3: Package */}
+        {planInfo ? (
+          <div style={{ marginBottom: 14, padding: '10px 12px', borderRadius: 8, background: 'var(--bg,#f8fafc)', border: '1px solid var(--border,#e2e8f0)' }}>
+            <div style={{ fontWeight: 600, marginBottom: 4 }}>{planInfo.name}</div>
+            {planInfo.sessions_left !== null && planInfo.sessions_total !== null && planInfo.sessions_total > 0 && (
+              <div style={{ marginBottom: 6 }}>
+                <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 3 }}>Осталось {planInfo.sessions_left} из {planInfo.sessions_total}</div>
+                <div style={{ height: 4, background: 'var(--border)', borderRadius: 2, overflow: 'hidden' }}>
+                  <div style={{ height: '100%', background: 'var(--primary,#02BDB6)', width: `${Math.round((planInfo.sessions_left / planInfo.sessions_total) * 100)}%` }} />
+                </div>
+              </div>
+            )}
+            {planInfo.valid_until && (
+              <div style={{ fontSize: 13, color: daysLeft !== null && daysLeft <= 10 ? 'var(--danger,#ef4444)' : 'var(--text-2)' }}>
+                до {fmtDate(planInfo.valid_until)}{daysLeft !== null && ` (${daysLeft >= 0 ? `через ${daysLeft} дн.` : `просрочен на ${-daysLeft} дн.`})`}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div style={{ marginBottom: 14, padding: '8px 12px', borderRadius: 8, background: '#fef2f2', border: '1px solid #fca5a5', fontSize: 13, color: 'var(--danger,#ef4444)', fontWeight: 600 }}>Нет оплаты</div>
+        )}
+
+        {/* Block 4: Progress */}
+        <div style={{ marginBottom: 14, padding: '10px 12px', borderRadius: 8, background: 'var(--bg,#f8fafc)', border: '1px solid var(--border,#e2e8f0)' }}>
+          {!ib && !ms ? (
+            <div style={{ fontSize: 13, color: 'var(--text-3)' }}>Замеров нет</div>
+          ) : (
+            <>
+              {ib?.last && (
+                <div style={{ marginBottom: 4, fontSize: 13 }}>
+                  <span style={{ fontWeight: 600 }}>InBody</span>
+                  {` ${fmtDate(ib.last.tested_at)}: ${ib.last.weight ?? '—'} кг`}
+                  {ib.first && ib.last.weight != null && ib.first.weight != null && (
+                    <span style={{ color: (ib.last.weight - ib.first.weight) <= 0 ? '#22c55e' : '#ef4444', fontWeight: 600 }}>
+                      {` ${(ib.last.weight - ib.first.weight) <= 0 ? '↓' : '↑'}${Math.abs(ib.last.weight - ib.first.weight).toFixed(1)}`}
+                    </span>
+                  )}
+                  {ib.last.pbf != null && `, жир ${ib.last.pbf}%`}
+                  {ibDaysUntil !== null && (
+                    <div style={{ fontSize: 12, color: ibDaysUntil < 0 ? 'var(--danger,#ef4444)' : 'var(--text-3)' }}>
+                      {ibDaysUntil >= 0 ? `Следующий через ${ibDaysUntil} дн.` : `Просрочено на ${-ibDaysUntil} дн.`}
+                    </div>
+                  )}
+                </div>
+              )}
+              {ms?.last && (
+                <div style={{ fontSize: 13 }}>
+                  <span style={{ fontWeight: 600 }}>Замер</span>
+                  {` ${fmtDate(ms.last.measured_at)}: Σ${ms.last.total_cm ?? '—'} см`}
+                  {ms.first && ms.last.total_cm != null && ms.first.total_cm != null && (
+                    <span style={{ color: (ms.last.total_cm - ms.first.total_cm) <= 0 ? '#22c55e' : '#ef4444', fontWeight: 600 }}>
+                      {` ${(ms.last.total_cm - ms.first.total_cm) <= 0 ? '↓' : '↑'}${Math.abs(ms.last.total_cm - ms.first.total_cm)}`}
+                    </span>
+                  )}
+                  {bodyDaysUntil !== null && (
+                    <div style={{ fontSize: 12, color: bodyDaysUntil < 0 ? 'var(--danger,#ef4444)' : 'var(--text-3)' }}>
+                      {bodyDaysUntil >= 0 ? `Следующий через ${bodyDaysUntil} дн.` : `Просрочено на ${-bodyDaysUntil} дн.`}
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Block 5: Dietitian */}
+        {det && (
+          <div style={{ marginBottom: 14, fontSize: 13, color: 'var(--text-2)' }}>
+            <span style={{ fontWeight: 600 }}>Диетолог: </span>
+            {det.dietitian?.name ?? 'не назначен'}
+            {det.dietitian?.last_note_at && (
+              <span> · последняя работа {daysAgo(det.dietitian.last_note_at)} дн. назад</span>
+            )}
           </div>
         )}
 
-        {/* Labels */}
-        {canBook && labels.filter(l => l.is_active).length > 0 && (
-          <div style={{ marginBottom: 10 }}>
-            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 4 }}>
-              Этикетки{group.length >= 2 ? ' — для обеих записей' : ''}
-            </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {labels.filter(l => l.is_active).map(l => (
-                <label key={l.id} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, cursor: 'pointer' }}>
-                  <input type="checkbox" checked={selLabels.has(l.id)} onChange={e => {
-                    setSelLabels(prev => { const s = new Set(prev); e.target.checked ? s.add(l.id) : s.delete(l.id); return s; });
-                  }} />
-                  <LabelBadge label={l} onCard={false} />
-                  {l.name}
-                </label>
-              ))}
-            </div>
-            <button style={{ ...SS.smallBtn, marginTop: 6 }} onClick={saveLabels}>Сохранить этикетки</button>
+        {/* Note */}
+        <div style={{ marginBottom: 14 }}>
+          <label style={SS.lbl}>Заметка</label>
+          <input style={SS.inp} value={note}
+            onChange={e => setNote(e.target.value)}
+            onBlur={saveNote}
+            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); saveNote(); } }} />
+        </div>
+
+        {/* Action buttons */}
+        {canAttend && !isCancelled && group.length >= 2 && (
+          <label style={{ ...SS.checkLabel, marginBottom: 8, display: 'block' }}>
+            <input type="checkbox" checked={onlyThis} onChange={e => setOnlyThis(e.target.checked)} />
+            {' '}Только эта запись
+          </label>
+        )}
+        {canAttend && !isCancelled && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+            {!isAttended && booking.status !== 'confirmed' && (
+              <button style={{ ...SS.smallBtn }} disabled={!!busy} onClick={() => setStatus('confirmed')}>Подтверждено</button>
+            )}
+            {!isAttended && (
+              <button style={{ ...SS.smallBtn, background: 'var(--success,#22c55e)', color: '#fff' }} disabled={!!busy} onClick={() => setStatus('attended')}>Пришёл</button>
+            )}
+            {!isAttended && (
+              <button style={{ ...SS.smallBtn, background: 'var(--danger,#ef4444)', color: '#fff' }} disabled={!!busy} onClick={() => setStatus('no_show')}>Не пришёл</button>
+            )}
+            {isAttended && (
+              <button style={SS.smallBtn} disabled={!!busy} onClick={() => setStatus('booked')}>Вернуть в «Записан»</button>
+            )}
+            {canBook && !isAttended && !isCancelled && (
+              <button style={SS.smallBtn} onClick={() => setShowMove(!showMove)}>Перенести</button>
+            )}
+            {canBook && !isCancelled && (
+              <div style={{ position: 'relative', display: 'inline-block' }}>
+                <button style={{ ...SS.smallBtn }} onClick={e => { e.stopPropagation(); setShowCancel(v => !v); setShowTrainer(false); setShowTagPicker(false); }}>⋯</button>
+                {showCancel && (
+                  <div style={{ position: 'absolute', right: 0, top: '110%', background: 'var(--surface,#fff)', border: '1px solid var(--border)', borderRadius: 8, padding: 8, minWidth: 200, zIndex: 50, boxShadow: '0 4px 16px rgba(0,0,0,.12)' }}
+                    onClick={e => e.stopPropagation()}>
+                    <div style={{ marginBottom: 8 }}>
+                      <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Тренер</div>
+                      <select style={SS.inp} value={trainer} onChange={e => setTrainer(e.target.value)}>
+                        <option value="">—</option>
+                        {users.map(u => <option key={u.display_name} value={u.display_name}>{u.display_name}</option>)}
+                      </select>
+                    </div>
+                    <div style={{ marginBottom: 8 }}>
+                      <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Метки записи {group.length >= 2 ? '(только эта)' : ''}</div>
+                      {allTags.map(t => (
+                        <label key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4, cursor: 'pointer', fontSize: 13 }}>
+                          <input type="checkbox" checked={selTagIds.has(t.id)} onChange={e => {
+                            const s = new Set(selTagIds);
+                            e.target.checked ? s.add(t.id) : s.delete(t.id);
+                            setSelTagIds(s);
+                          }} />
+                          <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: '50%', background: t.color, flexShrink: 0 }} />
+                          {t.name}
+                        </label>
+                      ))}
+                      <button style={{ ...SS.smallBtn, marginTop: 4 }} onClick={async () => { await saveTagsForBooking([...selTagIds]); setShowCancel(false); }}>Сохранить метки</button>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, color: 'var(--danger,#ef4444)' }}>Отменить запись</div>
+                      <input style={SS.inp} placeholder="Причина (обязательно)" value={cancelReason} onChange={e => setCancelReason(e.target.value)} />
+                      {isAdmin && (
+                        <label style={SS.checkLabel}>
+                          <input type="checkbox" checked={forceEarly} onChange={e => setForceEarly(e.target.checked)} />
+                          {' '}Ранняя отмена
+                        </label>
+                      )}
+                      <button style={{ ...SS.smallBtn, background: 'var(--danger,#ef4444)', color: '#fff', marginTop: 6 }}
+                        disabled={busy === 'cancel'} onClick={doCancel}>
+                        {busy === 'cancel' ? '…' : 'Подтвердить отмену'}
+                      </button>
+                    </div>
+                    <button style={{ ...SS.smallBtn, marginTop: 8 }} onClick={saveNote}>Сохранить тренера</button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
-        {/* Note + Trainer */}
-        {canBook && (
-          <div style={{ marginBottom: 10 }}>
-            <label style={SS.lbl}>Заметка</label>
-            <input style={SS.inp} value={note} onChange={e => setNote(e.target.value)} />
-            <label style={SS.lbl}>Тренер</label>
-            <select style={SS.inp} value={trainer} onChange={e => setTrainer(e.target.value)}>
-              <option value="">—</option>
-              {users.map(u => <option key={u.display_name} value={u.display_name}>{u.display_name}</option>)}
-            </select>
-            <button style={{ ...SS.smallBtn, marginTop: 4 }} onClick={saveNote}>Сохранить</button>
+        {/* Move panel */}
+        {showMove && canBook && !isCancelled && !isAttended && (
+          <div style={{ marginBottom: 10, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+            <div>
+              <label style={SS.lbl}>Дата</label>
+              <input type="date" style={SS.inp} value={moveDate} onChange={e => setMoveDate(e.target.value)}
+                {...(!canRescheduleFuture ? { min: todayISO(), max: todayISO() } : {})} />
+            </div>
+            <div>
+              <label style={SS.lbl}>Время</label>
+              <input type="time" step={60} style={SS.inp} value={moveTime} onChange={e => setMoveTime(e.target.value)} />
+            </div>
+            <button style={{ ...SS.smallBtn, background: 'var(--primary,#02BDB6)', color: '#fff' }} disabled={busy === 'move'} onClick={doMove}>
+              {busy === 'move' ? '…' : 'Перенести'}
+            </button>
           </div>
         )}
+
+        {/* Bottom navigation links */}
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 8, paddingTop: 12, borderTop: '1px solid var(--border,#e2e8f0)', fontSize: 13 }}>
+          <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent,#263CD9)', padding: 0, fontSize: 13, fontFamily: 'inherit' }}
+            onClick={onClientPopup}>Карточка клиента</button>
+          <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent,#263CD9)', padding: 0, fontSize: 13, fontFamily: 'inherit' }}
+            onClick={() => { onClose(); navigate(`/reports/dietitian?client_id=${booking.client_id}`); }}>Отчёт диетолога</button>
+          <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: det?.lead_id ? 'var(--accent,#263CD9)' : 'var(--text-3)', padding: 0, fontSize: 13, fontFamily: 'inherit' }}
+            onClick={async () => {
+              const lid = det?.lead_id ?? (await fetch(`/kviz/api/crm/clients/${booking.client_id}/lead`, { credentials: 'include' }).then(r => r.ok ? r.json().then((d: Record<string,unknown>) => d?.id ?? null) : null));
+              if (lid) { window.dispatchEvent(new CustomEvent('crm-open-lead', { detail: lid })); window.parent?.postMessage({ type: 'open-kviz', path: '/crm/funnel' }, '*'); onClose(); }
+              else toast.info('Заявок нет');
+            }}>Заявка в воронке</button>
+        </div>
       </div>
     </div>
   );
@@ -898,7 +1049,7 @@ export default function SchedulePage() {
 
   const allClientTags = useMemo(() => {
     const m = new Map<string, ClientTagData>();
-    for (const b of dayData?.bookings ?? []) for (const ct of b.client_tags) m.set(ct.id, ct);
+    for (const b of dayData?.bookings ?? []) for (const ct of b.tags) m.set(ct.id, ct);
     return [...m.values()];
   }, [dayData]);
 
@@ -919,7 +1070,7 @@ export default function SchedulePage() {
       const ms = searchQ.length < 2 || name.includes(q) || (qd.length >= 2 && ph.includes(qd));
       const ml = labelFilter.size === 0 ||
         b.auto_labels.some(al => labelFilter.has(`al:${al.code}`)) ||
-        b.client_tags.some(ct => labelFilter.has(`ct:${ct.id}`)) ||
+        (b.tags || []).some(ct => labelFilter.has(`ct:${ct.id}`)) ||
         b.labels.some(bl => labelFilter.has(`bl:${bl.id}`));
       if (ms && ml) matched.add(b.id);
     }
@@ -1283,17 +1434,48 @@ export default function SchedulePage() {
                               const height = Math.max(18, dur * PX_PER_MIN - 1);
                               const isNonSlot = !slots.includes(minsToStr(startMins));
                               return (
-                                <div key={b.id}
-                                  data-bid={b.id}
-                                  style={{ position: 'absolute', top, left: 2, right: 2, height, zIndex: 1, pointerEvents: 'auto', cursor: 'pointer',
-                                    ...(matchedBids !== null ? { opacity: matchedBids.has(b.id) ? 1 : 0.2, outline: matchedBids.has(b.id) ? '2px solid var(--primary,#02BDB6)' : 'none', borderRadius: 4 } : {}),
-                                  }}
-                                  title="ЛКМ — запись, ПКМ — карточка клиента"
-                                  onClick={e => { e.stopPropagation(); setDetail(b); }}
-                                  onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setClientPopupId(b.client_id); }}
-                                >
-                                  <BookingCard b={b} showTime={isNonSlot} />
-                                </div>
+                                <ContextMenu.Root key={b.id}>
+                                  <ContextMenu.Trigger asChild>
+                                    <div
+                                      data-bid={b.id}
+                                      style={{ position: 'absolute', top, left: 2, right: 2, height, zIndex: 1, pointerEvents: 'auto', cursor: 'pointer',
+                                        ...(matchedBids !== null ? { opacity: matchedBids.has(b.id) ? 1 : 0.2, outline: matchedBids.has(b.id) ? '2px solid var(--primary,#02BDB6)' : 'none', borderRadius: 4 } : {}),
+                                      }}
+                                      title="ЛКМ — открыть, ПКМ — меню"
+                                      onClick={e => { e.stopPropagation(); setDetail(b); }}
+                                    >
+                                      <BookingCard b={b} showTime={isNonSlot} />
+                                    </div>
+                                  </ContextMenu.Trigger>
+                                  <ContextMenu.Portal>
+                                    <ContextMenu.Content style={{ background: 'var(--surface,#fff)', border: '1px solid var(--border,#e2e8f0)', borderRadius: 8, padding: 4, minWidth: 200, boxShadow: '0 4px 16px rgba(0,0,0,.12)', zIndex: 2000, fontFamily: "'Manrope',system-ui,sans-serif", fontSize: 13, color: 'var(--text,#1a202c)' }}>
+                                      <ContextMenu.Item style={SS.cmItem} onSelect={() => setClientPopupId(b.client_id)}>Карточка клиента</ContextMenu.Item>
+                                      <ContextMenu.Item style={SS.cmItem} onSelect={() => navigate(`/reports/dietitian?client_id=${b.client_id}`)}>Отчёт диетолога</ContextMenu.Item>
+                                      <ContextMenu.Item style={SS.cmItem} onSelect={async () => {
+                                        const r = await fetch(`/kviz/api/crm/clients/${b.client_id}/lead`, { credentials: 'include' });
+                                        const lead = r.ok ? await r.json() : null;
+                                        if (lead?.id) {
+                                          window.dispatchEvent(new CustomEvent('crm-open-lead', { detail: lead.id }));
+                                          window.parent?.postMessage({ type: 'open-kviz', path: '/crm/funnel' }, '*');
+                                        } else { toast.info('Заявок нет'); }
+                                      }}>Заявка в воронке</ContextMenu.Item>
+                                      <ContextMenu.Separator style={{ height: 1, background: 'var(--border,#e2e8f0)', margin: '4px 0' }} />
+                                      <ContextMenu.Sub>
+                                        <ContextMenu.SubTrigger style={SS.cmItem}>Изменить статус ▸</ContextMenu.SubTrigger>
+                                        <ContextMenu.Portal>
+                                          <ContextMenu.SubContent style={{ background: 'var(--surface,#fff)', border: '1px solid var(--border,#e2e8f0)', borderRadius: 8, padding: 4, minWidth: 160, boxShadow: '0 4px 16px rgba(0,0,0,.12)', zIndex: 2001, fontFamily: "'Manrope',system-ui,sans-serif", fontSize: 13, color: 'var(--text,#1a202c)' }}>
+                                            {(['booked','confirmed','attended','no_show','late_cancel'] as const).map(s => (
+                                              <ContextMenu.Item key={s} style={{ ...SS.cmItem, fontWeight: b.status === s ? 700 : 400 }} onSelect={async () => {
+                                                const { ok, data: d } = await apiJ('POST', `/kviz/api/crm/schedule/bookings/${b.id}/status`, { status: s, only_this: true });
+                                                if (ok) loadDay(date); else toast.error((d as { error: string }).error);
+                                              }}>{STATUS_LABEL[s]}</ContextMenu.Item>
+                                            ))}
+                                          </ContextMenu.SubContent>
+                                        </ContextMenu.Portal>
+                                      </ContextMenu.Sub>
+                                    </ContextMenu.Content>
+                                  </ContextMenu.Portal>
+                                </ContextMenu.Root>
                               );
                             })}
                           </div>
@@ -1393,4 +1575,5 @@ const SS: Record<string, React.CSSProperties> = {
   notesList:  { padding: '8px 12px', maxHeight: 320, overflowY: 'auto' as const },
   noteMsg:    { borderRadius: 8, padding: '8px 10px', marginBottom: 8 },
   noteTextarea: { width: '100%', border: '1px solid var(--border,#e2e8f0)', borderRadius: 6, padding: '7px 10px', fontSize: 14, fontFamily: 'inherit', resize: 'vertical' as const, boxSizing: 'border-box' as const, minHeight: 54, background: 'var(--surface,#fff)', color: 'var(--text,#1a202c)' },
+  cmItem: { padding: '7px 12px', borderRadius: 5, cursor: 'pointer', outline: 'none', userSelect: 'none' as const },
 };

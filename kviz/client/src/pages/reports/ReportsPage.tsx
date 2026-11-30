@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import Modal from '../../components/ui/Modal';
 import { toast } from '../../lib/toast';
+import { showConfirm } from '../../lib/confirm';
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, ReferenceArea, Cell, LabelList } from 'recharts';
 import OccupancySection from './OccupancySection';
 import { parseLookinBodyCSV } from '../../utils/parseLookinBodyCSV';
@@ -33,7 +34,7 @@ interface SalesData {
   ops: SalesOp[];
 }
 
-type Section = 'shifts' | 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'kassa-closings' | 'trial-peak';
+type Section = 'shifts' | 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'kassa-closings' | 'trial-peak' | 'dietitian' | 'dietitian_work';
 
 interface TbuPeriod {
   label: string; from: string; to: string;
@@ -114,10 +115,12 @@ const REPORT_COLUMNS: { title: string; adminOnly: boolean; items: { id: Section;
   {
     title: 'Клиенты', adminOnly: false,
     items: [
-      { id: 'measures',  label: 'Отчёт по замерам тела', desc: 'Список замеров, фильтры, Excel', adminOnly: false },
-      { id: 'inbody',    label: 'Отчёт по InBody',       desc: 'Клиенты с тестами, динамика',   adminOnly: false },
-      { id: 'studio',    label: 'Результаты студии',      desc: 'Счётчики и таблица клиенток',   adminOnly: false },
-      { id: 'occupancy', label: 'Занятия и загруженность', desc: 'Сетка день × час, фильтры', adminOnly: true },
+      { id: 'measures',       label: 'Отчёт по замерам тела',  desc: 'Список замеров, фильтры, Excel',     adminOnly: false },
+      { id: 'inbody',         label: 'Отчёт по InBody',        desc: 'Клиенты с тестами, динамика',        adminOnly: false },
+      { id: 'studio',         label: 'Результаты студии',       desc: 'Счётчики и таблица клиенток',        adminOnly: false },
+      { id: 'dietitian',      label: 'Диетолог — клиенты',     desc: 'Список клиентов, заметки, теги',     adminOnly: false },
+      { id: 'dietitian_work', label: 'Диетолог — работа',      desc: 'Статистика по диетологам за период', adminOnly: false },
+      { id: 'occupancy',      label: 'Занятия и загруженность', desc: 'Сетка день × час, фильтры',         adminOnly: true },
     ],
   },
   {
@@ -238,6 +241,8 @@ export default function ReportsPage() {
       {section === 'plan-fact'       && isAdmin && <PlanFactSection />}
       {section === 'kassa-closings'  && <KassaClosingsSection />}
       {section === 'trial-peak'      && isAdmin && <TrialPeakSection />}
+      {section === 'dietitian'       && <DietitianSection />}
+      {section === 'dietitian_work'  && <DietitianWorkSection />}
     </div>
   );
 }
@@ -4789,6 +4794,200 @@ function KassaClosingsSection() {
             </div>
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+// ── Dietitian Section ─────────────────────────────────────────────────────────
+
+interface DietClient {
+  id: string; full_name: string; phone: string | null;
+  dietitian_name: string | null; manager_name: string | null;
+  tags: { id: string; name: string; color: string }[];
+  last_note_at: string | null; last_visit_at: string | null;
+  active_plan: string | null;
+}
+interface DietNote {
+  id: string; text: string; author_name: string; created_at: string;
+}
+
+function DietitianSection() {
+  const [clients, setClients]   = useState<DietClient[]>([]);
+  const [loading, setLoading]   = useState(false);
+  const [q, setQ]               = useState('');
+  const [selected, setSelected] = useState<DietClient | null>(null);
+  const [notes, setNotes]       = useState<DietNote[]>([]);
+  const [noteText, setNoteText] = useState('');
+  const [savingNote, setSavingNote] = useState(false);
+  const clientIdParam = new URLSearchParams(window.location.search).get('client_id');
+
+  async function load(search = q) {
+    setLoading(true);
+    const qs = search.trim() ? `?q=${encodeURIComponent(search.trim())}` : '';
+    const r = await fetch(`/kviz/api/crm/reports/dietitian/clients${qs}`, { credentials: 'include' });
+    if (r.ok) setClients(await r.json());
+    setLoading(false);
+  }
+
+  async function openClient(c: DietClient) {
+    setSelected(c); setNoteText('');
+    const r = await fetch(`/kviz/api/crm/reports/dietitian/clients/${c.id}/notes`, { credentials: 'include' });
+    if (r.ok) setNotes(await r.json());
+    else setNotes([]);
+  }
+
+  async function saveNote() {
+    if (!selected || !noteText.trim()) return;
+    setSavingNote(true);
+    const r = await fetch(`/kviz/api/crm/reports/dietitian/clients/${selected.id}/notes`, {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: noteText.trim() }),
+    });
+    if (r.ok) { setNoteText(''); const rr = await fetch(`/kviz/api/crm/reports/dietitian/clients/${selected.id}/notes`, { credentials: 'include' }); if (rr.ok) setNotes(await rr.json()); }
+    else toast.error('Ошибка сохранения');
+    setSavingNote(false);
+  }
+
+  async function deleteNote(noteId: string) {
+    if (!selected) return;
+    if (!await showConfirm('Удалить заметку?')) return;
+    await fetch(`/kviz/api/crm/reports/dietitian/clients/${selected.id}/notes/${noteId}`, { method: 'DELETE', credentials: 'include' });
+    const rr = await fetch(`/kviz/api/crm/reports/dietitian/clients/${selected.id}/notes`, { credentials: 'include' });
+    if (rr.ok) setNotes(await rr.json());
+  }
+
+  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    if (clientIdParam && clients.length > 0) {
+      const c = clients.find(cl => cl.id === clientIdParam);
+      if (c) openClient(c);
+    }
+  }, [clientIdParam, clients]);
+
+  return (
+    <div style={{ display: 'flex', gap: 16, height: '100%', minHeight: 0 }}>
+      {/* List */}
+      <div style={{ width: 320, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <input style={{ flex: 1, padding: '7px 10px', border: '1px solid var(--border)', borderRadius: 7, fontSize: 13 }}
+            placeholder="Поиск по имени/телефону…" value={q} onChange={e => setQ(e.target.value)}
+            onKeyDown={e => e.key === 'Enter' && load()} />
+          <button style={{ padding: '7px 12px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 7, cursor: 'pointer', fontSize: 13 }} onClick={() => load()}>Найти</button>
+        </div>
+        <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
+          {loading && <div style={s.empty}>Загрузка…</div>}
+          {!loading && clients.length === 0 && <div style={s.empty}>Нет клиентов</div>}
+          {clients.map(c => (
+            <div key={c.id}
+              onClick={() => openClient(c)}
+              style={{ padding: '10px 12px', borderRadius: 8, cursor: 'pointer', border: `1px solid ${selected?.id === c.id ? 'var(--primary)' : 'var(--border)'}`, background: selected?.id === c.id ? 'var(--primary-soft,#e0faf9)' : 'var(--surface)' }}>
+              <div style={{ fontWeight: 600, fontSize: 13 }}>{c.full_name}</div>
+              {c.dietitian_name && <div style={{ fontSize: 11, color: 'var(--text-3)' }}>Диетолог: {c.dietitian_name}</div>}
+              {c.active_plan && <div style={{ fontSize: 11, color: 'var(--text-2)' }}>{c.active_plan}</div>}
+              {c.tags.length > 0 && (
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
+                  {c.tags.map(t => <span key={t.id} style={{ background: t.color + '22', color: t.color, padding: '1px 6px', borderRadius: 4, fontSize: 10, fontWeight: 600 }}>{t.name}</span>)}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Detail */}
+      {selected && (
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ fontWeight: 700, fontSize: 17 }}>{selected.full_name}</div>
+          {selected.phone && <div style={{ fontSize: 13, color: 'var(--text-2)' }}>{selected.phone}</div>}
+          {selected.dietitian_name && <div style={{ fontSize: 13 }}>Диетолог: <strong>{selected.dietitian_name}</strong></div>}
+          {selected.manager_name && <div style={{ fontSize: 13 }}>Менеджер: <strong>{selected.manager_name}</strong></div>}
+          <div style={{ fontWeight: 600, fontSize: 14, marginTop: 8 }}>Заметки диетолога</div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <textarea rows={3} style={{ flex: 1, padding: '7px 10px', border: '1px solid var(--border)', borderRadius: 7, fontSize: 13, resize: 'vertical', fontFamily: 'inherit' }}
+              placeholder="Новая заметка…" value={noteText} onChange={e => setNoteText(e.target.value)} />
+            <button disabled={savingNote || !noteText.trim()} onClick={saveNote}
+              style={{ padding: '7px 12px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 7, cursor: 'pointer', fontSize: 13, alignSelf: 'flex-end' }}>
+              {savingNote ? '…' : 'Сохранить'}
+            </button>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {notes.map(n => (
+              <div key={n.id} style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface)' }}>
+                <div style={{ fontSize: 13, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{n.text}</div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6 }}>
+                  <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{n.author_name} · {new Date(n.created_at).toLocaleString('ru', { timeZone: 'Asia/Yekaterinburg', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
+                  <button onClick={() => deleteNote(n.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 11, color: 'var(--danger,#ef4444)' }}>Удалить</button>
+                </div>
+              </div>
+            ))}
+            {notes.length === 0 && <div style={s.empty}>Заметок нет</div>}
+          </div>
+        </div>
+      )}
+      {!selected && <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-3)', fontSize: 14 }}>Выберите клиента</div>}
+    </div>
+  );
+}
+
+// ── Dietitian Work Section ────────────────────────────────────────────────────
+
+interface DietWorkRow {
+  dietitian_id: string; dietitian_name: string;
+  clients_count: number; notes_count: number; last_note_at: string | null;
+}
+
+function DietitianWorkSection() {
+  const [from, setFrom] = useState(monthStart);
+  const [to, setTo]     = useState(today);
+  const [rows, setRows] = useState<DietWorkRow[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  async function load() {
+    setLoading(true);
+    const r = await fetch(`/kviz/api/crm/reports/dietitian/work?from=${from}&to=${to}`, { credentials: 'include' });
+    if (r.ok) setRows(await r.json()); else toast.error('Ошибка загрузки');
+    setLoading(false);
+  }
+
+  useEffect(() => { load(); }, []);
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <div>
+          <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 2 }}>От</div>
+          <input type="date" style={cs.dateInp} value={from} onChange={e => setFrom(e.target.value)} />
+        </div>
+        <div>
+          <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 2 }}>До</div>
+          <input type="date" style={cs.dateInp} value={to} onChange={e => setTo(e.target.value)} />
+        </div>
+        <button style={{ padding: '7px 14px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 13, fontWeight: 600 }} onClick={load}>Загрузить</button>
+      </div>
+      {loading && <div style={s.empty}>Загрузка…</div>}
+      {!loading && rows.length === 0 && <div style={s.empty}>Нет данных</div>}
+      {rows.length > 0 && (
+        <table style={cs.table}>
+          <thead>
+            <tr>
+              <th style={cs.th}>Диетолог</th>
+              <th style={cs.th}>Клиентов</th>
+              <th style={cs.th}>Заметок за период</th>
+              <th style={cs.th}>Последняя заметка</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(r => (
+              <tr key={r.dietitian_id} style={cs.tr}>
+                <td style={cs.td}>{r.dietitian_name}</td>
+                <td style={cs.td}>{r.clients_count}</td>
+                <td style={cs.td}>{r.notes_count}</td>
+                <td style={cs.td}>{r.last_note_at ? new Date(r.last_note_at).toLocaleDateString('ru', { timeZone: 'Asia/Yekaterinburg' }) : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
     </div>
   );

@@ -17,6 +17,25 @@ function inBatches<T>(items: T[], size: number): T[][] {
   return out;
 }
 
+// fetchAll: paginate a Supabase query that may return more than 1000 rows.
+// Pass a fully-built query (without .range); fetchAll adds .order('id') as tiebreaker
+// and pages through until the response is shorter than 1000.
+async function fetchAll<T>(
+  q: { range(from: number, to: number): PromiseLike<{ data: T[] | null; error: { message: string } | null }> },
+): Promise<T[]> {
+  const all: T[] = [];
+  let from = 0;
+  for (;;) {
+    const { data, error } = await q.range(from, from + 999);
+    if (error) { console.error('[crm-automation] fetchAll:', error.message); throw new Error(error.message); }
+    if (!data?.length) break;
+    all.push(...data);
+    if (data.length < 1000) break;
+    from += 1000;
+  }
+  return all;
+}
+
 export interface RunAutomationOpts {
   ruleId?: string;
   clientIds?: string[];
@@ -49,6 +68,21 @@ interface LeadRow {
   manager_user_id: string | null;
 }
 
+interface AnyLeadRow {
+  id: string; client_id: string | null; funnel_id: string; stage_id: string;
+  stage_changed_at: string | null; created_at: string;
+  title: string | null; name: string | null; phone: string | null;
+  is_archived: boolean; fitbase_client_id: number | null;
+}
+
+interface ClientInfo {
+  full_name: string | null;
+  phone: string | null;
+  fitbase_client_id: number | null;
+  manager_user_id: string | null;
+  ad_source_id: string | null;
+}
+
 function evalSet(
   rule: AutoRule, lead: { stage_changed_at: string | null; created_at: string; fb_created_at?: string | null; client_id: string | null },
   clientId: string | null, bundle: ClientDataBundle, settings: AutomationSettingsData, tasks: LeadTaskRow[],
@@ -75,17 +109,35 @@ export async function runAutomation(opts: RunAutomationOpts = {}): Promise<RunAu
   const settings = await loadAutomationSettings(BRANCH_ID);
   const holdMs   = settings.manual_hold_hours * 3600_000;
 
-  // Determine if any rule may need to create leads for clients without open leads
   const needCreate = rules.some(r => r.actions?.create_lead_if_missing && r.conditions.some(c => ABONEMENT_TYPES.has(c.type)));
 
-  // Load non-archived leads
-  let leadsQ = supabase.from('crm_leads')
+  // ── 1.3 Back-fill client_id from fitbase_client_id ─────────────────────────
+  if (!dry && !clientIds?.length) {
+    const { data: orphaned } = await supabase.from('crm_leads')
+      .select('id,fitbase_client_id').eq('branch_id', BRANCH_ID)
+      .eq('is_archived', false).is('client_id', null).not('fitbase_client_id', 'is', null);
+    if (orphaned?.length) {
+      const fbIds = [...new Set((orphaned as { fitbase_client_id: number }[]).map(l => l.fitbase_client_id))];
+      for (const batch of inBatches(fbIds, 150)) {
+        const { data: cRows } = await supabase.from('crm_clients')
+          .select('id,fitbase_client_id').in('fitbase_client_id', batch).eq('branch_id', BRANCH_ID);
+        if (!cRows?.length) continue;
+        const fbToClient = new Map<number, string>();
+        for (const c of cRows as { id: string; fitbase_client_id: number }[]) fbToClient.set(c.fitbase_client_id, c.id);
+        for (const lead of orphaned as { id: string; fitbase_client_id: number }[]) {
+          const cid = fbToClient.get(lead.fitbase_client_id);
+          if (cid) await supabase.from('crm_leads').update({ client_id: cid }).eq('id', lead.id);
+        }
+      }
+    }
+  }
+
+  // ── Load non-archived leads (paginated) ────────────────────────────────────
+  let leadsBaseQ = supabase.from('crm_leads')
     .select('id,client_id,funnel_id,stage_id,stage_changed_at,created_at,fb_created_at,title,name,phone,manager_user_id')
-    .eq('branch_id', BRANCH_ID).eq('is_archived', false);
-  if (clientIds?.length) leadsQ = leadsQ.in('client_id', clientIds);
-  const { data: rawLeads, error: leadsErr } = await leadsQ;
-  if (leadsErr) { console.error('[crm-automation] leads:', leadsErr.message); throw leadsErr; }
-  const allLeads = (rawLeads ?? []) as unknown as LeadRow[];
+    .eq('branch_id', BRANCH_ID).eq('is_archived', false).order('id');
+  if (clientIds?.length) leadsBaseQ = leadsBaseQ.in('client_id', clientIds);
+  const allLeads = await fetchAll<LeadRow>(leadsBaseQ);
 
   // Collect all client IDs from loaded leads
   const clientIdSet = new Set<string>();
@@ -95,16 +147,16 @@ export async function runAutomation(opts: RunAutomationOpts = {}): Promise<RunAu
   // If create_lead_if_missing is needed and not in targeted mode, load extra clients from plans
   if (needCreate && !clientIds?.length) {
     const cutoff400 = new Date(Date.now() - 400 * 86400_000).toISOString().slice(0, 10);
-    const { data: activeRows, error: ae } = await supabase.from('crm_client_plans')
-      .select('client_id').in('status', ['active', 'not_activated', 'frozen']);
-    if (ae) { console.error('[crm-automation] extra clients active:', ae.message); throw ae; }
-    for (const r of (activeRows ?? []) as { client_id: string }[]) clientIdSet.add(r.client_id);
+    const activeRows = await fetchAll<{ client_id: string }>(
+      supabase.from('crm_client_plans').select('client_id').in('status', ['active', 'not_activated', 'frozen']).order('id'),
+    );
+    for (const r of activeRows) clientIdSet.add(r.client_id);
 
-    const { data: expRows, error: ee } = await supabase.from('crm_client_plans')
-      .select('client_id').eq('status', 'expired')
-      .or(`valid_until.gte.${cutoff400},extra_until.gte.${cutoff400}`);
-    if (ee) { console.error('[crm-automation] extra clients expired:', ee.message); throw ee; }
-    for (const r of (expRows ?? []) as { client_id: string }[]) clientIdSet.add(r.client_id);
+    const expRows = await fetchAll<{ client_id: string }>(
+      supabase.from('crm_client_plans').select('client_id').eq('status', 'expired')
+        .or(`valid_until.gte.${cutoff400},extra_until.gte.${cutoff400}`).order('id'),
+    );
+    for (const r of expRows) clientIdSet.add(r.client_id);
   }
 
   const allClientIds = [...clientIdSet];
@@ -153,14 +205,77 @@ export async function runAutomation(opts: RunAutomationOpts = {}): Promise<RunAu
   const stageNames  = new Map((stagesRes.data ?? []).map((s: Record<string,unknown>) => [s.id as string, s.name as string]));
   const funnelNames = new Map((funnelsRes.data ?? []).map((f: Record<string,unknown>) => [f.id as string, f.name as string]));
 
-  // Load crm_clients for create_lead_if_missing (batched)
-  const clientsMap = new Map<string, { full_name: string | null; phone: string | null }>();
+  // Load crm_clients for create_lead_if_missing (extended fields)
+  const clientsMap = new Map<string, ClientInfo>();
   if (needCreate && allClientIds.length) {
     for (const batch of inBatches(allClientIds, 150)) {
-      const { data: cRows, error: cErr } = await supabase.from('crm_clients').select('id,full_name,phone').in('id', batch);
+      const { data: cRows, error: cErr } = await supabase.from('crm_clients')
+        .select('id,full_name,phone,fitbase_client_id,manager_user_id,ad_source_id').in('id', batch);
       if (cErr) { console.error('[crm-automation] clients:', cErr.message); throw cErr; }
-      for (const c of (cRows ?? []) as { id: string; full_name: string | null; phone: string | null }[])
-        clientsMap.set(c.id, { full_name: c.full_name, phone: c.phone });
+      for (const c of (cRows ?? []) as { id: string; full_name: string | null; phone: string | null; fitbase_client_id: number | null; manager_user_id: string | null; ad_source_id: string | null }[])
+        clientsMap.set(c.id, { full_name: c.full_name, phone: c.phone, fitbase_client_id: c.fitbase_client_id ?? null, manager_user_id: c.manager_user_id ?? null, ad_source_id: c.ad_source_id ?? null });
+    }
+  }
+
+  const clientsWithLead = new Set(allLeads.map(l => l.client_id).filter(Boolean) as string[]);
+
+  // ── 1.2 Pre-load any existing leads for no-lead candidates (incl. archived) ──
+  const noLeadCandidates = needCreate ? allClientIds.filter(cid => !clientsWithLead.has(cid)) : [];
+  const anyLeadByClient = new Map<string, AnyLeadRow[]>();
+
+  if (noLeadCandidates.length) {
+    // By client_id
+    for (const batch of inBatches(noLeadCandidates, 150)) {
+      const { data, error } = await supabase.from('crm_leads')
+        .select('id,client_id,funnel_id,stage_id,stage_changed_at,created_at,title,name,phone,is_archived,fitbase_client_id')
+        .eq('branch_id', BRANCH_ID).in('client_id', batch);
+      if (error) { console.error('[crm-automation] any-leads:', error.message); throw error; }
+      for (const l of (data ?? []) as AnyLeadRow[]) {
+        const cid = l.client_id as string;
+        if (!anyLeadByClient.has(cid)) anyLeadByClient.set(cid, []);
+        anyLeadByClient.get(cid)!.push(l);
+      }
+    }
+
+    // By fitbase_client_id (for leads without client_id)
+    const fbMap = new Map<number, string>(); // fb_id → crm_client_id
+    for (const cid of noLeadCandidates) {
+      const fb = clientsMap.get(cid)?.fitbase_client_id;
+      if (fb) fbMap.set(fb, cid);
+    }
+    if (fbMap.size) {
+      for (const batch of inBatches([...fbMap.keys()], 150)) {
+        const { data } = await supabase.from('crm_leads')
+          .select('id,client_id,funnel_id,stage_id,stage_changed_at,created_at,title,name,phone,is_archived,fitbase_client_id')
+          .eq('branch_id', BRANCH_ID).in('fitbase_client_id', batch);
+        for (const l of (data ?? []) as AnyLeadRow[]) {
+          const cid = fbMap.get(l.fitbase_client_id ?? 0);
+          if (!cid) continue;
+          if (!anyLeadByClient.has(cid)) anyLeadByClient.set(cid, []);
+          // Avoid duplicates
+          if (!anyLeadByClient.get(cid)!.some(x => x.id === l.id)) anyLeadByClient.get(cid)!.push(l);
+        }
+      }
+    }
+
+    // By phone
+    const phoneMap = new Map<string, string>(); // phone_digits → crm_client_id
+    for (const cid of noLeadCandidates) {
+      const ph = clientsMap.get(cid)?.phone;
+      if (ph) phoneMap.set(ph, cid);
+    }
+    if (phoneMap.size) {
+      for (const batch of inBatches([...phoneMap.keys()], 150)) {
+        const { data } = await supabase.from('crm_leads')
+          .select('id,client_id,funnel_id,stage_id,stage_changed_at,created_at,title,name,phone,is_archived,fitbase_client_id')
+          .eq('branch_id', BRANCH_ID).in('phone', batch);
+        for (const l of (data ?? []) as AnyLeadRow[]) {
+          const cid = phoneMap.get(l.phone ?? '');
+          if (!cid) continue;
+          if (!anyLeadByClient.has(cid)) anyLeadByClient.set(cid, []);
+          if (!anyLeadByClient.get(cid)!.some(x => x.id === l.id)) anyLeadByClient.get(cid)!.push(l);
+        }
+      }
     }
   }
 
@@ -169,7 +284,6 @@ export async function runAutomation(opts: RunAutomationOpts = {}): Promise<RunAu
   const logRows: Record<string, unknown>[] = [];
   const movedLeads   = new Set<string>();
   const createdInRun = new Set<string>(); // prevent creating >1 lead per client per run
-  const clientsWithLead = new Set(allLeads.map(l => l.client_id).filter(Boolean) as string[]);
 
   for (const rule of rules) {
     const rStats = { matched: 0, moved: 0, created: 0, skipped: 0 };
@@ -247,7 +361,7 @@ export async function runAutomation(opts: RunAutomationOpts = {}): Promise<RunAu
     }
 
     // create_lead_if_missing for clients with no open lead
-    if (!dry && rule.actions?.create_lead_if_missing && rule.conditions.some(c => ABONEMENT_TYPES.has(c.type))) {
+    if (rule.actions?.create_lead_if_missing && rule.conditions.some(c => ABONEMENT_TYPES.has(c.type))) {
       for (const cid of allClientIds) {
         if (clientsWithLead.has(cid)) continue;
         if (createdInRun.has(cid)) continue;
@@ -258,13 +372,77 @@ export async function runAutomation(opts: RunAutomationOpts = {}): Promise<RunAu
         if (!info) continue;
         const name = info.full_name ?? '';
 
-        if (rule.mode === 'live') {
-          const { data: nl } = await supabase.from('crm_leads').insert({
+        // ── 1.2 Check for any existing lead (incl. archived) before creating ──
+        const existingLeads = anyLeadByClient.get(cid);
+        if (existingLeads?.length) {
+          // Sort: non-archived first, then latest by stage_changed_at/created_at
+          const sorted = [...existingLeads].sort((a, b) => {
+            if (a.is_archived !== b.is_archived) return a.is_archived ? 1 : -1;
+            const da = a.stage_changed_at ?? a.created_at;
+            const db = b.stage_changed_at ?? b.created_at;
+            return da > db ? -1 : 1;
+          });
+          const best = sorted[0];
+
+          const inScope = (!srcFunnels.length || srcFunnels.includes(best.funnel_id)) &&
+                          (!srcStages.length  || srcStages.includes(best.stage_id));
+
+          if (inScope && best.stage_id !== rule.target_stage_id) {
+            if (!dry && rule.mode === 'live') {
+              const updFields: Record<string, unknown> = {
+                stage_id: rule.target_stage_id, funnel_id: rule.target_funnel_id,
+                stage_changed_at: new Date().toISOString(),
+              };
+              if (best.is_archived) updFields.is_archived = false;
+              if (!best.client_id) updFields.client_id = cid;
+              await supabase.from('crm_leads').update(updFields).eq('id', best.id);
+              await supabase.from('crm_lead_activity').insert({
+                branch_id: BRANCH_ID, lead_id: best.id, kind: 'stage_change',
+                text: `[АВТО] Перенесена автоматизацией: правило «${rule.name}»`,
+                author: 'Автоматизация', meta: { rule_id: rule.id },
+              });
+              emitLive({ topic: 'leads', action: 'automation' });
+              movedLeads.add(best.id);
+            }
+            rStats.moved++;
+            logRows.push({
+              branch_id: BRANCH_ID, rule_id: rule.id, rule_name: rule.name,
+              lead_id: best.id, lead_title: best.title ?? best.name, client_id: cid,
+              action: 'move', mode: rule.mode,
+              from_stage_id: best.stage_id, from_funnel_id: best.funnel_id,
+              to_stage_id: rule.target_stage_id, to_funnel_id: rule.target_funnel_id,
+            });
+          } else {
+            rStats.skipped++;
+            logRows.push({
+              branch_id: BRANCH_ID, rule_id: rule.id, rule_name: rule.name,
+              lead_id: best.id, lead_title: best.title ?? best.name, client_id: cid,
+              action: 'skip', mode: rule.mode, skip_reason: 'lead_found',
+            });
+          }
+          createdInRun.add(cid);
+          clientsWithLead.add(cid);
+          continue;
+        }
+
+        // No existing lead — create
+        // Get budget from first active paid abonement price
+        let budget = 0;
+        const plans = bundle.plans.get(cid) ?? [];
+        const activePlan = plans.find(p => p.status === 'active' && p.plan_kind === 'abonement');
+        if (activePlan) budget = activePlan.plan_price > 0 ? activePlan.plan_price : (activePlan.price ?? 0);
+
+        if (!dry && rule.mode === 'live') {
+          const { data: nl, error: nlErr } = await supabase.from('crm_leads').insert({
             branch_id: BRANCH_ID, client_id: cid, funnel_id: rule.target_funnel_id,
             stage_id: rule.target_stage_id, title: name, name, phone: info.phone,
-            origin: 'manual', tags: ['auto'], budget: 0, stage_changed_at: new Date().toISOString(),
+            origin: 'manual', tags: ['auto'], budget,
+            manager_user_id: info.manager_user_id ?? null,
+            ad_source_id: info.ad_source_id ?? null,
+            stage_changed_at: new Date().toISOString(),
             is_archived: false,
           }).select('id').single();
+          if (nlErr) { console.error('[crm-automation] create_lead:', nlErr.message); continue; }
           if (nl) {
             const newId = (nl as Record<string,unknown>).id as string;
             await supabase.from('crm_lead_activity').insert({
@@ -275,6 +453,7 @@ export async function runAutomation(opts: RunAutomationOpts = {}): Promise<RunAu
             emitLive({ topic: 'leads', action: 'automation' });
             rStats.created++;
             createdInRun.add(cid);
+            clientsWithLead.add(cid);
             logRows.push({
               branch_id: BRANCH_ID, rule_id: rule.id, rule_name: rule.name,
               lead_id: newId, lead_title: name, client_id: cid,
@@ -283,13 +462,14 @@ export async function runAutomation(opts: RunAutomationOpts = {}): Promise<RunAu
             });
           }
         } else {
-          // test mode: log the action without inserting
+          // test mode or dry: log the action without inserting
           rStats.created++;
           createdInRun.add(cid);
+          clientsWithLead.add(cid);
           logRows.push({
             branch_id: BRANCH_ID, rule_id: rule.id, rule_name: rule.name,
             lead_id: null, lead_title: name, client_id: cid,
-            action: 'create_lead', mode: rule.mode,
+            action: 'create_lead', mode: dry ? 'dry' : rule.mode,
             to_stage_id: rule.target_stage_id, to_funnel_id: rule.target_funnel_id,
           });
         }
