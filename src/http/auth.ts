@@ -79,7 +79,7 @@ export async function getSessionWithPerms(req: express.Request): Promise<Extende
 
   const { data: user } = await supabase
     .from('app_users')
-    .select('auth_version, is_active, fired_at, position_id, custom_permissions, branch_id, all_branches')
+    .select('auth_version, is_active, fired_at, position_id, custom_permissions, branch_id, all_branches, is_dietitian')
     .eq('id', base.id)
     .maybeSingle();
 
@@ -112,6 +112,13 @@ export async function getSessionWithPerms(req: express.Request): Promise<Extende
     }
     for (const r of rows || []) {
       perms[r.perm_key] = { level: r.level as 'view' | 'edit', see_all: Boolean(r.see_all) };
+    }
+    // is_dietitian flag: grant reports.dietitian edit (without see_all) if not already at edit level
+    if (user.is_dietitian) {
+      const existing = perms['reports.dietitian'];
+      if (!existing || existing.level !== 'edit') {
+        perms['reports.dietitian'] = { level: 'edit', see_all: existing?.see_all ?? false };
+      }
     }
   }
 

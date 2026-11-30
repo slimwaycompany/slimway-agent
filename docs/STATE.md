@@ -7,16 +7,16 @@
 | Модуль | Файл | Чат в claude.ai | Статус | Обновлено | Последнее изменение |
 |---|---|---|---|---|---|
 | Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 27.11.2026 | task 111: SSE realtime — liveBus.ts, GET /kviz/api/live (5 потоков/сессию), relay EventSource в shell-app.js → postMessage всем iframe |
-| Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 30.11.2026 | task 116: право clients.dietitian (edit), пресет dietitian |
+| Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 30.11.2026 | task 116.1: app_users.is_dietitian, переключатель в карточке сотрудника, auth инжектирует reports.dietitian edit |
 | Агент воронки Fitbase | `modules/agent.md` | Агент и овчарка | 🟢 | 12.11.2026 | task 48: syncVisits date_to fix (Fitbase требует date_to для /schedule-registration) |
 | Овчарка (окно уведомлений) | `modules/ovcharka.md` | Агент и овчарка | 🟢 | 19.11.2026 | task 72: sw.js не перехватывает navigate-запросы — FetchEvent network error исправлен |
 | Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 25.11.2026 | task 96: убрана кнопка «Закрытие смены» — перенесена в Кассу |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 26.11.2026 | task 108Б: интервал замеров из params.days метки, timerLabel(intervalDays) в карточке клиента |
-| Отчёты | `modules/reports.md` | Отчёты | 🟢 | 30.11.2026 | task 116: фикс author_name в DietNote; GET /dietitian/work-report исправлен (author_name колонка) |
+| Отчёты | `modules/reports.md` | Отчёты | 🟢 | 30.11.2026 | task 116.1: see_all фильтр в /reports/dietitian/clients — без see_all только свои клиенты |
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 17.11.2026 | task 64: живой фон (blob-анимация), тени/стекло/покачивание, переходы слайдов, точки, прогресс, блик, вспышка, эффекты в редакторе |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 16.11.2026 | task 48-4: trial_24h без подарка; safeDeleteDelayed — cancelled только после OK/404 |
-| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 30.11.2026 | task 116: manager_user_id при создании клиента, dietitian_user_id + права clients.dietitian, GET /crm/users/dietitians |
+| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 30.11.2026 | task 116.1: GET /crm/users/dietitians — is_dietitian OR position, is_active_dietitian flag, «(не диетолог)» в выпадашке |
 | CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 26.11.2026 | task 108A: печать закрытия смены — Excel-шаблон один в один (closingDocHtml → TEMPLATE + placeholders, branch info в closing_doc) |
 | CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 30.11.2026 | task 116: booking_tag_ids, GET /bookings/:id/details, BookingDetailModal редизайн 5 блоков, ПКМ «Заявка в воронке» |
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 30.11.2026 | task 116: fetchAll в движке автоматизации, дубли заявок по phone, back-fill client_id, кнопка «Включить» |

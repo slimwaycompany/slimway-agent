@@ -194,7 +194,7 @@ export function mountStaffRoutes(app: Application): void {
     if (!r) return;
     let q = supabase
       .from('app_users')
-      .select('id, login, display_name, role, phone, is_active, fired_at, last_login_at, created_at, position_id, custom_permissions, branch_id, all_branches')
+      .select('id, login, display_name, role, phone, is_active, fired_at, last_login_at, created_at, position_id, custom_permissions, branch_id, all_branches, is_dietitian')
       .order('created_at', { ascending: true });
     // Non-admin: only own branch, no admins
     if (!r.isAdmin) {
@@ -288,7 +288,7 @@ export function mountStaffRoutes(app: Application): void {
     if (!r.isAdmin && !r.session.all_branches && target.branch_id !== r.session.branch_id) {
       res.status(403).json({ error: 'Сотрудник другого филиала' }); return;
     }
-    const { display_name, phone, login, role, position_id, branch_id, all_branches } = req.body as Record<string, unknown>;
+    const { display_name, phone, login, role, position_id, branch_id, all_branches, is_dietitian } = req.body as Record<string, unknown>;
     const patch: Record<string, unknown> = {};
     if (display_name !== undefined) patch.display_name = String(display_name).trim();
     if (phone !== undefined) patch.phone = phone ? String(phone).trim() : null;
@@ -315,6 +315,7 @@ export function mountStaffRoutes(app: Application): void {
     }
     if (branch_id !== undefined && r.isAdmin) patch.branch_id = branch_id || null;
     if (all_branches !== undefined && r.isAdmin) patch.all_branches = Boolean(all_branches);
+    if (is_dietitian !== undefined) patch.is_dietitian = Boolean(is_dietitian);
     if (Object.keys(patch).length === 0) { res.status(400).json({ error: 'Нет полей для обновления' }); return; }
     patch.updated_at = new Date().toISOString();
     const { error } = await supabase.from('app_users').update(patch).eq('id', id);

@@ -58,6 +58,12 @@
 - **Дубли аппаратов в составе (task 90, 24.11):** один аппарат не может повторяться ни внутри пула, ни между пулом и обычной строкой. Проверяется и на клиенте (`savePlan`, `SplitDialog`), и на сервере (`validateItems`, `/split`).
 
 ## Сделано
+### 30.11.2026 · task 116.1 · Список диетологов по is_dietitian, пометка «не диетолог»
+
+**`src/http/crm.ts`**: `GET /crm/users/dietitians` — выборка через `.or('is_dietitian.eq.true,position_id.eq.{posId}')` вместо только по должности; каждый элемент получает флаг `is_active_dietitian`; если текущий назначенный уже не диетолог — включается с `is_active_dietitian: false`.
+
+**`kviz/client/src/pages/crm/ClientsPage.tsx`**: в выпадающем списке диетологов показывается «(не диетолог)» для `is_active_dietitian === false`.
+
 ### 30.11.2026 · task 116 · Роль диетолога, manager_user_id, новые права
 
 **`src/http/crm.ts`**:

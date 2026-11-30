@@ -10,6 +10,7 @@ interface StaffMember {
   last_login_at: string | null; created_at: string;
   position_id: string | null; position_name: string | null;
   custom_permissions: boolean; branch_id: string | null; all_branches: boolean;
+  is_dietitian: boolean;
 }
 
 interface Position {
@@ -384,7 +385,7 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
 }) {
   const isAdminMember = member.role === 'admin';
   const isFired = !member.is_active;
-  const [form, setForm] = useState({ display_name: member.display_name, phone: member.phone ?? '', login: member.login, role: member.role, position_id: member.position_id ?? '' });
+  const [form, setForm] = useState({ display_name: member.display_name, phone: member.phone ?? '', login: member.login, role: member.role, position_id: member.position_id ?? '', is_dietitian: member.is_dietitian });
   const [customPerms, setCustomPerms] = useState(member.custom_permissions);
   const [perms, setPerms] = useState<PermMap>({});
   const [posPerms, setPosPerms] = useState<PermMap>({});
@@ -413,7 +414,7 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
   }, [member.id, member.position_id]);
 
   useEffect(() => {
-    setForm({ display_name: member.display_name, phone: member.phone ?? '', login: member.login, role: member.role, position_id: member.position_id ?? '' });
+    setForm({ display_name: member.display_name, phone: member.phone ?? '', login: member.login, role: member.role, position_id: member.position_id ?? '', is_dietitian: member.is_dietitian });
     setCustomPerms(member.custom_permissions);
     setNewPw(''); setPwErr(''); setEditErr(''); setShowLog(false); setLogEntries(null); setConfirm(null);
     loadPerms();
@@ -424,6 +425,8 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
     const body: Record<string, unknown> = { display_name: form.display_name, phone: form.phone || null, login: form.login };
     if (isAdmin) body.role = form.role;
     if (form.role !== 'admin' && positionsLoaded) body.position_id = form.position_id || null;
+    const isDietitianByPos = positions.find(p => p.id === form.position_id)?.code === 'dietitian';
+    if (!isDietitianByPos) body.is_dietitian = form.is_dietitian;
     const r = await api('PATCH', `/api/staff/${member.id}`, body);
     if (!r.ok) { setEditErr(r.data.error || 'Ошибка'); return; }
     onRefresh();
@@ -584,6 +587,23 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
             </div>
           )}
         </div>
+        {(() => {
+          const isDietitianByPos = posObj?.code === 'dietitian';
+          const checked = isDietitianByPos || form.is_dietitian;
+          return (
+            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, margin: '10px 0', padding: '8px 10px', background: 'var(--surface-2)', borderRadius: 8, cursor: isDietitianByPos ? 'default' : 'pointer', userSelect: 'none' as const }}>
+              <input type="checkbox" checked={checked} disabled={isDietitianByPos}
+                onChange={e => !isDietitianByPos && setForm(f => ({ ...f, is_dietitian: e.target.checked }))}
+                style={{ width: 15, height: 15, marginTop: 2, flexShrink: 0 }} />
+              <span>
+                <span style={{ fontSize: 13, fontWeight: 600, display: 'block' }}>Диетолог</span>
+                <span style={{ fontSize: 11, color: 'var(--text-2)' }}>
+                  {isDietitianByPos ? 'Диетолог по должности' : 'Можно назначать ответственным диетологом клиентов, работает «Отчёт диетолога» по своим клиентам'}
+                </span>
+              </span>
+            </label>
+          );
+        })()}
         {editErr && <div style={S.err}>{editErr}</div>}
         <button style={{ ...S.btn, ...S.btnPrimary }} onClick={saveProfile}>Сохранить</button>
         <div style={{ color: 'var(--text-3)', fontSize: 11, marginTop: 6 }}>Последний вход: {fmtDate(member.last_login_at)}</div>

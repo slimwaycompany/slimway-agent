@@ -16,7 +16,7 @@
 - `kviz/client/src/pages/crm/StaffPage.tsx` — 2 вкладки: Сотрудники | Должности; `PermTree` (3-сегментный switcher Нет/Просмотр/Изменение); `PositionDetail`; custom_permissions toggle
 
 ## Таблицы
-- `app_users` — добавлены: `position_id` (FK→app_positions), `custom_permissions` bool, `branch_id` uuid, `all_branches` bool, `ui_theme text not null default 'light' check (ui_theme in ('light','dark'))`
+- `app_users` — добавлены: `position_id` (FK→app_positions), `custom_permissions` bool, `branch_id` uuid, `all_branches` bool, `ui_theme text not null default 'light' check (ui_theme in ('light','dark'))`; **+ `is_dietitian bool not null default false` (task 116.1)**
 - `app_user_permissions` — user_id, perm_key (формат `block.row`), level (`view`/`edit`), see_all
 - `app_positions` — id, code (unique nullable), name (unique), description, sort, is_archived
 - `app_position_permissions` — (position_id, perm_key) PK, level, see_all, updated_at
@@ -48,6 +48,14 @@
 - **Пerm-ключи формата `block.row` (task 56):** `manager.tasks`, `clients.phone`, `kassa.sale` и т.д. Для новой вкладки/отчёта/действия — ОБЯЗАТЕЛЬНО добавить в `PERM_CATALOG` (src/core/permissions.ts) и в пресеты нужных должностей. Серверные проверки: `const session = await getSessionWithPerms(req); if (!requirePerm(req, res, 'block.row', 'edit', session)) return;` (тип `session` автоматически сужается до `ExtendedSession` после проверки).
 
 ## Сделано
+### 30.11.2026 · task 116.1 · Галочка «Диетолог» у сотрудника
+
+**`src/http/staff.ts`**: `is_dietitian` добавлен в `GET /api/staff` (select) и `PATCH /api/staff/:id` (body → patch); `auditLog` вызывается как прежде.
+
+**`src/http/auth.ts`**: `is_dietitian` добавлен в select `app_users`; после сборки `perms` — если `user.is_dietitian = true` и `reports.dietitian` ещё не на уровне `edit`, выдаётся `{ level:'edit', see_all:false }` (не понижает see_all, если уже был).
+
+**`kviz/client/src/pages/crm/StaffPage.tsx`**: `is_dietitian: boolean` в `StaffMember`; переключатель «Диетолог» в блоке профиля под полем должности; если должность code='dietitian' — чекбокс включён и заблокирован с подсказкой «Диетолог по должности»; `is_dietitian` сохраняется через `saveProfile` → `PATCH /api/staff/:id` (кроме случая когда по должности).
+
 ### 27.11.2026 · task 114 · Новое право settings.fb_sync
 - **`src/core/permissions.ts`**: `settings.fb_sync` (Синк с Fitbase, row) в блоке `settings`. Добавлено в пресет `company_manager` (edit).
 

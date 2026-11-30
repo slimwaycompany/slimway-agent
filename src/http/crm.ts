@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { supabase } from '../db/supabase';
-import { getSession, requireAuth, requireAdmin, getSessionWithPerms, can, requirePerm, windowSecret } from './auth';
+import { getSession, requireAuth, requireAdmin, getSessionWithPerms, can, requirePerm, seeAll, windowSecret } from './auth';
 import { startHistoryImport, runFitbaseHistoryImport, getHistoryImportJob, linkBodyClients, getLinkStats } from '../jobs/fitbaseHistoryImport';
 import { startBookingsImport, runBookingsImport, getBookingsImportJob, resetBookingsCheckpoint } from '../jobs/fitbaseBookingsImport';
 import { batchAutoLabelsForDay, batchAutoLabelsToday } from '../core/clientAutoLabels';
@@ -1810,13 +1810,17 @@ export function buildCrmRouter(): Router {
       const currentId = String(req.query.current_id ?? '');
       const { data: pos } = await supabase.from('app_positions').select('id').eq('code', 'dietitian').maybeSingle();
       const posId = (pos as Record<string,unknown> | null)?.id as string | null;
-      const { data: users } = await supabase.from('app_users').select('id,display_name')
-        .eq('is_active', true).eq('position_id', posId ?? '').order('display_name');
-      let result = (users ?? []) as Record<string,unknown>[];
-      // Include current assigned even if no longer dietitian
+      // Users who are dietitians by flag OR by dietitian position
+      const { data: users } = posId
+        ? await supabase.from('app_users').select('id,display_name').eq('is_active', true)
+            .or(`is_dietitian.eq.true,position_id.eq.${posId}`).order('display_name')
+        : await supabase.from('app_users').select('id,display_name').eq('is_active', true)
+            .eq('is_dietitian', true).order('display_name');
+      let result = (users ?? []).map(u => ({ ...u, is_active_dietitian: true })) as Record<string,unknown>[];
+      // Include current assigned even if no longer a dietitian
       if (currentId && !result.find(u => u.id === currentId)) {
         const { data: cur } = await supabase.from('app_users').select('id,display_name').eq('id', currentId).maybeSingle();
-        if (cur) result = [...result, cur as Record<string,unknown>];
+        if (cur) result = [...result, { ...cur, is_active_dietitian: false } as Record<string,unknown>];
       }
       res.json(result);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -4543,6 +4547,10 @@ export function buildCrmRouter(): Router {
         .select('id,full_name,phone,dietitian_user_id,manager_user_id')
         .eq('branch_id', BRANCH_ID).eq('is_deleted', false)
         .not('dietitian_user_id', 'is', null);
+      // Without see_all: only own clients
+      if (!seeAll(session, 'reports.dietitian')) {
+        clientQ = clientQ.eq('dietitian_user_id', session.id);
+      }
       if (q) {
         const digits = q.replace(/\D/g, '');
         clientQ = digits.length >= 4

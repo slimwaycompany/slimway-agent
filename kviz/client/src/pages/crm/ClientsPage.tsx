@@ -732,7 +732,7 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
   const [importantForm, setImportantForm] = useState<{ skirt_size: string; device_settings: Record<string, { vacu: string; ik: string }>; contraindications: string }>({ skirt_size: '', device_settings: {}, contraindications: '' });
   const [deviceTypes, setDeviceTypes] = useState<DeviceType[]>([]);
   const [referrerName, setReferrerName] = useState<string | null>(null);
-  const [dietitianUsers, setDietitianUsers] = useState<{ id: string; display_name: string }[]>([]);
+  const [dietitianUsers, setDietitianUsers] = useState<{ id: string; display_name: string; is_active_dietitian?: boolean }[]>([]);
   const [allUsers, setAllUsers] = useState<{ id: string; display_name: string }[]>([]);
 
   const canEdit = role === 'admin' || role === 'manager';
@@ -1026,7 +1026,7 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
                         else toast.error((d as { error?: string }).error ?? 'Ошибка');
                       }}>
                       <option value="">—</option>
-                      {dietitianUsers.map(u => <option key={u.id} value={u.id}>{u.display_name}</option>)}
+                      {dietitianUsers.map(u => <option key={u.id} value={u.id}>{u.display_name}{u.is_active_dietitian === false ? ' (не диетолог)' : ''}</option>)}
                     </select>
                   ) : (
                     <span>{dietitianUsers.find(u => u.id === client.dietitian_user_id)?.display_name ?? allUsers.find(u => u.id === client.dietitian_user_id)?.display_name ?? (client.dietitian_user_id ? '—' : 'не назначен')}</span>

@@ -95,6 +95,10 @@
 - Фильтры с `flexWrap:'wrap'` — переносятся на мобиле.
 
 ## Сделано
+### 30.11.2026 · task 116.1 · Фильтр see_all в «Отчёте диетолога»
+
+**`src/http/crm.ts`**: `GET /reports/dietitian/clients` — если у пользователя нет `see_all` по `reports.dietitian`, запрос фильтрует `.eq('dietitian_user_id', session.id)` (только свои клиенты). `GET /crm/users/dietitians` теперь возвращает `is_active_dietitian: boolean` — false для назначенных, утративших роль диетолога.
+
 ### 30.11.2026 · task 116 · Фикс author_name в отчёте диетолога
 
 **`kviz/client/src/pages/reports/ReportsPage.tsx`**:
