@@ -7,6 +7,25 @@
 
 ## Сделано
 
+### 30.11.2026 · task 115 · исправление движка автоматизации — загрузка абонементов, пробные, клиенты без заявки, пачки, логирование
+
+**`src/core/automation/conditions.ts`**:
+- `loadClientData`: алиас `plan:crm_plans!plan_id(...)` вместо `crm_plans!plan_id` → читается как `cp['plan']`, был null для всех join.
+- Пробные: запрос `crm_plans.name ilike '%пробн%'` без лишних фильтров `kind/is_system/is_free_booking`; пробное в `crm_bookings` ищется по `bk.plan_id` напрямую (не через `client_plan_id → cpIdToClient`), т.к. Fitbase-импорт ставит `client_plan_id=null`; добавлен поиск пробного по `crm_visit_history.training_name ilike '%пробн%'`.
+- Fitbase-планы без `plan_id`: `plan_kind` берётся из `crm_client_plans.kind` (всегда `'abonement'` при импорте); цена — `crm_client_plans.price`, null → считать платным (`Number.MAX_SAFE_INTEGER`); исключение — названия с «пробн».
+- `isPaidAbonement`: проверка имени (plan_name + cp_name) на «пробн»; цена = `plan_price > 0 ? plan_price : (cp.price ?? MAX_SAFE_INTEGER)`.
+- Все `.in(clientIds/leadIds, ...)` — пачками по 150; каждый запрос проверяет `error` и бросает исключение.
+- `loadLeadTasks`: пачки по 150, error check.
+
+**`src/core/automation/engine.ts`**:
+- `needCreate` вычисляется сразу после загрузки правил.
+- Перед `loadClientData`: если `needCreate && !clientIds`: загружаются client_id из `crm_client_plans` со статусами `active/not_activated/frozen` и `expired` за последние 400 дней — добавляются в `clientIdSet`.
+- `clientsWithLead` и `createdInRun` вынесены до цикла; дедуп по клиенту между правилами.
+- `create_lead_if_missing` в test-mode: логирует строку `action='create_lead'` без вставки в `crm_leads`.
+- `crm_lead_activity` (hold-check) и `crm_clients` — пачки по 150, error check.
+- Вставка в `crm_automation_log` — ошибка логируется в `console.error`.
+- Итоговая строка лога Render: `[crm-automation] rules=N leads=N clients=N matched=N moved=N created=N skipped=N mode=… duration=…ms`.
+
 ### 27.11.2026 · task 114 · грейд автоматизации + невидимые Успех/Отказ на доске + раздел «Синк с FB»
 
 **`src/core/automation/conditions.ts`**: `evalCondition` принимает `fb_created_at`; `days_since_last_visit` поддерживает `fallback_created` (если нет визита — использует `fb_created_at ?? created_at`); `days_since_created` использует `fb_created_at ?? created_at`.

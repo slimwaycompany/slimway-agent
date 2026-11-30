@@ -19,7 +19,7 @@
 | CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 27.11.2026 | task 114.3: без дублей бронь+история в /visits и /bookings — fitbase_reg_id фильтрация |
 | CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 26.11.2026 | task 108A: печать закрытия смены — Excel-шаблон один в один (closingDocHtml → TEMPLATE + placeholders, branch info в closing_doc) |
 | CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟡 | 27.11.2026 | task 114.3: будущие записи date_to+180д, needs_split→пул, makeItemSessions, без дублей в карточке (⚠️ нужен SQL 114) |
-| CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 27.11.2026 | task 114: грейд автоматизации (fb_created_at, fallback_created, already_on_target), Успех/Отказ скрыты на доске, раздел Синк с FB |
+| CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 30.11.2026 | task 115: движок автоматизации — алиас plan в loadClientData, пробные по plan_id/training_name, клиенты без заявки из crm_client_plans, пачки 150, ошибки в лог |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |
 | Агрегатор мессенджеров | `modules/aggregator.md` | Агрегатор мессенджеров | ⚪ | 24.11.2026 | модуль заведён: сравнение Wazzup24, Green-API, ChatPlace, SendPulse, Umnico; вопросы Сергею |
 | UX/UI (дизайн-система, оболочка, мобильная) | `modules/ui.md` | UX/UI | 🟡 | 19.11.2026 | task 71: меню кружка поверх iframe (#top-bar stacking context fix) |

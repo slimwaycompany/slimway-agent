@@ -31,6 +31,7 @@ export interface ClientPlanRow {
   sessions_left: number | null;
   price: number | null;
   purchased_at: string | null;
+  cp_name: string | null;
   plan_kind: string;
   plan_is_free: boolean;
   plan_is_system: boolean;
@@ -56,6 +57,12 @@ function nowMs(): number { return Date.now(); }
 function daysToMs(d: number): number { return d * 86400_000; }
 function msAgo(ms: number): number { return nowMs() - ms; }
 
+function inBatches<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
 export async function loadAutomationSettings(branchId: string): Promise<AutomationSettingsData> {
   const { data } = await supabase.from('crm_settings')
     .select('key,value').eq('branch_id', branchId)
@@ -72,21 +79,26 @@ export async function loadClientData(clientIds: string[], branchId: string): Pro
     return { plans: new Map(), lastVisitMs: new Map(), trialAttendedNoPurchase: new Map(), lastPurchaseMs: new Map() };
   }
 
-  // Load trial plan IDs (system free-booking services named "пробн*")
-  const { data: trialPlansData } = await supabase.from('crm_plans').select('id')
-    .eq('branch_id', branchId).eq('kind', 'service').eq('is_system', true).eq('is_free_booking', true)
-    .ilike('name', '%пробн%');
+  // Load trial plan IDs: all plans named "пробн*", no extra filters
+  const { data: trialPlansData, error: tpErr } = await supabase.from('crm_plans')
+    .select('id').eq('branch_id', branchId).ilike('name', '%пробн%');
+  if (tpErr) { console.error('[crm-automation] trial plans:', tpErr.message); throw new Error(tpErr.message); }
   const trialPlanIds = new Set((trialPlansData ?? []).map(p => p.id as string));
 
-  // Batch: client plans with plan details and items
-  const { data: cpRaw } = await supabase.from('crm_client_plans')
-    .select('id,client_id,plan_id,status,valid_until,extra_until,sessions_left,price,purchased_at,crm_plans!plan_id(id,kind,is_free_booking,is_system,price,name),crm_client_plan_items(sessions_left,is_unlimited)')
-    .in('client_id', clientIds).not('status', 'in', '(cancelled)').order('purchased_at', { ascending: false });
+  // Batch: client plans with plan details and items; alias avoids the "crm_plans!plan_id" key bug
+  const cpRaw: Record<string, unknown>[] = [];
+  for (const batch of inBatches(clientIds, 150)) {
+    const { data, error } = await supabase.from('crm_client_plans')
+      .select('id,client_id,plan_id,source,kind,name,status,valid_until,extra_until,sessions_left,price,purchased_at,plan:crm_plans!plan_id(id,kind,is_free_booking,is_system,price,name),crm_client_plan_items(sessions_left,is_unlimited)')
+      .in('client_id', batch).not('status', 'in', '(cancelled)').order('purchased_at', { ascending: false });
+    if (error) { console.error('[crm-automation] client_plans:', error.message); throw new Error(error.message); }
+    cpRaw.push(...(data as Record<string, unknown>[]));
+  }
 
   const plans = new Map<string, ClientPlanRow[]>();
-  for (const cp of (cpRaw ?? []) as Record<string, unknown>[]) {
+  for (const cp of cpRaw) {
     const cid = cp.client_id as string;
-    const p = (cp as Record<string, unknown>)['crm_plans!plan_id'] as Record<string, unknown> | null ?? null;
+    const p = cp['plan'] as Record<string, unknown> | null ?? null;
     const items = ((cp.crm_client_plan_items ?? []) as Record<string, unknown>[]).map(it => ({
       sessions_left: it.sessions_left != null ? Number(it.sessions_left) : null,
       is_unlimited: Boolean(it.is_unlimited),
@@ -100,7 +112,9 @@ export async function loadClientData(clientIds: string[], branchId: string): Pro
       sessions_left: cp.sessions_left != null ? Number(cp.sessions_left) : null,
       price: cp.price != null ? Number(cp.price) : null,
       purchased_at: (cp.purchased_at as string | null) ?? null,
-      plan_kind: (p?.kind as string) ?? '',
+      cp_name: (cp.name as string | null) ?? null,
+      // Fitbase plans (source='fitbase', plan_id=null) have kind='abonement' in the row itself
+      plan_kind: (p?.kind as string) ?? (cp.kind as string) ?? '',
       plan_is_free: Boolean(p?.is_free_booking),
       plan_is_system: Boolean(p?.is_system),
       plan_price: p?.price != null ? Number(p.price) : 0,
@@ -111,54 +125,61 @@ export async function loadClientData(clientIds: string[], branchId: string): Pro
     plans.get(cid)!.push(row);
   }
 
-  // Build a map: client_plan_id → { client_id, plan_id }
-  const cpIdToClient = new Map<string, { cid: string; planId: string }>();
-  for (const cp of (cpRaw ?? []) as Record<string, unknown>[]) {
-    cpIdToClient.set(cp.id as string, { cid: cp.client_id as string, planId: cp.plan_id as string });
+  // Batch: attended bookings (plan_id for direct trial check)
+  const bkRaw: Record<string, unknown>[] = [];
+  for (const batch of inBatches(clientIds, 150)) {
+    const { data, error } = await supabase.from('crm_bookings')
+      .select('client_id,booking_date,status,kind,client_plan_id,plan_id')
+      .in('client_id', batch).in('status', ['attended']);
+    if (error) { console.error('[crm-automation] bookings:', error.message); throw new Error(error.message); }
+    bkRaw.push(...(data as Record<string, unknown>[]));
   }
 
-  // Batch: attended bookings
-  const { data: bkRaw } = await supabase.from('crm_bookings')
-    .select('client_id,booking_date,status,kind,client_plan_id')
-    .in('client_id', clientIds).in('status', ['attended']);
-
-  // Batch: attended visits
-  const { data: visitRaw } = await supabase.from('crm_visit_history')
-    .select('client_id,visit_at,status')
-    .in('client_id', clientIds).eq('status', 'attended');
+  // Batch: attended visits (training_name for Fitbase trial detection)
+  const visitRaw: Record<string, unknown>[] = [];
+  for (const batch of inBatches(clientIds, 150)) {
+    const { data, error } = await supabase.from('crm_visit_history')
+      .select('client_id,visit_at,status,training_name')
+      .in('client_id', batch).eq('status', 'attended');
+    if (error) { console.error('[crm-automation] visit_history:', error.message); throw new Error(error.message); }
+    visitRaw.push(...(data as Record<string, unknown>[]));
+  }
 
   // Compute lastVisitMs and trialAttendedNoPurchase per client
   const lastVisitMs = new Map<string, number>();
-  const trialAttendedMs = new Map<string, number>(); // most recent trial booking ms per client
+  const trialAttendedMs = new Map<string, number>();
   const lastPurchaseMs = new Map<string, number>();
 
-  for (const bk of (bkRaw ?? []) as Record<string, unknown>[]) {
+  for (const bk of bkRaw) {
     const cid = bk.client_id as string;
     const ms = new Date(bk.booking_date as string).getTime();
     if (!isNaN(ms)) {
       if (!lastVisitMs.has(cid) || ms > lastVisitMs.get(cid)!) lastVisitMs.set(cid, ms);
     }
-    // Check trial: free attended booking for a trial plan
-    if (bk.kind === 'free' && bk.client_plan_id) {
-      const info = cpIdToClient.get(bk.client_plan_id as string);
-      if (info && trialPlanIds.has(info.planId)) {
-        if (!trialAttendedMs.has(cid) || ms > trialAttendedMs.get(cid)!) trialAttendedMs.set(cid, ms);
-      }
+    // Trial via crm_bookings.plan_id (not via client_plan_id — Fitbase trials have client_plan_id=null)
+    if (trialPlanIds.size > 0 && bk.plan_id && trialPlanIds.has(bk.plan_id as string)) {
+      if (!isNaN(ms) && (!trialAttendedMs.has(cid) || ms > trialAttendedMs.get(cid)!)) trialAttendedMs.set(cid, ms);
     }
   }
 
-  for (const v of (visitRaw ?? []) as Record<string, unknown>[]) {
+  for (const v of visitRaw) {
     const cid = v.client_id as string;
     const ms = new Date(v.visit_at as string).getTime();
     if (!isNaN(ms)) {
       if (!lastVisitMs.has(cid) || ms > lastVisitMs.get(cid)!) lastVisitMs.set(cid, ms);
     }
+    // Trial via training_name in Fitbase visit history
+    const tname = (v.training_name as string | null) ?? '';
+    if (tname.toLowerCase().includes('пробн') && !isNaN(ms)) {
+      if (!trialAttendedMs.has(cid) || ms > trialAttendedMs.get(cid)!) trialAttendedMs.set(cid, ms);
+    }
   }
 
-  // Compute lastPurchaseMs from client_plans (purchased abonements)
+  // Compute lastPurchaseMs from client_plans (paid abonements only)
   for (const [cid, cps] of plans) {
     for (const cp of cps) {
-      if (cp.plan_kind === 'abonement' && !cp.plan_is_free && !cp.plan_is_system) {
+      const name = (cp.plan_name || cp.cp_name || '').toLowerCase();
+      if (cp.plan_kind === 'abonement' && !cp.plan_is_free && !cp.plan_is_system && !name.includes('пробн')) {
         const ms = cp.purchased_at ? new Date(cp.purchased_at).getTime() : NaN;
         if (!isNaN(ms) && (!lastPurchaseMs.has(cid) || ms > lastPurchaseMs.get(cid)!)) {
           lastPurchaseMs.set(cid, ms);
@@ -179,10 +200,15 @@ export async function loadClientData(clientIds: string[], branchId: string): Pro
 
 export async function loadLeadTasks(leadIds: string[], branchId: string): Promise<Map<string, LeadTaskRow[]>> {
   if (!leadIds.length) return new Map();
-  const { data } = await supabase.from('crm_lead_tasks')
-    .select('lead_id,due_at,status').in('lead_id', leadIds).eq('branch_id', branchId);
+  const rows: Record<string, unknown>[] = [];
+  for (const batch of inBatches(leadIds, 150)) {
+    const { data, error } = await supabase.from('crm_lead_tasks')
+      .select('lead_id,due_at,status').in('lead_id', batch).eq('branch_id', branchId);
+    if (error) { console.error('[crm-automation] lead_tasks:', error.message); throw new Error(error.message); }
+    rows.push(...(data as Record<string, unknown>[]));
+  }
   const m = new Map<string, LeadTaskRow[]>();
-  for (const t of (data ?? []) as Record<string, unknown>[]) {
+  for (const t of rows) {
     const lid = t.lead_id as string;
     if (!m.has(lid)) m.set(lid, []);
     m.get(lid)!.push({ lead_id: lid, due_at: t.due_at as string | null, status: t.status as string });
@@ -197,7 +223,13 @@ function activePlans(cps: ClientPlanRow[]): ClientPlanRow[] {
 }
 
 function isPaidAbonement(cp: ClientPlanRow, minPrice: number): boolean {
-  return cp.plan_kind === 'abonement' && !cp.plan_is_free && !cp.plan_is_system && cp.plan_price >= minPrice;
+  if (cp.plan_kind !== 'abonement') return false;
+  if (cp.plan_is_free || cp.plan_is_system) return false;
+  const name = (cp.plan_name || cp.cp_name || '').toLowerCase();
+  if (name.includes('пробн')) return false;
+  // plan_price is from crm_plans join; fallback to cp.price (crm_client_plans.price); null → treat as paid
+  const price = cp.plan_price > 0 ? cp.plan_price : (cp.price ?? Number.MAX_SAFE_INTEGER);
+  return price >= minPrice;
 }
 
 export function evalCondition(
