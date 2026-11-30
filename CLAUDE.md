@@ -30,7 +30,7 @@
 
 - `/login` — вход по личному логину (таблица `app_users`, роли `admin` / `manager`). Пароль проверяет функция БД `app_check_login`. Cookie сессии: `Path=/`, HttpOnly, Secure, SameSite=Lax, 30 дней.
 - `/` — оболочка: экран выбора (только сразу после входа; при перезагрузке — та же вкладка, где был пользователь) → вкладки:
-  **Менеджер → Агент → Расписание → Клиенты → Воронка → Касса → Квалификация → Замеры → Отчёты → Настройки**
+  **Менеджер → Агент → Расписание → Клиенты → Воронка → Чаты → Касса → Квалификация → Замеры → Отчёты → Настройки**
   - Настройки — только `admin`.
   - Вкладки — iframe, переключение без перезагрузки.
   - Боковые вертикальные кнопки: левая = предыдущая вкладка (подписана её названием), правая = следующая; на первой нет левой, на последней нет правой; бейджи уведомлений и на них; на телефоне только верхние вкладки.
@@ -80,7 +80,7 @@
 
 ### Секреты
 - Никаких паролей, токенов и ключей в коде и коммитах. Всё через env (Render → Environment), локально — `.env` (в `.gitignore`).
-- Основные env: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `FITBASE_TOKEN`, `FITBASE_CLUB`, `CRON_SECRET`, `SMTP_USER`, `SMTP_PASS`, `ALERT_EMAIL`, `WATCH_RULES`, `TRIAL_AGENT_DRY_RUN`, `BUDGET_DRY_RUN`, `INACTIVE_DRY_RUN`, `SHIFTS_SHEET_WEBHOOK_URL`, `SHIFTS_SHEET_SECRET`, `RESULTS_DISPLAY_KEY`.
+- Основные env: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `FITBASE_TOKEN`, `FITBASE_CLUB`, `CRON_SECRET`, `SMTP_USER`, `SMTP_PASS`, `ALERT_EMAIL`, `WATCH_RULES`, `TRIAL_AGENT_DRY_RUN`, `BUDGET_DRY_RUN`, `INACTIVE_DRY_RUN`, `SHIFTS_SHEET_WEBHOOK_URL`, `SHIFTS_SHEET_SECRET`, `RESULTS_DISPLAY_KEY`, `WAZZUP_API_KEY`, `WAZZUP_WEBHOOK_SECRET`, `PUBLIC_BASE_URL`.
 
 ### Интерфейс
 - Язык интерфейса — русский. Деньги — `₸`, пробелы между тысячами.

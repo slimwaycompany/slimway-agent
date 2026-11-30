@@ -22,6 +22,7 @@ import SettingsPage from './pages/crm/SettingsPage';
 import ClientsPage from './pages/crm/ClientsPage';
 import KassaPage from './pages/crm/KassaPage';
 import FunnelPage from './pages/crm/FunnelPage';
+import ChatsPage from './pages/crm/ChatsPage';
 import { isEmbedded } from './utils/iframe';
 import { PermContext } from './lib/permContext';
 import type { PermEntry } from './lib/permContext';
@@ -137,6 +138,7 @@ export default function App() {
       <Route path="/crm/schedule" element={<RequireAuth><SchedulePage /></RequireAuth>} />
       <Route path="/crm/funnel" element={<RequireAuth><FunnelPage /></RequireAuth>} />
       <Route path="/crm/cashier" element={<RequireAuth><KassaPage /></RequireAuth>} />
+      <Route path="/crm/chats" element={<RequireAuth><ChatsPage /></RequireAuth>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
     <Toaster />

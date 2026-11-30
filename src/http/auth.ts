@@ -113,12 +113,12 @@ export async function getSessionWithPerms(req: express.Request): Promise<Extende
     for (const r of rows || []) {
       perms[r.perm_key] = { level: r.level as 'view' | 'edit', see_all: Boolean(r.see_all) };
     }
-    // is_dietitian flag: grant reports.dietitian edit (without see_all) if not already at edit level
+    // is_dietitian flag: grant reports.dietitian + chats.main edit if not already at edit level
     if (user.is_dietitian) {
-      const existing = perms['reports.dietitian'];
-      if (!existing || existing.level !== 'edit') {
-        perms['reports.dietitian'] = { level: 'edit', see_all: existing?.see_all ?? false };
-      }
+      const rd = perms['reports.dietitian'];
+      if (!rd || rd.level !== 'edit') perms['reports.dietitian'] = { level: 'edit', see_all: rd?.see_all ?? false };
+      const cm = perms['chats.main'];
+      if (!cm || cm.level !== 'edit') perms['chats.main'] = { level: 'edit', see_all: cm?.see_all ?? false };
     }
   }
 

@@ -954,10 +954,10 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
                       onClick={() => navigator.clipboard.writeText(fmtPhone(client.phone!)).then(() => toast.info('Телефон скопирован'))}>
                       ⎘ Копировать
                     </button>
-                    <a href={`https://wa.me/${client.phone}`} target="_blank" rel="noreferrer"
-                      style={{ fontSize: 12, padding: '3px 8px', borderRadius: 6, background: '#25D366', color: '#fff', textDecoration: 'none', fontWeight: 600, display: 'inline-flex', alignItems: 'center' }}>
-                      WhatsApp
-                    </a>
+                    <button className="cp-btn" style={{ fontSize: 12 }}
+                      onClick={() => window.parent.postMessage({ type: 'open-chats', path: `/kviz/crm/chats?phone=${client.phone}` }, '*')}>
+                      💬 Чат
+                    </button>
                     <a href={`tel:+${client.phone}`}
                       style={{ fontSize: 12, padding: '3px 8px', borderRadius: 6, background: 'var(--primary)', color: '#fff', textDecoration: 'none', fontWeight: 600, display: 'inline-flex', alignItems: 'center' }}>
                       Позвонить
@@ -1840,7 +1840,13 @@ function ClientsTable({ cols, rows, sortCol, sortDir, activeId, onSort, onRowCli
   function renderCell(row: ClientRow, key: string): React.ReactNode {
     switch (key) {
       case 'name':       return <strong style={{ fontWeight: 600 }}>{row.full_name}</strong>;
-      case 'phone':      return row.phone ?? '—';
+      case 'phone':      return row.phone
+        ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            {row.phone}
+            <button title="Открыть чат" onClick={e => { e.stopPropagation(); window.parent.postMessage({ type: 'open-chats', path: `/kviz/crm/chats?phone=${row.phone}` }, '*'); }}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '1px 3px', color: 'var(--primary)', fontSize: 13, lineHeight: 1 }}>💬</button>
+          </span>
+        : '—';
       case 'plan':       return row.plan_name ? `${row.plan_name}${(row.extra_plans_count ?? 0) > 0 ? ` +${row.extra_plans_count}` : ''}` : '—';
       case 'sessions':   return row.sessions_summary ?? '—';
       case 'last_visit': return fmtDate(row.last_visit_at ?? null);

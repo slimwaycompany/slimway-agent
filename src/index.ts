@@ -43,6 +43,7 @@ import { buildCheckinRouter } from './http/checkin';
 import { buildPbxRouter, runPbxSync } from './http/pbx';
 import { buildControl2Router } from './http/control2';
 import { runControl2, runControl2Range } from './jobs/control2';
+import { buildWebhookRoute } from './http/chats';
 import { seedDefaultVersions } from './control/lineVersions';
 
 const PROCESS_STARTED_AT = new Date().toISOString();
@@ -686,6 +687,8 @@ async function insertRun(
 // Raise body limit only for InBody CSV endpoints — must come BEFORE global express.json()
 app.use('/kviz/api/inbody/csv-preview', express.json({ limit: '2mb' }));
 app.use('/kviz/api/inbody/csv-import',  express.json({ limit: '2mb' }));
+// Raise limit for Wazzup webhook (can send batches of messages with media URLs)
+app.use('/hooks/wazzup', express.json({ limit: '2mb' }));
 // Raise limit for materials upload (base64 file content)
 app.use('/api/scriptolog/settings/materials', express.json({ limit: '20mb' }));
 // Raise limit for TV image uploads (base64, max ~11MB for 8MB binary)
@@ -702,6 +705,7 @@ mountTelegramRoute(app);
 app.use(buildCheckinRouter());
 app.use(buildPbxRouter());
 app.use(buildControl2Router());
+buildWebhookRoute(app);
 
 // ── Startup: seed default permissions for managers without any ────────────────
 

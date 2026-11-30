@@ -41,7 +41,7 @@ interface PromoCode { id: string; code: string; discount_type: string; discount_
 interface PaymentMethod { id: string; name: string; kind: string; is_system: boolean; is_active: boolean; sort: number }
 interface AdSource { id: string; name: string; requires_referrer: boolean; is_active: boolean; sort: number }
 
-type Section = 'profile' | 'appearance' | 'staff' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'lost-reasons' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation';
+type Section = 'profile' | 'appearance' | 'staff' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'lost-reasons' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -4573,6 +4573,117 @@ function KassaPasswordsSection() {
 
 interface NavGroupDef   { id: string;  label: string; sections: NavSectionDef[] }
 
+// ── Aggregator Section ─────────────────────────────────────────────────────────
+
+interface AggSettings { has_key: boolean; channel_id: string | null; create_leads: boolean; greeting_enabled: boolean; greeting_text: string | null; offhours_enabled: boolean; offhours_text: string | null; repeat_gap_hours: number; webhook_set_at: string | null }
+interface WzChannel { id: string; name: string; transport: string; state: string }
+
+function AggregatorSection() {
+  const canEdit = usePerm('settings.aggregator', 'edit');
+  const [settings, setSettings] = useState<AggSettings | null>(null);
+  const [channels, setChannels] = useState<WzChannel[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [saved, setSaved] = useState(false);
+  const [form, setForm] = useState<Partial<AggSettings>>({});
+
+  async function load() {
+    const [rs, rc] = await Promise.all([
+      api('GET', '/kviz/api/crm/aggregator/settings'),
+      api('GET', '/kviz/api/crm/aggregator/channels'),
+    ]);
+    if (rs.ok) { setSettings(rs.data); setForm({ greeting_enabled: rs.data.greeting_enabled, greeting_text: rs.data.greeting_text ?? '', offhours_enabled: rs.data.offhours_enabled, offhours_text: rs.data.offhours_text ?? '', repeat_gap_hours: rs.data.repeat_gap_hours ?? 24 }); }
+    if (rc.ok) setChannels(rc.data.channels ?? []);
+  }
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function registerWebhook() {
+    setBusy(true); setErr('');
+    const r = await api('POST', '/kviz/api/crm/aggregator/webhook', {});
+    setBusy(false);
+    if (!r.ok) { setErr(r.data?.error || 'Ошибка'); return; }
+    toast.success('Webhook зарегистрирован'); await load();
+  }
+
+  async function save() {
+    setBusy(true); setErr('');
+    const r = await api('PUT', '/kviz/api/crm/aggregator/settings', form);
+    setBusy(false);
+    if (!r.ok) { setErr(r.data?.error || 'Ошибка'); return; }
+    setSaved(true); setTimeout(() => setSaved(false), 2000); await load();
+  }
+
+  const f = (k: keyof AggSettings, v: unknown) => setForm(p => ({ ...p, [k]: v }));
+
+  if (!settings) return <div style={{ color: 'var(--text-3)', padding: 24 }}>Загрузка…</div>;
+
+  return (
+    <div style={S.section}>
+      {/* Key status */}
+      <div style={{ background: 'var(--surface)', borderRadius: 10, border: '1px solid var(--border)', padding: 16, marginBottom: 16 }}>
+        <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>Wazzup API</div>
+        <div style={{ fontSize: 13, color: settings.has_key ? 'var(--success, #22c55e)' : 'var(--danger)' }}>
+          {settings.has_key ? '✓ Ключ задан в Render Environment' : '✗ WAZZUP_API_KEY не задан в Render Environment'}
+        </div>
+        <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 4 }}>
+          Webhook: {settings.webhook_set_at ? `зарегистрирован ${new Date(settings.webhook_set_at).toLocaleDateString('ru-RU')}` : 'не зарегистрирован'}
+        </div>
+        {canEdit && settings.has_key && (
+          <button style={{ ...S.addBtn, marginTop: 10, fontSize: 12 }} onClick={registerWebhook} disabled={busy}>
+            {busy ? 'Регистрация…' : 'Зарегистрировать webhook'}
+          </button>
+        )}
+      </div>
+
+      {/* Channels */}
+      <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>Каналы</div>
+      {channels.length === 0
+        ? <div style={{ color: 'var(--text-3)', fontSize: 13, marginBottom: 16 }}>{settings.has_key ? 'Нет каналов' : 'Ключ не задан'}</div>
+        : <div style={{ ...S.list, marginBottom: 16 }}>
+            {channels.map(ch => (
+              <div key={ch.id} style={S.row}>
+                <div>
+                  <span style={{ fontWeight: 600 }}>{ch.name || ch.id}</span>
+                  <span style={{ marginLeft: 8, fontSize: 12, color: 'var(--text-2)' }}>{ch.transport}</span>
+                </div>
+                <span style={{ fontSize: 12, color: ch.state === 'active' ? 'var(--success, #22c55e)' : 'var(--danger)' }}>{ch.state}</span>
+              </div>
+            ))}
+          </div>
+      }
+
+      {/* Bot settings */}
+      <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 12 }}>Автоответы</div>
+      {err && <div style={S.errBox}>{err}</div>}
+
+      <div style={{ background: 'var(--surface)', borderRadius: 10, border: '1px solid var(--border)', padding: 16, marginBottom: 12 }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, cursor: canEdit ? 'pointer' : 'default' }}>
+          <input type="checkbox" checked={!!form.greeting_enabled} onChange={e => f('greeting_enabled', e.target.checked)} disabled={!canEdit} />
+          <span style={{ fontSize: 13, fontWeight: 600 }}>Приветствие при первом сообщении</span>
+        </label>
+        <textarea style={{ ...S.inp, height: 80, resize: 'vertical' as const }} placeholder="Текст приветствия" value={form.greeting_text ?? ''} onChange={e => f('greeting_text', e.target.value)} disabled={!canEdit || !form.greeting_enabled} maxLength={1000} />
+
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '12px 0', cursor: canEdit ? 'pointer' : 'default' }}>
+          <input type="checkbox" checked={!!form.offhours_enabled} onChange={e => f('offhours_enabled', e.target.checked)} disabled={!canEdit} />
+          <span style={{ fontSize: 13, fontWeight: 600 }}>Ответ вне рабочего времени</span>
+        </label>
+        <textarea style={{ ...S.inp, height: 80, resize: 'vertical' as const }} placeholder="Текст вне рабочего времени" value={form.offhours_text ?? ''} onChange={e => f('offhours_text', e.target.value)} disabled={!canEdit || !form.offhours_enabled} maxLength={1000} />
+
+        <div style={{ marginTop: 12 }}>
+          <label style={S.label}>Повтор приветствия не чаще чем (часов)</label>
+          <input type="number" style={{ ...S.inp, width: 100 }} min={1} max={48} value={form.repeat_gap_hours ?? 24} onChange={e => f('repeat_gap_hours', Number(e.target.value))} disabled={!canEdit} />
+        </div>
+      </div>
+
+      {canEdit && (
+        <button style={S.saveBtn} onClick={save} disabled={busy}>
+          {busy ? 'Сохранение…' : saved ? '✓ Сохранено' : 'Сохранить'}
+        </button>
+      )}
+    </div>
+  );
+}
+
 const NAV_GROUPS_DEF: NavGroupDef[] = [
   { id: 'mine',   label: 'Моё',           sections: [
     { id: 'profile',    label: 'Профиль',              Icon: User },
@@ -4617,10 +4728,11 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
     { id: 'control-devices',  label: 'Дов. компьютеры',      Icon: Laptop,        permKey: 'settings.control_devices' },
   ]},
   { id: 'data',   label: 'Связи и данные', sections: [
-    { id: 'fb-users', label: 'Сопоставление FB', Icon: Link,       permKey: 'settings.fb_users' },
-    { id: 'fb-sync',  label: 'Синк с Fitbase',   Icon: RefreshCw,  permKey: 'settings.fb_sync' },
-    { id: 'pbx',      label: 'АТС',               Icon: Phone,      permKey: 'settings.pbx' },
-    { id: 'service',  label: 'Данные InBody',      Icon: Activity,   permKey: 'settings.service' },
+    { id: 'fb-users',    label: 'Сопоставление FB',    Icon: Link,           permKey: 'settings.fb_users' },
+    { id: 'fb-sync',     label: 'Синк с Fitbase',      Icon: RefreshCw,      permKey: 'settings.fb_sync' },
+    { id: 'pbx',         label: 'АТС',                 Icon: Phone,          permKey: 'settings.pbx' },
+    { id: 'service',     label: 'Данные InBody',       Icon: Activity,       permKey: 'settings.service' },
+    { id: 'aggregator',  label: 'Агрегатор WhatsApp',  Icon: MessageSquare,  permKey: 'settings.aggregator' },
   ]},
 ];
 
@@ -5173,6 +5285,7 @@ export default function SettingsPage() {
         {section === 'kassa-passwords'  && <KassaPasswordsSection />}
         {section === 'automation'       && <AutomationSettings />}
         {section === 'fb-sync'          && <FbSyncSettings />}
+        {section === 'aggregator'       && <AggregatorSection />}
       </div>
     </div>
   );

@@ -19,6 +19,7 @@ import { buildCrmAutomationRouter } from './crmAutomation';
 import { buildControlRouter } from './control';
 import { buildTvRouter } from './tv';
 import { addLeadNote } from './fitbase';
+import { buildChatsRouter } from './chats';
 
 const CLIENT_DIST = path.resolve(process.cwd(), 'kviz', 'client', 'dist');
 
@@ -48,6 +49,7 @@ function shareRateOk(ip: string): boolean {
 const sseCounts = new Map<string, number>();
 
 function topicFromPath(p: string): string | null {
+  if (/\/chats/.test(p)) return 'chats';
   if (/\/crm\/leads/.test(p) || /\/crm\/lead-tags/.test(p) || /\/crm\/lost-reasons/.test(p)) return 'leads';
   if (/\/crm\/funnels/.test(p) || /\/crm\/funnel-stages/.test(p)) return 'funnels';
   if (/\/crm\/lead-tasks/.test(p) || /\/manager\/tasks/.test(p)) return 'lead_tasks';
@@ -407,6 +409,7 @@ export function mountKvizRoutes(app: Application): void {
     app.use(buildCrmAutomationRouter());
     app.use(buildControlRouter());
     app.use(buildTvRouter());
+    app.use(buildChatsRouter());
   } catch (e) {
     console.warn('[kviz] failed to mount routes:', (e as Error).message);
   }

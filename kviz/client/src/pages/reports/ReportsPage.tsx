@@ -4899,7 +4899,15 @@ function DietitianSection() {
       {selected && (
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ fontWeight: 700, fontSize: 17 }}>{selected.full_name}</div>
-          {selected.phone && <div style={{ fontSize: 13, color: 'var(--text-2)' }}>{selected.phone}</div>}
+          {selected.phone && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 13, color: 'var(--text-2)' }}>{selected.phone}</span>
+              <button onClick={() => window.parent.postMessage({ type: 'open-chats', path: `/kviz/crm/chats?phone=${selected.phone}` }, '*')}
+                style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 6, padding: '2px 8px', fontSize: 12, cursor: 'pointer', color: 'var(--text)' }}>
+                💬 Чат
+              </button>
+            </div>
+          )}
           {selected.dietitian_name && <div style={{ fontSize: 13 }}>Диетолог: <strong>{selected.dietitian_name}</strong></div>}
           {selected.manager_name && <div style={{ fontSize: 13 }}>Менеджер: <strong>{selected.manager_name}</strong></div>}
           <div style={{ fontWeight: 600, fontSize: 14, marginTop: 8 }}>Заметки диетолога</div>

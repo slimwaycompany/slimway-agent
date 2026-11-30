@@ -2,7 +2,7 @@
 import path  from 'path';
 import express, { Application } from 'express';
 import { supabase } from '../db/supabase';
-import { makeToken, getSession, getSessionWithPerms, COOKIE_NAME, COOKIE_MAX_S, checkLoginRate, writeLoginLog } from './auth';
+import { makeToken, getSession, getSessionWithPerms, can, COOKIE_NAME, COOKIE_MAX_S, checkLoginRate, writeLoginLog } from './auth';
 import { PERM_CATALOG } from '../core/permissions';
 import { KVIZ_TAB_VISIBLE } from '../core/featureFlags';
 
@@ -109,6 +109,7 @@ const ICONS: Record<string, string> = {
   measure:  `<svg ${_S}><path d="M21.3 8.7 8.7 21.3c-1 1-2.5 1-3.4 0l-2.6-2.6c-1-1-1-2.5 0-3.4L15.3 2.7c1-1 2.5-1 3.4 0l2.6 2.6c1 1 1 2.5 0 3.4Z"/><path d="m7.5 10.5 2 2"/><path d="m10.5 7.5 2 2"/><path d="m13.5 4.5 2 2"/><path d="m4.5 13.5 2 2"/></svg>`,
   reports:  `<svg ${_S}><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>`,
   settings: `<svg ${_S}><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>`,
+  chats:    `<svg ${_S}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`,
 };
 
 // ── Shell page HTML ──────────────────────────────────────────────────────────
@@ -320,6 +321,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
       <button class="tab-btn" id="tab-btn-schedule">${ICONS.schedule} Расписание</button>
       <button class="tab-btn" id="tab-btn-clients">${ICONS.clients} Клиенты</button>
       <button class="tab-btn" id="tab-btn-funnel">${ICONS.funnel} Воронка</button>
+      <!--CHATS_TAB_BTN-->
       <button class="tab-btn" id="tab-btn-cashier">${ICONS.cashier} Касса</button>
       <!--KVIZ_TAB_BTN-->
       <button class="tab-btn" id="tab-btn-measure">${ICONS.measure} Замеры</button>
@@ -377,14 +379,11 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
       <button class="side-btn left" id="side-fn-to-clients">
         <span class="side-text">Клиенты</span>
       </button>
-      <button class="side-btn" id="side-fn-to-cashier">
-        <span class="side-text">Касса</span>
-      </button>
+      <!--CHATS_FN_RIGHT_BTN-->
     </div>
+    <!--CHATS_PANE-->
     <div class="pane hidden" id="cashier-pane">
-      <button class="side-btn left" id="side-cash-to-funnel">
-        <span class="side-text">Воронка</span>
-      </button>
+      <!--CHATS_CASH_LEFT_BTN-->
       <!--KVIZ_CASH_RIGHT_BTN-->
     </div>
     <!--KVIZ_PANE-->
@@ -443,6 +442,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
         <span class="choice-icon">${ICONS.funnel}</span>
         <span class="choice-label">Воронка</span>
       </button>
+      <!--CHATS_CHOICE_BTN-->
       <button class="choice-btn" id="choice-cashier">
         <span class="choice-icon">${ICONS.cashier}</span>
         <span class="choice-label">Касса</span>
@@ -524,6 +524,21 @@ export function mountShellRoutes(app: Application): void {
       : `<button class="side-btn left" id="side-meas-to-cashier"><span class="side-text">Касса</span></button>`;
     const kvizChoiceBtn  = KVIZ_TAB_VISIBLE ? `<button class="choice-btn" id="choice-kviz"><span class="cbadge" id="badge-choice-kviz">0</span><span class="choice-icon">${ICONS.kviz}</span><span class="choice-label">Квалификация</span></button>` : '';
 
+    const hasChats    = isAdmin || can(session, 'chats.main', 'view');
+    const chatsTabBtn    = hasChats ? `<button class="tab-btn" id="tab-btn-chats">${ICONS.chats} Чаты<span class="tbadge" id="badge-tab-chats">0</span></button>` : '';
+    const chatsFnRight   = hasChats
+      ? `<button class="side-btn" id="side-fn-to-chats"><span class="sbadge" id="badge-side-chats">0</span><span class="side-text">Чаты</span></button>`
+      : `<button class="side-btn" id="side-fn-to-cashier"><span class="side-text">Касса</span></button>`;
+    const chatsPane      = hasChats
+      ? `<div class="pane hidden" id="chats-pane"><button class="side-btn left" id="side-chats-to-funnel"><span class="side-text">Воронка</span></button><button class="side-btn" id="side-chats-to-cashier"><span class="side-text">Касса</span></button></div>`
+      : '';
+    const chatsCashLeft  = hasChats
+      ? `<button class="side-btn left" id="side-cash-to-chats"><span class="sbadge" id="badge-side-chats2">0</span><span class="side-text">Чаты</span></button>`
+      : `<button class="side-btn left" id="side-cash-to-funnel"><span class="side-text">Воронка</span></button>`;
+    const chatsChoiceBtn = hasChats
+      ? `<button class="choice-btn" id="choice-chats"><span class="cbadge" id="badge-choice-chats">0</span><span class="choice-icon">${ICONS.chats}</span><span class="choice-label">Чаты</span></button>`
+      : '';
+
     const html = SHELL_HTML
       .replace('<!--SHELL_THEME-->', themeAttr)
       .replace('<!--META_COLOR-->', metaColor)
@@ -541,6 +556,11 @@ export function mountShellRoutes(app: Application): void {
       .replace('<!--KVIZ_PANE-->',         kvizPane)
       .replace('<!--KVIZ_MEAS_LEFT_BTN-->', kvizMeasLeft)
       .replace('<!--KVIZ_CHOICE_BTN-->',   kvizChoiceBtn)
+      .replace('<!--CHATS_TAB_BTN-->',     chatsTabBtn)
+      .replace('<!--CHATS_FN_RIGHT_BTN-->', chatsFnRight)
+      .replace('<!--CHATS_PANE-->',        chatsPane)
+      .replace('<!--CHATS_CASH_LEFT_BTN-->', chatsCashLeft)
+      .replace('<!--CHATS_CHOICE_BTN-->',  chatsChoiceBtn)
       .replace('<!--SETTINGS_TAB_BTN-->', settingsBtn)
       .replace('<!--SETTINGS_PANE-->', settingsPane)
       .replace('<!--SETTINGS_CHOICE_BTN-->', settingsCh)

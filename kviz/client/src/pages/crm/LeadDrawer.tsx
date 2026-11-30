@@ -502,6 +502,14 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onDelete
               >
                 Записать на пробное
               </button>
+              {lead.phone && (
+                <button
+                  onClick={() => window.parent.postMessage({ type: 'open-chats', path: `/kviz/crm/chats?phone=${lead.phone}` }, '*')}
+                  style={{ padding: '7px 14px', background: 'none', border: '1.5px solid var(--border)', color: 'var(--text)', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
+                >
+                  💬 Чат
+                </button>
+              )}
               {toast && <div style={{ width: '100%', background: 'var(--warning-soft)', color: '#92400e', borderRadius: 7, padding: '6px 10px', fontSize: 12, fontWeight: 500 }}>{toast}</div>}
             </div>
           </>

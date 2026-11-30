@@ -44,7 +44,7 @@ const THEMES = ['light', 'dark'];
 // Settings sections — navigate via sessionStorage
 const SETTINGS_SECTIONS = [
   'appearance', 'devices', 'tv', 'abonements', 'services', 'products',
-  'payments', 'funnels', 'staff', 'control', 'fb-users', 'fb-sync', 'pbx', 'service', 'classes', 'branch', 'automation',
+  'payments', 'funnels', 'staff', 'control', 'fb-users', 'fb-sync', 'pbx', 'service', 'classes', 'branch', 'automation', 'aggregator',
 ];
 
 function buildPages() {
@@ -57,6 +57,7 @@ function buildPages() {
     { name: 'crm-schedule',   path: '/kviz/crm/schedule',        auth: true  },
     { name: 'clients',        path: '/kviz/crm/clients',         auth: true  },
     { name: 'funnel',         path: '/kviz/crm/funnel',          auth: true  },
+    { name: 'chats',          path: '/kviz/crm/chats',           auth: true  },
     { name: 'kassa',          path: '/kviz/crm/cashier',         auth: true  },
     { name: 'kviz',           path: '/kviz',                     auth: true  },
     { name: 'history',        path: '/kviz/history',             auth: true  },
