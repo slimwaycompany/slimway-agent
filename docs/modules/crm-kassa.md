@@ -23,6 +23,14 @@
 - Функции: `crm_checkout(jsonb)`, `crm_refund(jsonb)` — одна транзакция; `crm_shift_expected_cash(uuid)`. Execute только у сервера.
 
 ## Сделано
+### 01.12.2026 · task 119 · Менеджер ≠ кассир, дефолт менеджера, автозаполнение из клиента
+
+**`KassaPage.tsx`**: дефолт поля «Менеджер» изменён с `displayName` на пустую строку — теперь по умолчанию «— Менеджер не выбран —». При выборе клиента делается `GET /kviz/api/crm/clients/:id/manager` → `manager_name` из `crm_clients.manager_user_id`; если менеджер найден — подставляется автоматически. Добавлена пустая опция «— Менеджер не выбран —» первой в списке.
+
+**`src/http/crm.ts`**: новый `GET /kviz/api/crm/clients/:id/manager` → `{ manager_name: string | null }` — ищет `manager_user_id → app_users.display_name`.
+
+Баг «515 продаж с 0 ₸» закрыт (см. crm-core.md, task 119 ч.2).
+
 ### 26.11.2026 · task 108 (А) · Печать закрытия смены по Excel-шаблону
 - **`kviz/client/src/lib/closingDocHtml.ts`** полностью переписан: HTML-разметка заменена встроенной константой `TEMPLATE` (точная копия `templates/zakrytie-smeny.html`); замена плейсхолдеров `{{...}}` через `vals`-объект; HTML-экранирование через `esc()`; деньги — `fmtMoney()` (целые, ` / ` → обычный пробел); даты — `fmtDT()` UTC+5 (`Asia/Yekaterinburg`); купюры/монеты из `cash_count`. Добавлены поля `legal_name`, `bin`, `city`, `address` в `ClosingDoc`.
 - **`src/http/crm.ts`** (`PATCH /shifts/:id/close-with-doc`): перед сборкой `closing_doc` запрашивает `crm_branches` и добавляет `legal_name`, `bin`, `city`, `address` в снимок — для новых закрытий branch-info уже в `closing_doc`. Старые закрытия показывают пустую организацию/адрес.
@@ -122,7 +130,6 @@
 - Ждём отчёт.
 
 ## Открытые баги
-- **(25.11.2026) Импорт истории продаж из Fitbase — 515 продаж с суммой 0 ₸.** Импорт 23.11 создал ~808 продаж (номера 2…1059, shift_id = null, кассир из Fitbase); 515 из них с total = 0. Из-за этого: (а) «стоимость абонемента» в карточке клиента = 0; (б) возврат по импортированному абонементу посчитает 70% от 0; (в) отчёты по выручке из crm_sales будут занижены. Сейчас отчёты («Факт дня», продажи и др.) считаются по `fitbase_operations`, поэтому пока не страдают. Суммы дотягивать из уже загруженной `fitbase_operations` (amount по `order_id`, связь с абонементом по `item_id`, см. reports.md), без нового обхода Fitbase API; обновить crm_sales / crm_sale_items / crm_sale_payments и цену в crm_client_plans. Сделать ДО переключения отчётов на данные CRM. Импорт и касса делят один счётчик номеров — поэтому скачок #4 → #1060 (не баг).
 - **(25.11.2026) Продажа за 0 ₸:** #1060 «крос тест» — абонемент заведён с ценой 0, касса продала. Решить: запрещать продажу абонемента с ценой 0, если он не помечен «Бесплатная — запись без кассы»?
 - Phone format migration: если в crm_clients уже есть записи с форматом `+7XXXXXXXXXX` (старый код), их нужно исправить: `UPDATE crm_clients SET phone = regexp_replace(phone, '^\+', '') WHERE phone LIKE '+%';`
 

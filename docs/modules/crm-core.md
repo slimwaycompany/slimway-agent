@@ -58,6 +58,40 @@
 - **Дубли аппаратов в составе (task 90, 24.11):** один аппарат не может повторяться ни внутри пула, ни между пулом и обычной строкой. Проверяется и на клиенте (`savePlan`, `SplitDialog`), и на сервере (`validateItems`, `/split`).
 
 ## Сделано
+### 01.12.2026 · task 119 · Флаг fitbase.disabled, зеркало продаж, импорт клиентов, остатки позиций, lifecycle пагинация
+
+**`src/core/featureFlags.ts`** — файл переписан: добавлена `isFitbaseDisabled()` (Supabase → `crm_settings` ключ `fitbase.disabled`, кэш 60 с) и `invalidateFbDisabledCache()` для инвалидации при смене флага.
+
+**`src/jobs/fitbaseSalesMirror.ts`** (новый) — `mirrorFitbaseOpsToCrm()`: берёт из `fitbase_operations` заказы, которых ещё нет в `crm_sales.fitbase_order_id`, и возвраты без `fitbase_step_id` в `crm_refunds`; создаёт продажи/возвраты с той же структурой, что история-импорт; использует `acquireLock`, пишет в `job_runs`.
+
+**`src/jobs/fitbaseHistoryImport.ts`** — два фикса:
+- Кассир/менеджер: `created_by_user.full_name ?? created_by_user.name` (был только `.name` → 515 продаж 0 ₸); то же для менеджера.
+- Существующая продажа при повторном импорте: теперь обновляет `subtotal`, `total`, `cashier`, `manager`, `paid_at` заголовка (`crm_sales`).
+- `plan_id` при upsert не затирается нулём (проверяется существующая запись, `effectivePlanId = matched?.id ?? existingPlan?.plan_id ?? null`).
+- `needs_split = true` не выставляется, если у абонемента уже есть позиции.
+- После upsert плана — если одна не-безлимитная позиция, обновляется её `sessions_left`.
+- Контракты 560/561: `payment_date` пустой → берётся `begin_date`.
+
+**`src/http/crm.ts`** — новые эндпоинты и изменения:
+- `GET /kviz/api/crm/settings/fitbase-status` — возвращает `{disabled, disabled_at, disabled_by}`.
+- `POST /kviz/api/crm/settings/fitbase-disable` — право `settings.fb_sync`, пишет в `crm_settings` + `crm_audit_log`, инвалидирует кэш.
+- `POST /kviz/api/crm/settings/fitbase-enable` — с `confirm: true`, те же права.
+- `POST /kviz/api/crm/fb-sync/sales-mirror/start` — запускает `mirrorFitbaseOpsToCrm()` фоном.
+- `POST /kviz/api/crm/fb-sync/clients/start` — импорт клиентов (перенесён из `/clients/fitbase-import`).
+- `GET /kviz/api/crm/fb-sync/clients/status` — прогресс.
+- `GET /kviz/api/crm/clients/:id/manager` — `{manager_name}` из `manager_user_id → app_users.display_name`.
+- `importOneFitbaseClient(fitbaseClientId, actor)` — экспортируемая функция; ищет `fitbase_clients_cache` → создаёт/связывает клиента CRM; при совпадении по телефону с пустым `fitbase_client_id` — проставляет id и пишет в audit_log.
+- Исправлен `runFitbaseImport()`: клиенты, у которых телефон уже есть в CRM, но `fitbase_client_id` пустой — связываются (не пропускаются).
+- `runCrmLifecycle()`: выборки `crm_client_plans` теперь постраничные по 1000 (цикл `for (let from=0;; from+=1000)`).
+
+**`src/index.ts`** — `isFitbaseDisabled()` вызывается в начале каждого `/run/*`-хэндлера Fitbase: `handleWatch`, `handleNewLeads`, `handleWatchBrief`, `handleInactive`, `handleLifecyclePlan`, `handleFitbaseOps`, `handleFitbaseCrmSync`, `handleCrmLeadsSync`, `handleScriptologReminders`, `handleFitbaseHistoryImport`. После `runFitbaseOps()` запускается `mirrorFitbaseOpsToCrm()` fire-and-forget.
+
+**`kviz/client/src/pages/crm/settings/FbSyncSettings.tsx`** — полная перезапись:
+- Новые карточки: `ClientsCard`, `SalesMirrorCard`.
+- `FullMigrationCard`: последовательные 5 шагов (Clients → History → Sales Mirror → Bookings → Leads), прогресс на экране, кнопка «Выключить Fitbase» после завершения.
+- `BookingsCard`: `showConfirm()` вместо `confirm()`.
+- Главный компонент: загружает статус Fitbase, показывает баннер «Fitbase отключён», рендерит карточки в порядке из ТЗ.
+
 ### 30.11.2026 · task 116.1 · Список диетологов по is_dietitian, пометка «не диетолог»
 
 **`src/http/crm.ts`**: `GET /crm/users/dietitians` — выборка через `.or('is_dietitian.eq.true,position_id.eq.{posId}')` вместо только по должности; каждый элемент получает флаг `is_active_dietitian`; если текущий назначенный уже не диетолог — включается с `is_active_dietitian: false`.

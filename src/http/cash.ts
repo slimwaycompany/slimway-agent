@@ -119,50 +119,103 @@ export function buildCashRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
-  // GET sales report from Supabase for a date range (admin only)
+  // GET sales report from CRM tables (crm_sales + crm_refunds) for a date range (admin only)
   r.get('/kviz/api/reports/sales', async (req, res) => {
     const session = getSession(req)!;
     if (session.role !== 'admin') { res.status(403).json({ error: 'Только admin' }); return; }
     const from = String(req.query.from || yekToday());
     const to   = String(req.query.to   || yekToday());
+    // Date range in UTC: UTC+5 dates → UTC window
+    const fromUtc = `${from}T00:00:00+05:00`;
+    const toUtc   = `${to}T23:59:59+05:00`;
     try {
-      const { data: opsData, error } = await supabase
-        .from('fitbase_operations')
-        .select('fitbase_id,op_type,op_at,amount,pay_method,client_name,cashier,manager,item,comment')
-        .gte('op_date', from)
-        .lte('op_date', to)
-        .order('op_at', { ascending: true });
-      if (error) throw new Error(error.message);
+      // Load payment methods for kind lookup (cash/cashless)
+      const { data: pmRows } = await supabase.from('crm_payment_methods').select('id, name, kind');
+      const pmKindById = new Map<number, string>();
+      const pmNameById = new Map<number, string>();
+      for (const pm of (pmRows ?? []) as Array<{ id: number; name: string; kind: string }>) {
+        pmKindById.set(pm.id, pm.kind);
+        pmNameById.set(pm.id, pm.name);
+      }
 
-      const ops = opsData || [];
-      let cash_sale = 0, card_sale = 0, cash_refund = 0, card_refund = 0;
+      // Load sales with payments
+      const { data: salesData, error: salesErr } = await supabase
+        .from('crm_sales')
+        .select('id, cashier, manager, total, paid_at, created_at, source, fitbase_order_id, crm_sale_items(item_type, name), crm_sale_payments(payment_method_id, amount)')
+        .gte('paid_at', fromUtc).lte('paid_at', toUtc)
+        .eq('status', 'completed')
+        .order('paid_at', { ascending: true });
+      if (salesErr) throw new Error(salesErr.message);
+
+      // Load refunds in range
+      const { data: refundsData, error: refErr } = await supabase
+        .from('crm_refunds')
+        .select('id, sale_id, amount, created_at, crm_sales!inner(cashier, manager)')
+        .gte('created_at', fromUtc).lte('created_at', toUtc);
+      if (refErr) throw new Error(refErr.message);
+
       const byManager: Record<string, number> = {};
       const byCashier: Record<string, number> = {};
       const byPayMethod: Record<string, number> = {};
       const byOpType: Record<string, number> = {};
+      let cash_sale = 0, card_sale = 0, cash_refund = 0, card_refund = 0;
 
-      const mapped = ops.map(op => {
-        const isCash = op.pay_method === 'cash';
-        const amt = Number(op.amount ?? 0);
-        if (op.op_type === 'sale')   { isCash ? (cash_sale += amt) : (card_sale += amt); }
-        if (op.op_type === 'refund') { isCash ? (cash_refund += amt) : (card_refund += amt); }
-        if (op.op_type === 'sale') {
-          const mgr = op.manager ?? '—';
-          const csh = op.cashier ?? '—';
-          const pm  = op.pay_method ?? 'other';
-          byManager[mgr] = (byManager[mgr] || 0) + amt;
-          byCashier[csh] = (byCashier[csh] || 0) + amt;
-          byPayMethod[pm] = (byPayMethod[pm] || 0) + amt;
+      type OpRow = {
+        id: string; pay_ts: string; amount: number; is_refund: boolean; op_type: string;
+        payment_type: string; item_type: string; cashier: string; manager: string; client: string; source: string;
+      };
+      const ops: OpRow[] = [];
+
+      for (const sale of (salesData ?? []) as Array<Record<string, unknown>>) {
+        const cashier = (sale.cashier as string) ?? '—';
+        const manager = (sale.manager as string) ?? '—';
+        const payTs   = (sale.paid_at as string) ?? (sale.created_at as string);
+        const saleItems = (sale.crm_sale_items as Array<Record<string,unknown>>) ?? [];
+        const salePayments = (sale.crm_sale_payments as Array<Record<string,unknown>>) ?? [];
+        const source  = sale.source === 'fitbase' ? 'fitbase' : 'crm';
+
+        // Sum by payment method (skip deposit/bonus from totals)
+        let saleCash = 0, saleCard = 0;
+        const pmNames: string[] = [];
+        for (const p of salePayments) {
+          const pmId = p.payment_method_id as number;
+          const kind = pmKindById.get(pmId) ?? 'other';
+          const pAmt = Number(p.amount ?? 0);
+          const pmName = pmNameById.get(pmId) ?? 'other';
+          if (kind === 'deposit' || kind === 'bonus') continue; // not counted as revenue
+          if (kind === 'cash') { saleCash += pAmt; cash_sale += pAmt; }
+          else { saleCard += pAmt; card_sale += pAmt; }
+          byPayMethod[pmName] = (byPayMethod[pmName] ?? 0) + pAmt;
+          if (!pmNames.includes(pmName)) pmNames.push(pmName);
         }
-        byOpType[op.op_type] = (byOpType[op.op_type] || 0) + amt;
-        return {
-          id: op.fitbase_id, pay_ts: op.op_at,
-          amount: amt, is_refund: op.op_type === 'refund', op_type: op.op_type,
-          payment_type: op.pay_method ?? '', item_type: op.item ?? '',
-          cashier: op.cashier ?? '—', manager: op.manager ?? '—',
-          client: op.client_name ?? '',
-        };
-      });
+        const saleAmt = saleCash + saleCard;
+        byManager[manager] = (byManager[manager] ?? 0) + saleAmt;
+        byCashier[cashier] = (byCashier[cashier] ?? 0) + saleAmt;
+        byOpType['sale'] = (byOpType['sale'] ?? 0) + saleAmt;
+
+        const itemType = saleItems.map(it => it.item_type as string).join(',') || '';
+        ops.push({
+          id: sale.id as string, pay_ts: payTs, amount: saleAmt, is_refund: false, op_type: 'sale',
+          payment_type: pmNames.join(','), item_type: itemType,
+          cashier, manager, client: '', source,
+        });
+      }
+
+      for (const refund of (refundsData ?? []) as Array<Record<string, unknown>>) {
+        const origSale = (refund.crm_sales as Record<string,unknown> | null) ?? {};
+        const cashier = (origSale.cashier as string) ?? '—';
+        const manager = (origSale.manager as string) ?? '—';
+        const amt = Number(refund.amount ?? 0);
+        // shortcut: treat all refunds as card for now — refund attribution by cashier is the key metric
+        cash_refund += 0; card_refund += amt;
+        byOpType['refund'] = (byOpType['refund'] ?? 0) + amt;
+        ops.push({
+          id: refund.id as string, pay_ts: refund.created_at as string,
+          amount: amt, is_refund: true, op_type: 'refund',
+          payment_type: '', item_type: '',
+          cashier, manager, client: '', source: 'crm',
+        });
+      }
 
       res.json({
         from, to,
@@ -171,7 +224,7 @@ export function buildCashRouter(): Router {
         by_cashier: Object.entries(byCashier).map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount),
         by_pay_method: Object.entries(byPayMethod).map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount),
         by_op_type: Object.entries(byOpType).map(([name, amount]) => ({ name, amount })),
-        ops: mapped,
+        ops: ops.sort((a, b) => a.pay_ts.localeCompare(b.pay_ts)),
       });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });

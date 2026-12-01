@@ -8,16 +8,16 @@
 |---|---|---|---|---|---|
 | Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 30.11.2026 | task 118.2: фикс SSE `event: live` (реалтайм сломан с task 111), бейдж Чаты по live-событию |
 | Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 30.11.2026 | task 116.1: app_users.is_dietitian, переключатель в карточке сотрудника, auth инжектирует reports.dietitian edit |
-| Агент воронки Fitbase | `modules/agent.md` | Агент и овчарка | 🟢 | 12.11.2026 | task 48: syncVisits date_to fix (Fitbase требует date_to для /schedule-registration) |
+| Агент воронки Fitbase | `modules/agent.md` | Агент и овчарка | 🟢 | 01.12.2026 | task 119: fitbase.disabled — все Fitbase-задачи уважают флаг; fitbaseSalesMirror — зеркало продаж каждые 15 мин |
 | Овчарка (окно уведомлений) | `modules/ovcharka.md` | Агент и овчарка | 🟢 | 19.11.2026 | task 72: sw.js не перехватывает navigate-запросы — FetchEvent network error исправлен |
 | Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 25.11.2026 | task 96: убрана кнопка «Закрытие смены» — перенесена в Кассу |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 26.11.2026 | task 108Б: интервал замеров из params.days метки, timerLabel(intervalDays) в карточке клиента |
-| Отчёты | `modules/reports.md` | Отчёты | 🟢 | 30.11.2026 | task 116.1: see_all фильтр в /reports/dietitian/clients — без see_all только свои клиенты |
+| Отчёты | `modules/reports.md` | Отчёты | 🟢 | 01.12.2026 | task 119: GET /reports/sales переключён на crm_sales+crm_sale_items+crm_payment_methods+crm_refunds |
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 17.11.2026 | task 64: живой фон (blob-анимация), тени/стекло/покачивание, переходы слайдов, точки, прогресс, блик, вспышка, эффекты в редакторе |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 16.11.2026 | task 48-4: trial_24h без подарка; safeDeleteDelayed — cancelled только после OK/404 |
-| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 30.11.2026 | task 116.1: GET /crm/users/dietitians — is_dietitian OR position, is_active_dietitian flag, «(не диетолог)» в выпадашке |
-| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 26.11.2026 | task 108A: печать закрытия смены — Excel-шаблон один в один (closingDocHtml → TEMPLATE + placeholders, branch info в closing_doc) |
+| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 01.12.2026 | task 119: fitbase.disabled флаг, зеркало продаж (fitbaseSalesMirror), importOneFitbaseClient, lifecycle пагинация, FbSyncSettings редизайн |
+| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 01.12.2026 | task 119: менеджер ≠ кассир (дефолт «не выбран», автозаполнение из manager_user_id), закрыт баг 515 продаж 0₸ |
 | CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 30.11.2026 | task 116: booking_tag_ids, GET /bookings/:id/details, BookingDetailModal редизайн 5 блоков, ПКМ «Заявка в воронке» |
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 30.11.2026 | task 116: fetchAll в движке автоматизации, дубли заявок по phone, back-fill client_id, кнопка «Включить» |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |

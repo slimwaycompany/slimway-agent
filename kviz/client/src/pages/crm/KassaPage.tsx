@@ -329,7 +329,7 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
   const [client, setClient] = useState<ClientSearch | null | 'guest'>(null);
   const [clientSearch, setClientSearch] = useState('');
   const [clientResults, setClientResults] = useState<ClientSearch[]>([]);
-  const [manager, setManager] = useState(displayName);
+  const [manager, setManager] = useState('');
   const [cart, setCart] = useState<CartItem[]>([]);
   const [discountKind, setDiscountKind] = useState<'none' | 'promo' | 'admin'>('none');
   const [promoCode, setPromoCode] = useState('');
@@ -357,10 +357,14 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
     api('GET', '/kviz/api/crm/device-types').then(({ data }) => { if (Array.isArray(data)) setDeviceTypes(data); });
   }, []);
 
-  // Load balance when client selected
+  // Load balance and manager when client selected
   useEffect(() => {
     if (!clientId) { setBalanceInfo(null); return; }
     api('GET', `/kviz/api/crm/clients/${clientId}/balance`).then(({ data }) => setBalanceInfo(data));
+    api('GET', `/kviz/api/crm/clients/${clientId}/manager`).then(({ data }) => {
+      const name = (data as Record<string, unknown>)?.manager_name as string | null;
+      if (name) setManager(name);
+    });
   }, [clientId]);
 
   const doClientSearch = useCallback((q: string) => {
@@ -545,6 +549,7 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
         {showProfileWarn && <span style={{ fontSize: 12, color: 'var(--warning)', background: 'var(--warning-soft)', padding: '2px 8px', borderRadius: 4 }}>⚠ Анкета не заполнена</span>}
         {/* Manager */}
         <select style={{ ...S.inp, width: 160 }} value={manager} onChange={e => setManager(e.target.value)}>
+          <option value="">— Менеджер не выбран —</option>
           {users.map(u => <option key={u.display_name} value={u.display_name}>{u.display_name}</option>)}
         </select>
       </div>

@@ -45,6 +45,8 @@ import { buildControl2Router } from './http/control2';
 import { runControl2, runControl2Range } from './jobs/control2';
 import { buildWebhookRoute } from './http/chats';
 import { seedDefaultVersions } from './control/lineVersions';
+import { isFitbaseDisabled } from './core/featureFlags';
+import { mirrorFitbaseOpsToCrm } from './jobs/fitbaseSalesMirror';
 
 const PROCESS_STARTED_AT = new Date().toISOString();
 
@@ -124,6 +126,7 @@ async function handleWatch(req: express.Request, res: express.Response): Promise
   if (!checkSecret(req)) {
     res.status(401).json({ error: 'Unauthorized' }); return;
   }
+  if (await isFitbaseDisabled()) { res.json({ status: 'skipped', reason: 'Fitbase отключён' }); return; }
   if (!isInWatchWindow()) {
     await insertRun(WATCH_JOB, 'skipped', 0, null, null);
     res.json({ status: 'skipped', reason: 'outside watch window' }); return;
@@ -144,6 +147,7 @@ async function handleNewLeads(req: express.Request, res: express.Response): Prom
   if (!checkSecret(req)) {
     res.status(401).json({ error: 'Unauthorized' }); return;
   }
+  if (await isFitbaseDisabled()) { res.json({ status: 'skipped', reason: 'Fitbase отключён' }); return; }
   if (!isInWatchWindow()) {
     await insertRun(NEW_LEADS_JOB, 'skipped', 0, null, null);
     res.json({ status: 'skipped', reason: 'outside watch window' }); return;
@@ -164,6 +168,7 @@ async function handleWatchBrief(req: express.Request, res: express.Response): Pr
   if (!checkSecret(req)) {
     res.status(401).json({ error: 'Unauthorized' }); return;
   }
+  if (await isFitbaseDisabled()) { res.json({ status: 'skipped', reason: 'Fitbase отключён' }); return; }
   const locked = await acquireLock(BRIEF_JOB, 5 * 60);
   if (!locked) {
     res.json({ status: 'already_running' }); return;
@@ -212,6 +217,7 @@ async function handleInactive(req: express.Request, res: express.Response): Prom
   if (!checkSecret(req)) {
     res.status(401).json({ error: 'Unauthorized' }); return;
   }
+  if (await isFitbaseDisabled()) { await insertRun(INACTIVE_JOB, 'skipped', 0, null, null); res.json({ status: 'skipped', reason: 'Fitbase отключён' }); return; }
   if (!isInWorkWindow()) {
     await insertRun(INACTIVE_JOB, 'skipped', 0, null, null);
     res.json({ status: 'skipped', reason: 'outside work window' }); return;
@@ -232,6 +238,7 @@ async function handleLifecyclePlan(req: express.Request, res: express.Response):
   if (!checkSecret(req)) {
     res.status(401).json({ error: 'Unauthorized' }); return;
   }
+  if (await isFitbaseDisabled()) { res.json({ status: 'skipped', reason: 'Fitbase отключён' }); return; }
   if (isDry('lifecycle')) {
     res.json({ status: 'dry_run', message: 'LIFECYCLE_DRY_RUN=true — set to false in env to enable' }); return;
   }
@@ -251,10 +258,12 @@ app.post('/run/lifecycle-plan', handleLifecyclePlan);
 // fitbase-ops sync: fire-and-forget with lock
 async function handleFitbaseOps(req: express.Request, res: express.Response): Promise<void> {
   if (!checkSecret(req)) { res.status(401).json({ error: 'Unauthorized' }); return; }
+  if (await isFitbaseDisabled()) { res.json({ status: 'skipped', reason: 'Fitbase отключён' }); return; }
   const locked = await acquireLock(FITBASE_OPS_JOB, 10 * 60);
   if (!locked) { res.json({ status: 'already_running' }); return; }
   res.status(202).json({ status: 'accepted', job: FITBASE_OPS_JOB });
-  executeJob(FITBASE_OPS_JOB, runFitbaseOps);
+  // Also run sales mirror after ops (Part 3)
+  executeJob(FITBASE_OPS_JOB, async () => { await runFitbaseOps(); mirrorFitbaseOpsToCrm().catch(console.error); });
 }
 app.get('/run/fitbase-ops',  handleFitbaseOps);
 app.post('/run/fitbase-ops', handleFitbaseOps);
@@ -262,6 +271,7 @@ app.post('/run/fitbase-ops', handleFitbaseOps);
 // fitbase-crm-sync: leads + visits
 async function handleFitbaseCrmSync(req: express.Request, res: express.Response): Promise<void> {
   if (!checkSecret(req)) { res.status(401).json({ error: 'Unauthorized' }); return; }
+  if (await isFitbaseDisabled()) { res.json({ status: 'skipped', reason: 'Fitbase отключён' }); return; }
   const locked = await acquireLock('fitbase-crm-sync', 10 * 60);
   if (!locked) { res.json({ status: 'already_running' }); return; }
   res.status(202).json({ status: 'accepted', job: 'fitbase-crm-sync' });
@@ -273,6 +283,7 @@ app.post('/run/fitbase-crm-sync', handleFitbaseCrmSync);
 // crm-leads-sync: sync funnels + leads + tasks from Fitbase, every 5 min
 async function handleCrmLeadsSync(req: express.Request, res: express.Response): Promise<void> {
   if (!checkSecret(req)) { res.status(401).json({ error: 'Unauthorized' }); return; }
+  if (await isFitbaseDisabled()) { res.json({ status: 'skipped', reason: 'Fitbase отключён' }); return; }
   const locked = await acquireLock('crm-leads-sync', 5 * 60);
   if (!locked) { res.json({ status: 'already_running' }); return; }
   res.status(202).json({ status: 'accepted', job: 'crm-leads-sync' });
@@ -442,6 +453,7 @@ app.post('/run/crm-fill-plan-prices', handleCrmFillPlanPrices);
 // scriptolog-reminders: every 15 min 09:00-22:00 Almaty (window checked inside job)
 async function handleScriptologReminders(req: express.Request, res: express.Response): Promise<void> {
   if (!checkSecret(req)) { res.status(401).json({ error: 'Unauthorized' }); return; }
+  if (await isFitbaseDisabled()) { res.json({ status: 'skipped', reason: 'Fitbase отключён' }); return; }
   const locked = await acquireLock(REMINDERS_JOB, 5 * 60);
   if (!locked) { res.json({ status: 'already_running' }); return; }
   res.status(202).json({ status: 'accepted', job: REMINDERS_JOB });
@@ -545,6 +557,7 @@ app.post('/run/pbx-sync', handlePbxSync);
 // fitbase-history-import — start full or nightly history import
 async function handleFitbaseHistoryImport(req: express.Request, res: express.Response): Promise<void> {
   if (!checkSecret(req)) { res.status(401).json({ error: 'Unauthorized' }); return; }
+  if (await isFitbaseDisabled()) { res.json({ status: 'skipped', reason: 'Fitbase отключён' }); return; }
   const kind = (req.query.kind === 'nightly' ? 'nightly' : 'full') as 'full' | 'nightly';
   const job = startHistoryImport(kind);
   if (!job) { res.status(409).json({ error: 'Импорт уже идёт', ...getHistoryImportJob() }); return; }
@@ -582,6 +595,11 @@ async function handleRun(req: express.Request, res: express.Response): Promise<v
   const handler = JOBS[jobName];
   if (!handler) {
     res.status(404).json({ error: `Unknown job: ${jobName}` }); return;
+  }
+
+  if (await isFitbaseDisabled()) {
+    await insertRun(jobName, 'skipped', 0, null, null);
+    res.json({ status: 'skipped', reason: 'Fitbase отключён' }); return;
   }
 
   if (!isInWorkWindow()) {

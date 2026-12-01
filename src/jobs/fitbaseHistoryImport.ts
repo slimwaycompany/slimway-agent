@@ -443,28 +443,58 @@ export async function runFitbaseHistoryImport(kind: 'full' | 'nightly', clientId
             && matched.deviceCount > 1
             && (status === 'active' || status === 'not_activated');
 
-          const { error: planErr } = await supabase.from('crm_client_plans').upsert({
+          // Preserve plan_id if name match failed; don't set needs_split when items already exist
+          const { data: existingPlan } = await supabase
+            .from('crm_client_plans')
+            .select('id, plan_id, crm_client_plan_items(id)')
+            .eq('fitbase_contract_id', Number(contract.id))
+            .maybeSingle();
+          const effectivePlanId   = matched?.id ?? (existingPlan as Record<string,unknown> | null)?.plan_id as string | null ?? null;
+          const hasItems          = (((existingPlan as Record<string,unknown> | null)?.crm_client_plan_items as unknown[] | undefined)?.length ?? 0) > 0;
+          const effectiveNeedsSplit = needsSplit && !hasItems;
+
+          const { data: upsertedPlan, error: planErr } = await supabase.from('crm_client_plans').upsert({
             client_id:            clientId,
             fitbase_contract_id:  Number(contract.id),
             source:               'fitbase',
             kind:                 'abonement',
             name:                 planName || null,
-            plan_id:              matched?.id ?? null,
+            plan_id:              effectivePlanId,
             status,
             sessions_total:       sessionsTotal,
             sessions_left:        sessionsLeft,
-            purchased_at:         toDate(contract.payment_date),
+            purchased_at:         toDate(contract.payment_date) ?? toDate(contract.begin_date),
             planned_start_date:   toDate(contract.begin_date),
             activated_at:         toDate(contract.activation_date),
             valid_until:          toDate(contract.end_date),
-            needs_split:          needsSplit,
-          }, { onConflict: 'fitbase_contract_id' });
+            needs_split:          effectiveNeedsSplit,
+          }, { onConflict: 'fitbase_contract_id' }).select('id').single();
 
           if (planErr) {
             const msg = `client ${fid} contract ${contract.id}: ${planErr.message}`;
             console.error('[history-import]', msg);
             job.errors.push(msg);
-          } else { job.stats.plans_upserted++; cPlans++; }
+          } else {
+            job.stats.plans_upserted++; cPlans++;
+            // Propagate sessions_left to crm_client_plan_items for single-item plans (Part 5)
+            const planId = (upsertedPlan as { id: string } | null)?.id;
+            if (planId && sessionsLeft !== null && (status === 'active' || status === 'not_activated' || status === 'frozen')) {
+              const { data: pitems } = await supabase
+                .from('crm_client_plan_items')
+                .select('id, is_unlimited, sessions_total, sessions_left')
+                .eq('client_plan_id', planId);
+              const nonUnlimited = ((pitems ?? []) as Record<string,unknown>[]).filter(it => !it.is_unlimited);
+              if (nonUnlimited.length === 1) {
+                const it = nonUnlimited[0] as { id: string; sessions_total: number; sessions_left: number };
+                const newTotal = (it.sessions_total != null && sessionsLeft > it.sessions_total) ? sessionsLeft : (it.sessions_total ?? null);
+                await supabase.from('crm_client_plan_items')
+                  .update({ sessions_left: sessionsLeft, ...(newTotal !== it.sessions_total ? { sessions_total: newTotal } : {}) })
+                  .eq('id', it.id);
+              } else if (nonUnlimited.length === 0 && (pitems ?? []).length === 0) {
+                job.errors.push(`client ${fid} contract ${contract.id}: no plan items — run bookings import`);
+              }
+            }
+          }
         }
       } catch (e) {
         const msg = `client ${fid} contracts: ${(e as Error).message ?? String(e)}`;
@@ -580,12 +610,20 @@ export async function runFitbaseHistoryImport(kind: 'full' | 'nightly', clientId
           }
           if (!orderValid) continue;
 
-          const total   = orderSteps.reduce((acc, s) => acc + Number(s.amount), 0);
-          const cashier = ((orderSteps[0].created_by_user as Record<string,unknown> | null)?.name ?? null) as string | null;
-          const manager = ((orderSteps[0].manager as Record<string,unknown> | null)?.name ?? null) as string | null;
-          const paidAt  = tsToIso(orderSteps[0].pay_date ?? orderSteps[0].created_at);
+          const total      = orderSteps.reduce((acc, s) => acc + Number(s.amount), 0);
+          const cbu        = orderSteps[0].created_by_user as Record<string,unknown> | null;
+          const cashier    = ((cbu?.full_name ?? cbu?.name) as string | null) ?? null;
+          const mgr        = orderSteps[0].manager as Record<string,unknown> | null;
+          const manager    = ((mgr?.full_name ?? mgr?.name) as string | null) ?? null;
+          const paidAt     = tsToIso(orderSteps[0].pay_date ?? orderSteps[0].created_at);
 
           let saleId = existingSale ? (existingSale as { id: string }).id : '';
+
+          if (!isNewSale) {
+            // Fix stale header data (closes 515 sales with 0₸ bug)
+            await supabase.from('crm_sales').update({ subtotal: total, total, cashier, manager, paid_at: paidAt }).eq('id', saleId);
+          }
+
           if (isNewSale) {
             const { data: saleRow, error: saleErr } = await supabase
               .from('crm_sales')

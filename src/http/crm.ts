@@ -182,12 +182,19 @@ export async function runCrmLifecycle(): Promise<Record<string, number>> {
   let activated = 0, expired = 0;
 
   // Activate: not_activated where planned_start_date <= today OR auto_activate_on <= today
-  const { data: toActivate } = await supabase.from('crm_client_plans')
-    .select('id, plan_id, planned_start_date, auto_activate_on')
-    .eq('status', 'not_activated')
-    .or(`planned_start_date.lte.${today},auto_activate_on.lte.${today}`);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const toActivateAll: any[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data } = await supabase.from('crm_client_plans')
+      .select('id, plan_id, planned_start_date, auto_activate_on')
+      .eq('status', 'not_activated')
+      .or(`planned_start_date.lte.${today},auto_activate_on.lte.${today}`)
+      .range(from, from + 999);
+    toActivateAll.push(...(data ?? []));
+    if ((data ?? []).length < 1000) break;
+  }
 
-  for (const cp of toActivate || []) {
+  for (const cp of toActivateAll || []) {
     const startDate = cp.planned_start_date || today;
     const { data: plan } = await supabase.from('crm_plans')
       .select('validity_days, extra_days').eq('id', cp.plan_id).single();
@@ -208,12 +215,19 @@ export async function runCrmLifecycle(): Promise<Record<string, number>> {
     }
   }
 
-  // Expire: active where today > coalesce(extra_until, valid_until)
-  const { data: toExpire } = await supabase.from('crm_client_plans')
-    .select('id, valid_until, extra_until')
-    .eq('status', 'active');
+  // Expire: active where today > coalesce(extra_until, valid_until) — paginated
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const toExpireAll: any[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data } = await supabase.from('crm_client_plans')
+      .select('id, valid_until, extra_until')
+      .eq('status', 'active')
+      .range(from, from + 999);
+    toExpireAll.push(...(data ?? []));
+    if ((data ?? []).length < 1000) break;
+  }
 
-  for (const cp of toExpire || []) {
+  for (const cp of toExpireAll || []) {
     const deadline = cp.extra_until || cp.valid_until;
     if (!deadline) continue;
     if (today > deadline) {
@@ -244,19 +258,67 @@ interface ImportJob {
 }
 let fitbaseImportJob: ImportJob | null = null;
 
+// Import (or link) a single Fitbase client into crm_clients. Returns crm_clients.id or null.
+export async function importOneFitbaseClient(fitbaseClientId: number, actor = 'fitbase_import'): Promise<string | null> {
+  const { data: cRow } = await supabase.from('fitbase_clients_cache')
+    .select('fitbase_client_id,phone,name').eq('fitbase_client_id', fitbaseClientId).maybeSingle();
+  if (!cRow) return null;
+
+  const fitId = String(cRow.fitbase_client_id || '');
+  const fullName = String(cRow.name || '').trim();
+  const phone = cRow.phone ? (normalizePhone(cRow.phone) ?? null) : null;
+  if (!fullName) return null;
+
+  // 1. Already linked by fitbase_client_id?
+  const { data: byFb } = await supabase.from('crm_clients')
+    .select('id').eq('fitbase_client_id', fitbaseClientId).eq('is_deleted', false).maybeSingle();
+  if (byFb) return (byFb as { id: string }).id;
+
+  // 2. Phone match without fitbase_client_id → link
+  if (phone) {
+    const { data: byPhone } = await supabase.from('crm_clients')
+      .select('id,fitbase_client_id').eq('phone', phone).eq('is_deleted', false).maybeSingle();
+    if (byPhone) {
+      const bp = byPhone as { id: string; fitbase_client_id: string | null };
+      if (!bp.fitbase_client_id) {
+        await supabase.from('crm_clients').update({ fitbase_client_id: fitId }).eq('id', bp.id);
+        await writeAudit('client', bp.id, 'fitbase_link', actor);
+        return bp.id;
+      }
+      // Different fitbase_client_id → conflict, return existing id but don't overwrite
+      return bp.id;
+    }
+  }
+
+  // 3. Create new
+  const { data: newRow, error } = await supabase.from('crm_clients').insert({
+    branch_id: BRANCH_ID, full_name: fullName, phone,
+    fitbase_client_id: fitId || null,
+    source: 'fitbase_import', status: 'active', is_deleted: false,
+    profile_complete: false, created_by: actor,
+  }).select('id').single();
+  if (error) return null;
+  return (newRow as { id: string }).id;
+}
+
 async function runFitbaseImport(): Promise<void> {
   const job = fitbaseImportJob!;
   try {
+    // Refresh fitbase_clients_cache before import
     const { data: cache } = await supabase.from('fitbase_clients_cache').select('fitbase_client_id,phone,name').limit(10000);
     job.total = (cache || []).length;
 
     const { data: existing } = await supabase.from('crm_clients')
       .select('id,fitbase_client_id,phone').eq('is_deleted', false).limit(10000);
     const byFitId = new Map<string, string>();
+    const byPhone = new Map<string, { id: string; fitbase_client_id: string | null }>();
     const existingPhones = new Set<string>();
     for (const c of existing || []) {
       if (c.fitbase_client_id) byFitId.set(String(c.fitbase_client_id), c.id);
-      if (c.phone) existingPhones.add(c.phone);
+      if (c.phone) {
+        existingPhones.add(c.phone);
+        byPhone.set(c.phone, { id: c.id, fitbase_client_id: c.fitbase_client_id ?? null });
+      }
     }
 
     const toInsert: Record<string, unknown>[] = [];
@@ -275,8 +337,16 @@ async function runFitbaseImport(): Promise<void> {
         job.updated++; job.processed++;
       } else {
         if (phone && existingPhones.has(phone)) {
-          job.skipped++; job.processed++;
-          if (job.errors.length < 20) job.errors.push(`${fitId}: телефон уже есть`);
+          const existingByPhone = byPhone.get(phone);
+          if (existingByPhone && !existingByPhone.fitbase_client_id && fitId) {
+            // Link by phone
+            await supabase.from('crm_clients').update({ fitbase_client_id: fitId }).eq('id', existingByPhone.id);
+            await writeAudit('client', existingByPhone.id, 'fitbase_link', 'fitbase_import');
+            job.updated++; job.processed++;
+          } else {
+            job.skipped++; job.processed++;
+            if (job.errors.length < 20) job.errors.push(`${fitId}: телефон уже привязан`);
+          }
           continue;
         }
         toInsert.push({
@@ -4029,6 +4099,93 @@ export function buildCrmRouter(): Router {
     }
     await resetBookingsCheckpoint();
     res.json({ ok: true });
+  });
+
+  // ── Fitbase disabled flag (Part 1) ───────────────────────────────────────────
+
+  r.get('/kviz/api/crm/settings/fitbase-status', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'settings.fb_sync', 'view', session)) return;
+    const { data } = await supabase.from('crm_settings').select('value').eq('branch_id', BRANCH_ID).eq('key', 'fitbase.disabled').maybeSingle();
+    const { data: meta } = await supabase.from('crm_settings').select('value').eq('branch_id', BRANCH_ID).eq('key', 'fitbase.disabled_meta').maybeSingle();
+    res.json({
+      disabled: data?.value === 'true' || data?.value === true,
+      meta: meta?.value ?? null,
+    });
+  });
+
+  r.post('/kviz/api/crm/settings/fitbase-disable', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'settings.fb_sync', 'edit', session)) return;
+    try {
+      const actor = session!.display_name;
+      const meta = { disabled_at: new Date().toISOString(), disabled_by: actor };
+      await supabase.from('crm_settings').upsert({ branch_id: BRANCH_ID, key: 'fitbase.disabled', value: 'true' }, { onConflict: 'branch_id,key' });
+      await supabase.from('crm_settings').upsert({ branch_id: BRANCH_ID, key: 'fitbase.disabled_meta', value: meta }, { onConflict: 'branch_id,key' });
+      await writeAudit('crm_settings', BRANCH_ID, 'fitbase.disabled=true', actor);
+      const { invalidateFbDisabledCache } = await import('../core/featureFlags');
+      invalidateFbDisabledCache();
+      res.json({ ok: true, meta });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.post('/kviz/api/crm/settings/fitbase-enable', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'settings.fb_sync', 'edit', session)) return;
+    const b = req.body as Record<string, unknown>;
+    if (!b.confirm) { res.status(400).json({ error: 'Требуется подтверждение (confirm: true)' }); return; }
+    try {
+      const actor = session!.display_name;
+      await supabase.from('crm_settings').upsert({ branch_id: BRANCH_ID, key: 'fitbase.disabled', value: 'false' }, { onConflict: 'branch_id,key' });
+      await writeAudit('crm_settings', BRANCH_ID, 'fitbase.disabled=false', actor);
+      const { invalidateFbDisabledCache } = await import('../core/featureFlags');
+      invalidateFbDisabledCache();
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Fitbase sales mirror (Part 3) ─────────────────────────────────────────────
+
+  r.post('/kviz/api/crm/fb-sync/sales-mirror/start', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'settings.fb_sync', 'edit', session)) return;
+    const { mirrorFitbaseOpsToCrm } = await import('../jobs/fitbaseSalesMirror');
+    res.json({ status: 'started' });
+    mirrorFitbaseOpsToCrm().catch(console.error);
+  });
+
+  // ── Clients import (Part 4) ───────────────────────────────────────────────────
+
+  r.post('/kviz/api/crm/fb-sync/clients/start', (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    if (fitbaseImportJob?.status === 'running') {
+      res.status(409).json({ error: 'Импорт уже идёт', ...fitbaseImportJob }); return;
+    }
+    fitbaseImportJob = { status: 'running', total: 0, processed: 0, added: 0, updated: 0, skipped: 0, errors: [] };
+    res.json({ status: 'started' });
+    runFitbaseImport().catch(e => {
+      if (fitbaseImportJob) { fitbaseImportJob.status = 'error'; fitbaseImportJob.errors.push(String(e)); }
+    });
+  });
+
+  r.get('/kviz/api/crm/fb-sync/clients/status', (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    if (!fitbaseImportJob) { res.json({ status: 'idle' }); return; }
+    res.json(fitbaseImportJob);
+  });
+
+  // ── Client manager name (Part 7) ──────────────────────────────────────────────
+
+  r.get('/kviz/api/crm/clients/:id/manager', async (req, res) => {
+    if (!requireAuth(req, res)) return;
+    try {
+      const { data: client } = await supabase.from('crm_clients')
+        .select('manager_user_id').eq('id', req.params.id).maybeSingle();
+      if (!client?.manager_user_id) { res.json({ manager_name: null }); return; }
+      const { data: user } = await supabase.from('app_users')
+        .select('display_name').eq('id', client.manager_user_id as string).maybeSingle();
+      res.json({ manager_name: (user as Record<string,unknown> | null)?.display_name ?? null });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
   // ── InBody ↔ CRM client link ──────────────────────────────────────────────────

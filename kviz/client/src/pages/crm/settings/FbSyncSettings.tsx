@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { FbImportModal } from '../FunnelsSettings';
+import { showConfirm } from '../../../lib/confirm';
+import { toast } from '../../../lib/toast';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -30,7 +32,21 @@ interface HiJob {
   finished_at?: string;
 }
 
+interface ImportJob {
+  status: string;
+  total?: number;
+  processed?: number;
+  added?: number;
+  updated?: number;
+  skipped?: number;
+  errors?: string[];
+}
+
+interface MirrorResult { sales_created?: number; refunds_created?: number; errors?: string[] }
+
 interface CrmFunnel { id: string; name: string }
+
+interface FbStatus { disabled: boolean; meta?: { disabled_at?: string; disabled_by?: string } | null }
 
 // ── API ────────────────────────────────────────────────────────────────────────
 
@@ -57,27 +73,181 @@ function statusColor(s: string) {
 
 // ── Card skeleton ──────────────────────────────────────────────────────────────
 
-function Card({ title, children }: { title: string; children: React.ReactNode }) {
+function Card({ title, children, accent }: { title: string; children: React.ReactNode; accent?: boolean }) {
   return (
-    <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '16px 18px', marginBottom: 16 }}>
+    <div style={{ background: 'var(--surface)', border: `1px solid ${accent ? 'var(--primary)' : 'var(--border)'}`, borderRadius: 12, padding: '16px 18px', marginBottom: 16 }}>
       <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text)', marginBottom: 12 }}>{title}</div>
       {children}
     </div>
   );
 }
 
-function Btn({ onClick, loading, children, danger }: { onClick: () => void; loading?: boolean; children: React.ReactNode; danger?: boolean }) {
+function Btn({ onClick, loading, children, danger, outline }: { onClick: () => void; loading?: boolean; children: React.ReactNode; danger?: boolean; outline?: boolean }) {
   return (
     <button onClick={onClick} disabled={loading}
-      style={{ padding: '7px 16px', background: danger ? 'var(--danger)' : 'var(--primary)', color: '#fff', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 700, cursor: loading ? 'wait' : 'pointer', fontFamily: 'inherit' }}>
+      style={{ padding: '7px 16px', background: outline ? 'transparent' : (danger ? 'var(--danger)' : 'var(--primary)'), color: outline ? 'var(--text)' : '#fff', border: outline ? '1px solid var(--border)' : 'none', borderRadius: 8, fontSize: 13, fontWeight: 700, cursor: loading ? 'wait' : 'pointer', fontFamily: 'inherit', minHeight: 36 }}>
       {loading ? '…' : children}
     </button>
   );
 }
 
+function StatusBox({ job }: { job: ImportJob | HiJob | BookingsJob | MirrorResult | null }) {
+  if (!job) return null;
+  const status = (job as ImportJob).status ?? 'done';
+  if (!status || status === 'idle') return null;
+  return (
+    <div style={{ background: 'var(--surface-2)', borderRadius: 8, padding: '8px 12px', marginBottom: 10, fontSize: 12 }}>
+      <span style={{ fontWeight: 700, color: statusColor(status) }}>
+        {status === 'running' ? 'Идёт…' : status === 'done' ? 'Готово' : status === 'error' ? 'Ошибка' : status}
+      </span>
+      {(job as HiJob).total_clients ? (
+        <span style={{ color: 'var(--text-2)', marginLeft: 8 }}>{(job as HiJob).done_clients ?? 0} / {(job as HiJob).total_clients} клиентов</span>
+      ) : (job as ImportJob).total ? (
+        <span style={{ color: 'var(--text-2)', marginLeft: 8 }}>{(job as ImportJob).processed ?? 0} / {(job as ImportJob).total}</span>
+      ) : null}
+      {(job as HiJob).finished_at && <span style={{ color: 'var(--text-3)', marginLeft: 8 }}>в {fmtTime((job as HiJob).finished_at)}</span>}
+    </div>
+  );
+}
+
+// ── Clients import card ────────────────────────────────────────────────────────
+
+function ClientsCard({ disabled }: { disabled: boolean }) {
+  const [job, setJob] = useState<ImportJob | null>(null);
+  const [err, setErr] = useState('');
+  const [loading, setLoading] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    poll();
+    return () => { if (timerRef.current) clearInterval(timerRef.current); };
+  }, []);
+
+  async function poll() {
+    try {
+      const { ok, data } = await apiFetch('/kviz/api/crm/fb-sync/clients/status');
+      if (ok) setJob(data as ImportJob);
+    } catch {}
+  }
+
+  async function start() {
+    setErr('');
+    setLoading(true);
+    try {
+      const { ok, data } = await apiFetch('/kviz/api/crm/fb-sync/clients/start', 'POST');
+      if (!ok) { setErr((data as Record<string,unknown>)?.error as string ?? 'Ошибка'); setLoading(false); return; }
+      timerRef.current = setInterval(poll, 2500);
+      poll();
+    } catch { setErr('Не удалось запустить'); }
+    setLoading(false);
+  }
+
+  const running = job?.status === 'running';
+
+  return (
+    <Card title="Клиенты">
+      <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>
+        Переносит клиентов из Fitbase в CRM. Находит совпадения по телефону — связывает, не дублирует.
+      </div>
+      <StatusBox job={job} />
+      {err && <div style={{ color: 'var(--danger)', fontSize: 12, marginBottom: 8 }}>{err}</div>}
+      <Btn onClick={start} loading={loading || running} danger={false}>
+        {running ? 'Идёт импорт…' : 'Импортировать клиентов'}
+      </Btn>
+    </Card>
+  );
+}
+
+// ── History import card ────────────────────────────────────────────────────────
+
+function HistoryCard({ disabled }: { disabled: boolean }) {
+  const [job, setJob]     = useState<HiJob | null>(null);
+  const [err, setErr]     = useState('');
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    poll();
+    return () => { if (timerRef.current) clearInterval(timerRef.current); };
+  }, []);
+
+  async function poll() {
+    try {
+      const { ok, data } = await apiFetch('/kviz/api/crm/fitbase-history-import/status');
+      if (ok) setJob(data as HiJob);
+    } catch {}
+  }
+
+  async function start(kind: 'full' | 'nightly') {
+    setErr('');
+    try {
+      const { ok, data, status } = await apiFetch('/kviz/api/crm/fitbase-history-import', 'POST', { kind });
+      if (!ok && status !== 409) { setErr((data as Record<string,unknown>)?.error as string ?? 'Ошибка'); return; }
+      timerRef.current = setInterval(poll, 2500);
+      poll();
+    } catch { setErr('Не удалось запустить'); }
+  }
+
+  const running = job?.status === 'running';
+
+  return (
+    <Card title="История покупок и посещений">
+      <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>
+        Полный / ночной импорт абонементов, продаж и визитов из Fitbase в историю клиентов CRM.
+      </div>
+      <StatusBox job={job} />
+      {job?.stats && (
+        <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 8 }}>
+          Планы: {job.stats.plans_upserted} · продажи: {job.stats.sales_upserted} · визиты: {job.stats.visits_upserted}
+        </div>
+      )}
+      {err && <div style={{ color: 'var(--danger)', fontSize: 12, marginBottom: 8 }}>{err}</div>}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <Btn onClick={() => start('nightly')} loading={running}>
+          {running ? 'Идёт импорт…' : 'Ночной импорт'}
+        </Btn>
+        <Btn outline onClick={() => start('full')} loading={running}>Полный (медленно)</Btn>
+      </div>
+    </Card>
+  );
+}
+
+// ── Sales mirror card ──────────────────────────────────────────────────────────
+
+function SalesMirrorCard({ disabled }: { disabled: boolean }) {
+  const [result, setResult] = useState<MirrorResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState('');
+
+  async function run() {
+    setErr(''); setLoading(true);
+    try {
+      const { ok, data } = await apiFetch('/kviz/api/crm/fb-sync/sales-mirror/start', 'POST');
+      if (!ok) { setErr((data as Record<string,unknown>)?.error as string ?? 'Ошибка'); }
+      else { setResult(data as MirrorResult); toast.success('Синхронизация запущена'); }
+    } catch { setErr('Ошибка'); }
+    setLoading(false);
+  }
+
+  return (
+    <Card title="Касса Fitbase → CRM">
+      <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>
+        Переносит новые продажи и возвраты из Fitbase-кассы в CRM. Автоматически каждые 15 мин вместе с обновлением кассы.
+      </div>
+      {result && (
+        <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 8 }}>
+          Создано продаж: {result.sales_created ?? 0} · возвратов: {result.refunds_created ?? 0}
+          {(result.errors?.length ?? 0) > 0 && <span style={{ color: 'var(--danger)' }}> · ошибок: {result.errors!.length}</span>}
+        </div>
+      )}
+      {err && <div style={{ color: 'var(--danger)', fontSize: 12, marginBottom: 8 }}>{err}</div>}
+      <Btn onClick={run} loading={loading}>Синхронизировать сейчас</Btn>
+    </Card>
+  );
+}
+
 // ── Bookings import card ───────────────────────────────────────────────────────
 
-function BookingsCard() {
+function BookingsCard({ disabled }: { disabled: boolean }) {
   const [job, setJob]         = useState<BookingsJob | null>(null);
   const [err, setErr]         = useState('');
   const [loading, setLoading] = useState(false);
@@ -115,90 +285,33 @@ function BookingsCard() {
   }
 
   async function resetCheckpoint() {
-    if (!confirm('Сбросить прогресс? Следующий запуск начнётся с начала.')) return;
+    const ok = await showConfirm({ title: 'Сбросить прогресс?', message: 'Следующий запуск начнётся с начала.' });
+    if (!ok) return;
     setResetting(true);
     try {
-      const { ok, data } = await apiFetch('/kviz/api/crm/fb-sync/bookings/reset-checkpoint', 'POST');
-      if (!ok) setErr((data as Record<string,unknown>)?.error as string ?? 'Ошибка сброса');
+      const { ok: r, data } = await apiFetch('/kviz/api/crm/fb-sync/bookings/reset-checkpoint', 'POST');
+      if (!r) setErr((data as Record<string,unknown>)?.error as string ?? 'Ошибка сброса');
     } catch { setErr('Не удалось сбросить'); }
     setResetting(false);
   }
 
   const running = job?.status === 'running';
 
-  function historyTooltip(r?: BookingsJob['to_history_reasons']) {
-    if (!r) return undefined;
-    return [`нет плана: ${r.no_plan}`, `нет пункта: ${r.no_item}`, `нужна разбивка: ${r.needs_split}`, `плохое время: ${r.bad_time}`, `перекрытие: ${r.overlap}`].join(' · ');
-  }
-
-  function skippedTooltip(stats: NonNullable<BookingsJob['stats']>, detail?: BookingsJob['skipped_detail']) {
-    const parts = [`нет аппарата: ${stats.skipped_no_device}`, `нет виртуального: ${stats.skipped_no_virtual}`, `неизв. статус: ${stats.skipped_unknown_status}`];
-    if (detail?.top_places.length) parts.push('места: ' + detail.top_places.slice(0, 3).join(', '));
-    if (detail?.unknown_codes.length) parts.push('коды: ' + detail.unknown_codes.join(', '));
-    return parts.join(' · ');
-  }
-
   return (
     <Card title="Записи и посещения">
       <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>
         Переносит записи Fitbase в Расписание CRM. Обновляет статусы существующих записей.
       </div>
-      {job && job.status !== 'idle' && (
-        <div style={{ background: 'var(--surface-2)', borderRadius: 8, padding: '8px 12px', marginBottom: 10, fontSize: 12 }}>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 4 }}>
-            <span style={{ fontWeight: 700, color: statusColor(job.status) }}>{job.status === 'running' ? 'Идёт…' : job.status === 'done' ? 'Готово' : 'Ошибка'}</span>
-            {running && job.total_clients ? (
-              <span style={{ color: 'var(--text-2)' }}>{job.done_clients ?? 0} / {job.total_clients} клиентов</span>
-            ) : null}
-            {job.finished_at && <span style={{ color: 'var(--text-3)' }}>в {fmtTime(job.finished_at)}</span>}
-          </div>
-          {job.stats && (
-            <div style={{ color: 'var(--text-2)' }}>
-              Создано: {job.stats.created}
-              {job.stats.updated > 0 ? ` · обновлено: ${job.stats.updated}` : ''}
-              {job.stats.items_created > 0 ? (
-                <span>
-                  {` · позиций абонементов: ${job.stats.items_created}`}
-                  {(job.stats.items_pool ?? 0) > 0 ? ` (из них пулом: ${job.stats.items_pool})` : ''}
-                </span>
-              ) : null}
-              {job.stats.to_virtual > 0 ? ` · на виртуальных: ${job.stats.to_virtual}` : ''}
-              {job.stats.to_history > 0 ? (
-                <span title={historyTooltip(job.to_history_reasons)} style={{ cursor: 'help' }}>
-                  {` · в историю: ${job.stats.to_history}`}
-                  {(job.stats.future_to_history ?? 0) > 0 ? ` (будущих: ${job.stats.future_to_history})` : ''}
-                </span>
-              ) : null}
-              {(job.stats.skipped_no_device + job.stats.skipped_no_virtual + job.stats.skipped_unknown_status) > 0 ? (
-                <span title={skippedTooltip(job.stats, job.skipped_detail)} style={{ cursor: 'help' }}>
-                  {` · пропущено: ${job.stats.skipped_no_device + job.stats.skipped_no_virtual + job.stats.skipped_unknown_status}`}
-                </span>
-              ) : null}
-              {` · ошибок: ${job.stats.errors}`}
-            </div>
-          )}
-          {(job.errors?.length ?? 0) > 0 && (
-            <div style={{ color: 'var(--danger)', marginTop: 4, maxHeight: 60, overflowY: 'auto', fontSize: 11 }}>
-              {job.errors?.slice(-3).join(' | ')}
-            </div>
-          )}
-        </div>
-      )}
+      <StatusBox job={job} />
       {err && <div style={{ color: 'var(--danger)', fontSize: 12, marginBottom: 8 }}>{err}</div>}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <Btn onClick={start} loading={loading || running}>
           {running ? 'Идёт импорт…' : 'Запустить импорт'}
         </Btn>
-        {running && (
-          <button onClick={poll} style={{ padding: '7px 12px', background: 'none', border: '1px solid var(--border)', borderRadius: 8, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit', color: 'var(--text-2)' }}>
-            Обновить статус
-          </button>
-        )}
         {!running && (
-          <button onClick={resetCheckpoint} disabled={resetting}
-            style={{ padding: '7px 12px', background: 'none', border: '1px solid var(--border)', borderRadius: 8, fontSize: 12, cursor: resetting ? 'wait' : 'pointer', fontFamily: 'inherit', color: 'var(--text-3)' }}>
+          <Btn outline onClick={resetCheckpoint} loading={resetting}>
             {resetting ? '…' : 'Сбросить прогресс'}
-          </button>
+          </Btn>
         )}
       </div>
     </Card>
@@ -207,7 +320,7 @@ function BookingsCard() {
 
 // ── Leads (Заявки) import card ─────────────────────────────────────────────────
 
-function LeadsCard() {
+function LeadsCard({ disabled }: { disabled: boolean }) {
   const [funnels, setFunnels]   = useState<CrmFunnel[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
 
@@ -228,74 +341,92 @@ function LeadsCard() {
   );
 }
 
-// ── History import card ────────────────────────────────────────────────────────
+// ── Full migration card ────────────────────────────────────────────────────────
 
-function HistoryCard() {
-  const [job, setJob]     = useState<HiJob | null>(null);
-  const [err, setErr]     = useState('');
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+type MigStep = { key: string; label: string; status: 'pending' | 'running' | 'done' | 'error'; detail?: string };
 
-  useEffect(() => {
-    poll();
-    return () => { if (timerRef.current) clearInterval(timerRef.current); };
-  }, []);
+function FullMigrationCard({ onDisableClick, disabled }: { onDisableClick: () => void; disabled: boolean }) {
+  const STEPS: { key: string; label: string; url: string; body?: unknown }[] = [
+    { key: 'clients',  label: 'Клиенты',   url: '/kviz/api/crm/fb-sync/clients/start', body: null },
+    { key: 'history',  label: 'История покупок и посещений', url: '/kviz/api/crm/fitbase-history-import', body: { kind: 'full' } },
+    { key: 'mirror',   label: 'Касса → CRM', url: '/kviz/api/crm/fb-sync/sales-mirror/start', body: null },
+    { key: 'bookings', label: 'Записи и посещения', url: '/kviz/api/crm/fb-sync/bookings/start', body: null },
+    { key: 'leads',    label: 'Заявки (вручную)', url: '', body: null },
+  ];
 
-  async function poll() {
-    try {
-      const { ok, data } = await apiFetch('/kviz/api/crm/fitbase-history-import/status');
-      if (ok) setJob(data as HiJob);
-    } catch {}
+  const [steps, setSteps] = useState<MigStep[]>(STEPS.map(s => ({ key: s.key, label: s.label, status: 'pending' })));
+  const [running, setRunning] = useState(false);
+  const [done, setDone] = useState(false);
+
+  function setStep(key: string, update: Partial<MigStep>) {
+    setSteps(prev => prev.map(s => s.key === key ? { ...s, ...update } : s));
   }
 
-  async function start(kind: 'full' | 'nightly') {
-    setErr('');
-    try {
-      const { ok, data, status } = await apiFetch('/kviz/api/crm/fitbase-history-import', 'POST', { kind });
-      if (!ok && status !== 409) { setErr((data as Record<string,unknown>)?.error as string ?? 'Ошибка'); return; }
-      timerRef.current = setInterval(poll, 2500);
-      poll();
-    } catch { setErr('Не удалось запустить'); }
+  async function runAll() {
+    const ok = await showConfirm({ title: 'Полный переезд', message: 'Запустить все шаги импорта последовательно? Займёт несколько минут.' });
+    if (!ok) return;
+    setRunning(true);
+    setSteps(STEPS.map(s => ({ key: s.key, label: s.label, status: 'pending' })));
+
+    for (const step of STEPS) {
+      if (!step.url) {
+        setStep(step.key, { status: 'done', detail: 'вручную через кнопку «Заявки»' });
+        continue;
+      }
+      setStep(step.key, { status: 'running' });
+      try {
+        const { ok: r, data } = await apiFetch(step.url, 'POST', step.body ?? undefined);
+        if (!r) {
+          setStep(step.key, { status: 'error', detail: (data as Record<string,unknown>)?.error as string ?? 'Ошибка' });
+        } else {
+          setStep(step.key, { status: 'done', detail: undefined });
+          // Poll async jobs
+          if (step.key === 'clients') await pollUntilDone('/kviz/api/crm/fb-sync/clients/status');
+          if (step.key === 'history') await pollUntilDone('/kviz/api/crm/fitbase-history-import/status');
+          if (step.key === 'bookings') await pollUntilDone('/kviz/api/crm/fb-sync/bookings/status');
+        }
+      } catch (e) {
+        setStep(step.key, { status: 'error', detail: String(e) });
+      }
+    }
+    setRunning(false);
+    setDone(true);
   }
 
-  const running = job?.status === 'running';
+  async function pollUntilDone(url: string): Promise<void> {
+    for (let i = 0; i < 300; i++) {
+      await new Promise(r => setTimeout(r, 2000));
+      try {
+        const { ok, data } = await apiFetch(url);
+        const status = (data as Record<string,unknown>)?.status as string;
+        if (ok && (status === 'done' || status === 'error' || status === 'idle')) return;
+      } catch {}
+    }
+  }
+
+  const stepIcon = (s: MigStep['status']) =>
+    s === 'done' ? '✓' : s === 'error' ? '✗' : s === 'running' ? '…' : '·';
 
   return (
-    <Card title="История покупок и посещений">
-      <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>
-        Полный / ночной импорт абонементов, продаж и визитов из Fitbase в историю клиентов CRM.
+    <Card title="Полный переезд" accent>
+      <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 12 }}>
+        Запускает все шаги импорта последовательно. После завершения можно отключить Fitbase.
       </div>
-      {job && job.status !== 'idle' && (
-        <div style={{ background: 'var(--surface-2)', borderRadius: 8, padding: '8px 12px', marginBottom: 10, fontSize: 12 }}>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 4 }}>
-            <span style={{ fontWeight: 700, color: statusColor(job.status) }}>
-              {job.status === 'running' ? 'Идёт…' : job.status === 'done' ? 'Готово' : 'Ошибка'}
-            </span>
-            {running && job.total_clients ? (
-              <span style={{ color: 'var(--text-2)' }}>{job.done_clients ?? 0} / {job.total_clients} клиентов</span>
-            ) : null}
-            {job.finished_at && <span style={{ color: 'var(--text-3)' }}>в {fmtTime(job.finished_at)}</span>}
-          </div>
-          {job.stats && (
-            <div style={{ color: 'var(--text-2)' }}>
-              Планы: {job.stats.plans_upserted} · продажи: {job.stats.sales_upserted} · визиты: {job.stats.visits_upserted}
-            </div>
-          )}
-          {(job.errors?.length ?? 0) > 0 && (
-            <div style={{ color: 'var(--danger)', marginTop: 4, maxHeight: 60, overflowY: 'auto', fontSize: 11 }}>
-              {job.errors?.slice(-3).join(' | ')}
-            </div>
-          )}
+      {steps.map(s => (
+        <div key={s.key} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6, fontSize: 13 }}>
+          <span style={{ width: 16, color: statusColor(s.status), fontWeight: 700 }}>{stepIcon(s.status)}</span>
+          <span style={{ color: 'var(--text)' }}>{s.label}</span>
+          {s.detail && <span style={{ color: 'var(--text-3)', fontSize: 11 }}>{s.detail}</span>}
         </div>
-      )}
-      {err && <div style={{ color: 'var(--danger)', fontSize: 12, marginBottom: 8 }}>{err}</div>}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <Btn onClick={() => start('nightly')} loading={running}>
-          {running ? 'Идёт импорт…' : 'Ночной импорт'}
-        </Btn>
-        <button onClick={() => start('full')} disabled={running}
-          style={{ padding: '7px 14px', background: 'none', border: '1px solid var(--border)', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: running ? 'wait' : 'pointer', fontFamily: 'inherit', color: 'var(--text)' }}>
-          Полный (медленно)
-        </button>
+      ))}
+      <div style={{ marginTop: 12, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {!done && <Btn onClick={runAll} loading={running}>{running ? 'Идёт…' : 'Запустить все шаги'}</Btn>}
+        {done && !disabled && (
+          <Btn danger onClick={onDisableClick}>Выключить Fitbase</Btn>
+        )}
+        {disabled && (
+          <div style={{ fontSize: 13, color: 'var(--danger)', fontWeight: 700 }}>Fitbase отключён</div>
+        )}
       </div>
     </Card>
   );
@@ -304,11 +435,51 @@ function HistoryCard() {
 // ── Main ───────────────────────────────────────────────────────────────────────
 
 export default function FbSyncSettings() {
+  const [fbStatus, setFbStatus] = useState<FbStatus | null>(null);
+  const [disabling, setDisabling] = useState(false);
+
+  useEffect(() => {
+    apiFetch('/kviz/api/crm/settings/fitbase-status').then(({ ok, data }) => {
+      if (ok) setFbStatus(data as FbStatus);
+    });
+  }, []);
+
+  const disabled = fbStatus?.disabled ?? false;
+
+  async function handleDisable() {
+    const ok = await showConfirm({
+      title: 'Выключить Fitbase?',
+      message: 'После отключения все задачи синхронизации будут остановлены. Студия переходит на CRM. Это действие необратимо без участия администратора.',
+    });
+    if (!ok) return;
+    setDisabling(true);
+    try {
+      const { ok: r, data } = await apiFetch('/kviz/api/crm/settings/fitbase-disable', 'POST');
+      if (r) {
+        toast.success('Fitbase отключён');
+        setFbStatus({ disabled: true, meta: (data as Record<string,unknown>)?.meta as FbStatus['meta'] });
+      } else {
+        toast.error((data as Record<string,unknown>)?.error as string ?? 'Ошибка');
+      }
+    } catch { toast.error('Ошибка'); }
+    setDisabling(false);
+  }
+
   return (
     <div style={{ padding: '16px 20px 60px', fontFamily: "'Manrope',system-ui,sans-serif", maxWidth: 700 }}>
-      <BookingsCard />
-      <LeadsCard />
-      <HistoryCard />
+      {disabled && fbStatus?.meta && (
+        <div style={{ background: 'var(--danger-soft, #fee2e2)', border: '1px solid var(--danger)', borderRadius: 12, padding: '12px 16px', marginBottom: 16, fontSize: 13 }}>
+          <b>Fitbase отключён</b>
+          {fbStatus.meta.disabled_at && ` — ${new Date(fbStatus.meta.disabled_at).toLocaleString('ru-RU')} · ${fbStatus.meta.disabled_by ?? ''}`}
+        </div>
+      )}
+
+      <FullMigrationCard onDisableClick={handleDisable} disabled={disabled} />
+      <ClientsCard disabled={disabled} />
+      <HistoryCard disabled={disabled} />
+      <SalesMirrorCard disabled={disabled} />
+      <BookingsCard disabled={disabled} />
+      <LeadsCard disabled={disabled} />
     </div>
   );
 }

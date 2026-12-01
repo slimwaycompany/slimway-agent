@@ -42,6 +42,14 @@
 - **`/schedule-registration` всегда date_from + date_to** — Fitbase 400 без date_to (с 11.2026). dateFrom = today−7 дней, dateTo = today+14 дней (захватывает будущие пробные). Fallback на 7-дневные окна если 400 на весь диапазон.
 
 ## Сделано
+### 01.12.2026 · task 119 · fitbase.disabled — все Fitbase-задачи уважают флаг
+
+**`src/core/featureFlags.ts`**: добавлена `isFitbaseDisabled()` (Supabase → `crm_settings` ключ `fitbase.disabled`, кэш 60 с).
+
+**`src/index.ts`**: в начале каждого `/run/*`-хэндлера, который ходит в API Fitbase или пишет из него, добавлена проверка `await isFitbaseDisabled()` → ранний выход со статусом `{status:'skipped', reason:'Fitbase отключён'}`. Охвачены: `handleWatch`, `handleNewLeads`, `handleWatchBrief`, `handleInactive`, `handleLifecyclePlan`, `handleFitbaseOps`, `handleFitbaseCrmSync`, `handleCrmLeadsSync`, `handleScriptologReminders`, `handleFitbaseHistoryImport`. `/run/crm-lifecycle`, `/run/crm-automation`, `/health` — работают всегда.
+
+**`src/jobs/fitbaseSalesMirror.ts`** (новый): `mirrorFitbaseOpsToCrm()` — зеркалирует `fitbase_operations` → `crm_sales`/`crm_refunds` каждые 15 мин (вызывается fire-and-forget после `runFitbaseOps`). Лок `fitbase-sales-mirror`, пишет в `job_runs`.
+
 ### 12.11.2026 · (задача 48) · syncVisits date_to fix — Fitbase требует date_to для /schedule-registration
 - `fitbaseCrmSync.ts → syncVisits`: добавлен `dateTo = yekDate(now + 14 × 86400 сек)` — будущие записи на пробные теперь попадают в `fitbase_visits`. При 400 (слишком большой диапазон) — fallback: 7-дневные окна с дедупликацией по id, паузой 400 мс.
 - `watch.ts → loadNewPurchases`: добавлен `date_to: almatyDate(now)` для `/till-order-steps` — профилактика.
