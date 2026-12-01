@@ -1,7 +1,7 @@
 // AUTO-GENERATED from templates/voronki.xlsx — do not edit by hand
 // To regenerate: python gen_stage_content.py > src/core/leadStageContent.ts
 
-export type ItemType = 'question' | 'check' | 'text' | 'comment' | 'multi' | 'number' | 'date';
+export type ItemType = 'question' | 'check' | 'text' | 'comment' | 'multi' | 'number' | 'date' | 'select' | 'yesno' | 'rating' | 'heading' | 'info';
 export type ItemWho  = 'human' | 'auto';
 export type ItemRule = 'lead_first_contact' | 'stage_task' | null;
 

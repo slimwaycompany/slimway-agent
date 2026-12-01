@@ -9,7 +9,12 @@ import { runLeadRules } from '../core/leadRules';
 import { STAGE_CONTENT } from '../core/leadStageContent';
 import { answerRowsToAnswers, computeResult, CONTRAINDICATIONS, HINTS, type AnswerRow } from '../core/qualifyCatalog';
 import { evalShowIf, type ShowIfCond } from '../core/checklistRules';
+import { emitLive } from '../core/liveBus';
 import type { Request, Response } from 'express';
+
+async function writeAudit(entity_type: string, entity_id: string, action: string, actor: string, details?: Record<string, unknown>) {
+  try { await supabase.from('crm_audit_log').insert({ entity_type, entity_id, action, actor, details: details ?? {} }); } catch {}
+}
 
 const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
 const JOB = 'crm-leads-sync';
@@ -93,6 +98,30 @@ export function buildCrmLeadsRouter(): Router {
       await supabase.from('crm_settings')
         .upsert({ key: 'leads.fitbase_sync_enabled', value: false }, { onConflict: 'key' });
       res.json({ ok: true, enabled: false });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // Funnel settings (show_stage_helper)
+  r.get('/kviz/api/crm/settings/funnels', async (req, res) => {
+    if (!requireAuth(req, res)) return;
+    try {
+      const { data } = await supabase.from('crm_settings').select('key,value').eq('branch_id', BRANCH_ID)
+        .in('key', ['funnels.show_stage_helper']);
+      const map: Record<string, unknown> = {};
+      for (const row of data ?? []) map[(row as Record<string,unknown>).key as string] = (row as Record<string,unknown>).value;
+      res.json({ show_stage_helper: Boolean(map['funnels.show_stage_helper'] ?? false) });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.put('/kviz/api/crm/settings/funnels', async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const session = getSession(req);
+    if (!session) return;
+    try {
+      const b = req.body as Record<string, unknown>;
+      await supabase.from('crm_settings').upsert({ branch_id: BRANCH_ID, key: 'funnels.show_stage_helper', value: Boolean(b.show_stage_helper) }, { onConflict: 'branch_id,key' });
+      await writeAudit('crm_settings', BRANCH_ID, 'funnels.settings.update', session.display_name);
+      res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -276,6 +305,39 @@ export function buildCrmLeadsRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
+  // Get single stage (full data including checklist)
+  r.get('/kviz/api/crm/funnel-stages/:id', async (req, res) => {
+    if (!requireAuth(req, res)) return;
+    try {
+      const { data, error } = await supabase.from('crm_funnel_stages').select('*')
+        .eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+      if (error) { res.status(404).json({ error: 'Этап не найден' }); return; }
+      res.json(data);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // Reset single stage content from STAGE_CONTENT (admin)
+  r.post('/kviz/api/crm/funnel-stages/:id/reset-content', async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    try {
+      const { data: st } = await supabase.from('crm_funnel_stages').select('id,name,kind')
+        .eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+      if (!st) { res.status(404).json({ error: 'Этап не найден' }); return; }
+      const s = st as Record<string, unknown>;
+      const content = STAGE_CONTENT.find(c =>
+        s.kind === 'inbox'   ? c.scope === 'inbox' :
+        s.kind === 'fail'    ? c.scope === 'fail' :
+        s.kind === 'success' ? c.scope === 'success' :
+        c.name.toLowerCase() === (s.name as string).toLowerCase()
+      );
+      if (!content) { res.status(404).json({ error: 'Шаблон для этого этапа не найден' }); return; }
+      await supabase.from('crm_funnel_stages').update({
+        helper: content.helper, require_comment: content.require_comment, checklist: content.items,
+      }).eq('id', req.params.id).eq('branch_id', BRANCH_ID);
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
   // Funnel stages PATCH/POST/DELETE (admin)
   r.post('/kviz/api/crm/funnel-stages', async (req, res) => {
     if (!requireAdmin(req, res)) return;
@@ -324,19 +386,21 @@ export function buildCrmLeadsRouter(): Router {
       if (b.require_comment !== undefined) upd.require_comment = Boolean(b.require_comment);
       if (b.checklist !== undefined) {
         if (!Array.isArray(b.checklist)) { res.status(400).json({ error: 'checklist должен быть массивом' }); return; }
-        if (b.checklist.length > 25) { res.status(400).json({ error: 'checklist не более 25 пунктов' }); return; }
-        const VALID_TYPES = ['question', 'check', 'text', 'comment', 'multi', 'number', 'date'];
+        if (b.checklist.length > 40) { res.status(400).json({ error: 'checklist не более 40 пунктов' }); return; }
+        const VALID_TYPES = ['question', 'check', 'text', 'comment', 'multi', 'number', 'date', 'select', 'yesno', 'rating', 'heading', 'info'];
+        const TYPES_WITH_OPTIONS = ['question', 'multi', 'select'];
+        const TYPES_NO_ANSWER    = ['heading', 'info'];
         const keys = new Set<string>();
         for (const item of b.checklist) {
           const it = item as Record<string, unknown>;
           if (!it.key || String(it.key).length > 50) { res.status(400).json({ error: 'key: 1–50 символов' }); return; }
           if (keys.has(it.key as string)) { res.status(400).json({ error: `key «${it.key}» повторяется` }); return; }
           keys.add(it.key as string);
-          if (!VALID_TYPES.includes(it.type as string)) { res.status(400).json({ error: 'type: question|check|text|comment|multi|number|date' }); return; }
+          if (!VALID_TYPES.includes(it.type as string)) { res.status(400).json({ error: `type: ${VALID_TYPES.join('|')}` }); return; }
           if (!it.label || String(it.label).length > 200) { res.status(400).json({ error: 'label: 1–200 символов' }); return; }
           if (it.hint !== undefined && it.hint !== null && String(it.hint).length > 500) { res.status(400).json({ error: 'hint: до 500 символов' }); return; }
           if (it.who !== 'human' && it.who !== 'auto') { res.status(400).json({ error: 'who: human или auto' }); return; }
-          if (it.type === 'question' || it.type === 'multi') {
+          if (TYPES_WITH_OPTIONS.includes(it.type as string)) {
             if (!Array.isArray(it.options) || (it.options as unknown[]).length > 25) {
               res.status(400).json({ error: `options: массив до 25 вариантов для ${it.type}` }); return;
             }
@@ -356,13 +420,15 @@ export function buildCrmLeadsRouter(): Router {
             }
           }
         }
+        const beforeCount = (b.checklist as unknown[]).length; // already validated
         upd.checklist = (b.checklist as Record<string, unknown>[]).map(it => {
+          const noAnswer = TYPES_NO_ANSWER.includes(it.type as string);
           const mapped: Record<string, unknown> = {
             key: it.key, block: it.block ?? '', type: it.type, label: it.label,
-            required: Boolean(it.required), who: it.who,
+            required: noAnswer ? false : Boolean(it.required), who: it.who,
           };
           if (it.hint) mapped.hint = it.hint;
-          if (it.type === 'question' || it.type === 'multi') mapped.options = it.options ?? [];
+          if (TYPES_WITH_OPTIONS.includes(it.type as string)) mapped.options = it.options ?? [];
           if (it.who === 'auto' && it.rule) mapped.rule = it.rule;
           if (it.show_if) mapped.show_if = it.show_if;
           if (it.none_option != null) mapped.none_option = it.none_option;
@@ -371,10 +437,20 @@ export function buildCrmLeadsRouter(): Router {
           if (it.allow_other) mapped.allow_other = true;
           return mapped;
         });
+        void beforeCount;
       }
+      const session = getSession(req);
+      const { data: before } = await supabase.from('crm_funnel_stages').select('checklist')
+        .eq('id', req.params.id).eq('branch_id', BRANCH_ID).maybeSingle();
+      const beforeLen = (((before as Record<string,unknown> | null)?.checklist as unknown[] | null)?.length ?? 0);
       const { data, error } = await supabase.from('crm_funnel_stages')
         .update(upd).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
+      emitLive({ topic: 'funnels', action: 'PATCH' });
+      if (session && upd.checklist !== undefined) {
+        const afterLen = ((upd.checklist as unknown[]).length);
+        await writeAudit('funnel_stage', req.params.id, 'checklist.update', session.display_name, { before: beforeLen, after: afterLen });
+      }
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });

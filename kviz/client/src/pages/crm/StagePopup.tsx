@@ -9,7 +9,7 @@ export interface ShowIf {
 
 export interface StageItem {
   key: string; block: string;
-  type: 'question' | 'check' | 'text' | 'comment' | 'multi' | 'number' | 'date';
+  type: 'question' | 'check' | 'text' | 'comment' | 'multi' | 'number' | 'date' | 'select' | 'yesno' | 'rating' | 'heading' | 'info';
   label: string; hint?: string; required: boolean;
   options?: Array<string | { id: string; label: string }>; who: 'human' | 'auto'; rule?: string | null;
   allow_other?: boolean; none_option?: string | null; min?: number; max?: number; show_if?: ShowIf;
@@ -53,6 +53,7 @@ interface Props {
   onCancel: () => void;
   leadId?: string;
   qualify?: QualifyResult | null;
+  showStageHelper?: boolean;
 }
 
 // ID → display label for qualify-mapped item options
@@ -102,7 +103,7 @@ function groupBy<T>(arr: T[], fn: (x: T) => string): Record<string, T[]> {
   return arr.reduce((acc, x) => { const k = fn(x); (acc[k] ??= []).push(x); return acc; }, {} as Record<string, T[]>);
 }
 
-export default function StagePopup({ mode, stage, lostReasons, onConfirm, onCancel, leadId, qualify }: Props) {
+export default function StagePopup({ mode, stage, lostReasons, onConfirm, onCancel, leadId, qualify, showStageHelper = true }: Props) {
   const role = useRole();
   const isAdmin = role === 'admin';
 
@@ -204,12 +205,12 @@ export default function StagePopup({ mode, stage, lostReasons, onConfirm, onCanc
     if (!it.required) return false;
     const a = answers[it.key];
     if (it.type === 'check')   return !a;
-    if (it.type === 'question') return !a?.answer_option;
+    if (it.type === 'question' || it.type === 'select' || it.type === 'yesno') return !a?.answer_option;
     if (it.type === 'text' || it.type === 'comment') return !a?.answer_text?.trim();
     if (it.type === 'multi')   return (multiAnswers[it.key] ?? []).length === 0;
-    if (it.type === 'number')  return !a?.answer_text?.trim();
+    if (it.type === 'number' || it.type === 'rating') return !a?.answer_text?.trim();
     if (it.type === 'date')    return !a?.answer_text?.trim();
-    return false;
+    return false; // heading/info: never required
   });
 
   const canConfirm = mode !== 'move' || (
@@ -415,7 +416,77 @@ export default function StagePopup({ mode, stage, lostReasons, onConfirm, onCanc
                   </div>
                 )}
 
-                {it.hint && <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 3 }}>{it.hint}</div>}
+                {it.type === 'select' && (
+                  <div>
+                    <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)', display: 'block', marginBottom: 4 }}>
+                      {it.label}{it.required && mode === 'move' ? <span style={{ color: 'var(--danger)', marginLeft: 2 }}>*</span> : null}
+                    </label>
+                    <select disabled={mode === 'memo'}
+                      value={answers[it.key]?.answer_option ?? ''}
+                      onChange={e => setAnswer(it.key, 'select', { answer_option: e.target.value || undefined })}
+                      style={{ width: '100%', padding: '7px 9px', border: '1.5px solid var(--input-border)', borderRadius: 7, fontSize: 13, fontFamily: 'inherit', boxSizing: 'border-box', background: 'var(--surface)', color: 'var(--text)' }}>
+                      <option value="">Выберите...</option>
+                      {(it.options ?? []).map(o => {
+                        const opt = normOpt(o as OptItem);
+                        return <option key={opt.id} value={opt.id}>{opt.label}</option>;
+                      })}
+                    </select>
+                  </div>
+                )}
+
+                {it.type === 'yesno' && (
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)', marginBottom: 6 }}>
+                      {it.label}{it.required && mode === 'move' ? <span style={{ color: 'var(--danger)', marginLeft: 2 }}>*</span> : null}
+                    </div>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      {(['yes', 'no'] as const).map(v => {
+                        const sel = answers[it.key]?.answer_option === v;
+                        return (
+                          <button key={v} type="button" disabled={mode === 'memo'}
+                            onClick={() => setAnswer(it.key, 'yesno', { answer_option: v })}
+                            style={{ flex: 1, padding: '7px 0', border: `1.5px solid ${sel ? 'var(--primary)' : 'var(--input-border)'}`, borderRadius: 8, background: sel ? 'var(--primary)' : 'var(--surface)', color: sel ? '#fff' : 'var(--text)', fontSize: 13, fontWeight: 600, cursor: mode === 'memo' ? 'default' : 'pointer', fontFamily: 'inherit' }}>
+                            {v === 'yes' ? 'Да' : 'Нет'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {it.type === 'rating' && (
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)', marginBottom: 6 }}>
+                      {it.label}{it.required && mode === 'move' ? <span style={{ color: 'var(--danger)', marginLeft: 2 }}>*</span> : null}
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {Array.from({ length: (it.max ?? 5) - (it.min ?? 1) + 1 }, (_, i) => (it.min ?? 1) + i).map(n => {
+                        const sel = answers[it.key]?.answer_text === String(n);
+                        return (
+                          <button key={n} type="button" disabled={mode === 'memo'}
+                            onClick={() => setAnswer(it.key, 'rating', { answer_text: String(n) })}
+                            style={{ width: 36, height: 36, border: `1.5px solid ${sel ? 'var(--primary)' : 'var(--border)'}`, borderRadius: 8, background: sel ? 'var(--primary)' : 'var(--surface)', color: sel ? '#fff' : 'var(--text)', fontSize: 14, fontWeight: 700, cursor: mode === 'memo' ? 'default' : 'pointer', fontFamily: 'inherit' }}>
+                            {n}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {it.type === 'heading' && (
+                  <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--text)', borderBottom: '1.5px solid var(--border)', paddingBottom: 4 }}>
+                    {it.label}
+                  </div>
+                )}
+
+                {it.type === 'info' && (
+                  <div style={{ fontSize: 12, color: 'var(--text-3)', background: 'var(--surface-2)', borderRadius: 6, padding: '7px 10px' }}>
+                    {it.label}
+                  </div>
+                )}
+
+                {it.hint && it.type !== 'heading' && it.type !== 'info' && <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 3 }}>{it.hint}</div>}
               </div>
             ))}
           </div>
@@ -576,7 +647,7 @@ export default function StagePopup({ mode, stage, lostReasons, onConfirm, onCanc
   if (isMobile) {
     const tabs: { key: 'items' | 'hint' | 'log'; label: string }[] = [
       { key: 'items', label: 'Пункты' },
-      { key: 'hint',  label: 'Подсказка' },
+      ...(showStageHelper ? [{ key: 'hint' as const, label: 'Подсказка' }] : []),
       { key: 'log',   label: 'Лог' },
     ];
     return (
@@ -602,7 +673,7 @@ export default function StagePopup({ mode, stage, lostReasons, onConfirm, onCanc
     );
   }
 
-  const hasHelper = !!(helper.manager || helper.transition || helper.important || (isAdmin && helper.agent) || (stage as Record<string,unknown>).memo) || !!hintKey;
+  const hasHelper = showStageHelper && (!!(helper.manager || helper.transition || helper.important || (isAdmin && helper.agent) || (stage as Record<string,unknown>).memo) || !!hintKey);
   const hasLog    = !!leadId;
   const colCount  = 1 + (hasHelper ? 1 : 0) + (hasLog ? 1 : 0);
   const widths    = colCount === 3 ? ['1fr', '1fr', '260px'] : colCount === 2 ? ['1fr', '300px'] : ['1fr'];

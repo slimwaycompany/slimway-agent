@@ -13,7 +13,7 @@ import { useLive } from '../../lib/live';
 
 interface StageItem {
   key: string; block: string;
-  type: 'question' | 'check' | 'text' | 'comment' | 'multi' | 'number' | 'date';
+  type: 'question' | 'check' | 'text' | 'comment' | 'multi' | 'number' | 'date' | 'select' | 'yesno' | 'rating' | 'heading' | 'info';
   label: string; hint?: string; required: boolean; options?: string[];
   who: 'human' | 'auto'; rule?: string | null;
   allow_other?: boolean; none_option?: string | null; min?: number; max?: number;
@@ -394,6 +394,7 @@ export default function FunnelPage() {
   const isAdmin = role === 'admin';
 
   const [funnels, setFunnels]           = useState<Funnel[]>([]);
+  const [showStageHelper, setShowStageHelper] = useState(true);
   const [selFunnelId, setSelFunnelId]   = useState<string>('');
   const [leads, setLeads]               = useState<Lead[]>([]);
   const [lostReasons, setLostReasons]   = useState<LostReason[]>([]);
@@ -481,6 +482,9 @@ export default function FunnelPage() {
     });
     api('GET', '/kviz/api/crm/lead-tags').then(({ ok, data }) => {
       if (ok && Array.isArray(data)) setAllTags(data as LeadTag[]);
+    });
+    api('GET', '/kviz/api/crm/settings/funnels').then(({ ok, data }) => {
+      if (ok) setShowStageHelper(Boolean((data as Record<string,unknown>).show_stage_helper));
     });
     // Open lead from duplicate link
     const handleOpenLead = (e: Event) => {
@@ -791,6 +795,7 @@ export default function FunnelPage() {
           onConfirm={confirmMove}
           onCancel={() => setPendingMove(null)}
           leadId={pendingMove.lead.id}
+          showStageHelper={showStageHelper}
         />
       )}
 
@@ -817,6 +822,7 @@ export default function FunnelPage() {
             setLeads(prev => prev.filter(l => l.id !== id));
             setOpenLead(null);
           }}
+          showStageHelper={showStageHelper}
         />
       )}
     </div>

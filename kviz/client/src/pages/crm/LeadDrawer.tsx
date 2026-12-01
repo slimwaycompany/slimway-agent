@@ -49,6 +49,7 @@ interface Props {
   onClose: () => void;
   onSaved:   (lead: Lead) => void;
   onDeleted: (id: string) => void;
+  showStageHelper?: boolean;
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
@@ -105,7 +106,7 @@ function TaskItem({ task, onToggle, onDelete }: { task: LeadTask; onToggle: () =
 
 // ── Main drawer ────────────────────────────────────────────────────────────────
 
-export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onDeleted }: Props) {
+export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onDeleted, showStageHelper = true }: Props) {
   const [lead, setLead]           = useState<Lead | null>(null);
   const [activity, setActivity]   = useState<Activity[]>([]);
   const [tasks, setTasks]         = useState<LeadTask[]>([]);
@@ -275,6 +276,7 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onDelete
           lostReasons={[]}
           onConfirm={() => setMemoStage(null)}
           onCancel={() => setMemoStage(null)}
+          showStageHelper={showStageHelper}
         />
       )}
 

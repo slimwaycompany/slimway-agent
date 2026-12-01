@@ -7,6 +7,45 @@
 
 ## Сделано
 
+### 01.12.2026 · task 117 · StageWindowEditor, 5 новых типов пунктов, funnels.show_stage_helper
+
+**`kviz/client/src/pages/crm/StageWindowEditor.tsx`** (новый, ~600 строк):
+- Модальное окно ~1100 px: левая колонка — настройки и список пунктов, правая — живой предпросмотр `StagePreview`.
+- `SortableItemRow`: DnD-перетаскивание через `@dnd-kit/core` (useDraggable + useDroppable), аккордеон с полями label/hint/required/options/min-max/show_if/block/who, мобильные кнопки вверх/вниз в ⋯.
+- Тип-пикер: 12 типов, сетка 3 колонки (десктоп) / 2 (телефон), лимит 40 пунктов.
+- Меню ⋯ заголовка: «Загрузить из таблицы» (GET `/funnel-stages/:id`), «Скопировать из другого этапа» (диалог выбора), «Очистить».
+- Настройки этапа: `action_label`, `require_comment`.
+- Сохранение — PATCH `/funnel-stages/:id`; после сохранения `emitLive({ topic: 'funnels' })` и `writeAudit`.
+- Мобиль ≤640: полноэкранный, переключатель вкладок «Настройка | Предпросмотр».
+
+**`src/http/crmLeads.ts`**:
+- Лимит пунктов 25→40; `VALID_TYPES` расширен до 12 (добавлены `select`, `yesno`, `rating`, `heading`, `info`).
+- `TYPES_WITH_OPTIONS = ['question', 'multi', 'select']`; `TYPES_NO_ANSWER = ['heading', 'info']` → `required` принудительно `false`.
+- После PATCH: `emitLive({ topic: 'funnels' })` + `writeAudit('funnel_stage', id, 'checklist.update', actor, { before, after })`.
+- Добавлен `GET /funnel-stages/:id` — возвращает полный этап с checklist/helper.
+- Добавлен `POST /funnel-stages/:id/reset-content` (admin) — восстановление контента из `STAGE_CONTENT`.
+- Добавлен `GET /crm/settings/funnels` (auth) — возвращает `{ show_stage_helper: bool }`.
+- Добавлен `PUT /crm/settings/funnels` (admin) — upsert `funnels.show_stage_helper` в `crm_settings`.
+
+**`kviz/client/src/pages/crm/StagePopup.tsx`**:
+- Тип `StageItem.type` расширен до 12 вариантов.
+- Рендер новых типов: `select` (HTML `<select>`), `yesno` (кнопки Да/Нет), `rating` (числовые кнопки min–max), `heading` (жирный разделитель), `info` (серый блок).
+- Принимает `showStageHelper?: boolean` (default `true`) — управляет видимостью панели «Подсказка».
+
+**`kviz/client/src/pages/crm/FunnelsSettings.tsx`**:
+- Кнопка «Редактор окна этапа» (SlidersHorizontal) в каждой строке этапа → открывает `StageWindowEditor`.
+- Переключатель «Показывать панель «Подсказка» менеджерам при смене этапа» (настройка `funnels.show_stage_helper`).
+- Загружает настройку при маунте через `GET /crm/settings/funnels`.
+
+**`kviz/client/src/pages/crm/FunnelPage.tsx`**:
+- Загружает `show_stage_helper` из `GET /crm/settings/funnels`; передаёт в `StagePopup` и `LeadDrawer`.
+
+**`kviz/client/src/pages/crm/LeadDrawer.tsx`**: принимает `showStageHelper?: boolean` (default `true`).
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`**: удалён мёртвый код ~156 строк (`StageEditor`, локальные `CrmStageItem`/`CrmStageHelper`/`CrmStage`/`CrmFunnel`).
+
+**`src/core/leadStageContent.ts`**: `ItemType` расширен до 12 типов (добавлены `select | yesno | rating | heading | info`).
+
 ### 30.11.2026 · task 116 · автоматизация: fetchAll >1000, без дублей заявок, кнопка «Включить»
 
 **`src/core/automation/engine.ts`**:

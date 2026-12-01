@@ -7,6 +7,8 @@ import {
 import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
 import { useLive } from '../../lib/live';
+import { Icon } from '../../components/ui/Icon';
+import StageWindowEditor from './StageWindowEditor';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -168,10 +170,10 @@ function SortableFunnelItem({ funnel, isSelected, activeId, onSelect, onRename, 
 
 // ── SortableStageItem ──────────────────────────────────────────────────────────
 
-function SortableStageItem({ stage, funnel, otherStages, activeId, onRename, onToggleArchived, onDelete, onColorChange, onToggleHidden }: {
+function SortableStageItem({ stage, funnel, otherStages, activeId, onRename, onToggleArchived, onDelete, onColorChange, onToggleHidden, onOpenEditor }: {
   stage: CrmStage; funnel: CrmFunnel; otherStages: CrmStage[]; activeId: string | null;
   onRename: (name: string) => void; onToggleArchived: () => void; onDelete: () => void;
-  onColorChange: (c: string | null) => void; onToggleHidden: () => void;
+  onColorChange: (c: string | null) => void; onToggleHidden: () => void; onOpenEditor: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState(stage.name);
@@ -241,6 +243,11 @@ function SortableStageItem({ stage, funnel, otherStages, activeId, onRename, onT
       {isSystem && (
         <span style={{ fontSize: 10, color: 'var(--text-3)', background: 'var(--surface-2)', padding: '1px 5px', borderRadius: 4 }}>{stage.kind}</span>
       )}
+      <button onClick={e => { e.stopPropagation(); onOpenEditor(); }}
+        title="Окно этапа"
+        style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)', padding: '0 3px', display: 'flex', alignItems: 'center' }}>
+        <Icon name="SlidersHorizontal" size={14} />
+      </button>
       <div ref={menuRef} style={{ position: 'relative' }}>
         <button onClick={() => setMenuOpen(v => !v)}
           style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 16, color: 'var(--text-3)', padding: '0 2px', lineHeight: 1 }}>⋯</button>
@@ -469,6 +476,8 @@ export function FunnelsSettings() {
   const [deleteFunnelMigrateTo, setDeleteFunnelMigrateTo] = useState('');
   const [deleteFunnelLeadCount, setDeleteFunnelLeadCount] = useState(0);
   const [fbImportOpen, setFbImportOpen] = useState(false);
+  const [showStageHelper, setShowStageHelper] = useState(false);
+  const [editorStage, setEditorStage] = useState<CrmStage | null>(null);
 
   const isMobile = typeof window !== 'undefined' && window.innerWidth <= 640;
 
@@ -485,8 +494,18 @@ export function FunnelsSettings() {
     }
   }, [selId]);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    api('GET', '/kviz/api/crm/settings/funnels').then(r => {
+      if (r.ok) setShowStageHelper(Boolean((r.data as Record<string,unknown>).show_stage_helper));
+    });
+  }, []);
   useLive(['funnels'], load);
+
+  async function toggleShowHelper(val: boolean) {
+    setShowStageHelper(val);
+    await api('PUT', '/kviz/api/crm/settings/funnels', { show_stage_helper: val });
+  }
 
   const selFunnel = funnels.find(f => f.id === selId) ?? null;
 
@@ -674,6 +693,14 @@ export function FunnelsSettings() {
         </div>
       )}
 
+      {/* Global setting: show helper panel to managers */}
+      <div style={{ marginBottom: 12, display: 'flex', alignItems: 'center', gap: 10 }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--text)', cursor: 'pointer', userSelect: 'none' }}>
+          <input type="checkbox" checked={showStageHelper} onChange={e => toggleShowHelper(e.target.checked)} />
+          Показывать панель «Подсказка» менеджерам при смене этапа
+        </label>
+      </div>
+
       {/* Delete stage migration dialog */}
       {deleteMigrateStageId && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
@@ -786,6 +813,7 @@ export function FunnelsSettings() {
                         onRename={() => {}} onToggleArchived={() => {}} onDelete={() => {}}
                         onColorChange={c => changeStageColor(s.id, c)}
                         onToggleHidden={() => toggleHiddenSystemKind(s.kind)}
+                        onOpenEditor={() => setEditorStage(s)}
                       />
                     ))}
                   </div>
@@ -806,6 +834,7 @@ export function FunnelsSettings() {
                           onDelete={() => deleteStage(s)}
                           onColorChange={c => changeStageColor(s.id, c)}
                           onToggleHidden={() => {}}
+                          onOpenEditor={() => setEditorStage(s)}
                         />
                       ))}
                       <DragOverlay>
@@ -829,6 +858,7 @@ export function FunnelsSettings() {
                           onRename={() => {}} onToggleArchived={() => {}} onDelete={() => {}}
                           onColorChange={c => changeStageColor(s.id, c)}
                           onToggleHidden={() => toggleHiddenSystemKind(s.kind)}
+                          onOpenEditor={() => setEditorStage(s)}
                         />
                       ))}
                     </div>
@@ -851,6 +881,18 @@ export function FunnelsSettings() {
       </div>
 
       {fbImportOpen && <FbImportModal funnels={funnels} onClose={() => setFbImportOpen(false)} />}
+
+      {editorStage && selFunnel && (
+        <StageWindowEditor
+          stageId={editorStage.id}
+          stageName={editorStage.name}
+          funnelName={selFunnel.name}
+          kind={editorStage.kind}
+          allStages={(selFunnel.stages ?? []).map(s => ({ id: s.id, name: s.name }))}
+          onClose={() => setEditorStage(null)}
+          onSaved={() => { setEditorStage(null); load(); }}
+        />
+      )}
     </div>
   );
 }
