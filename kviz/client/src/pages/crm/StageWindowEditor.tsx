@@ -4,6 +4,11 @@ import {
   PointerSensor, TouchSensor, useSensor, useSensors,
   useDraggable, useDroppable,
 } from '@dnd-kit/core';
+import type { LucideIcon } from 'lucide-react';
+import {
+  SquareCheck, CircleDot, List, ChevronsDown, ToggleLeft, Star,
+  AlignLeft, MessageSquare, Hash, Calendar, Heading1, Info, Square,
+} from 'lucide-react';
 import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
 import { Icon } from '../../components/ui/Icon';
@@ -35,19 +40,19 @@ interface Props {
 
 // ── Type metadata ──────────────────────────────────────────────────────────────
 
-const TYPE_META: { type: ItemType; icon: string; name: string; desc: string }[] = [
-  { type: 'check',    icon: 'SquareCheck',  name: 'Чекбокс',     desc: 'Пункт выполнен / нет' },
-  { type: 'question', icon: 'CircleDot',    name: 'Вопрос',       desc: 'Выбор одного (радио)' },
-  { type: 'multi',    icon: 'List',         name: 'Несколько',    desc: 'Несколько из списка' },
-  { type: 'select',   icon: 'ChevronsDown', name: 'Выпадающий',   desc: 'Выбор из списка' },
-  { type: 'yesno',    icon: 'ToggleLeft',   name: 'Да / Нет',     desc: 'Две кнопки' },
-  { type: 'rating',   icon: 'Star',         name: 'Оценка',       desc: 'Шкала 1–5' },
-  { type: 'text',     icon: 'AlignLeft',    name: 'Текст',        desc: 'Строка ввода' },
-  { type: 'comment',  icon: 'MessageSquare', name: 'Комментарий', desc: 'Многострочный ввод' },
-  { type: 'number',   icon: 'Hash',         name: 'Число',        desc: 'Числовое поле' },
-  { type: 'date',     icon: 'Calendar',     name: 'Дата',         desc: 'Выбор даты' },
-  { type: 'heading',  icon: 'Heading1',     name: 'Заголовок',    desc: 'Раздел-разделитель' },
-  { type: 'info',     icon: 'Info',         name: 'Информация',   desc: 'Серый текст' },
+const TYPE_META: { type: ItemType; icon: LucideIcon; name: string; desc: string }[] = [
+  { type: 'check',    icon: SquareCheck,   name: 'Чекбокс',     desc: 'Пункт выполнен / нет' },
+  { type: 'question', icon: CircleDot,     name: 'Вопрос',       desc: 'Выбор одного (радио)' },
+  { type: 'multi',    icon: List,          name: 'Несколько',    desc: 'Несколько из списка' },
+  { type: 'select',   icon: ChevronsDown,  name: 'Выпадающий',   desc: 'Выбор из списка' },
+  { type: 'yesno',    icon: ToggleLeft,    name: 'Да / Нет',     desc: 'Две кнопки' },
+  { type: 'rating',   icon: Star,          name: 'Оценка',       desc: 'Шкала 1–5' },
+  { type: 'text',     icon: AlignLeft,     name: 'Текст',        desc: 'Строка ввода' },
+  { type: 'comment',  icon: MessageSquare, name: 'Комментарий',  desc: 'Многострочный ввод' },
+  { type: 'number',   icon: Hash,          name: 'Число',        desc: 'Числовое поле' },
+  { type: 'date',     icon: Calendar,      name: 'Дата',         desc: 'Выбор даты' },
+  { type: 'heading',  icon: Heading1,      name: 'Заголовок',    desc: 'Раздел-разделитель' },
+  { type: 'info',     icon: Info,          name: 'Информация',   desc: 'Серый текст' },
 ];
 
 const OP_LABELS: Record<string, string> = {
@@ -55,8 +60,8 @@ const OP_LABELS: Record<string, string> = {
   not_none: 'не пусто', in: 'одно из', gte: '≥', lte: '≤',
 };
 
-function typeIcon(type: ItemType): string {
-  return TYPE_META.find(m => m.type === type)?.icon ?? 'Square';
+function typeIcon(type: ItemType): LucideIcon {
+  return TYPE_META.find(m => m.type === type)?.icon ?? Square;
 }
 function typeName(type: ItemType): string {
   return TYPE_META.find(m => m.type === type)?.name ?? type;
@@ -128,7 +133,7 @@ function SortableItemRow({ item, isExpanded, activeId, onToggle, onDelete, onDup
             style={{ cursor: 'grab', color: 'var(--text-3)', fontSize: 13, padding: '0 2px', flexShrink: 0, touchAction: 'none', userSelect: 'none' }}
             title="Перетащить">⠿</span>
         )}
-        <Icon name={typeIcon(item.type)} size={14} style={{ color: 'var(--primary)', flexShrink: 0 }} />
+        <span style={{ display: 'inline-flex', color: 'var(--primary)', flexShrink: 0 }}><Icon icon={typeIcon(item.type)} size={16} /></span>
         <span style={{ flex: 1, fontSize: 13, color: item.label ? 'var(--text)' : 'var(--text-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {item.label || `(${typeName(item.type)})`}
         </span>
@@ -599,7 +604,7 @@ export default function StageWindowEditor({ stageId, stageName, funnelName, allS
                       <button key={tm.type} onClick={() => addItem(tm.type)}
                         style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, padding: '8px 10px', border: '1px solid var(--border)', borderRadius: 8, background: 'var(--surface)', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                          <Icon name={tm.icon} size={13} style={{ color: 'var(--primary)', flexShrink: 0 }} />
+                          <span style={{ display: 'inline-flex', color: 'var(--primary)', flexShrink: 0 }}><Icon icon={tm.icon} size={16} /></span>
                           <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{tm.name}</span>
                         </div>
                         <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{tm.desc}</span>

@@ -8,6 +8,7 @@ import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
 import { useLive } from '../../lib/live';
 import { Icon } from '../../components/ui/Icon';
+import { SlidersHorizontal } from 'lucide-react';
 import StageWindowEditor from './StageWindowEditor';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -246,7 +247,7 @@ function SortableStageItem({ stage, funnel, otherStages, activeId, onRename, onT
       <button onClick={e => { e.stopPropagation(); onOpenEditor(); }}
         title="Окно этапа"
         style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)', padding: '0 3px', display: 'flex', alignItems: 'center' }}>
-        <Icon name="SlidersHorizontal" size={14} />
+        <Icon icon={SlidersHorizontal} size={16} />
       </button>
       <div ref={menuRef} style={{ position: 'relative' }}>
         <button onClick={() => setMenuOpen(v => !v)}

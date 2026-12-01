@@ -7,6 +7,14 @@
 
 ## Сделано
 
+### 01.12.2026 · task 117.1 · fix React #130: Icon с name= вместо icon= → белый экран в Настройках
+
+**`kviz/client/src/pages/crm/FunnelsSettings.tsx`**: импорт `SlidersHorizontal` из `lucide-react`; `<Icon name="SlidersHorizontal">` → `<Icon icon={SlidersHorizontal} size={16}>`.
+
+**`kviz/client/src/pages/crm/StageWindowEditor.tsx`**: импорт `LucideIcon` и 13 иконок из `lucide-react`; `TYPE_META.icon` переведён с `string` на `LucideIcon`; `typeIcon()` возвращает `LucideIcon`; две точки рендера — обёрнуты в `<span style="display:inline-flex;..."><Icon icon={...} size={16} /></span>`.
+
+**Ключевое решение:** `Icon` из `components/ui/Icon.tsx` принимает только `icon={КомпонентLucide}` (тип `LucideIcon`) и `size` 16/20/24. Строковых имён нет. `vite build` TS не проверяет, ошибка проявляется как React #130 (`Ic = undefined`) только в рантайме.
+
 ### 01.12.2026 · task 117 · StageWindowEditor, 5 новых типов пунктов, funnels.show_stage_helper
 
 **`kviz/client/src/pages/crm/StageWindowEditor.tsx`** (новый, ~600 строк):
