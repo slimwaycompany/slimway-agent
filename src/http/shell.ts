@@ -105,6 +105,7 @@ const ICONS: Record<string, string> = {
   clients:  `<svg ${_S}><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
   funnel:   `<svg ${_S}><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>`,
   cashier:  `<svg ${_S}><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg>`,
+  bp:       `<svg ${_S}><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/><path d="M15 3v18"/></svg>`,
   kviz:     `<svg ${_S}><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>`,
   measure:  `<svg ${_S}><path d="M21.3 8.7 8.7 21.3c-1 1-2.5 1-3.4 0l-2.6-2.6c-1-1-1-2.5 0-3.4L15.3 2.7c1-1 2.5-1 3.4 0l2.6 2.6c1 1 1 2.5 0 3.4Z"/><path d="m7.5 10.5 2 2"/><path d="m10.5 7.5 2 2"/><path d="m13.5 4.5 2 2"/><path d="m4.5 13.5 2 2"/></svg>`,
   reports:  `<svg ${_S}><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>`,
@@ -326,12 +327,14 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
       <button class="tab-btn" id="tab-btn-funnel">${ICONS.funnel} Воронка</button>
       <!--CHATS_TAB_BTN-->
       <button class="tab-btn" id="tab-btn-cashier">${ICONS.cashier} Касса</button>
+      <!--BP_TAB_BTN-->
       <!--KVIZ_TAB_BTN-->
       <button class="tab-btn" id="tab-btn-measure">${ICONS.measure} Замеры</button>
       <!--REPORTS_TAB_BTN-->
       <!--METRICS_TAB_BTN-->
       <!--SETTINGS_TAB_BTN-->
     </div>
+    <button id="kb-btn" aria-label="База знаний" title="База знаний" style="width:34px;height:34px;border-radius:8px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text-2);flex-shrink:0;transition:background .15s,color .15s" onmouseover="this.style.background='rgba(2,189,182,0.1)';this.style.color='var(--text)'" onmouseout="this.style.background='none';this.style.color='var(--text-2)'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></button>
     <div class="ua-wrap" id="ua-wrap">
       <button class="ua-btn" id="ua-btn" aria-label="Меню пользователя"><!--INITIAL--></button>
       <div class="ua-menu" id="ua-menu">
@@ -387,8 +390,9 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
     <!--CHATS_PANE-->
     <div class="pane hidden" id="cashier-pane">
       <!--CHATS_CASH_LEFT_BTN-->
-      <!--KVIZ_CASH_RIGHT_BTN-->
+      <!--BP_CASH_RIGHT_BTN-->
     </div>
+    <!--BP_PANE-->
     <!--KVIZ_PANE-->
     <div class="pane hidden" id="measure-pane">
       <!--KVIZ_MEAS_LEFT_BTN-->
@@ -450,6 +454,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
         <span class="choice-icon">${ICONS.cashier}</span>
         <span class="choice-label">Касса</span>
       </button>
+      <!--BP_CHOICE_BTN-->
       <!--KVIZ_CHOICE_BTN-->
       <button class="choice-btn" id="choice-measure">
         <span class="choice-icon">${ICONS.measure}</span>
@@ -463,6 +468,22 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
 </div>
 
 <div id="shell-toast"></div>
+
+<!-- База знаний -->
+<div id="kb-overlay" style="display:none;position:fixed;inset:0;z-index:500;background:rgba(26,32,44,0.45);backdrop-filter:blur(2px)"></div>
+<div id="kb-popup" style="display:none;position:fixed;inset:0;z-index:501;display:none;flex-direction:column;background:var(--bg);font-family:'Manrope',system-ui,sans-serif">
+  <div style="height:52px;flex-shrink:0;display:flex;align-items:center;gap:8px;padding:0 16px;background:var(--glass);backdrop-filter:blur(18px);border-bottom:1px solid var(--glass-border)">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="20" height="20" style="color:var(--primary);flex-shrink:0"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+    <span style="font-size:16px;font-weight:700;color:var(--text);flex:1">База знаний</span>
+    <input id="kb-search" type="search" placeholder="Поиск…" style="width:min(260px,40vw);padding:7px 12px;border:1.5px solid var(--border);border-radius:8px;font-size:14px;font-family:inherit;background:var(--input-bg);color:var(--text);outline:none" />
+    <button id="kb-close" style="width:36px;height:36px;border-radius:8px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text-2);font-size:20px" aria-label="Закрыть">✕</button>
+  </div>
+  <div style="flex:1;display:flex;overflow:hidden">
+    <div id="kb-nav" style="width:260px;flex-shrink:0;overflow-y:auto;border-right:1px solid var(--border);padding:8px 0"></div>
+    <div id="kb-content" style="flex:1;overflow-y:auto;padding:24px;max-width:800px;line-height:1.7;color:var(--text)"><p style="color:var(--text-2)">Выберите тему слева</p></div>
+  </div>
+</div>
+
 <script src="/shell-app.js"></script>
 </body>
 </html>`;
@@ -517,14 +538,27 @@ export function mountShellRoutes(app: Application): void {
     const settingsPane   = '<div class="pane hidden" id="settings-pane"><button class="side-btn left" id="side-set-to-reports"><span class="side-text">Отчёты</span></button></div>';
     const settingsCh     = `<button class="choice-btn" id="choice-settings"><span class="choice-icon">${ICONS.settings}</span><span class="choice-label">Настройки</span></button>`;
     const permsScript    = `<script>window.SW_PERMS=${swPerms};</script>`;
+    const hasBp = isAdmin || can(session, 'bp.refunds', 'view') || can(session, 'bp.refunds_approve', 'view');
+    const bpTabBtn    = hasBp ? `<button class="tab-btn" id="tab-btn-bp">${ICONS.bp} Бизнес-процессы<span class="tbadge" id="badge-tab-bp">0</span></button>` : '';
+    const bpCashRight = hasBp
+      ? `<button class="side-btn" id="side-cash-to-bp"><span class="sbadge" id="badge-side-bp">0</span><span class="side-text">Бизнес-процессы</span></button>`
+      : (KVIZ_TAB_VISIBLE
+          ? `<button class="side-btn" id="side-cash-to-kviz"><span class="sbadge" id="badge-side-kviz">0</span><span class="side-text">Квалификация</span></button>`
+          : `<button class="side-btn" id="side-cash-to-measure"><span class="side-text">Замеры</span></button>`);
+    const bpPane = hasBp
+      ? `<div class="pane hidden" id="bp-pane"><button class="side-btn left" id="side-bp-to-cashier"><span class="side-text">Касса</span></button>${KVIZ_TAB_VISIBLE ? `<button class="side-btn" id="side-bp-to-kviz"><span class="side-text">Квалификация</span></button>` : `<button class="side-btn" id="side-bp-to-measure"><span class="side-text">Замеры</span></button>`}</div>`
+      : '';
+    const bpChoiceBtn = hasBp
+      ? `<button class="choice-btn" id="choice-bp"><span class="cbadge" id="badge-choice-bp">0</span><span class="choice-icon">${ICONS.bp}</span><span class="choice-label">Бизнес-процессы</span></button>`
+      : '';
+
     const kvizTabBtn     = KVIZ_TAB_VISIBLE ? `<button class="tab-btn" id="tab-btn-kviz">${ICONS.kviz} <span id="kviz-tab-text">Квалификация</span><span class="tbadge" id="badge-tab-kviz">0</span></button>` : '';
-    const kvizCashRight  = KVIZ_TAB_VISIBLE
-      ? `<button class="side-btn" id="side-cash-to-kviz"><span class="sbadge" id="badge-side-kviz">0</span><span class="side-text">Квалификация</span></button>`
-      : `<button class="side-btn" id="side-cash-to-measure"><span class="side-text">Замеры</span></button>`;
-    const kvizPane       = KVIZ_TAB_VISIBLE ? `<div class="pane hidden" id="kviz-pane"><button class="side-btn left" id="side-kviz-to-cashier"><span class="side-text">Касса</span></button><button class="side-btn" id="side-to-measure"><span class="side-text">Замеры</span></button></div>` : '';
+    const kvizPane       = KVIZ_TAB_VISIBLE ? `<div class="pane hidden" id="kviz-pane"><button class="side-btn left" id="${hasBp ? 'side-kviz-to-bp' : 'side-kviz-to-cashier'}"><span class="side-text">${hasBp ? 'Бизнес-процессы' : 'Касса'}</span></button><button class="side-btn" id="side-to-measure"><span class="side-text">Замеры</span></button></div>` : '';
     const kvizMeasLeft   = KVIZ_TAB_VISIBLE
       ? `<button class="side-btn left" id="side-to-kviz2"><span class="side-text">Квалификация</span></button>`
-      : `<button class="side-btn left" id="side-meas-to-cashier"><span class="side-text">Касса</span></button>`;
+      : (hasBp
+          ? `<button class="side-btn left" id="side-meas-to-bp"><span class="side-text">Бизнес-процессы</span></button>`
+          : `<button class="side-btn left" id="side-meas-to-cashier"><span class="side-text">Касса</span></button>`);
     const kvizChoiceBtn  = KVIZ_TAB_VISIBLE ? `<button class="choice-btn" id="choice-kviz"><span class="cbadge" id="badge-choice-kviz">0</span><span class="choice-icon">${ICONS.kviz}</span><span class="choice-label">Квалификация</span></button>` : '';
 
     const hasChats    = isAdmin || can(session, 'chats.main', 'view');
@@ -554,8 +588,11 @@ export function mountShellRoutes(app: Application): void {
       .replace('<!--METRICS_TAB_BTN-->', '')
       .replace('<!--METRICS_PANE-->', '')
       .replace('<!--METRICS_CHOICE_BTN-->', '')
+      .replace('<!--BP_TAB_BTN-->',        bpTabBtn)
+      .replace('<!--BP_CASH_RIGHT_BTN-->', bpCashRight)
+      .replace('<!--BP_PANE-->',           bpPane)
+      .replace('<!--BP_CHOICE_BTN-->',     bpChoiceBtn)
       .replace('<!--KVIZ_TAB_BTN-->',      kvizTabBtn)
-      .replace('<!--KVIZ_CASH_RIGHT_BTN-->', kvizCashRight)
       .replace('<!--KVIZ_PANE-->',         kvizPane)
       .replace('<!--KVIZ_MEAS_LEFT_BTN-->', kvizMeasLeft)
       .replace('<!--KVIZ_CHOICE_BTN-->',   kvizChoiceBtn)

@@ -34,7 +34,7 @@ interface SalesData {
   ops: SalesOp[];
 }
 
-type Section = 'shifts' | 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'kassa-closings' | 'trial-peak' | 'dietitian' | 'dietitian_work';
+type Section = 'shifts' | 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'kassa-closings' | 'trial-peak' | 'dietitian' | 'dietitian_work' | 'refunds';
 
 interface TbuPeriod {
   label: string; from: string; to: string;
@@ -110,6 +110,7 @@ const REPORT_COLUMNS: { title: string; adminOnly: boolean; items: { id: Section;
       { id: 'payroll',         label: 'Зарплата',           desc: 'Расчёт зарплаты сотрудников',      adminOnly: true },
       { id: 'tbu',             label: 'ТБУ',               desc: 'Точка безубыточности, каскад',     adminOnly: true },
       { id: 'kassa-closings',  label: 'Закрытия кассы',    desc: 'Покупюрные ведомости и итоги',      adminOnly: false },
+      { id: 'refunds',         label: 'Возвраты',           desc: 'Выполненные и отклонённые заявки',   adminOnly: false },
     ],
   },
   {
@@ -243,6 +244,7 @@ export default function ReportsPage() {
       {section === 'trial-peak'      && isAdmin && <TrialPeakSection />}
       {section === 'dietitian'       && <DietitianSection />}
       {section === 'dietitian_work'  && <DietitianWorkSection />}
+      {section === 'refunds'         && <RefundsSection />}
     </div>
   );
 }
@@ -4996,6 +4998,105 @@ function DietitianWorkSection() {
             ))}
           </tbody>
         </table>
+      )}
+    </div>
+  );
+}
+
+// ── Refunds section ───────────────────────────────────────────────────────────
+
+interface RefundRq {
+  id: string; number: number; status: string;
+  approved_amount: number | null; calc_amount: number;
+  reason: string | null; created_by_name: string; created_at: string;
+  decided_by_name: string | null; decided_at: string | null; decided_comment: string | null;
+  done_by_name: string | null; done_at: string | null;
+  crm_clients: { full_name: string; phone: string } | null;
+  crm_sales: { number: number } | null;
+  crm_sale_items: { name: string } | null;
+}
+
+function fmtRefundDate(iso: string | null): string {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleDateString('ru', { timeZone: 'Asia/Yekaterinburg', day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+function RefundsSection() {
+  const [from, setFrom]     = useState(monthStart);
+  const [to, setTo]         = useState(today);
+  const [tab, setTab]       = useState<'done' | 'rejected'>('done');
+  const [rows, setRows]     = useState<RefundRq[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const r = await fetch(`/kviz/api/crm/refund-requests?status=${tab}&from=${from}&to=${to}&limit=200`, { credentials: 'include' });
+      setRows(r.ok ? await r.json() : []);
+    } catch {} finally { setLoading(false); }
+  }, [tab, from, to]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const totalAmt = rows.reduce((s, r) => s + (r.approved_amount ?? r.calc_amount), 0);
+  const fmtM = (n: number) => n.toLocaleString('ru') + ' ₸';
+
+  return (
+    <div style={{ padding: '0 16px 32px' }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16, alignItems: 'center' }}>
+        <input type="date" value={from} onChange={e => setFrom(e.target.value)} style={cs.dateInp} />
+        <span style={{ color: 'var(--text-2)' }}>—</span>
+        <input type="date" value={to} onChange={e => setTo(e.target.value)} style={cs.dateInp} />
+        <div style={{ display: 'flex', gap: 4 }}>
+          {(['done', 'rejected'] as const).map(t => (
+            <button key={t} onClick={() => setTab(t)} style={{ ...cs.navBtn, background: tab === t ? 'var(--primary)' : 'var(--surface-2)', color: tab === t ? 'var(--surface)' : 'var(--text)', fontSize: 13 }}>
+              {t === 'done' ? 'Выполненные' : 'Отклонённые'}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {loading && <div style={{ color: 'var(--text-2)', padding: '16px 0' }}>Загрузка…</div>}
+      {!loading && rows.length === 0 && <div style={{ color: 'var(--text-2)', padding: '16px 0' }}>Нет записей</div>}
+
+      {!loading && rows.length > 0 && (
+        <>
+          <div style={{ marginBottom: 12, fontWeight: 700, fontSize: 15 }}>
+            {rows.length} заявок · {fmtM(totalAmt)}
+          </div>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={cs.table}>
+              <thead>
+                <tr>
+                  <th style={cs.th}>№</th>
+                  <th style={cs.th}>Дата</th>
+                  <th style={cs.th}>Клиент</th>
+                  <th style={cs.th}>Товар</th>
+                  <th style={cs.th}>Сумма</th>
+                  <th style={cs.th}>Причина</th>
+                  <th style={cs.th}>{tab === 'done' ? 'Проведено' : 'Отклонено'}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(r => (
+                  <tr key={r.id} style={cs.tr}>
+                    <td style={cs.td}>{r.number}</td>
+                    <td style={cs.td}>{fmtRefundDate(r.created_at)}</td>
+                    <td style={cs.td}>{r.crm_clients?.full_name ?? '—'}</td>
+                    <td style={cs.td}>{r.crm_sale_items?.name ?? '—'}</td>
+                    <td style={cs.td}>{fmtM(r.approved_amount ?? r.calc_amount)}</td>
+                    <td style={cs.td}>{r.reason ?? '—'}</td>
+                    <td style={cs.td}>
+                      {tab === 'done'
+                        ? (r.done_by_name ? `${r.done_by_name}, ${fmtRefundDate(r.done_at)}` : '—')
+                        : (r.decided_by_name ? `${r.decided_by_name}${r.decided_comment ? ': ' + r.decided_comment : ''}` : '—')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
     </div>
   );

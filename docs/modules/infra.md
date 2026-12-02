@@ -25,7 +25,7 @@
 - Cron: `/health` 7:25, 7:35, 7:45, 7:55; trial каждые 5 мин 8–22; budget в 8,10,…,22; daily-summary 22:25 будни / 20:55 выходные.
 - Cookie `swtoken`: HMAC-SHA256 (ключ `WINDOW_SECRET || CRON_SECRET`), 30 дней, HttpOnly, Secure, SameSite=Lax. Bearer — для iframe расширения.
 - Экран выбора — только сразу после входа; при перезагрузке — та же вкладка (localStorage `sw_tab`).
-- 10 вкладок (28.10): Менеджер → Агент → Расписание → Клиенты → Воронка → Касса → Квалификация → Замеры → Отчёты → Настройки (только admin). Боковые кнопки по этому порядку.
+- 11 вкладок: Менеджер → Агент → Расписание → Клиенты → Воронка → Чаты → Касса → Бизнес-процессы → Квалификация → Замеры → Отчёты → Настройки (только admin). Бизнес-процессы — task 121, права `bp.refunds` / `bp.refunds_approve`. Боковые кнопки по этому порядку.
 - Повторный клик по активной вкладке = возврат на начальный экран.
 - `/api/*` без входа → 401 JSON, никогда не редирект. Прямой заход на `/window`, `/kviz/*` → редирект на `/`.
 - Батник `slimway_start.bat` у Сергея открывает Chrome с рабочими вкладками.
@@ -38,6 +38,16 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 02.12.2026 · task 121 · Вкладка Бизнес-процессы; База знаний
+
+**`src/http/shell.ts`**: добавлена вкладка «Бизнес-процессы» (`bp-pane`, `bp-iframe`, `/kviz/crm/bp`). Право `bp.refunds` / `bp.refunds_approve`. Кнопка «База знаний» (📖) в шапке — открывает полноэкранный popup с деревом разделов/статей, загружаемым из `GET /kviz/api/kb`.
+
+**`public/shell-app.js`**: `showTab('bp')`, badge `bpNewCount` (опрос `GET .../count?status=new` каждые 30 с), обработчики боковых кнопок, KB popup с поиском и рендером Markdown.
+
+**`src/http/kb.ts`** (новый): `seedKb()` — читает `kb/` при старте, заполняет `kb_sections` и `kb_articles` (не перезаписывает `edited_by_admin=true`). `GET /kviz/api/kb`, `GET /kviz/api/kb/articles/:id`, `PUT /kviz/api/kb/articles/:id` (право `kb.edit`).
+
+**`kb/`** (новый): 10 разделов с начальными статьями (вход, расписание, клиенты, воронка, чаты, касса, BP/возвраты, замеры, менеджер, отчёты).
+
 ### 02.12.2026 · task 120 · ui-prefs API; App.tsx ErrorBoundary + sw-nav-home
 
 **`src/http/kviz.ts`**: `GET/PUT /kviz/api/me/ui-prefs` — читает/сохраняет `app_users.ui_prefs` (jsonb), разрешены ключи `schedule_view`, `card_style`, `progress_pos`.

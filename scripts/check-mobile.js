@@ -59,6 +59,7 @@ function buildPages() {
     { name: 'funnel',         path: '/kviz/crm/funnel',          auth: true  },
     { name: 'chats',          path: '/kviz/crm/chats',           auth: true  },
     { name: 'kassa',          path: '/kviz/crm/cashier',         auth: true  },
+    { name: 'bp',             path: '/kviz/crm/bp',              auth: true  },
     { name: 'kviz',           path: '/kviz',                     auth: true  },
     { name: 'history',        path: '/kviz/history',             auth: true  },
     { name: 'measure',        path: '/kviz/measure',             auth: true  },

@@ -4943,5 +4943,214 @@ export function buildCrmRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
+  // ── Бизнес-процессы: заявки на возврат ──────────────────────────────────────
+
+  function calcRefund(p: { paid_amount: number; fee_on: boolean; fee_percent: number; recount_visits: boolean; full_refund: boolean; visits_used: number; sessions_total: number }): { fee_amount: number; visits_amount: number; calc_amount: number } {
+    const fee_amount = p.fee_on ? Math.round(p.paid_amount * p.fee_percent / 100) : 0;
+    const visits_amount = (!p.full_refund && p.recount_visits && p.sessions_total > 0) ? Math.round(p.paid_amount * p.visits_used / p.sessions_total) : 0;
+    return { fee_amount, visits_amount, calc_amount: Math.max(0, p.paid_amount - fee_amount - visits_amount) };
+  }
+
+  // GET /kviz/api/crm/bp/sales — recent sales for creating refund requests
+  r.get('/kviz/api/crm/bp/sales', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'bp.refunds', 'view', session)) return;
+    try {
+      const { q, client_id } = req.query as Record<string, string>;
+      let query = supabase.from('crm_sales')
+        .select('id,number,total,cashier,created_at,client_id,crm_clients!inner(full_name,phone)')
+        .eq('branch_id', BRANCH_ID)
+        .order('created_at', { ascending: false })
+        .limit(50);
+      if (client_id) query = query.eq('client_id', client_id) as typeof query;
+      if (q) query = query.ilike('crm_clients.full_name', `%${q}%`) as typeof query;
+      const { data, error } = await query;
+      if (error) { res.status(500).json({ error: 'Ошибка загрузки продаж' }); return; }
+      res.json(data ?? []);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // GET /kviz/api/crm/bp/sale/:id/items — items of a sale with plan info
+  r.get('/kviz/api/crm/bp/sale/:id/items', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'bp.refunds', 'view', session)) return;
+    try {
+      const { data: saleData, error: saleErr } = await supabase.from('crm_sales')
+        .select('id,total,client_id,crm_sale_items(*),crm_sale_payments(*)')
+        .eq('id', req.params.id).single();
+      if (saleErr || !saleData) { res.status(404).json({ error: 'Продажа не найдена' }); return; }
+      const { data: existingRq } = await supabase.from('crm_refund_requests')
+        .select('sale_item_id').eq('sale_id', req.params.id).not('status', 'in', '(cancelled,rejected)');
+      const usedItemIds = new Set((existingRq ?? []).map(r => String((r as any).sale_item_id)));
+      const items = ((saleData as any).crm_sale_items as Record<string,unknown>[]) ?? [];
+      const enrichedItems = await Promise.all(items.map(async (item) => {
+        let plan_name = null, sessions_total = 0, sessions_used = 0;
+        if (item.client_plan_id) {
+          const { data: cp } = await supabase.from('crm_client_plans')
+            .select('name,sessions_total,sessions_left').eq('id', String(item.client_plan_id)).single();
+          if (cp) {
+            plan_name = (cp as any).name;
+            sessions_total = Number((cp as any).sessions_total ?? 0);
+            sessions_used = sessions_total - Number((cp as any).sessions_left ?? 0);
+          }
+        }
+        return { ...item, plan_name, sessions_total, sessions_used, has_pending_request: usedItemIds.has(String(item.id)) };
+      }));
+      res.json({ id: (saleData as any).id, total: (saleData as any).total, client_id: (saleData as any).client_id, payments: (saleData as any).crm_sale_payments, items: enrichedItems });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // GET /kviz/api/crm/refund-requests/count — badge count
+  r.get('/kviz/api/crm/refund-requests/count', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'bp.refunds', 'view') && !can(session, 'bp.refunds_approve', 'view') && session.role !== 'admin') {
+      res.json({ count: 0 }); return;
+    }
+    try {
+      const status = String((req.query as Record<string,string>).status || 'new');
+      const { count, error } = await supabase.from('crm_refund_requests')
+        .select('id', { count: 'exact', head: true }).eq('branch_id', BRANCH_ID).eq('status', status);
+      if (error) { res.status(500).json({ error: 'Ошибка' }); return; }
+      res.json({ count: count ?? 0 });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // GET /kviz/api/crm/refund-requests — list
+  r.get('/kviz/api/crm/refund-requests', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    const hasBp     = can(session, 'bp.refunds', 'view');
+    const hasReport = can(session, 'reports.refunds', 'view');
+    if (!hasBp && !hasReport) {
+      if (!session) { res.status(401).json({ error: 'Не авторизован' }); return; }
+      res.status(403).json({ error: 'Нет доступа' }); return;
+    }
+    try {
+      const { status, limit = '50', offset: off = '0', from, to } = req.query as Record<string, string>;
+      let q = supabase.from('crm_refund_requests')
+        .select('*,crm_clients(full_name,phone),crm_sales(number,created_at),crm_sale_items(name)')
+        .eq('branch_id', BRANCH_ID).order('created_at', { ascending: false })
+        .range(Number(off), Number(off) + Number(limit) - 1);
+      if (status) q = q.eq('status', status) as typeof q;
+      if (from) q = q.gte('created_at', from) as typeof q;
+      if (to)   q = q.lte('created_at', to + 'T23:59:59') as typeof q;
+      const { data, error } = await q;
+      if (error) { res.status(500).json({ error: 'Ошибка загрузки заявок' }); return; }
+      res.json(data ?? []);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // POST /kviz/api/crm/refund-requests — create
+  r.post('/kviz/api/crm/refund-requests', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'bp.refunds', 'edit', session)) return;
+    try {
+      const b = req.body as Record<string, unknown>;
+      const { sale_id, sale_item_id, reason, fee_on = false, fee_percent = 30, recount_visits = false, full_refund = false } = b;
+      if (!sale_id) { res.status(400).json({ error: 'sale_id обязателен' }); return; }
+      if (sale_item_id) {
+        const { data: existing } = await supabase.from('crm_refund_requests')
+          .select('id').eq('sale_item_id', String(sale_item_id)).not('status', 'in', '(cancelled,rejected)');
+        if ((existing ?? []).length > 0) { res.status(400).json({ error: 'Для этой позиции уже есть активная заявка на возврат' }); return; }
+      }
+      let paid_amount = 0, client_id_v = '', client_plan_id: string | null = null, visits_used = 0, sessions_total = 0;
+      if (sale_item_id) {
+        const { data: item } = await supabase.from('crm_sale_items')
+          .select('client_id,client_plan_id,unit_price').eq('id', String(sale_item_id)).single();
+        if (!item) { res.status(404).json({ error: 'Позиция продажи не найдена' }); return; }
+        paid_amount = Number((item as any).unit_price ?? 0);
+        client_id_v = String((item as any).client_id ?? '');
+        client_plan_id = (item as any).client_plan_id ? String((item as any).client_plan_id) : null;
+      } else {
+        const { data: sale } = await supabase.from('crm_sales').select('client_id,total').eq('id', String(sale_id)).single();
+        if (!sale) { res.status(404).json({ error: 'Продажа не найдена' }); return; }
+        paid_amount = Number((sale as any).total ?? 0);
+        client_id_v = String((sale as any).client_id ?? '');
+      }
+      if (client_plan_id && recount_visits) {
+        const { data: cp } = await supabase.from('crm_client_plans')
+          .select('sessions_total,sessions_left').eq('id', client_plan_id).single();
+        if (cp) { sessions_total = Number((cp as any).sessions_total ?? 0); visits_used = sessions_total - Number((cp as any).sessions_left ?? 0); }
+      }
+      const calc = calcRefund({ paid_amount, fee_on: Boolean(fee_on), fee_percent: Number(fee_percent), recount_visits: Boolean(recount_visits), full_refund: Boolean(full_refund), visits_used, sessions_total });
+      const { data: rq, error: rqErr } = await supabase.from('crm_refund_requests').insert({
+        branch_id: BRANCH_ID, sale_id: String(sale_id), sale_item_id: sale_item_id ? String(sale_item_id) : null,
+        client_id: client_id_v, client_plan_id, status: 'new',
+        fee_on: Boolean(fee_on), fee_percent: Number(fee_percent), recount_visits: Boolean(recount_visits), full_refund: Boolean(full_refund),
+        paid_amount, ...calc, approved_amount: calc.calc_amount, visits_used,
+        reason: String(reason ?? ''), created_by: session.id, created_name: session.display_name, created_at: new Date().toISOString(),
+      }).select().single();
+      if (rqErr) { console.error('[refund-request create]', rqErr); res.status(500).json({ error: 'Ошибка создания заявки на возврат' }); return; }
+      await writeAudit('crm_refund_requests', String((rq as any).id), 'create', session.display_name);
+      res.json(rq);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // PATCH /kviz/api/crm/refund-requests/:id — approve / reject / cancel
+  r.patch('/kviz/api/crm/refund-requests/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      const { data: rq } = await supabase.from('crm_refund_requests').select('*').eq('id', req.params.id).single();
+      if (!rq) { res.status(404).json({ error: 'Заявка не найдена' }); return; }
+      const b = req.body as Record<string, unknown>;
+      const newStatus = String(b.status ?? '');
+      if (newStatus === 'approved' || newStatus === 'rejected') {
+        if (!can(session, 'bp.refunds_approve', 'edit') && session.role !== 'admin') { res.status(403).json({ error: 'Нет права согласования возвратов' }); return; }
+        if ((rq as any).status !== 'new') { res.status(400).json({ error: 'Можно изменить только новую заявку' }); return; }
+        const approved_amount = newStatus === 'approved' ? (b.approved_amount !== undefined ? Number(b.approved_amount) : (rq as any).calc_amount) : null;
+        await supabase.from('crm_refund_requests').update({
+          status: newStatus, approved_amount, payments_plan: newStatus === 'approved' ? (Array.isArray(b.payments_plan) ? b.payments_plan : (rq as any).payments_plan) : null,
+          decided_by: session.id, decided_name: session.display_name, decided_at: new Date().toISOString(), decided_comment: String(b.comment ?? ''),
+        }).eq('id', req.params.id);
+      } else if (newStatus === 'cancelled') {
+        if ((rq as any).created_by !== session.id && session.role !== 'admin') { res.status(403).json({ error: 'Можно отменить только свою заявку' }); return; }
+        if ((rq as any).status !== 'new') { res.status(400).json({ error: 'Нельзя отменить рассмотренную заявку' }); return; }
+        await supabase.from('crm_refund_requests').update({ status: 'cancelled', decided_at: new Date().toISOString(), decided_name: session.display_name }).eq('id', req.params.id);
+      } else { res.status(400).json({ error: 'Недопустимый статус' }); return; }
+      await writeAudit('crm_refund_requests', req.params.id, newStatus, session.display_name);
+      const { data: updated } = await supabase.from('crm_refund_requests').select('*').eq('id', req.params.id).single();
+      res.json(updated);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // POST /kviz/api/crm/refund-requests/:id/execute — cashier executes approved refund
+  r.post('/kviz/api/crm/refund-requests/:id/execute', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'kassa.refunds', 'edit', session)) return;
+    try {
+      const { data: rq } = await supabase.from('crm_refund_requests').select('*').eq('id', req.params.id).single();
+      if (!rq) { res.status(404).json({ error: 'Заявка не найдена' }); return; }
+      if ((rq as any).status !== 'approved') { res.status(400).json({ error: 'Возврат можно провести только по согласованной заявке' }); return; }
+      const payments_plan: Record<string,unknown>[] = Array.isArray((rq as any).payments_plan) ? (rq as any).payments_plan : [];
+      const rpcPayload = {
+        branch_id: BRANCH_ID, sale_id: (rq as any).sale_id, sale_item_id: (rq as any).sale_item_id ?? null,
+        client_plan_id: (rq as any).client_plan_id ?? null, recount_visits: Boolean((rq as any).recount_visits),
+        fee_amount: Number((rq as any).fee_amount ?? 0),
+        amount: Number((rq as any).approved_amount ?? (rq as any).calc_amount ?? 0),
+        payments: payments_plan.map(p => ({ method_id: Number(p.method_id), amount: Number(p.amount) })),
+        cashier: session.display_name,
+      };
+      const { data: rpcResult, error: rpcErr } = await supabase.rpc('crm_refund', { p: rpcPayload });
+      if (rpcErr) { console.error('[refund-execute]', rpcErr); res.status(500).json({ error: 'Ошибка при проведении возврата' }); return; }
+      const refund_id = (rpcResult as any)?.refund_id ?? null;
+      await supabase.from('crm_refund_requests').update({ status: 'done', refund_id, done_by_name: session.display_name, done_at: new Date().toISOString() }).eq('id', req.params.id);
+      await writeAudit('crm_refund_requests', req.params.id, 'done', session.display_name);
+      res.json({ ok: true, refund_id });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // GET /kviz/api/crm/refund-requests/:id
+  r.get('/kviz/api/crm/refund-requests/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'bp.refunds', 'view', session)) return;
+    try {
+      const { data, error } = await supabase.from('crm_refund_requests')
+        .select('*,crm_clients(full_name,phone),crm_sales(number,created_at)').eq('id', req.params.id).single();
+      if (error || !data) { res.status(404).json({ error: 'Заявка не найдена' }); return; }
+      res.json(data);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
   return r;
 }

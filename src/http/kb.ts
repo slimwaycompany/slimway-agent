@@ -1,0 +1,131 @@
+import fs from 'fs';
+import path from 'path';
+import { Router } from 'express';
+import { supabase } from '../db/supabase';
+import { getSessionWithPerms, can } from './auth';
+
+const KB_DIR = path.resolve(process.cwd(), 'kb');
+
+interface KbFrontmatter { seed_key?: string; title?: string; section?: string; sort?: number }
+
+function parseFrontmatter(content: string): { fm: KbFrontmatter; body: string } {
+  if (!content.startsWith('---')) return { fm: {}, body: content };
+  const end = content.indexOf('\n---', 3);
+  if (end === -1) return { fm: {}, body: content };
+  const fmText = content.slice(4, end);
+  const body = content.slice(end + 4).trim();
+  const fm: KbFrontmatter = {};
+  for (const line of fmText.split('\n')) {
+    const colon = line.indexOf(':');
+    if (colon === -1) continue;
+    const k = line.slice(0, colon).trim() as keyof KbFrontmatter;
+    const v = line.slice(colon + 1).trim().replace(/^['"]|['"]$/g, '');
+    if (k === 'sort') (fm as any)[k] = Number(v);
+    else (fm as any)[k] = v;
+  }
+  return { fm, body };
+}
+
+export async function seedKb(): Promise<void> {
+  if (!fs.existsSync(KB_DIR)) return;
+  const sectionDirs = fs.readdirSync(KB_DIR)
+    .filter(d => /^\d+-/.test(d) && fs.statSync(path.join(KB_DIR, d)).isDirectory())
+    .sort();
+
+  for (const secDir of sectionDirs) {
+    const secPath = path.join(KB_DIR, secDir);
+    const secReadme = path.join(secPath, '_section.md');
+    let secTitle = secDir.replace(/^\d+-/, '').replace(/-/g, ' ');
+    let secSeedKey = secDir;
+    let secSort = parseInt(secDir) || 0;
+
+    if (fs.existsSync(secReadme)) {
+      const { fm } = parseFrontmatter(fs.readFileSync(secReadme, 'utf8'));
+      if (fm.title) secTitle = fm.title;
+      if (fm.seed_key) secSeedKey = fm.seed_key;
+      if (fm.sort !== undefined) secSort = fm.sort;
+    }
+
+    const { data: existing } = await supabase.from('kb_sections').select('id,edited_by_admin').eq('seed_key', secSeedKey).maybeSingle();
+    let sectionId: string;
+    if (!existing) {
+      const { data: ins } = await supabase.from('kb_sections').insert({ title: secTitle, sort: secSort, seed_key: secSeedKey }).select('id').single();
+      sectionId = (ins as any).id;
+    } else {
+      sectionId = (existing as any).id;
+      if (!(existing as any).edited_by_admin) {
+        await supabase.from('kb_sections').update({ title: secTitle, sort: secSort }).eq('id', sectionId);
+      }
+    }
+
+    const articleFiles = fs.readdirSync(secPath)
+      .filter(f => f.endsWith('.md') && f !== '_section.md' && /^\d+-/.test(f))
+      .sort();
+
+    for (const artFile of articleFiles) {
+      const content = fs.readFileSync(path.join(secPath, artFile), 'utf8');
+      const { fm, body } = parseFrontmatter(content);
+      const artTitle = fm.title || artFile.replace(/^\d+-/, '').replace(/\.md$/, '').replace(/-/g, ' ');
+      const artSeedKey = fm.seed_key || `${secSeedKey}/${artFile.replace(/\.md$/, '')}`;
+      const artSort = fm.sort ?? (parseInt(artFile) || 0);
+
+      const { data: existingArt } = await supabase.from('kb_articles').select('id,edited_by_admin').eq('seed_key', artSeedKey).maybeSingle();
+      if (!existingArt) {
+        await supabase.from('kb_articles').insert({ section_id: sectionId, title: artTitle, body, sort: artSort, seed_key: artSeedKey });
+      } else if (!(existingArt as any).edited_by_admin) {
+        await supabase.from('kb_articles').update({ title: artTitle, body, sort: artSort }).eq('id', (existingArt as any).id);
+      }
+    }
+  }
+  console.log('[kb] seed complete');
+}
+
+export function buildKbRouter(): Router {
+  const r = Router();
+
+  // GET /kviz/api/kb — sections with their articles (nav tree)
+  r.get('/kviz/api/kb', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      const { data: sections } = await supabase.from('kb_sections')
+        .select('id,title,sort').eq('is_archived', false).order('sort');
+      if (!sections?.length) { res.json([]); return; }
+      const { data: articles } = await supabase.from('kb_articles')
+        .select('id,section_id,title,sort').eq('is_archived', false).order('sort');
+      const artBySec = new Map<string, unknown[]>();
+      for (const a of articles ?? []) {
+        const sid = String((a as any).section_id);
+        if (!artBySec.has(sid)) artBySec.set(sid, []);
+        artBySec.get(sid)!.push(a);
+      }
+      res.json(sections.map(s => ({ ...(s as object), articles: artBySec.get(String((s as any).id)) ?? [] })));
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // GET /kviz/api/kb/articles/:id
+  r.get('/kviz/api/kb/articles/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      const { data, error } = await supabase.from('kb_articles').select('*').eq('id', req.params.id).single();
+      if (error || !data) { res.status(404).json({ error: 'Статья не найдена' }); return; }
+      res.json(data);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // PUT /kviz/api/kb/articles/:id — edit (kb.edit)
+  r.put('/kviz/api/kb/articles/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'kb.edit', 'edit') && session.role !== 'admin') { res.status(403).json({ error: 'Нет права редактирования базы знаний' }); return; }
+    try {
+      const { title, body } = req.body as Record<string, string>;
+      const { error } = await supabase.from('kb_articles').update({ title, body, edited_by_admin: true, updated_by_name: session.display_name, updated_at: new Date().toISOString() }).eq('id', req.params.id);
+      if (error) { res.status(500).json({ error: 'Ошибка сохранения' }); return; }
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  return r;
+}

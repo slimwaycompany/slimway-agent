@@ -6,23 +6,24 @@
 
 | Модуль | Файл | Чат в claude.ai | Статус | Обновлено | Последнее изменение |
 |---|---|---|---|---|---|
-| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 02.12.2026 | task 120: ErrorBoundary для вкладок, sw-nav-home postMessage, ui-prefs API, экран выбора 4/3/2 колонки |
-| Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 30.11.2026 | task 116.1: app_users.is_dietitian, переключатель в карточке сотрудника, auth инжектирует reports.dietitian edit |
+| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 02.12.2026 | task 121: вкладка Бизнес-процессы, кнопка База знаний, KB API + seeding |
+| Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 02.12.2026 | task 121: новые права bp.refunds, bp.refunds_approve, kassa.refunds, reports.refunds, kb.edit; TAB_BLOCK bp |
 | Агент воронки Fitbase | `modules/agent.md` | Агент и овчарка | 🟢 | 01.12.2026 | task 119: fitbase.disabled — все Fitbase-задачи уважают флаг; fitbaseSalesMirror — зеркало продаж каждые 15 мин |
 | Овчарка (окно уведомлений) | `modules/ovcharka.md` | Агент и овчарка | 🟢 | 19.11.2026 | task 72: sw.js не перехватывает navigate-запросы — FetchEvent network error исправлен |
 | Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 25.11.2026 | task 96: убрана кнопка «Закрытие смены» — перенесена в Кассу |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 26.11.2026 | task 108Б: интервал замеров из params.days метки, timerLabel(intervalDays) в карточке клиента |
-| Отчёты | `modules/reports.md` | Отчёты | 🟢 | 01.12.2026 | task 119: GET /reports/sales переключён на crm_sales+crm_sale_items+crm_payment_methods+crm_refunds |
+| Отчёты | `modules/reports.md` | Отчёты | 🟢 | 02.12.2026 | task 121: отчёт «Возвраты» в группе «Продажи», компонент RefundsSection |
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 17.11.2026 | task 64: живой фон (blob-анимация), тени/стекло/покачивание, переходы слайдов, точки, прогресс, блик, вспышка, эффекты в редакторе |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 16.11.2026 | task 48-4: trial_24h без подарка; safeDeleteDelayed — cancelled только после OK/404 |
 | CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 01.12.2026 | task 119: fitbase.disabled флаг, зеркало продаж (fitbaseSalesMirror), importOneFitbaseClient, lifecycle пагинация, FbSyncSettings редизайн |
-| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 01.12.2026 | task 119: менеджер ≠ кассир (дефолт «не выбран», автозаполнение из manager_user_id), закрыт баг 515 продаж 0₸ |
+| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 02.12.2026 | task 121: убран прямой возврат; блок «Возвраты к проведению» с одобренными заявками из BP |
 | CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟡 | 02.12.2026 | task 120: BookingCard v2 (светофор, батарейка, card_style/progress_pos), виды расписания, ui-prefs API; ранняя отмена в часах |
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 01.12.2026 | task 117.1: fix React #130 — Icon name= вместо icon= (белый экран Настроек) |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |
 | Агрегатор мессенджеров | `modules/aggregator.md` | Агрегатор мессенджеров | 🟡 | 30.11.2026 | task 118.2: отправка 404 (fix route), channel_id из чата, реалтайм SSE, инкрементальные сообщения, кнопка «Повторить»; ждёт SQL+env |
 | UX/UI (дизайн-система, оболочка, мобильная) | `modules/ui.md` | UX/UI | 🟡 | 19.11.2026 | task 71: меню кружка поверх iframe (#top-bar stacking context fix) |
+| Бизнес-процессы (возвраты) | `modules/crm-kassa.md` | CRM: касса | 🟢 | 02.12.2026 | task 121: заявки на возврат — создание, согласование, проведение; BpPage, API refund-requests |
 | Контроль менеджеров | `modules/control.md` | Контроль | 🟡 | 18.11.2026 | task 66: каталог проверок, линейки ролей (версии), движок v2, конструктор в Настройках, API, temp экран |
 | Telegram-бот клиентов | `modules/telegram-bot.md` | Telegram-бот клиентов | 🟡 | 17.11.2026 | task 60: InBody детальный экран — 4 блока (состав/до цели/с прошлого/со старта), навигация ‹/›, ideal_weight |
 | Виртуальная АТС (OnlinePBX) | `modules/pbx.md` | АТС (OnlinePBX) | 🟡 | 21.11.2026 | модуль создан; приёмник вебхука из task 65, объём «виртуальной АТС» уточняется |

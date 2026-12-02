@@ -20,6 +20,7 @@ import { buildControlRouter } from './control';
 import { buildTvRouter } from './tv';
 import { addLeadNote } from './fitbase';
 import { buildChatsRouter } from './chats';
+import { buildKbRouter } from './kb';
 
 const CLIENT_DIST = path.resolve(process.cwd(), 'kviz', 'client', 'dist');
 
@@ -432,6 +433,7 @@ export function mountKvizRoutes(app: Application): void {
     app.use(buildControlRouter());
     app.use(buildTvRouter());
     app.use(buildChatsRouter());
+    app.use(buildKbRouter());
   } catch (e) {
     console.warn('[kviz] failed to mount routes:', (e as Error).message);
   }

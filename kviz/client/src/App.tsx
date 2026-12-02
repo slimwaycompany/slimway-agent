@@ -23,6 +23,7 @@ import ClientsPage from './pages/crm/ClientsPage';
 import KassaPage from './pages/crm/KassaPage';
 import FunnelPage from './pages/crm/FunnelPage';
 import ChatsPage from './pages/crm/ChatsPage';
+import BpPage from './pages/crm/BpPage';
 import { isEmbedded } from './utils/iframe';
 import { PermContext } from './lib/permContext';
 import type { PermEntry } from './lib/permContext';
@@ -149,6 +150,7 @@ export default function App() {
       <Route path="/crm/funnel" element={<ErrorBoundary name="funnel"><RequireAuth><FunnelPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/cashier" element={<ErrorBoundary name="cashier"><RequireAuth><KassaPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/chats" element={<ErrorBoundary name="chats"><RequireAuth><ChatsPage /></RequireAuth></ErrorBoundary>} />
+      <Route path="/crm/bp" element={<ErrorBoundary name="bp"><RequireAuth><BpPage /></RequireAuth></ErrorBoundary>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
     <Toaster />

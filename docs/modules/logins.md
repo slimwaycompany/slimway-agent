@@ -48,6 +48,12 @@
 - **Пerm-ключи формата `block.row` (task 56):** `manager.tasks`, `clients.phone`, `kassa.sale` и т.д. Для новой вкладки/отчёта/действия — ОБЯЗАТЕЛЬНО добавить в `PERM_CATALOG` (src/core/permissions.ts) и в пресеты нужных должностей. Серверные проверки: `const session = await getSessionWithPerms(req); if (!requirePerm(req, res, 'block.row', 'edit', session)) return;` (тип `session` автоматически сужается до `ExtendedSession` после проверки).
 
 ## Сделано
+### 02.12.2026 · task 121 · Новые права: bp, reports.refunds, kb.edit
+
+**`src/core/permissions.ts`**: новый блок `bp` (Бизнес-процессы) с двумя строками: `bp.refunds` (Возвраты: создать заявку) и `bp.refunds_approve` (Согласование возвратов). `kassa.refunds` — проведение возврата в Кассе (ранее только admin, теперь право). `reports.refunds` добавлено в блок `reports`. `kb.edit` добавлено в блок `settings`. Все новые права добавлены в пресеты `branch_manager`, `company_manager`, `trainer_coach`.
+
+`TAB_BLOCK`: `bp: 'bp'` — вкладка «Бизнес-процессы».
+
 ### 30.11.2026 · task 116.1 · Галочка «Диетолог» у сотрудника
 
 **`src/http/staff.ts`**: `is_dietitian` добавлен в `GET /api/staff` (select) и `PATCH /api/staff/:id` (body → patch); `auditLog` вызывается как прежде.

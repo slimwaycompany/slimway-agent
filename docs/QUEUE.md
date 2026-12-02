@@ -16,6 +16,7 @@
 
 | № | Модуль | Задача | ТЗ | Статус |
 |---|--------|--------|----|--------|
+| 121 | crm-kassa, infra, logins, reports | Бизнес-процессы: возвраты с согласованием; База знаний | `docs/tasks/121-business-processes-refunds-knowledge-base.md` | 🔧 в работе (Claude Code, 02.12.2026) |
 | 120 | crm-schedule, crm-core, crm-leads, control, infra | Метки v2, батарейка абонемента, карточка записи v2, виды расписания, заморозка, отметка на смене | `docs/tasks/120-crm-labels-v2-schedule-card-checkin.md` | 🟡 частично (части 0–1 ✅, части 2–8 🔧 в работе: к.3 авто/ручные метки v2 ✅, к.4 planStage ✅, к.5 BookingCard ✅, к.5 виды+ui-prefs ✅, к.5 ранняя отмена в часах ✅; ещё нужно: к.3 LabelsSection, к.4 кнопка «основной» и lifecycle, к.7 заморозка+воронка+авто❄️, к.8 мобильная) |
 | 119 | crm-kassa, reports, crm-core, crm-schedule | Переезд с Fitbase: fitbase.disabled, зеркало продаж (salesMirror каждые 15 мин), отчёт продаж на crm_sales, менеджер ≠ кассир, остатки позиций, FbSyncSettings редизайн | `docs/tasks/119-crm-fitbase-cutover-sync-sales-report.md` | ✅ готово (см. Журнал) |
 | 118.2 | aggregator, infra | Чаты: отправка 404 (fix route + channel_id из чата), реалтайм (SSE event: live), инкрементальные сообщения, кнопка «Повторить» | `docs/tasks/118-2-chats-send-realtime-fix.md` | ✅ готово (см. Журнал) |

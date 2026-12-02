@@ -95,6 +95,10 @@
 - Фильтры с `flexWrap:'wrap'` — переносятся на мобиле.
 
 ## Сделано
+### 02.12.2026 · task 121 · Отчёт «Возвраты» в группе «Продажи»
+
+**`ReportsPage.tsx`**: добавлен тип `'refunds'` в `Section`, запись в `REPORT_COLUMNS["Продажи"]` (`adminOnly: false`), рендер `<RefundsSection />`. Компонент `RefundsSection` — фильтры по дате + вкладки «Выполненные» / «Отклонённые», загружает `GET /kviz/api/crm/refund-requests?status=done|rejected&from=&to=&limit=200`. Право `reports.refunds` (или `bp.refunds`) на сервере.
+
 ### 01.12.2026 · task 119 · Отчёт по продажам переключён на crm_sales
 
 **`src/http/cash.ts`** — `GET /kviz/api/reports/sales` полностью переписан:

@@ -1,4 +1,5 @@
 ﻿import { useState, useEffect, useRef, useCallback } from 'react';
+import { toast } from '../../lib/toast';
 import { itemLabel } from '../../utils/planItemLabel';
 import { formatPlanRestriction } from '../../lib/planRestriction';
 import { closingDocHtml } from '../../lib/closingDocHtml';
@@ -239,74 +240,6 @@ function CloseShiftWithDoc({ shift, kassaToken, onDone, onClose }: { shift: Shif
           <button type="button" style={S.cancelBtn} onClick={onClose}>Отмена</button>
           <button type="submit" style={{ ...S.saveBtn, background: 'var(--danger)' }} disabled={saving || !closingData || countedCash <= 0}>
             {saving ? '…' : 'Закрыть смену'}
-          </button>
-        </div>
-      </form>
-    </div>
-  );
-}
-
-// ── RefundDialog ───────────────────────────────────────────────────────────────
-
-function RefundDialog({ sale, payMethods, kassaToken, onDone, onClose }: {
-  sale: SaleFull; payMethods: PM[]; kassaToken: string; onDone: () => void; onClose: () => void;
-}) {
-  const [reason, setReason] = useState('');
-  const [amounts, setAmounts] = useState<Record<string, string>>({});
-  const [refundPay, setRefundPay] = useState<PayEntry[]>([{ methodId: '', amount: '' }]);
-  const [err, setErr] = useState('');
-  const [saving, setSaving] = useState(false);
-
-  const totalRefund = Object.values(amounts).reduce((s, v) => s + (Number(v) || 0), 0);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault(); setErr(''); setSaving(true);
-    const items = sale.crm_sale_items
-      .filter(it => Number(amounts[it.id]) > 0)
-      .map(it => ({ sale_item_id: it.id, qty: it.qty, amount: Number(amounts[it.id]) }));
-    const payments = refundPay
-      .filter(p => p.methodId && Number(p.amount) > 0)
-      .map(p => ({ method_id: p.methodId, amount: Number(p.amount) }));
-    const { ok, data } = await api('POST', '/kviz/api/crm/refund', { sale_id: sale.id, reason, items, payments }, kassaToken);
-    setSaving(false);
-    if (!ok) { setErr(data.error || 'Ошибка возврата'); return; }
-    onDone();
-  }
-
-  return (
-    <div style={S.overlay}>
-      <form style={{ ...S.modal, maxWidth: 520 }} onSubmit={submit}>
-        <h3 style={S.modalTitle}>Возврат по продаже #{sale.number}</h3>
-        <label style={S.label}>Причина *</label>
-        <input style={S.inp} value={reason} onChange={e => setReason(e.target.value)} required />
-        <div style={{ fontSize: 13, fontWeight: 700, marginTop: 12, marginBottom: 6 }}>Позиции для возврата:</div>
-        {sale.crm_sale_items.map(it => (
-          <div key={it.id} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 4 }}>
-            <span style={{ flex: 1, fontSize: 13 }}>{it.item_type} — {fmtMoney(it.amount)}</span>
-            <input style={{ ...S.inp, width: 110 }} type="number" min="0" max={it.amount}
-              placeholder="0" value={amounts[it.id] ?? ''} onChange={e => setAmounts(a => ({ ...a, [it.id]: e.target.value }))} />
-          </div>
-        ))}
-        <div style={{ fontSize: 13, fontWeight: 700, marginTop: 12, marginBottom: 6 }}>
-          Итого к возврату: {fmtMoney(totalRefund)}
-        </div>
-        <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Как вернуть деньги:</div>
-        {refundPay.map((p, i) => (
-          <div key={i} style={{ display: 'flex', gap: 6, marginBottom: 4 }}>
-            <select style={{ ...S.inp, flex: 2 }} value={p.methodId} onChange={e => setRefundPay(rp => rp.map((x, j) => j === i ? { ...x, methodId: e.target.value } : x))}>
-              <option value="">— способ —</option>
-              {payMethods.filter(m => m.is_active).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-            </select>
-            <input style={{ ...S.inp, flex: 1 }} type="number" min="0" placeholder="₸"
-              value={p.amount} onChange={e => setRefundPay(rp => rp.map((x, j) => j === i ? { ...x, amount: e.target.value } : x))} />
-          </div>
-        ))}
-        <button type="button" style={S.linkBtn} onClick={() => setRefundPay(rp => [...rp, { methodId: '', amount: '' }])}>+ ещё способ</button>
-        {err && <div style={S.err}>{err}</div>}
-        <div style={S.modalBtns}>
-          <button type="button" style={S.cancelBtn} onClick={onClose}>Отмена</button>
-          <button type="submit" style={{ ...S.saveBtn, background: 'var(--danger)' }} disabled={saving || !reason}>
-            {saving ? '…' : 'Оформить возврат'}
           </button>
         </div>
       </form>
@@ -759,9 +692,10 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
 }) {
   const [movements, setMovements] = useState<Movement[]>([]);
   const [sales, setSales] = useState<SaleRow[]>([]);
+  const [approvedRequests, setApprovedRequests] = useState<Record<string, unknown>[]>([]);
   const [showMovement, setShowMovement] = useState(false);
   const [showClose, setShowClose] = useState(false);
-  const [selectedSale, setSelectedSale] = useState<SaleFull | null>(null);
+  const [executingId, setExecutingId] = useState<string | null>(null);
   const historyReceiptRef = useRef<HTMLIFrameElement>(null);
   const isSalesMode = kassaMode === 'sales';
 
@@ -770,13 +704,17 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
       api('GET', `/kviz/api/crm/shifts/${shift.id}/movements`, undefined, kassaToken).then(({ data }) => { if (Array.isArray(data)) setMovements(data); });
       api('GET', `/kviz/api/crm/shifts/${shift.id}/sales`, undefined, kassaToken).then(({ data }) => { if (Array.isArray(data)) setSales(data); });
     }
+    api('GET', '/kviz/api/crm/refund-requests?status=approved&limit=20').then(({ data }) => { if (Array.isArray(data)) setApprovedRequests(data); });
   }, [shift.id, kassaToken, isSalesMode]);
 
   useEffect(() => { load(); }, [load]);
 
-  async function openRefund(saleId: string) {
-    const { data } = await api('GET', `/kviz/api/crm/sales/${saleId}`, undefined, kassaToken);
-    setSelectedSale(data as SaleFull);
+  async function executeRefund(id: string) {
+    setExecutingId(id);
+    const { ok, data } = await api('POST', `/kviz/api/crm/refund-requests/${id}/execute`);
+    setExecutingId(null);
+    if (!ok) { toast.error(data?.error || 'Ошибка проведения возврата'); return; }
+    load();
   }
 
   async function printSaleReceipt(sale: SaleRow) {
@@ -856,21 +794,44 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
               {!isSalesMode && (
                 <button style={{ ...S.outlineBtn, fontSize: 12 }} onClick={() => printSaleReceipt(sale)}>Квитанция</button>
               )}
-              {!isSalesMode && role === 'admin' && sale.status === 'completed' && (
-                <button style={{ ...S.outlineBtn, fontSize: 12, color: 'var(--danger)', borderColor: 'var(--danger)' }} onClick={() => openRefund(sale.id)}>Возврат</button>
-              )}
             </div>
           </div>
         ))}
+
+        {approvedRequests.length > 0 && (
+          <div style={{ marginTop: 20 }}>
+            <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 12, color: 'var(--warning)' }}>Возвраты к проведению</div>
+            {approvedRequests.map(rq => {
+              const r = rq as Record<string, unknown>;
+              const client = r.crm_clients as Record<string, unknown> | null;
+              return (
+                <div key={String(r.id)} style={{ background: 'var(--surface)', borderRadius: 10, border: '1.5px solid var(--warning)', padding: '10px 14px', marginBottom: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: 14 }}>
+                      Заявка #{String(r.number)} · {fmtMoney(Number(r.approved_amount ?? r.calc_amount))}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>
+                      {client ? String(client.full_name) : 'Клиент'} · {String(r.reason || '')}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--text-3)' }}>
+                      Согласовал: {String(r.decided_name || '')}
+                    </div>
+                  </div>
+                  <button
+                    style={{ ...S.saveBtn, background: 'var(--warning)', fontSize: 13, padding: '6px 14px', flexShrink: 0 }}
+                    disabled={executingId === String(r.id)}
+                    onClick={() => executeRefund(String(r.id))}>
+                    {executingId === String(r.id) ? '…' : 'Провести'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {showMovement && <MovementModal shiftId={shift.id} kassaToken={kassaToken} onDone={() => { setShowMovement(false); load(); }} onClose={() => setShowMovement(false)} />}
       {showClose && <CloseShiftWithDoc shift={shift} kassaToken={kassaToken} onDone={() => { setShowClose(false); onClosed(); }} onClose={() => setShowClose(false)} />}
-      {selectedSale && (
-        <RefundDialog sale={selectedSale} payMethods={payMethods} kassaToken={kassaToken}
-          onDone={() => { setSelectedSale(null); load(); }}
-          onClose={() => setSelectedSale(null)} />
-      )}
       <iframe ref={historyReceiptRef} style={{ display: 'none' }} title="receipt" />
     </div>
   );

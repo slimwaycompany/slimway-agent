@@ -45,6 +45,7 @@ import { buildControl2Router } from './http/control2';
 import { runControl2, runControl2Range } from './jobs/control2';
 import { buildWebhookRoute } from './http/chats';
 import { seedDefaultVersions } from './control/lineVersions';
+import { seedKb } from './http/kb';
 import { isFitbaseDisabled } from './core/featureFlags';
 import { mirrorFitbaseOpsToCrm } from './jobs/fitbaseSalesMirror';
 
@@ -826,4 +827,5 @@ if (_kmph && !/^\$2[aby]\$\d{2}\$.{53}$/.test(_kmph)) {
 }
 seedOkkPosition().then(() => seedPositionPresets()).catch(() => {/* already logged inside */});
 seedDefaultVersions().catch((e: Error) => console.error('[startup] seedDefaultVersions:', e.message));
+seedKb().catch((e: Error) => console.error('[startup] seedKb:', e.message));
 app.listen(env.PORT, () => console.log(`[server] port ${env.PORT}`));
