@@ -4,7 +4,7 @@ const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
 
 export interface AutoLabelResult {
   code: string; name: string; short_name: string; color: string; sort: number;
-  emoji: string | null; card_style: string | null;
+  emoji: string | null; card_style: string | null; description?: string | null;
 }
 
 export interface ClientExtraData {
@@ -21,8 +21,8 @@ export interface BookingInputForLabels {
 
 type LabelDef = {
   code: string; name: string; short_name: string; color: string; sort: number;
-  emoji: string | null; card_style: string | null;
-  params: Record<string, number>;
+  emoji: string | null; card_style: string | null; description: string | null;
+  params: Record<string, unknown>;
 };
 
 function nowUTC5(): Date { return new Date(Date.now() + 5 * 3600_000); }
@@ -30,13 +30,18 @@ function daysDiff(from: Date, to: Date): number { return (to.getTime() - from.ge
 
 async function loadDefs(): Promise<Map<string, LabelDef>> {
   const { data } = await supabase.from('crm_client_auto_labels')
-    .select('code,name,short_name,color,sort,params,emoji,card_style').eq('is_active', true).order('sort');
+    .select('code,name,short_name,color,sort,params,emoji,card_style,description')
+    .eq('is_active', true).eq('is_archived', false).order('sort');
   if (!data || data.length === 0) return new Map();
   return new Map((data as LabelDef[]).map(d => [d.code, d]));
 }
 
 function pushLabel(labels: AutoLabelResult[], def: LabelDef) {
-  labels.push({ code: def.code, name: def.name, short_name: def.short_name, color: def.color, sort: def.sort, emoji: def.emoji ?? null, card_style: def.card_style ?? null });
+  labels.push({ code: def.code, name: def.name, short_name: def.short_name, color: def.color, sort: def.sort, emoji: def.emoji ?? null, card_style: def.card_style ?? null, description: def.description ?? null });
+}
+
+function p(def: LabelDef, key: string, fallback: number): number {
+  return Number((def.params as Record<string, unknown>)[key] ?? fallback);
 }
 
 // Mode (a): per-booking labels for schedule/day view
@@ -171,7 +176,7 @@ export async function batchAutoLabelsForDay(
 
     // new_client
     const dNew = defs.get('new_client');
-    if (dNew && visitsBefore < (dNew.params.visits ?? 3)) pushLabel(labels, dNew);
+    if (dNew && visitsBefore < p(dNew, 'visits', 3)) pushLabel(labels, dNew);
 
     // last_session
     const dLast = defs.get('last_session');
@@ -198,7 +203,7 @@ export async function batchAutoLabelsForDay(
       if (!need && isLast) need = true;
       if (!need && bodyClient && phoneDig) {
         const tests = inbodyByPhone.get(phoneDig) || [];
-        need = tests.length === 0 || daysDiff(new Date(tests[0].tested_at), now) >= (dInbody.params.days ?? 7);
+        need = tests.length === 0 || daysDiff(new Date(tests[0].tested_at), now) >= p(dInbody, 'days', 7);
       }
       if (need) pushLabel(labels, dInbody);
     }
@@ -213,9 +218,9 @@ export async function batchAutoLabelsForDay(
       if (!need && clientPlan && bodyClient && bodyClId) {
         const planId = clientPlan.plan_id as string | null;
         const vd = planId ? (validityDaysById.get(planId) ?? null) : null;
-        if (vd !== null && vd >= (dBody.params.min_plan_days ?? 31)) {
+        if (vd !== null && vd >= p(dBody, 'min_plan_days', 31)) {
           const meas = bodyMeasByBodyClient.get(bodyClId) || [];
-          need = meas.length === 0 || daysDiff(new Date(meas[0]), now) >= (dBody.params.days ?? 30);
+          need = meas.length === 0 || daysDiff(new Date(meas[0]), now) >= p(dBody, 'days', 30);
         }
       }
       if (need) pushLabel(labels, dBody);
@@ -225,10 +230,10 @@ export async function batchAutoLabelsForDay(
     const dEnding = defs.get('plan_ending');
     if (dEnding && clientPlan) {
       const sessLeft = (clientPlan.sessions_left as number | null) ?? null;
-      let ending = sessLeft !== null && sessLeft <= (dEnding.params.sessions ?? 2);
+      let ending = sessLeft !== null && sessLeft <= p(dEnding, 'sessions', 2);
       if (!ending) {
         const expiry = (clientPlan.extra_until ?? clientPlan.valid_until) as string | null;
-        if (expiry) ending = daysDiff(now, new Date(expiry + 'T00:00:00+05:00')) <= (dEnding.params.days ?? 7);
+        if (expiry) ending = daysDiff(now, new Date(expiry + 'T00:00:00+05:00')) <= p(dEnding, 'days', 7);
       }
       if (ending) pushLabel(labels, dEnding);
     }
@@ -246,7 +251,7 @@ export async function batchAutoLabelsForDay(
       const allTs = [...(attendedTsByClient.get(b.client_id) || []), ...(histTsByClient.get(b.client_id) || [])];
       const lastTs = allTs.sort().pop();
       const daysAgo = lastTs ? daysDiff(new Date(lastTs), now) : Infinity;
-      if (daysAgo > (dNoVisits.params.days ?? 7)) pushLabel(labels, dNoVisits);
+      if (daysAgo > p(dNoVisits, 'days', 7)) pushLabel(labels, dNoVisits);
     }
 
     // weight_plateau
@@ -254,7 +259,7 @@ export async function batchAutoLabelsForDay(
     if (dPlateau && phoneDig) {
       const tests = inbodyByPhone.get(phoneDig) || [];
       if (tests.length >= 2 && tests[0].weight !== null && tests[1].weight !== null) {
-        if (Math.abs(tests[0].weight - tests[1].weight) < (dPlateau.params.kg ?? 0.3))
+        if (Math.abs(tests[0].weight - tests[1].weight) < p(dPlateau, 'kg', 0.3))
           pushLabel(labels, dPlateau);
       }
     }
@@ -262,8 +267,8 @@ export async function batchAutoLabelsForDay(
     // irregular: active plan activated ≥ weeks*7 days ago AND visits in that window < per_week*weeks
     const dIrr = defs.get('irregular');
     if (dIrr) {
-      const perWeek = dIrr.params.per_week ?? 2;
-      const weeks   = dIrr.params.weeks ?? 2;
+      const perWeek = p(dIrr, 'per_week', 2);
+      const weeks   = p(dIrr, 'weeks', 2);
       const windowMs = weeks * 7 * 86_400_000;
       const hasOld = clientPlans.some(p =>
         p.status === 'active' && p.activated_at &&
@@ -281,6 +286,63 @@ export async function batchAutoLabelsForDay(
     const dPayNeeded = defs.get('payment_needed');
     if (dPayNeeded && ['booked', 'confirmed'].includes(b.status) && b.client_plan_id === null && b.kind !== 'free' && !b.is_free_booking)
       pushLabel(labels, dPayNeeded);
+
+    // ── New v2 labels ────────────────────────────────────────────────────
+
+    // renewal_talk: main plan has ≤ sessions_left sessions remaining
+    const dRenewal = defs.get('renewal_talk');
+    if (dRenewal && clientPlan) {
+      const sessLeft = (clientPlan.sessions_left as number | null) ?? 0;
+      if (sessLeft <= p(dRenewal, 'sessions_left', 4)) pushLabel(labels, dRenewal);
+    }
+
+    // weight_stuck: last two InBody weight diff < params.grams decrease
+    const dWeightStuck = defs.get('weight_stuck');
+    if (dWeightStuck && phoneDig) {
+      const tests = inbodyByPhone.get(phoneDig) || [];
+      if (tests.length >= 2 && tests[0].weight !== null && tests[1].weight !== null) {
+        const diff = tests[1].weight - tests[0].weight; // positive = gained/stable (older - newer)
+        if (diff < p(dWeightStuck, 'grams', 300) / 1000) pushLabel(labels, dWeightStuck);
+      }
+    }
+
+    // inbody_due: ≥ days since last InBody
+    const dInbodyDue = defs.get('inbody_due');
+    if (dInbodyDue && phoneDig) {
+      const tests = inbodyByPhone.get(phoneDig) || [];
+      const need = tests.length === 0 || daysDiff(new Date(tests[0].tested_at), now) >= p(dInbodyDue, 'days', 7);
+      if (need) pushLabel(labels, dInbodyDue);
+    }
+
+    // body_due: ≥ days since last body measurement
+    const dBodyDue = defs.get('body_due');
+    if (dBodyDue && bodyClId) {
+      const meas = bodyMeasByBodyClient.get(bodyClId) || [];
+      const need = meas.length === 0 || daysDiff(new Date(meas[0]), now) >= p(dBodyDue, 'days', 7);
+      if (need) pushLabel(labels, dBodyDue);
+    }
+
+    // rare_visits: ≤ per_week visits in last 7 days with active plan
+    const dRareVisits = defs.get('rare_visits');
+    if (dRareVisits && clientPlans.some(cp => cp.status === 'active')) {
+      const weekAgo = new Date(now.getTime() - 7 * 86_400_000).toISOString();
+      const allTs = [...(attendedTsByClient.get(b.client_id) || []), ...(histTsByClient.get(b.client_id) || [])];
+      const recentCount = allTs.filter(ts => ts >= weekAgo).length;
+      if (recentCount <= p(dRareVisits, 'per_week', 1)) pushLabel(labels, dRareVisits);
+    }
+
+    // review_ask: penultimate or last session of main plan
+    const dReviewAsk = defs.get('review_ask');
+    if (dReviewAsk && clientPlan && b.client_plan_item_id && b.sessions_left !== null) {
+      const mode = String((dReviewAsk.params as Record<string, unknown>).mode ?? 'penultimate');
+      const bookedBefore = (bookedTsByItem.get(b.client_plan_item_id) || []).filter(ts => ts < b.starts_at).length;
+      const sessAfterThis = (b.sessions_left - bookedBefore) - 1;
+      if (mode === 'last' && sessAfterThis === 0) pushLabel(labels, dReviewAsk);
+      else if (mode === 'penultimate' && sessAfterThis === 1) pushLabel(labels, dReviewAsk);
+    }
+
+    // partial_paid: stub — always false
+    // const dPartialPaid = defs.get('partial_paid'); // disabled
 
     labels.sort((a, z) => a.sort - z.sort);
     result.set(b.id, labels);
@@ -400,16 +462,16 @@ export async function batchAutoLabelsToday(
     const visits      = visitsByClient.get(clientId) || [];
 
     const dNew = defs.get('new_client');
-    if (dNew && visits.length < (dNew.params.visits ?? 3)) pushLabel(labels, dNew);
+    if (dNew && visits.length < p(dNew, 'visits', 3)) pushLabel(labels, dNew);
 
     const dEnding = defs.get('plan_ending');
     if (dEnding && clientPlans.length > 0) {
       for (const plan of clientPlans) {
         const sessLeft = (plan.sessions_left as number | null) ?? null;
-        let ending = sessLeft !== null && sessLeft <= (dEnding.params.sessions ?? 2);
+        let ending = sessLeft !== null && sessLeft <= p(dEnding, 'sessions', 2);
         if (!ending) {
           const expiry = (plan.extra_until ?? plan.valid_until) as string | null;
-          if (expiry) ending = daysDiff(now, new Date(expiry + 'T00:00:00+05:00')) <= (dEnding.params.days ?? 7);
+          if (expiry) ending = daysDiff(now, new Date(expiry + 'T00:00:00+05:00')) <= p(dEnding, 'days', 7);
         }
         if (ending) { pushLabel(labels, dEnding); break; }
       }
@@ -423,25 +485,25 @@ export async function batchAutoLabelsToday(
     if (dNoVisits && clientPlans.some(p => p.status === 'active')) {
       const lastTs = visits.length > 0 ? [...visits].sort().pop() : null;
       const daysAgo = lastTs ? daysDiff(new Date(lastTs), now) : Infinity;
-      if (daysAgo > (dNoVisits.params.days ?? 7)) pushLabel(labels, dNoVisits);
+      if (daysAgo > p(dNoVisits, 'days', 7)) pushLabel(labels, dNoVisits);
     }
 
     const dInbody = defs.get('measure_inbody');
     if (dInbody && bodyClient && phoneDig) {
       const tests = inbodyByPhone.get(phoneDig) || [];
-      const need = tests.length === 0 || daysDiff(new Date(tests[0].tested_at), now) >= (dInbody.params.days ?? 7);
+      const need = tests.length === 0 || daysDiff(new Date(tests[0].tested_at), now) >= p(dInbody, 'days', 7);
       if (need) pushLabel(labels, dInbody);
     }
 
     const dBody = defs.get('measure_body');
     if (dBody && bodyClient && bodyClId && clientPlans.length > 0) {
-      const hasLongPlan = clientPlans.some(p => {
-        const vd = p.plan_id ? (validityDaysById.get(p.plan_id as string) ?? null) : null;
-        return vd !== null && vd >= (dBody.params.min_plan_days ?? 31);
+      const hasLongPlan = clientPlans.some(cp => {
+        const vd = cp.plan_id ? (validityDaysById.get(cp.plan_id as string) ?? null) : null;
+        return vd !== null && vd >= p(dBody, 'min_plan_days', 31);
       });
       if (hasLongPlan) {
         const meas = bodyMeasByBodyClient.get(bodyClId) || [];
-        const need = meas.length === 0 || daysDiff(new Date(meas[0]), now) >= (dBody.params.days ?? 30);
+        const need = meas.length === 0 || daysDiff(new Date(meas[0]), now) >= p(dBody, 'days', 30);
         if (need) pushLabel(labels, dBody);
       }
     }
@@ -450,15 +512,15 @@ export async function batchAutoLabelsToday(
     if (dPlateau && phoneDig) {
       const tests = inbodyByPhone.get(phoneDig) || [];
       if (tests.length >= 2 && tests[0].weight !== null && tests[1].weight !== null) {
-        if (Math.abs(tests[0].weight - tests[1].weight) < (dPlateau.params.kg ?? 0.3))
+        if (Math.abs(tests[0].weight - tests[1].weight) < p(dPlateau, 'kg', 0.3))
           pushLabel(labels, dPlateau);
       }
     }
 
     const dIrr = defs.get('irregular');
     if (dIrr) {
-      const perWeek = dIrr.params.per_week ?? 2;
-      const weeks   = dIrr.params.weeks ?? 2;
+      const perWeek = p(dIrr, 'per_week', 2);
+      const weeks   = p(dIrr, 'weeks', 2);
       const windowMs = weeks * 7 * 86_400_000;
       const hasOld = clientPlans.some(p =>
         p.status === 'active' && p.activated_at &&
@@ -492,6 +554,53 @@ export async function batchAutoLabelsToday(
     // payment_needed: has future booking without plan
     const dPayNeeded = defs.get('payment_needed');
     if (dPayNeeded && payNeededSet.has(clientId)) pushLabel(labels, dPayNeeded);
+
+    // ── New v2 labels ────────────────────────────────────────────────────
+
+    // renewal_talk: active plan with ≤ sessions_left sessions
+    const dRenewal = defs.get('renewal_talk');
+    if (dRenewal && clientPlans.length > 0) {
+      for (const plan of clientPlans) {
+        const sessLeft = (plan.sessions_left as number | null) ?? 0;
+        if (sessLeft <= p(dRenewal, 'sessions_left', 4)) { pushLabel(labels, dRenewal); break; }
+      }
+    }
+
+    // weight_stuck: last two InBody weight diff < params.grams decrease
+    const dWeightStuck = defs.get('weight_stuck');
+    if (dWeightStuck && phoneDig) {
+      const tests = inbodyByPhone.get(phoneDig) || [];
+      if (tests.length >= 2 && tests[0].weight !== null && tests[1].weight !== null) {
+        const diff = tests[1].weight - tests[0].weight;
+        if (diff < p(dWeightStuck, 'grams', 300) / 1000) pushLabel(labels, dWeightStuck);
+      }
+    }
+
+    // inbody_due: ≥ days since last InBody
+    const dInbodyDue = defs.get('inbody_due');
+    if (dInbodyDue && phoneDig) {
+      const tests = inbodyByPhone.get(phoneDig) || [];
+      const need = tests.length === 0 || daysDiff(new Date(tests[0].tested_at), now) >= p(dInbodyDue, 'days', 7);
+      if (need) pushLabel(labels, dInbodyDue);
+    }
+
+    // body_due: ≥ days since last body measurement
+    const dBodyDue = defs.get('body_due');
+    if (dBodyDue && bodyClId) {
+      const meas = bodyMeasByBodyClient.get(bodyClId) || [];
+      const need = meas.length === 0 || daysDiff(new Date(meas[0]), now) >= p(dBodyDue, 'days', 7);
+      if (need) pushLabel(labels, dBodyDue);
+    }
+
+    // rare_visits: ≤ per_week visits in last 7 days with active plan
+    const dRareVisits = defs.get('rare_visits');
+    if (dRareVisits && clientPlans.some(cp => cp.status === 'active')) {
+      const weekAgo = new Date(now.getTime() - 7 * 86_400_000).toISOString();
+      const recentCount = visits.filter(ts => ts >= weekAgo).length;
+      if (recentCount <= p(dRareVisits, 'per_week', 1)) pushLabel(labels, dRareVisits);
+    }
+
+    // review_ask and partial_paid not applicable in "today" mode (per-booking only)
 
     labels.sort((a, z) => a.sort - z.sort);
     result.set(clientId, labels);

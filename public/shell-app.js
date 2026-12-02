@@ -140,7 +140,15 @@
     if (!canTab(name)) return;
     if (currentTab === name) {
       var fr = $(TAB_FRAME[name]);
-      if (fr) fr.src = TAB_HOME[name];
+      if (fr) {
+        var home = TAB_HOME[name];
+        // For React-based tabs send a message so the SPA navigates to root without full reload
+        if (name !== 'agent' && fr.contentWindow) {
+          try { fr.contentWindow.postMessage({ type: 'sw-nav-home', home: home }, origin); } catch (e) {}
+        } else {
+          fr.src = home;
+        }
+      }
       return;
     }
     currentTab = name;

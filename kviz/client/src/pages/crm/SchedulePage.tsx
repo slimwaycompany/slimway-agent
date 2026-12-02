@@ -21,7 +21,7 @@ interface DayBlock {
 }
 interface BookingLabel { id: number; name: string; color: string; sort: number; short_name?: string | null }
 interface AutoLabelData { code: string; name: string; short_name: string; color: string; sort: number; emoji: string | null; card_style: string | null }
-interface ClientTagData { id: string; name: string; short_name: string | null; color: string; card_style: string | null; only_dietitian: boolean | null }
+interface ClientTagData { id: string; name: string; short_name: string | null; color: string; card_style: string | null; only_dietitian: boolean | null; emoji?: string | null }
 interface BookingData {
   id: string; group_id: string; booking_date: string;
   starts_at: string; ends_at: string;
@@ -131,7 +131,7 @@ const STATUS_RU: Record<string, string> = { active: 'активен', not_activa
 
 // ── Layout constants ──────────────────────────────────────────────────────────
 
-const PX_PER_MIN = 1.9;
+const PX_PER_MIN = 2.47; // 1.9 × 1.3 per task 120
 const TIME_W = 44;
 const DEV_W  = 96;
 const HDR_H  = 26;
@@ -155,51 +155,111 @@ function LabelBadge({ label }: { label: BookingLabel; onCard?: boolean }) {
 
 // ── BookingCard ───────────────────────────────────────────────────────────────
 
-function BookingCard({ b, showTime }: { b: BookingData; showTime?: boolean }) {
+function cardStage(b: BookingData): 1|2|3|4|5|6|null {
+  const left = b.sessions_left ?? 0;
+  const total = b.sessions_total ?? 0;
+  if (total <= 0) return null;
+  if (left <= 1) return 2;
+  if (left <= 4) return 3;
+  if ((total - left) <= 2) return 4;
+  if (left / total <= 0.6) return 5;
+  return 6;
+}
+
+function BookingCard({ b, showTime, cardStyle, progressPos, onStatusChange }: {
+  b: BookingData; showTime?: boolean;
+  cardStyle?: 'fill' | 'stripe' | 'sticker';
+  progressPos?: 'top' | 'left';
+  onStatusChange?: () => void;
+}) {
+  const cs = cardStyle ?? 'fill';
+  const pp = progressPos ?? 'top';
+  const stage = cardStage(b);
+  const isMuted = ['cancelled','no_show','late_cancel'].includes(b.status);
+  const isAttended = b.status === 'attended';
+  const isNegative = ['no_show','cancelled','late_cancel'].includes(b.status);
+
   const fillColor = cardFillColor(b);
   const outlineColor = cardOutlineColor(b);
-  const isMuted = ['cancelled','no_show','late_cancel'].includes(b.status);
-  const cardBg = fillColor ?? 'var(--surface)';
-  const cardFg = fillColor ? textOnHex(fillColor) : 'var(--text)';
 
-  const emojis = (b.auto_labels || []).map(a => a.emoji).filter(Boolean) as string[];
-  const shownEmojis = emojis.slice(0, 4);
-  const emojiOverflow = emojis.length > 4 ? emojis.length - 4 : 0;
+  let cardBg = 'var(--surface)';
+  let leftStripe: string | null = null;
+  if (cs === 'fill' && fillColor) { cardBg = fillColor; }
+  else if (cs === 'stripe') { leftStripe = stage ? `var(--stage-${stage}-sat)` : (fillColor ?? null); }
+  else if (cs === 'sticker') { cardBg = stage ? `var(--stage-${stage}-bg)` : (fillColor ?? 'var(--surface)'); }
 
-  const notchTags = (b.tags || []).slice(0, 5);
+  const cardFg = (cs === 'fill' && fillColor) ? textOnHex(fillColor) : 'var(--text)';
+  const pct = (b.sessions_total ?? 0) > 0 ? Math.round(((b.sessions_left ?? 0) / b.sessions_total!) * 100) : 0;
+  const hasBatt = stage !== null && (b.sessions_total ?? 0) > 0;
+  const battBg  = stage ? `var(--stage-${stage}-bg)`  : 'var(--surface-3)';
+  const battSat = stage ? `var(--stage-${stage}-sat)` : 'var(--text-3)';
+
+  const name2 = (b.client?.full_name ?? '—').trim().split(/\s+/).slice(0, 2).join(' ');
+  const autoEmojis = (b.auto_labels || []).map(a => a.emoji).filter(Boolean) as string[];
+  const tagEmojis  = (b.tags || []).map(t => t.emoji).filter(Boolean) as string[];
+
+  async function quickStatus(s: string) {
+    const { ok } = await apiJ('POST', `/kviz/api/crm/schedule/bookings/${b.id}/status`, { status: s, only_this: true });
+    if (ok) onStatusChange?.();
+  }
 
   return (
     <div style={{
-      background: cardBg, borderRadius: 4, padding: '2px 4px 2px 4px',
-      height: '100%', boxSizing: 'border-box', overflow: 'hidden', cursor: 'pointer',
-      position: 'relative',
+      background: cardBg, borderRadius: 4, height: '100%', boxSizing: 'border-box' as const,
+      overflow: 'hidden', cursor: 'pointer', position: 'relative',
+      display: 'flex', flexDirection: 'column',
       border: outlineColor ? `2px solid ${outlineColor}` : undefined,
       opacity: isMuted ? 0.65 : 1,
     }}>
-      {/* Notches at right edge */}
-      {notchTags.length > 0 && (
-        <div style={{ position: 'absolute', top: 2, right: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
-          {notchTags.map(t => (
-            <div key={t.id} title={t.name} style={{ width: 3, height: 10, borderRadius: 2, background: t.color, flexShrink: 0 }} />
-          ))}
+      {/* Left stripe for card_style=stripe */}
+      {leftStripe && (
+        <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, background: leftStripe, borderRadius: '4px 0 0 4px' }} />
+      )}
+      {/* Battery bar — top (horizontal) */}
+      {hasBatt && pp === 'top' && (
+        <div style={{ height: 3, background: battBg, flexShrink: 0 }}>
+          <div style={{ height: '100%', width: `${pct}%`, background: battSat }} />
         </div>
       )}
-      <div style={{ fontWeight: 700, fontSize: 11, color: cardFg, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', lineHeight: 1.3, paddingRight: notchTags.length > 0 ? 7 : 0 }}>
-        {b.client?.full_name ?? '—'}
-      </div>
-      {shownEmojis.length > 0 && (
-        <div style={{ fontSize: 10, lineHeight: 1.2, overflow: 'hidden', whiteSpace: 'nowrap', paddingRight: notchTags.length > 0 ? 7 : 0 }}>
-          {shownEmojis.join('')}{emojiOverflow > 0 ? `+${emojiOverflow}` : ''}
-        </div>
-      )}
-      <div style={{ fontSize: 10, color: cardFg, opacity: 0.75, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-        {b.plan_name ?? (b.kind === 'free' ? '⚡ Бесплатно' : '—')}
-      </div>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 1 }}>
-        <span style={{ fontSize: 9, fontWeight: 700, color: cardFg, opacity: 0.9 }} title={STATUS_LABEL[b.status]}>{STATUS_ICON[b.status]}</span>
-        {showTime && (
-          <span style={{ fontSize: 9, color: cardFg, opacity: 0.7 }}>{bookingSlotTime(b.starts_at)}</span>
+      {/* Content row */}
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'row', minHeight: 0 }}>
+        {/* Battery bar — left (vertical) */}
+        {hasBatt && pp === 'left' && !leftStripe && (
+          <div style={{ width: 3, background: battBg, flexShrink: 0, borderRadius: 2, marginLeft: 1, alignSelf: 'stretch', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
+            <div style={{ height: `${pct}%`, background: battSat, borderRadius: 2 }} />
+          </div>
         )}
+        <div style={{ flex: 1, padding: `1px 3px 1px ${leftStripe ? 7 : 3}px`, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
+          {/* Name: Фамилия Имя, one line */}
+          <div style={{ fontWeight: 700, fontSize: 11, color: cardFg, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: 1.3, flexShrink: 0 }}>
+            {name2}{showTime && <span style={{ fontWeight: 400, opacity: 0.7 }}> {bookingSlotTime(b.starts_at)}</span>}
+          </div>
+          {/* Traffic light */}
+          <div style={{ display: 'flex', gap: 1, flexShrink: 0, lineHeight: 1 }}>
+            <span title="Пришёл" style={{ opacity: isAttended ? 1 : 0.3, fontSize: 11, cursor: 'pointer', userSelect: 'none' as const }}
+              onClick={e => { e.stopPropagation(); if (!isAttended) void quickStatus('attended'); }}>✅</span>
+            <span title="Записан" style={{ opacity: (!isAttended && !isNegative) ? 1 : 0.3, fontSize: 11, cursor: 'pointer', userSelect: 'none' as const }}
+              onClick={e => { e.stopPropagation(); if (isAttended || isNegative) void quickStatus('booked'); }}>🟡</span>
+            <span title="Не пришёл" style={{ opacity: isNegative ? 1 : 0.3, fontSize: 11, cursor: 'pointer', userSelect: 'none' as const }}
+              onClick={e => { e.stopPropagation(); if (!isNegative) void quickStatus('no_show'); }}>❌</span>
+          </div>
+          {/* Emoji: auto (left) + tags (right) */}
+          {(autoEmojis.length > 0 || tagEmojis.length > 0) && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 'auto', overflow: 'hidden', flexShrink: 0, lineHeight: 1 }}>
+              {autoEmojis.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', maxWidth: '62%', gap: 0, fontSize: 11 }}>
+                  {autoEmojis.slice(0, 8).map((em, i) => <span key={i}>{em}</span>)}
+                  {autoEmojis.length > 8 && <span style={{ fontSize: 9, color: cardFg, opacity: 0.7 }}>+{autoEmojis.length - 8}</span>}
+                </div>
+              )}
+              {tagEmojis.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', maxWidth: '38%', gap: 0, fontSize: 11, justifyContent: 'flex-end' }}>
+                  {tagEmojis.slice(0, 6).map((em, i) => <span key={i}>{em}</span>)}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -1016,6 +1076,20 @@ export default function SchedulePage() {
   const canRescheduleFuture  = usePerm('schedule.reschedule_future', 'edit');
   const isAdmin              = role === 'admin';
 
+  type UiPrefs = { schedule_view: 'default' | 'dynamic' | 'wide'; card_style: 'fill' | 'stripe' | 'sticker'; progress_pos: 'top' | 'left' };
+  const [uiPrefs, setUiPrefs] = useState<UiPrefs>({ schedule_view: 'default', card_style: 'fill', progress_pos: 'top' });
+
+  useEffect(() => {
+    apiJ('GET', '/kviz/api/me/ui-prefs').then(({ ok, data }) => {
+      if (ok && data) setUiPrefs(p => ({ ...p, ...(data as Partial<UiPrefs>) }));
+    });
+  }, []);
+
+  async function saveUiPref(patch: Partial<UiPrefs>) {
+    setUiPrefs(p => ({ ...p, ...patch }));
+    await apiJ('PUT', '/kviz/api/me/ui-prefs', patch);
+  }
+
   const [date, setDate]           = useState(todayISO);
   const [dayData, setDayData]     = useState<DayData | null>(null);
   const [loading, setLoading]     = useState(false);
@@ -1246,6 +1320,15 @@ export default function SchedulePage() {
             </div>
           )}
         </div>
+        <select
+          value={uiPrefs.schedule_view}
+          onChange={e => void saveUiPref({ schedule_view: e.target.value as UiPrefs['schedule_view'] })}
+          style={{ ...SS.dateInput, fontSize: 12, cursor: 'pointer' }}
+          title="Вид расписания">
+          <option value="default">Обычный</option>
+          <option value="dynamic">Динамичный</option>
+          <option value="wide">Широкий</option>
+        </select>
         <button style={{ ...SS.navBtn, marginLeft: 'auto' }}
           onClick={() => notesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>
           💬 Заметки{notesCount > 0 ? ` (${notesCount})` : ''}
@@ -1270,7 +1353,10 @@ export default function SchedulePage() {
       {dayData && dayData.is_open !== false && (
         <div className="sched-scroll" style={SS.blocksWrap}>
           <div className="sched-blocks" style={SS.blocksRow}>
-          {dayData.blocks.map(block => {
+          {(() => {
+            const devW = uiPrefs.schedule_view === 'wide' ? Math.round(DEV_W * 1.4) : DEV_W;
+            const isDynamic = uiPrefs.schedule_view === 'dynamic';
+            return dayData.blocks.map(block => {
             const cfg = blockCfg[block.type_code] || { showCancelled: false, showRepair: false, extraVirtual: 0 };
             const slots = getSlots(dayData.day_start, dayData.day_end, block.grid_step_minutes);
             const dayStartMins = strToMins(dayData.day_start);
@@ -1296,11 +1382,11 @@ export default function SchedulePage() {
             );
 
             const totalCols = realDevices.length + shownVirtual.length;
-            const blockMinW = TIME_W + totalCols * DEV_W;
+            const blockMinW = isDynamic ? 0 : TIME_W + totalCols * devW;
 
             return (
               <div key={block.type_code} className="sched-block"
-                style={{ ...SS.block, flex: `${totalCols} 1 0`, minWidth: blockMinW }}>
+                style={{ ...SS.block, flex: `${totalCols} 1 0`, ...(isDynamic ? { minWidth: 0 } : { minWidth: blockMinW }) }}>
                 {/* Header */}
                 <div style={SS.blockHdr}>
                   <span style={{ ...SS.blockTitle, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{block.name.toUpperCase()}</span>
@@ -1352,7 +1438,7 @@ export default function SchedulePage() {
 
                 {/* Grid — flex layout: time column + device columns */}
                 <div style={{ overflow: 'visible' }}>
-                  <div style={{ display: 'flex', minWidth: blockMinW, position: 'relative' }}>
+                  <div style={{ display: 'flex', ...(isDynamic ? {} : { minWidth: blockMinW }), position: 'relative' }}>
 
                     {/* Time column */}
                     <div style={{ width: TIME_W, flexShrink: 0, position: 'sticky', left: 0, zIndex: 3, background: 'var(--surface,#fff)' }}>
@@ -1388,7 +1474,7 @@ export default function SchedulePage() {
                       const cellBorder = isVirt ? '1px dashed var(--border,#e2e8f0)' : '1px solid var(--border,#e2e8f0)';
 
                       return (
-                        <div key={dev.id} style={{ flex: `1 1 ${DEV_W}px`, minWidth: DEV_W, position: 'relative' }}>
+                        <div key={dev.id} style={{ flex: isDynamic ? '1 1 0' : `1 1 ${devW}px`, ...(isDynamic ? {} : { minWidth: devW }), position: 'relative' }}>
                           {/* Column header */}
                           <div style={{
                             ...SS.cellHdr,
@@ -1444,7 +1530,7 @@ export default function SchedulePage() {
                                       title="ЛКМ — открыть, ПКМ — меню"
                                       onClick={e => { e.stopPropagation(); setDetail(b); }}
                                     >
-                                      <BookingCard b={b} showTime={isNonSlot} />
+                                      <BookingCard b={b} showTime={isNonSlot} cardStyle={uiPrefs.card_style} progressPos={uiPrefs.progress_pos} onStatusChange={() => loadDay(date)} />
                                     </div>
                                   </ContextMenu.Trigger>
                                   <ContextMenu.Portal>
@@ -1491,7 +1577,7 @@ export default function SchedulePage() {
                 </div>
               </div>
             );
-          })}
+          }); })()}
           </div>
           <NotesPanel date={date} panelRef={notesRef} onCountChange={setNotesCount} />
         </div>

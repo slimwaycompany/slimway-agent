@@ -38,6 +38,18 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 02.12.2026 · task 120 · ui-prefs API; App.tsx ErrorBoundary + sw-nav-home
+
+**`src/http/kviz.ts`**: `GET/PUT /kviz/api/me/ui-prefs` — читает/сохраняет `app_users.ui_prefs` (jsonb), разрешены ключи `schedule_view`, `card_style`, `progress_pos`.
+
+**`kviz/client/src/App.tsx`**: `ErrorBoundary` обёртка для всех основных вкладок; `sw-nav-home` postMessage — React-приложение возвращается на начальный маршрут вкладки без перезагрузки iframe.
+
+**`public/shell-app.js`**: повторный клик по активной React-вкладке шлёт `{type:'sw-nav-home', home}` через postMessage вместо перезаписи `src`.
+
+**`src/http/shell.ts`**: экран выбора — сетка 4/3/2 колонки по брейкпоинтам (≤640 → 2, 641–1023 → 3, ≥1024 → 4).
+
+**`kviz/client/src/components/ui/ErrorBoundary.tsx`** (новый): React class ErrorBoundary, показывает «Не удалось показать блок» + кнопку «Обновить».
+
 ### 30.11.2026 · task 118.2 · фикс SSE event name: `event: live` теперь пишется явно
 - **`src/http/kviz.ts`**: `onEvent` писал `data: {...}\n\n` без строки `event:`, браузер доставлял как тип `message`; `shell-app.js` слушал `addEventListener('live', ...)` → ни одно событие не доходило до вкладок. Исправлено: `event: live\ndata: ${...}\n\n`. Это устранило поломку реалтайма во всех вкладках (воронка, расписание, чаты и др.).
 - **`public/shell-app.js`**: при live-событии `topic='chats'` сразу вызывать `pollChatsUnread()` (не ждать 30-секундного таймера).
@@ -98,6 +110,14 @@
 - **48 ошибок `tsc --noEmit`** в несвязанных модулях (выявлено хотфикс 89b-1, 24.11.2026): `App.tsx`, `kviz/client/src/components/tv/` (ImageBox, TvBackground, TvScreen, TvScreenEditor, tvScreenLayout.ts), `src/pages/ResultsPage.tsx`, `SummaryPage.tsx`, `src/pages/crm/FunnelPage.tsx`, `StagePopup.tsx`, `src/pages/manager/ManagerPage.tsx`, `src/pages/crm/ClientPage.tsx` (если есть), `src/pages/measure/NewMeasurePage.tsx`, `src/pages/reports/ReportsPage.tsx`, `src/utils/inbody.ts`, `parseLookinBodyCSV.ts`. Не добавлять `tsc --noEmit` в `npm run build` — слишком много, в чужих модулях. Чинить по одному при работе с соответствующим модулем.
 
 ## Следующее
+- **02.12.2026 — тред «Фиксы: метки, отметки, аварийное меню» (обсуждаем, ТЗ не собирать до «собирай»; план ТЗ 120–125, вопросы Сергею заданы 02.12).**
+  - **П.1 (ТЗ 120):** клик по названию вкладки → возврат в «меню вкладки» (уточняется: начальный экран вкладки или общее меню выбора).
+  - **П.3 (ТЗ 120):** меню после входа на компьютере идёт в одну линию → сетка 4 в ширину, остальное в высоту; телефон пока как есть; планшет проверить.
+  - **Кнопка «База знаний»** — сверху справа рядом с кружком учётки (подробно — ui.md 02.12).
+  - **Серые/белые экраны после внедрений:** в каждое ТЗ — ErrorBoundary на вкладку, защита от undefined, проверка консоли F12.
+  - **Ответы Сергея 02.12:**
+    - П.1 — на ВСЕХ вкладках клик по названию активной вкладки возвращает на НАЧАЛЬНЫЙ экран этой вкладки (не в общее меню выбора). Сейчас работает не везде — найти и починить.
+    - П.3 — планшет: 3 колонки, компьютер 4, телефон как есть.
 - Планшет 768–1024: гамбургер или вкладки сверху — не решено.
 - Нижняя панель быстрого доступа (4 вкладки + «Ещё») — не реализована.
 - Свайп между вкладками — не реализован.

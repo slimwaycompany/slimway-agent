@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { supabase } from '../db/supabase';
 import { getSession, requireAdmin } from './auth';
 import { env } from '../config';
+import { postToControlSheet } from '../jobs/controlSheetSync';
 
 // YEK = UTC+5
 const YEK_MS = 5 * 3600_000;
@@ -134,6 +135,8 @@ export function buildShiftsAutocloseRoute(): Router {
   const r = Router();
   r.get('/run/shifts-autoclose', handleAutoclose);
   r.post('/run/shifts-autoclose', handleAutoclose);
+  r.get('/run/shift-auto-close', handleScheduleAutoclose);
+  r.post('/run/shift-auto-close', handleScheduleAutoclose);
   return r;
 
   async function handleAutoclose(req: Request, res: Response) {
@@ -146,6 +149,86 @@ export function buildShiftsAutocloseRoute(): Router {
       res.json({ ok: true, ...result });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   }
+
+  async function handleScheduleAutoclose(req: Request, res: Response) {
+    const secret = process.env.CRON_SECRET;
+    if (secret && req.headers['x-cron-secret'] !== secret && req.query.key !== secret) {
+      res.status(401).json({ error: 'Unauthorized' }); return;
+    }
+    try {
+      const result = await autoCloseShiftsBySchedule();
+      res.json({ ok: true, ...result });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  }
+}
+
+// Close open shifts whose scheduled end time has passed (per control_shift_schedule)
+async function autoCloseShiftsBySchedule(): Promise<{ closed: number; skipped: number }> {
+  const now = yekNow();
+  const today = yekToday();
+
+  const { data: open } = await supabase
+    .from('staff_shifts').select('*').eq('status', 'open');
+  if (!open?.length) return { closed: 0, skipped: 0 };
+
+  let closed = 0, skipped = 0;
+
+  for (const s of open as Record<string, unknown>[]) {
+    const shiftDate = String(s.shift_date ?? today);
+    const userName  = String(s.user_name ?? '');
+
+    // Look up schedule for this user/date
+    const { data: sched } = await supabase
+      .from('control_shift_schedule')
+      .select('plan_end,fact_end')
+      .eq('branch_id', '00000000-0000-0000-0000-000000000001')
+      .eq('shift_date', shiftDate)
+      .eq('user_name', userName)
+      .maybeSingle();
+
+    // No schedule → skip (don't auto-close without a schedule end time)
+    if (!sched) { skipped++; continue; }
+
+    const endStr = (sched.fact_end || sched.plan_end) as string | null;
+    if (!endStr) { skipped++; continue; }
+
+    // Parse scheduled end as UTC+5
+    const scheduledEndMs = new Date(`${shiftDate}T${endStr}:00+05:00`).getTime();
+    if (now.getTime() < scheduledEndMs) { skipped++; continue; } // not past end yet
+
+    const endedAt = new Date(scheduledEndMs).toISOString();
+
+    const updates: Record<string, unknown> = {
+      ended_at:          endedAt,
+      auto_closed:       true,
+      left_early_minutes: 0,
+      status:            'closed',
+    };
+
+    // Post to Google Sheet (same as normal departure via postToControlSheet)
+    try {
+      await postToControlSheet({
+        action: 'mark',
+        date:   yekDateDDMMYYYY(endedAt),
+        time:   yekHHMM(endedAt),
+        branch: 'Казына',
+        name:   userName,
+        photo:  '',
+        type:   'Уход (авто)',
+        role:   '',
+        shift_id: String(s.id),
+      });
+      updates.sheet_synced_end = true;
+    } catch {
+      updates.sheet_synced_end = false;
+    }
+
+    await supabase.from('staff_shifts').update(updates).eq('id', s.id);
+    closed++;
+  }
+
+  console.log(`[shift-auto-close] closed=${closed} skipped=${skipped}`);
+  return { closed, skipped };
 }
 
 // ── Shifts API router ─────────────────────────────────────────────────────────

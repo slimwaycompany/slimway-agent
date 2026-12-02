@@ -28,6 +28,7 @@ import { PermContext } from './lib/permContext';
 import type { PermEntry } from './lib/permContext';
 import { Toaster } from './components/ui/Toaster';
 import { ConfirmProvider } from './components/ui/ConfirmProvider';
+import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import './index.css';
 
 interface MeResponse {
@@ -96,49 +97,58 @@ export default function App() {
       .catch(() => {});
   }, []);
 
-  // Listen for theme change from parent shell
+
+  // Listen for theme change or tab-home navigation from parent shell
+  const navigate = useNavigate();
   useEffect(() => {
     function onMsg(e: MessageEvent) {
-      if (!e.data || e.data.type !== 'sw-theme') return;
-      const _p = window.location.pathname;
-      if (_p.startsWith('/kviz/results') || _p.startsWith('/kviz/r/')) return;
-      const t = e.data.theme as string, root = document.documentElement;
-      if (t === 'dark') root.setAttribute('data-theme', 'dark');
-      else root.removeAttribute('data-theme');
-      try { localStorage.setItem('sw-theme', t); } catch {}
+      if (!e.data) return;
+      if (e.data.type === 'sw-theme') {
+        const _p = window.location.pathname;
+        if (_p.startsWith('/kviz/results') || _p.startsWith('/kviz/r/')) return;
+        const t = e.data.theme as string, root = document.documentElement;
+        if (t === 'dark') root.setAttribute('data-theme', 'dark');
+        else root.removeAttribute('data-theme');
+        try { localStorage.setItem('sw-theme', t); } catch {}
+      } else if (e.data.type === 'sw-nav-home') {
+        // Shell clicked active tab — navigate to this tab's root route
+        const home = (e.data.home as string) ?? '';
+        const path = home.startsWith('/kviz') ? (home.slice(5) || '/') : (home || '/');
+        navigate(path, { replace: true });
+      }
     }
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
-  }, []);
+  }, [navigate]);
 
   return (
     <ConfirmProvider>
     <Routes>
       <Route path="/results" element={<ResultsPage />} />
       <Route path="/r/:token" element={<SharePage />} />
-      <Route path="/" element={<RequireAuth><HomePage /></RequireAuth>} />
+      <Route path="/" element={<ErrorBoundary name="home"><RequireAuth><HomePage /></RequireAuth></ErrorBoundary>} />
       <Route path="/new" element={<RequireAuth><NewPage /></RequireAuth>} />
       <Route path="/q/:id/summary" element={<RequireAuth><SummaryPage /></RequireAuth>} />
       <Route path="/q/:id/:step" element={<RequireAuth><QuizPage /></RequireAuth>} />
       <Route path="/history" element={<RequireAuth><HistoryPage /></RequireAuth>} />
-      <Route path="/measure" element={<RequireAuth><MeasureLandingPage /></RequireAuth>} />
+      <Route path="/measure" element={<ErrorBoundary name="measure"><RequireAuth><MeasureLandingPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/measure/new" element={<RequireAuth><NewMeasurePage /></RequireAuth>} />
       <Route path="/measure/reports" element={<Navigate to="/reports" replace />} />
       <Route path="/measure/client/:id" element={<RequireAuth><ClientPage /></RequireAuth>} />
       <Route path="/measure/print" element={<RequireAuth><PrintPage /></RequireAuth>} />
       <Route path="/measure/inbody" element={<RequireAuth><InBodyScanPage /></RequireAuth>} />
       <Route path="/measure/inbody-import" element={<RequireAuth><InBodyImportPage /></RequireAuth>} />
-      <Route path="/manager" element={<RequireAuth><ManagerPage /></RequireAuth>} />
+      <Route path="/manager" element={<ErrorBoundary name="manager"><RequireAuth><ManagerPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/manager/admin" element={<RequireAuth><AdminPage /></RequireAuth>} />
-      <Route path="/reports" element={<RequireAuth><AdminReportsPage /></RequireAuth>} />
+      <Route path="/reports" element={<ErrorBoundary name="reports"><RequireAuth><AdminReportsPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/reports/client/:id" element={<RequireAuth><ClientPage /></RequireAuth>} />
       <Route path="/metrics" element={<Navigate to="/reports" replace />} />
-      <Route path="/crm/clients" element={<RequireAuth><ClientsPage /></RequireAuth>} />
-      <Route path="/crm/settings" element={<RequireAuth><SettingsPage /></RequireAuth>} />
-      <Route path="/crm/schedule" element={<RequireAuth><SchedulePage /></RequireAuth>} />
-      <Route path="/crm/funnel" element={<RequireAuth><FunnelPage /></RequireAuth>} />
-      <Route path="/crm/cashier" element={<RequireAuth><KassaPage /></RequireAuth>} />
-      <Route path="/crm/chats" element={<RequireAuth><ChatsPage /></RequireAuth>} />
+      <Route path="/crm/clients" element={<ErrorBoundary name="clients"><RequireAuth><ClientsPage /></RequireAuth></ErrorBoundary>} />
+      <Route path="/crm/settings" element={<ErrorBoundary name="settings"><RequireAuth><SettingsPage /></RequireAuth></ErrorBoundary>} />
+      <Route path="/crm/schedule" element={<ErrorBoundary name="schedule"><RequireAuth><SchedulePage /></RequireAuth></ErrorBoundary>} />
+      <Route path="/crm/funnel" element={<ErrorBoundary name="funnel"><RequireAuth><FunnelPage /></RequireAuth></ErrorBoundary>} />
+      <Route path="/crm/cashier" element={<ErrorBoundary name="cashier"><RequireAuth><KassaPage /></RequireAuth></ErrorBoundary>} />
+      <Route path="/crm/chats" element={<ErrorBoundary name="chats"><RequireAuth><ChatsPage /></RequireAuth></ErrorBoundary>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
     <Toaster />

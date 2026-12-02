@@ -4679,7 +4679,7 @@ function ClassesSection() {
     e.preventDefault(); setSaving(true); setErr('');
     const fd = new FormData(e.currentTarget);
     const body: Record<string, unknown> = {
-      'lessons.early_cancel_minutes':   Number(fd.get('early_cancel_minutes') || 720),
+      'lessons.early_cancel_minutes':   Number(fd.get('early_cancel_minutes') || 12) * 60,
       'lessons.late_cancel_burns_session': fd.get('late_cancel_burns_session') === 'on',
       'lessons.no_show_burns_session':  fd.get('no_show_burns_session') === 'on',
       'lessons.trial_minutes':          Number(fd.get('trial_minutes') || 20),
@@ -4739,8 +4739,8 @@ function ClassesSection() {
           <div style={S.subTitle}>Правила отмены</div>
           <div style={{ display: 'flex', gap: 16, marginTop: 10, flexWrap: 'wrap' }}>
             <div style={{ flex: 1, minWidth: 160 }}>
-              <label style={S.label}>Ранняя отмена до (мин)</label>
-              <input style={S.inp} name="early_cancel_minutes" type="number" min={0} max={10080} defaultValue={v('lessons.early_cancel_minutes', 720)} />
+              <label style={S.label}>Ранняя отмена до (ч)</label>
+              <input style={S.inp} name="early_cancel_minutes" type="number" min={1} max={168} defaultValue={Math.round(Number(v('lessons.early_cancel_minutes', 720)) / 60)} />
             </div>
             <div style={{ flex: 1, minWidth: 160 }}>
               <label style={S.label}>Пробное занятие (мин)</label>

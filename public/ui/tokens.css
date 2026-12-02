@@ -107,6 +107,14 @@
   --card: var(--surface);
   --radius-panel: var(--r-xl);
   --radius-card: var(--r-md);
+
+  /* Plan battery stage colors (bg = pastel, sat = saturated stripe) */
+  --stage-1-bg: #EDE9FE; --stage-1-sat: #7C3AED; /* purple — extra period */
+  --stage-2-bg: #FEE2E2; --stage-2-sat: #DC2626; /* red — last session */
+  --stage-3-bg: #FFEDD5; --stage-3-sat: #EA580C; /* orange — ≤4 sessions */
+  --stage-4-bg: #DBEAFE; --stage-4-sat: #1D4ED8; /* blue — beginning */
+  --stage-5-bg: #FEF3C7; --stage-5-sat: #D97706; /* yellow — ≤60% */
+  --stage-6-bg: #DCFCE7; --stage-6-sat: #16A34A; /* green — rest */
 }
 
 /* Dark theme */
@@ -144,6 +152,14 @@
   --row-hover: rgba(255,255,255,0.04);
   --row-alt: rgba(255,255,255,0.02);
   --glass-strong: rgba(21,26,33,0.88);
+
+  /* Plan battery stage colors — dark theme */
+  --stage-1-bg: #2D1F4E; --stage-1-sat: #A78BFA;
+  --stage-2-bg: #3B1515; --stage-2-sat: #F87171;
+  --stage-3-bg: #3B2008; --stage-3-sat: #FB923C;
+  --stage-4-bg: #172554; --stage-4-sat: #60A5FA;
+  --stage-5-bg: #3B2B00; --stage-5-sat: #FCD34D;
+  --stage-6-bg: #052E16; --stage-6-sat: #4ADE80;
 }
 
 @media (max-width: 1024px) {

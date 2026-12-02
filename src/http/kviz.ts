@@ -128,6 +128,28 @@ function buildRouter(): Router {
     res.json({ ok: true });
   });
 
+  // Personal UI prefs (schedule_view, card_style, progress_pos)
+  router.get('/kviz/api/me/ui-prefs', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const { data } = await supabase.from('app_users').select('ui_prefs').eq('id', session.id).maybeSingle();
+    res.json((data?.ui_prefs as Record<string, unknown>) ?? {});
+  });
+
+  router.put('/kviz/api/me/ui-prefs', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const allowed = ['schedule_view', 'card_style', 'progress_pos'] as const;
+    const patch: Record<string, unknown> = {};
+    for (const k of allowed) { if ((req.body as Record<string, unknown>)[k] !== undefined) patch[k] = (req.body as Record<string, unknown>)[k]; }
+    if (!Object.keys(patch).length) { res.status(400).json({ error: 'Нет допустимых полей' }); return; }
+    const { data: row } = await supabase.from('app_users').select('ui_prefs').eq('id', session.id).maybeSingle();
+    const merged = { ...(row?.ui_prefs as Record<string, unknown> ?? {}), ...patch };
+    const { error } = await supabase.from('app_users').update({ ui_prefs: merged }).eq('id', session.id);
+    if (error) { console.error('ui_prefs update', error); res.status(500).json({ error: 'Ошибка сохранения настроек' }); return; }
+    res.json({ ok: true });
+  });
+
   // Public: permissions catalog
   router.get('/kviz/api/permissions/catalog', (_req, res) => {
     res.json(permCatalog);
