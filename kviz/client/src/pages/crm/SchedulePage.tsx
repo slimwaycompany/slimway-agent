@@ -173,22 +173,6 @@ const DEV_W  = 96;
 const HDR_H  = 26;
 const BLK_H  = 32;
 
-// ── LabelBadge (used in detail modal) ────────────────────────────────────────
-
-function LabelBadge({ label }: { label: BookingLabel; onCard?: boolean }) {
-  const fg = textOnHex(label.color);
-  return (
-    <span title={label.name} style={{
-      display: 'inline-block', background: label.color, color: fg,
-      height: 14, padding: '0 4px', borderRadius: 3,
-      fontWeight: 700, fontSize: 9, lineHeight: '14px',
-      border: '1px solid rgba(0,0,0,0.15)', whiteSpace: 'nowrap', flexShrink: 0,
-    }}>
-      {label.short_name ?? label.name.slice(0, 4)}
-    </span>
-  );
-}
-
 // ── BookingCard ───────────────────────────────────────────────────────────────
 
 function cardStage(b: BookingData): 1|2|3|4|5|6|null {
@@ -777,19 +761,31 @@ function BookingDetailModal({
           )}
           {/* Emoji row (auto-labels) */}
           {(booking.auto_labels?.length ?? 0) > 0 && (
-            <div style={{ fontSize: 18, marginBottom: 6 }} title={(booking.auto_labels || []).map(a => a.name).join(', ')}>
-              {(booking.auto_labels || []).slice(0, 4).map(a => a.emoji ?? '').filter(Boolean).join(' ')}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: 18, marginBottom: 6 }}>
+              {(booking.auto_labels || []).filter(a => a.emoji).map((a, i) => (
+                <LabelTooltip key={i} emoji={a.emoji} name={a.name} description={a.description} appear_text={a.appear_text} disappear_text={a.disappear_text} params={a.params} isAuto={true}>
+                  {a.emoji}
+                </LabelTooltip>
+              ))}
             </div>
           )}
           {/* Tag chips */}
           {(booking.tags?.length ?? 0) > 0 && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
               {(booking.tags || []).map(t => (
-                <span key={t.id} style={{ padding: '2px 8px', borderRadius: 20, fontSize: 12, fontWeight: 600,
-                  background: t.color + '22', color: t.color,
-                  ...(t.card_style === 'outline' ? { border: `2px solid ${t.color}` } : {}) }}>
-                  {t.name}
-                </span>
+                t.emoji ? (
+                  <LabelTooltip key={t.id} emoji={t.emoji} name={t.name} description={t.description} appear_text={t.appear_text} disappear_text={t.disappear_text} isAuto={false}>
+                    <span style={{ padding: '2px 8px', borderRadius: 20, fontSize: 12, fontWeight: 600,
+                      background: (t.color ?? '#888') + '22', color: t.color ?? '#888' }}>
+                      {t.emoji} {t.name}
+                    </span>
+                  </LabelTooltip>
+                ) : (
+                  <span key={t.id} style={{ padding: '2px 8px', borderRadius: 20, fontSize: 12, fontWeight: 600,
+                    background: (t.color ?? '#888') + '22', color: t.color ?? '#888' }}>
+                    {t.name}
+                  </span>
+                )
               ))}
             </div>
           )}
@@ -1179,6 +1175,28 @@ export default function SchedulePage() {
   const [nearbyOpen, setNearbyOpen]   = useState(false);
   const [labelMenuOpen, setLabelMenuOpen] = useState(false);
   const nearbyTimer = useRef<number | null>(null);
+  const schedScrollRef = useRef<HTMLDivElement>(null);
+  const autoScrollRaf  = useRef<number | null>(null);
+
+  function startAutoScroll(dir: 1 | -1) {
+    if (autoScrollRaf.current != null) return;
+    function step() {
+      schedScrollRef.current && (schedScrollRef.current.scrollLeft += dir * 8);
+      autoScrollRaf.current = requestAnimationFrame(step);
+    }
+    autoScrollRaf.current = requestAnimationFrame(step);
+  }
+  function stopAutoScroll() {
+    if (autoScrollRaf.current != null) { cancelAnimationFrame(autoScrollRaf.current); autoScrollRaf.current = null; }
+  }
+  function onSchedMouseMove(e: React.MouseEvent<HTMLDivElement>) {
+    if ('ontouchstart' in window || uiPrefs.schedule_view !== 'wide') { stopAutoScroll(); return; }
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    if (x > r.width - 60) startAutoScroll(1);
+    else if (x < 60 && e.currentTarget.scrollLeft > 0) startAutoScroll(-1);
+    else stopAutoScroll();
+  }
 
   const allAutoLabels = useMemo(() => {
     const m = new Map<string, AutoLabelData>();
@@ -1416,7 +1434,7 @@ export default function SchedulePage() {
 
       {/* Blocks + Notes */}
       {dayData && dayData.is_open !== false && (
-        <div className="sched-scroll" style={SS.blocksWrap}>
+        <div className="sched-scroll" ref={schedScrollRef} style={SS.blocksWrap} onMouseMove={onSchedMouseMove} onMouseLeave={stopAutoScroll}>
           <div className="sched-blocks" style={SS.blocksRow}>
           {(() => {
             const devW = uiPrefs.schedule_view === 'wide' ? Math.round(DEV_W * 1.4) : DEV_W;

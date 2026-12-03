@@ -179,14 +179,59 @@ async function computeProfileComplete(fields: Record<string, unknown>): Promise<
 
 export async function runCrmLifecycle(): Promise<Record<string, number>> {
   const today = todayUtc5();
-  let activated = 0, expired = 0;
+  let activated = 0, expired = 0, paused = 0, unpaused = 0;
+
+  // Build main-plan index from crm_clients
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const clientsWithMain: any[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data } = await supabase.from('crm_clients')
+      .select('id, main_client_plan_id')
+      .not('main_client_plan_id', 'is', null)
+      .eq('is_deleted', false)
+      .range(from, from + 999);
+    clientsWithMain.push(...(data ?? []));
+    if ((data ?? []).length < 1000) break;
+  }
+  const mainPlanIds  = new Set(clientsWithMain.map(c => c.main_client_plan_id as string));
+  // client_id → main_plan_id
+  const clientMainMap = new Map<string, string>(clientsWithMain.map(c => [c.id as string, c.main_client_plan_id as string]));
+
+  // Check which main plans are still running (not expired/returned)
+  const activeMainIds = new Set<string>();
+  if (mainPlanIds.size > 0) {
+    const { data: mainPlans } = await supabase.from('crm_client_plans')
+      .select('id, status')
+      .in('id', [...mainPlanIds])
+      .in('status', ['active', 'frozen', 'not_activated']);
+    (mainPlans ?? []).forEach((p: any) => activeMainIds.add(p.id as string));
+  }
+
+  // Pause active secondary plans while main is running
+  for (const [clientId, mainPlanId] of clientMainMap) {
+    if (!activeMainIds.has(mainPlanId)) continue;
+    const { data: secondary } = await supabase.from('crm_client_plans')
+      .select('id')
+      .eq('client_id', clientId)
+      .neq('id', mainPlanId)
+      .eq('status', 'active')
+      .eq('paused_by_main', false);
+    for (const sp of secondary ?? []) {
+      await supabase.from('crm_client_plans')
+        .update({ paused_by_main: true, paused_at: new Date().toISOString() })
+        .eq('id', sp.id);
+      await writeAudit('client_plan', sp.id as string, 'paused_by_main', 'system');
+      paused++;
+    }
+  }
 
   // Activate: not_activated where planned_start_date <= today OR auto_activate_on <= today
+  // Skip if client has a different active main plan (secondary waits its turn)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const toActivateAll: any[] = [];
   for (let from = 0; ; from += 1000) {
     const { data } = await supabase.from('crm_client_plans')
-      .select('id, plan_id, planned_start_date, auto_activate_on')
+      .select('id, plan_id, planned_start_date, auto_activate_on, client_id')
       .eq('status', 'not_activated')
       .or(`planned_start_date.lte.${today},auto_activate_on.lte.${today}`)
       .range(from, from + 999);
@@ -195,6 +240,8 @@ export async function runCrmLifecycle(): Promise<Record<string, number>> {
   }
 
   for (const cp of toActivateAll || []) {
+    const clientMainId = clientMainMap.get(cp.client_id as string);
+    if (clientMainId && clientMainId !== cp.id && activeMainIds.has(clientMainId)) continue;
     const startDate = cp.planned_start_date || today;
     const { data: plan } = await supabase.from('crm_plans')
       .select('validity_days, extra_days').eq('id', cp.plan_id).single();
@@ -215,13 +262,14 @@ export async function runCrmLifecycle(): Promise<Record<string, number>> {
     }
   }
 
-  // Expire: active where today > coalesce(extra_until, valid_until) — paginated
+  // Expire: active where today > coalesce(extra_until, valid_until); skip paused_by_main=true
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const toExpireAll: any[] = [];
   for (let from = 0; ; from += 1000) {
     const { data } = await supabase.from('crm_client_plans')
-      .select('id, valid_until, extra_until')
+      .select('id, valid_until, extra_until, client_id')
       .eq('status', 'active')
+      .eq('paused_by_main', false)
       .range(from, from + 999);
     toExpireAll.push(...(data ?? []));
     if ((data ?? []).length < 1000) break;
@@ -235,11 +283,64 @@ export async function runCrmLifecycle(): Promise<Record<string, number>> {
       if (!error) {
         await writeAudit('client_plan', cp.id, 'expired', 'system');
         expired++;
+        // If this was a main plan → unpause secondary plans, elect new main
+        if (mainPlanIds.has(cp.id as string)) {
+          unpaused += await unpauseByMain(cp.client_id as string, cp.id as string);
+        }
       }
     }
   }
 
-  return { activated, expired };
+  return { activated, expired, paused, unpaused };
+}
+
+async function unpauseByMain(clientId: string, expiredMainId: string): Promise<number> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data: paused } = await supabase.from('crm_client_plans')
+    .select('id, paused_at, paused_days_total, valid_until, extra_until')
+    .eq('client_id', clientId)
+    .eq('paused_by_main', true)
+    .in('status', ['active']);
+  if (!paused?.length) return 0;
+
+  const now = Date.now();
+  const comments: string[] = [];
+  for (const pp of paused as any[]) {
+    const pausedAt = pp.paused_at ? new Date(pp.paused_at as string).getTime() : now;
+    const days = Math.max(0, Math.round((now - pausedAt) / 86400000));
+    const newValid = pp.valid_until ? addDays(pp.valid_until as string, days) : null;
+    const newExtra = pp.extra_until ? addDays(pp.extra_until as string, days) : null;
+    await supabase.from('crm_client_plans').update({
+      paused_by_main: false, paused_at: null,
+      paused_days_total: ((pp.paused_days_total as number) ?? 0) + days,
+      ...(newValid ? { valid_until: newValid } : {}),
+      ...(newExtra ? { extra_until: newExtra } : {}),
+    }).eq('id', pp.id);
+    await writeAudit('client_plan', pp.id as string, 'unpaused_by_main', 'system');
+    comments.push(`абонемент …${(pp.id as string).slice(-6)} продлён на ${days} дн.`);
+  }
+
+  // Elect next main plan (earliest by created_at)
+  const { data: nextPlans } = await supabase.from('crm_client_plans')
+    .select('id')
+    .eq('client_id', clientId)
+    .neq('id', expiredMainId)
+    .in('status', ['active', 'not_activated'])
+    .order('created_at', { ascending: true })
+    .limit(1);
+  await supabase.from('crm_clients')
+    .update({ main_client_plan_id: nextPlans?.[0]?.id ?? null })
+    .eq('id', clientId);
+
+  if (comments.length) {
+    await supabase.from('crm_client_comments').insert({
+      client_id: clientId, kind: 'system',
+      text: `Основной абонемент закончился — ${comments.join('; ')}`,
+      author: 'system',
+    });
+  }
+  await writeAudit('client', clientId, 'main_plan_ended', 'system');
+  return paused.length;
 }
 
 function addDays(dateStr: string, days: number): string {
