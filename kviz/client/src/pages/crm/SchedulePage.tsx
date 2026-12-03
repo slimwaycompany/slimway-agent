@@ -35,6 +35,9 @@ interface BookingData {
   client: { full_name: string; phone: string | null } | null;
   plan_name: string | null;
   sessions_left: number | null; sessions_total: number | null;
+  session_no: number | null;
+  stage_key: string | null; stage_name: string | null;
+  stage_bg: string | null; stage_sat: string | null;
   labels: BookingLabel[];
   auto_labels: AutoLabelData[];
   tags: ClientTagData[];
@@ -175,136 +178,109 @@ const BLK_H  = 32;
 
 // ── BookingCard ───────────────────────────────────────────────────────────────
 
-function cardStage(b: BookingData): 1|2|3|4|5|6|null {
-  const left = b.sessions_left ?? 0;
-  const total = b.sessions_total ?? 0;
-  if (total <= 0) return null;
-  if (left <= 1) return 2;
-  if (left <= 4) return 3;
-  if ((total - left) <= 2) return 4;
-  if (left / total <= 0.6) return 5;
-  return 6;
-}
-
-function BookingCard({ b, showTime, cardStyle, progressPos, onStatusChange }: {
+function BookingCard({ b, showTime, onStatusChange }: {
   b: BookingData; showTime?: boolean;
-  cardStyle?: 'fill' | 'stripe' | 'sticker';
-  progressPos?: 'top' | 'left';
   onStatusChange?: () => void;
 }) {
-  const cs = cardStyle ?? 'fill';
-  const pp = progressPos ?? 'top';
-  const stage = cardStage(b);
   const isAttended = b.status === 'attended';
   const isNegative = ['no_show','cancelled','late_cancel'].includes(b.status);
 
-  // Stage color is the ONLY source of card color; status never changes it
-  let cardBg = stage ? `var(--stage-${stage}-bg)` : 'var(--surface)';
-  let leftStripe: string | null = stage ? `var(--stage-${stage}-sat)` : null;
-  let stageDot: string | null = null;
-  if (cs === 'fill') { leftStripe = null; }
-  else if (cs === 'stripe') { cardBg = 'var(--surface)'; }
-  else if (cs === 'sticker') { cardBg = 'var(--surface)'; stageDot = leftStripe; leftStripe = null; }
-
-  const pct = (b.sessions_total ?? 0) > 0 ? Math.round(((b.sessions_left ?? 0) / b.sessions_total!) * 100) : 0;
-  const hasBatt = stage !== null && (b.sessions_total ?? 0) > 0;
-  const battBg  = stage ? `var(--stage-${stage}-bg)`  : 'var(--surface-3)';
-  const battSat = stage ? `var(--stage-${stage}-sat)` : 'var(--text-3)';
+  // Color from server-computed stage (never from status)
+  const cardBg    = b.stage_bg  ?? 'var(--surface)';
+  const leftStripe = b.stage_sat ?? null;
 
   const name2 = (b.client?.full_name ?? '—').trim().split(/\s+/).slice(0, 2).join(' ');
   const autoLabels = b.auto_labels || [];
   const tagLabels  = b.tags || [];
-  const autoEmojis = autoLabels.map(a => a.emoji).filter(Boolean) as string[];
-  const tagEmojis  = tagLabels.map(t => t.emoji).filter(Boolean) as string[];
+  const autoWithEmoji = autoLabels.filter(a => a.emoji);
+  const tagWithEmoji  = tagLabels.filter(t => t.emoji);
 
   async function quickStatus(s: string) {
     const { ok } = await apiJ('POST', `/kviz/api/crm/schedule/bookings/${b.id}/status`, { status: s, only_this: true });
     if (ok) onStatusChange?.();
   }
 
-  const sesStr = (b.sessions_total ?? 0) > 0
-    ? `${b.sessions_left ?? 0}/${b.sessions_total}`
+  const sesStr = (b.sessions_total ?? 0) > 0 && b.session_no != null
+    ? `${b.session_no}/${b.sessions_total}`
     : null;
 
+  // Max 2 rows of emoji: auto (left) + tags (right), overflow +N
+  const MAX_EMOJI = 8;
+  const autoVisible = autoWithEmoji.slice(0, MAX_EMOJI);
+  const autoHidden  = autoWithEmoji.length > MAX_EMOJI ? autoWithEmoji.slice(MAX_EMOJI) : [];
+  const tagVisible  = tagWithEmoji.slice(0, MAX_EMOJI);
+  const tagHidden   = tagWithEmoji.length > MAX_EMOJI ? tagWithEmoji.slice(MAX_EMOJI) : [];
+
   return (
-    <div style={{
-      background: cardBg, borderRadius: 4, height: '100%', boxSizing: 'border-box' as const,
+    <div className="booking-card" style={{
+      '--card-bg': cardBg, '--card-sat': leftStripe ?? 'transparent',
+      background: 'var(--card-bg)', borderRadius: 4, height: '100%', boxSizing: 'border-box' as const,
       overflow: 'hidden', cursor: 'pointer', position: 'relative',
       display: 'flex', flexDirection: 'column',
-    }}>
-      {/* Left stripe for card_style=stripe */}
+    } as React.CSSProperties}>
+      {/* Left stripe — always shown when stage has a sat color */}
       {leftStripe && (
         <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, background: leftStripe, borderRadius: '4px 0 0 4px' }} />
       )}
-      {/* Battery bar — top (horizontal) */}
-      {hasBatt && pp === 'top' && (
-        <LabelTooltip emoji={null} name={`Сеансов: ${sesStr}`} isAuto={undefined}>
-          <div style={{ height: 3, background: battBg, flexShrink: 0 }}>
-            <div style={{ height: '100%', width: `${pct}%`, background: battSat }} />
+      {/* Content */}
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: `1px 3px 1px ${leftStripe ? 7 : 3}px`, minHeight: 0, overflow: 'hidden' }}>
+        {/* Name row + session counter */}
+        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 2, flexShrink: 0 }}>
+          <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: 1.3, minWidth: 0 }}>
+            {name2}{showTime && <span style={{ fontWeight: 400, opacity: 0.7 }}> {bookingSlotTime(b.starts_at)}</span>}
           </div>
-        </LabelTooltip>
-      )}
-      {/* Content row */}
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'row', minHeight: 0 }}>
-        {/* Battery bar — left (vertical) */}
-        {hasBatt && pp === 'left' && !leftStripe && (
-          <LabelTooltip emoji={null} name={`Сеансов: ${sesStr}`} isAuto={undefined}>
-            <div style={{ width: 3, background: battBg, flexShrink: 0, borderRadius: 2, marginLeft: 1, alignSelf: 'stretch', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
-              <div style={{ height: `${pct}%`, background: battSat, borderRadius: 2 }} />
-            </div>
-          </LabelTooltip>
-        )}
-        <div style={{ flex: 1, padding: `1px 3px 1px ${leftStripe ? 7 : 3}px`, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
-          {/* Name row + sessions count top-right */}
-          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 2, flexShrink: 0 }}>
-            <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: 1.3, minWidth: 0 }}>
-              {stageDot && <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: stageDot, marginRight: 4, verticalAlign: 'middle', flexShrink: 0 }} />}
-              {name2}{showTime && <span style={{ fontWeight: 400, opacity: 0.7 }}> {bookingSlotTime(b.starts_at)}</span>}
-            </div>
-            {sesStr && <span style={{ fontSize: 12, color: 'var(--text-2)', flexShrink: 0, lineHeight: 1.3 }}>{sesStr}</span>}
-          </div>
-          {/* Traffic light */}
-          <Tooltip.Provider delayDuration={1000}>
-            <div style={{ display: 'flex', gap: 1, flexShrink: 0, lineHeight: 1 }}>
-              <Tooltip.Root><Tooltip.Trigger asChild>
-                <span style={{ opacity: isAttended ? 1 : 0.3, fontSize: 18, cursor: 'pointer', userSelect: 'none' as const }}
-                  onClick={e => { e.stopPropagation(); if (!isAttended) void quickStatus('attended'); }}>✅</span>
-              </Tooltip.Trigger><Tooltip.Portal><Tooltip.Content sideOffset={4} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 6, padding: '4px 8px', fontSize: 12, zIndex: 9999 }}>Пришёл<Tooltip.Arrow style={{ fill: 'var(--border)' }} /></Tooltip.Content></Tooltip.Portal></Tooltip.Root>
-              <Tooltip.Root><Tooltip.Trigger asChild>
-                <span style={{ opacity: (!isAttended && !isNegative) ? 1 : 0.3, fontSize: 18, cursor: 'pointer', userSelect: 'none' as const }}
-                  onClick={e => { e.stopPropagation(); if (isAttended || isNegative) void quickStatus('booked'); }}>🟡</span>
-              </Tooltip.Trigger><Tooltip.Portal><Tooltip.Content sideOffset={4} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 6, padding: '4px 8px', fontSize: 12, zIndex: 9999 }}>Записан<Tooltip.Arrow style={{ fill: 'var(--border)' }} /></Tooltip.Content></Tooltip.Portal></Tooltip.Root>
-              <Tooltip.Root><Tooltip.Trigger asChild>
-                <span style={{ opacity: isNegative ? 1 : 0.3, fontSize: 18, cursor: 'pointer', userSelect: 'none' as const }}
-                  onClick={e => { e.stopPropagation(); if (!isNegative) void quickStatus('no_show'); }}>❌</span>
-              </Tooltip.Trigger><Tooltip.Portal><Tooltip.Content sideOffset={4} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 6, padding: '4px 8px', fontSize: 12, zIndex: 9999 }}>Не пришёл<Tooltip.Arrow style={{ fill: 'var(--border)' }} /></Tooltip.Content></Tooltip.Portal></Tooltip.Root>
-            </div>
-          </Tooltip.Provider>
-          {/* Emoji: auto (left) + tags (right) */}
-          {(autoEmojis.length > 0 || tagEmojis.length > 0) && (
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 'auto', overflow: 'hidden', flexShrink: 0, lineHeight: 1 }}>
-              {autoEmojis.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', maxWidth: '62%', gap: 4, fontSize: 18 }}>
-                  {autoLabels.filter(a => a.emoji).slice(0, 8).map((a, i) => (
-                    <LabelTooltip key={i} emoji={a.emoji} name={a.name} description={a.description} appear_text={a.appear_text} disappear_text={a.disappear_text} params={a.params} isAuto={true}>
-                      {a.emoji}
-                    </LabelTooltip>
-                  ))}
-                  {autoEmojis.length > 8 && <span style={{ fontSize: 9, color: 'var(--text)', opacity: 0.7 }}>+{autoEmojis.length - 8}</span>}
-                </div>
-              )}
-              {tagEmojis.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', maxWidth: '38%', gap: 4, fontSize: 18, justifyContent: 'flex-end' }}>
-                  {tagLabels.filter(t => t.emoji).slice(0, 6).map((t, i) => (
-                    <LabelTooltip key={i} emoji={t.emoji ?? null} name={t.name} description={t.description} appear_text={t.appear_text} disappear_text={t.disappear_text} isAuto={false}>
-                      {t.emoji}
-                    </LabelTooltip>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+          {sesStr && <span style={{ fontSize: 12, color: 'var(--text-2)', flexShrink: 0, lineHeight: 1.3 }}>{sesStr}</span>}
         </div>
+        {/* Traffic light */}
+        <Tooltip.Provider delayDuration={1000}>
+          <div style={{ display: 'flex', gap: 1, flexShrink: 0, lineHeight: 1 }}>
+            <Tooltip.Root><Tooltip.Trigger asChild>
+              <span style={{ opacity: isAttended ? 1 : 0.3, fontSize: 18, cursor: 'pointer', userSelect: 'none' as const }}
+                onClick={e => { e.stopPropagation(); if (!isAttended) void quickStatus('attended'); }}>✅</span>
+            </Tooltip.Trigger><Tooltip.Portal><Tooltip.Content sideOffset={4} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 6, padding: '4px 8px', fontSize: 12, zIndex: 9999 }}>Пришёл<Tooltip.Arrow style={{ fill: 'var(--border)' }} /></Tooltip.Content></Tooltip.Portal></Tooltip.Root>
+            <Tooltip.Root><Tooltip.Trigger asChild>
+              <span style={{ opacity: (!isAttended && !isNegative) ? 1 : 0.3, fontSize: 18, cursor: 'pointer', userSelect: 'none' as const }}
+                onClick={e => { e.stopPropagation(); if (isAttended || isNegative) void quickStatus('booked'); }}>🟡</span>
+            </Tooltip.Trigger><Tooltip.Portal><Tooltip.Content sideOffset={4} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 6, padding: '4px 8px', fontSize: 12, zIndex: 9999 }}>Записан<Tooltip.Arrow style={{ fill: 'var(--border)' }} /></Tooltip.Content></Tooltip.Portal></Tooltip.Root>
+            <Tooltip.Root><Tooltip.Trigger asChild>
+              <span style={{ opacity: isNegative ? 1 : 0.3, fontSize: 18, cursor: 'pointer', userSelect: 'none' as const }}
+                onClick={e => { e.stopPropagation(); if (!isNegative) void quickStatus('no_show'); }}>❌</span>
+            </Tooltip.Trigger><Tooltip.Portal><Tooltip.Content sideOffset={4} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 6, padding: '4px 8px', fontSize: 12, zIndex: 9999 }}>Не пришёл<Tooltip.Arrow style={{ fill: 'var(--border)' }} /></Tooltip.Content></Tooltip.Portal></Tooltip.Root>
+          </div>
+        </Tooltip.Provider>
+        {/* Emoji grid — glued to bottom, max 2 rows, fontSize 16 */}
+        {(autoVisible.length > 0 || tagVisible.length > 0) && (
+          <div style={{ marginTop: 'auto', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexShrink: 0, lineHeight: 1, overflow: 'hidden' }}>
+            {autoVisible.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 2, fontSize: 16, maxHeight: 40, overflow: 'hidden' }}>
+                {autoVisible.map((a, i) => (
+                  <LabelTooltip key={i} emoji={a.emoji} name={a.name} description={a.description} appear_text={a.appear_text} disappear_text={a.disappear_text} params={a.params} isAuto={true}>
+                    {a.emoji}
+                  </LabelTooltip>
+                ))}
+                {autoHidden.length > 0 && (
+                  <LabelTooltip emoji={null} name={autoHidden.map(a => a.emoji + ' ' + a.name).join(', ')} isAuto={true}>
+                    <span style={{ fontSize: 10, color: 'var(--text-2)', lineHeight: '16px' }}>+{autoHidden.length}</span>
+                  </LabelTooltip>
+                )}
+              </div>
+            )}
+            {tagVisible.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 2, fontSize: 16, justifyContent: 'flex-end', maxHeight: 40, overflow: 'hidden' }}>
+                {tagVisible.map((t, i) => (
+                  <LabelTooltip key={i} emoji={t.emoji ?? null} name={t.name} description={t.description} appear_text={t.appear_text} disappear_text={t.disappear_text} isAuto={false}>
+                    {t.emoji}
+                  </LabelTooltip>
+                ))}
+                {tagHidden.length > 0 && (
+                  <LabelTooltip emoji={null} name={tagHidden.map(t => (t.emoji ?? '') + ' ' + t.name).join(', ')} isAuto={false}>
+                    <span style={{ fontSize: 10, color: 'var(--text-2)', lineHeight: '16px' }}>+{tagHidden.length}</span>
+                  </LabelTooltip>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -1437,8 +1413,9 @@ export default function SchedulePage() {
         <div className="sched-scroll" ref={schedScrollRef} style={SS.blocksWrap} onMouseMove={onSchedMouseMove} onMouseLeave={stopAutoScroll}>
           <div className="sched-blocks" style={SS.blocksRow}>
           {(() => {
-            const devW = uiPrefs.schedule_view === 'wide' ? Math.round(DEV_W * 1.4) : DEV_W;
+            const isWide    = uiPrefs.schedule_view === 'wide';
             const isDynamic = uiPrefs.schedule_view === 'dynamic';
+            const devW = isWide ? Math.round(DEV_W * 1.4) : DEV_W;
             return dayData.blocks.map(block => {
             const cfg = blockCfg[block.type_code] || { showCancelled: false, showRepair: false, extraVirtual: 0 };
             const slots = getSlots(dayData.day_start, dayData.day_end, block.grid_step_minutes);
@@ -1469,7 +1446,7 @@ export default function SchedulePage() {
 
             return (
               <div key={block.type_code} className="sched-block"
-                style={{ ...SS.block, flex: `${totalCols} 1 0`, ...(isDynamic ? { minWidth: 0 } : { minWidth: blockMinW }) }}>
+                style={{ ...SS.block, flex: isWide ? '0 0 auto' : isDynamic ? '1 1 0' : `${totalCols} 1 0`, ...(isDynamic ? { minWidth: 0 } : isWide ? {} : { minWidth: blockMinW }) }}>
                 {/* Header */}
                 <div style={SS.blockHdr}>
                   <span style={{ ...SS.blockTitle, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{block.name.toUpperCase()}</span>
@@ -1557,7 +1534,12 @@ export default function SchedulePage() {
                       const cellBorder = isVirt ? '1px dashed var(--border,#e2e8f0)' : '1px solid var(--border,#e2e8f0)';
 
                       return (
-                        <div key={dev.id} style={{ flex: isDynamic ? `${1 + devBookings.length} 1 0` : `0 0 ${devW}px`, ...(isDynamic ? { minWidth: 44 } : {}), position: 'relative' }}>
+                        <div key={dev.id} style={{
+                          flex: isDynamic
+                            ? (devBookings.length ? '1 1 0' : '0 0 44px')
+                            : isWide ? `0 0 ${devW}px` : `1 1 ${devW}px`,
+                          minWidth: isDynamic ? 44 : undefined, position: 'relative',
+                        }}>
                           {/* Column header */}
                           <div style={{
                             ...SS.cellHdr,
@@ -1568,9 +1550,13 @@ export default function SchedulePage() {
                             flexDirection: 'column', gap: 1,
                           }}>
                             {isVirt
-                              ? <><span style={{ fontWeight: 700 }}>Доп. {dev.number}</span><span style={{ fontSize: 9, fontWeight: 400, color: 'var(--text-3)' }}>сверх</span></>
-                              : <><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }} title={`${block.name} ${dev.number}`}>{block.name} {dev.number}</span>
-                                  {isRepair && <span style={{ fontSize: 9, fontWeight: 400 }}>Ремонт</span>}</>
+                              ? (isDynamic && !devBookings.length)
+                                ? <span style={{ fontWeight: 700, fontSize: 9 }}>{dev.number}</span>
+                                : <><span style={{ fontWeight: 700 }}>Доп. {dev.number}</span><span style={{ fontSize: 9, fontWeight: 400, color: 'var(--text-3)' }}>сверх</span></>
+                              : (isDynamic && !devBookings.length)
+                                ? <span style={{ fontWeight: 700, fontSize: 9 }} title={`${block.name} ${dev.number}`}>{dev.number}</span>
+                                : <><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }} title={`${block.name} ${dev.number}`}>{block.name} {dev.number}</span>
+                                    {isRepair && <span style={{ fontSize: 9, fontWeight: 400 }}>Ремонт</span>}</>
                             }
                           </div>
 
@@ -1613,7 +1599,7 @@ export default function SchedulePage() {
                                       title="ЛКМ — открыть, ПКМ — меню"
                                       onClick={e => { e.stopPropagation(); setDetail(b); }}
                                     >
-                                      <BookingCard b={b} showTime={isNonSlot} cardStyle={uiPrefs.card_style} progressPos={uiPrefs.progress_pos} onStatusChange={() => loadDay(date)} />
+                                      <BookingCard b={b} showTime={isNonSlot} onStatusChange={() => loadDay(date)} />
                                     </div>
                                   </ContextMenu.Trigger>
                                   <ContextMenu.Portal>

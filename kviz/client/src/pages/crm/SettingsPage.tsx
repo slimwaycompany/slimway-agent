@@ -2348,6 +2348,123 @@ function LabelsSection() {
           {tags.length === 0 && <div style={S.empty}>Ручные метки не созданы</div>}
         </div>
       </div>
+      <ProgressStagesSection />
+    </div>
+  );
+}
+
+// ── CRM: Progress Stage Colors ────────────────────────────────────────────────
+
+interface ProgressStage { key: string; name: string; bg: string; sat: string; threshold?: number | null; enabled?: boolean }
+
+const PROGRESS_STAGE_ORDER: Array<{ key: string; label: string; hasThresh: boolean; threshLabel: string }> = [
+  { key: 'last',   label: 'Последний сеанс', hasThresh: false, threshLabel: '' },
+  { key: 'extra',  label: 'Доп. период',      hasThresh: false, threshLabel: '' },
+  { key: 'ending', label: 'Заканчивается',    hasThresh: true,  threshLabel: 'R ≤ N сеансов' },
+  { key: 'start',  label: 'Начало',           hasThresh: true,  threshLabel: 'n ≤ N сеансов' },
+  { key: 'middle', label: 'В процессе',       hasThresh: true,  threshLabel: 'R/T ≤ N%' },
+  { key: 'active', label: 'Активен',          hasThresh: false, threshLabel: '' },
+];
+
+const PROGRESS_DEFAULTS: Record<string, { name: string; bg: string; sat: string; threshold?: number }> = {
+  last:   { name: 'Последний сеанс', bg: '#FEE2E2', sat: '#DC2626' },
+  extra:  { name: 'Доп. период',     bg: '#EDE9FE', sat: '#7C3AED' },
+  ending: { name: 'Заканчивается',   bg: '#FFEDD5', sat: '#EA580C', threshold: 4 },
+  start:  { name: 'Начало',          bg: '#DBEAFE', sat: '#1D4ED8', threshold: 2 },
+  middle: { name: 'В процессе',      bg: '#FEF3C7', sat: '#D97706', threshold: 60 },
+  active: { name: 'Активен',         bg: '#DCFCE7', sat: '#16A34A' },
+};
+
+function ProgressStagesSection() {
+  const [stages, setStages] = useState<ProgressStage[]>([]);
+  const [saving, setSaving] = useState(false);
+
+  async function load() {
+    const { ok, data } = await api('GET', '/kviz/api/crm/settings/progress-stages');
+    if (ok && data && Array.isArray((data as { stages?: unknown }).stages)) {
+      setStages((data as { stages: ProgressStage[] }).stages);
+    } else {
+      setStages(PROGRESS_STAGE_ORDER.map(r => ({ key: r.key, ...PROGRESS_DEFAULTS[r.key]!, enabled: true })));
+    }
+  }
+  useEffect(() => { load(); }, []);
+
+  function patch(key: string, field: Partial<ProgressStage>) {
+    setStages(prev => prev.map(s => s.key === key ? { ...s, ...field } : s));
+  }
+
+  async function save() {
+    setSaving(true);
+    const { ok, data } = await api('PUT', '/kviz/api/crm/settings/progress-stages', { stages });
+    if (!ok) toast.error((data as { error?: string }).error ?? 'Ошибка');
+    else toast.success('Сохранено');
+    setSaving(false);
+  }
+
+  function resetDefaults() {
+    setStages(PROGRESS_STAGE_ORDER.map(r => ({ key: r.key, ...PROGRESS_DEFAULTS[r.key]!, enabled: true })));
+  }
+
+  const stageMap = new Map(stages.map(s => [s.key, s]));
+
+  return (
+    <div style={{ marginBottom: 28 }}>
+      <div style={S.subTitle}>Цвета сеансов</div>
+      <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>Цвет карточки записи зависит от номера сеанса в абонементе.</div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
+        {PROGRESS_STAGE_ORDER.map(meta => {
+          const s = stageMap.get(meta.key) ?? { key: meta.key, ...PROGRESS_DEFAULTS[meta.key]!, enabled: true };
+          const enabled = s.enabled !== false;
+          return (
+            <div key={meta.key} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '10px 12px', opacity: enabled ? 1 : 0.5, background: 'var(--surface)' }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                {/* Mini card preview */}
+                <div style={{ width: 36, height: 36, borderRadius: 4, background: s.bg, flexShrink: 0, position: 'relative', overflow: 'hidden', border: '1px solid var(--border)' }}>
+                  <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, background: s.sat }} />
+                  <div style={{ position: 'absolute', top: 2, right: 4, fontSize: 8, fontWeight: 700, color: '#1a202c' }}>1/10</div>
+                </div>
+                {/* Name */}
+                <input style={{ ...S.inp, flex: 1, minWidth: 100 }} value={s.name}
+                  onChange={e => patch(meta.key, { name: e.target.value })} />
+                {/* BG color */}
+                <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+                  Фон:
+                  <input type="color" value={s.bg} style={{ width: 28, height: 28, padding: 1, border: '1px solid var(--border)', borderRadius: 4, cursor: 'pointer', background: 'transparent' }}
+                    onChange={e => patch(meta.key, { bg: e.target.value })} />
+                  <input style={{ ...S.inp, width: 72, fontFamily: 'monospace', fontSize: 11 }} value={s.bg}
+                    onChange={e => { if (/^#[0-9a-fA-F]{0,6}$/.test(e.target.value)) patch(meta.key, { bg: e.target.value }); }} />
+                </label>
+                {/* SAT color */}
+                <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+                  Плашка:
+                  <input type="color" value={s.sat} style={{ width: 28, height: 28, padding: 1, border: '1px solid var(--border)', borderRadius: 4, cursor: 'pointer', background: 'transparent' }}
+                    onChange={e => patch(meta.key, { sat: e.target.value })} />
+                  <input style={{ ...S.inp, width: 72, fontFamily: 'monospace', fontSize: 11 }} value={s.sat}
+                    onChange={e => { if (/^#[0-9a-fA-F]{0,6}$/.test(e.target.value)) patch(meta.key, { sat: e.target.value }); }} />
+                </label>
+                {/* Threshold (ending/start/middle) */}
+                {meta.hasThresh && (
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+                    {meta.threshLabel}:
+                    <input type="number" style={{ ...S.inp, width: 56 }} min={0} max={meta.key === 'middle' ? 99 : 50}
+                      value={s.threshold ?? PROGRESS_DEFAULTS[meta.key]?.threshold ?? 0}
+                      onChange={e => patch(meta.key, { threshold: Number(e.target.value) })} />
+                  </label>
+                )}
+                {/* Enable toggle */}
+                <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, flexShrink: 0, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={enabled} onChange={e => patch(meta.key, { enabled: e.target.checked })} />
+                  {enabled ? 'Вкл' : 'Выкл'}
+                </label>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button style={S.editBtn} onClick={save} disabled={saving}>{saving ? 'Сохранение…' : 'Сохранить'}</button>
+        <button style={S.editBtn} onClick={resetDefaults}>Сбросить по умолчанию</button>
+      </div>
     </div>
   );
 }

@@ -24,6 +24,16 @@
 - RPC: `crm_booking_create`, `crm_booking_set_status`, `crm_booking_cancel`, `crm_booking_move`, `crm_day_hours(p_date)` → (is_open, open_time, close_time)
 
 ## Сделано
+### 03.12.2026 · task 120.2 · Карточка: цвет по номеру сеанса, пастель + плашка, сетка эмодзи; 3 вида расписания
+
+**`src/core/planStage.ts`**: добавлены `StageKey`, `StageConfig`, `StageResult`, `STAGE_DEFAULTS_BY_KEY`; функция `calcStageBySessionNo(n, total, bookingDate, validUntil, extraUntil, stages?)` — приоритет: last(n=T) → extra(дата > valid_until ≤ extra_until) → ending(R≤threshold) → start(n≤threshold) → middle(R/T≤threshold%) → active.
+
+**`src/http/crm.ts`** (`schedule/day`): 3 доп. запроса в параллельном блоке — `crm_client_plans` (valid_until/extra_until), `crm_bookings` (attended для plan item), `crm_settings[labels.progress]`; вычисляет `session_no = attended_before + 1 + pre_crm_offset` и стадию через `calcStageBySessionNo`; добавлены `session_no`, `stage_key`, `stage_name`, `stage_bg`, `stage_sat` в ответ. Новые `GET/PUT /kviz/api/crm/settings/progress-stages` — хранит `labels.progress` в `crm_settings`, пишет в `crm_audit_log`.
+
+**`kviz/client/src/pages/crm/SchedulePage.tsx`**: удалён `cardStage()`; `BookingCard` упрощён — цвет карточки из `b.stage_bg`, плашка из `b.stage_sat` (всегда видна); убраны батарейки (top/left); счётчик сеансов `session_no/sessions_total`; эмодзи-сетка внизу fontSize 16, maxHeight 40, +N overflow; виды исправлены: Обычный — колонка `flex: 1 1 devW`, Динамичный — пустая `0 0 44px` / с бронями `1 1 0`, Широкий — колонка `0 0 devW`, блок `0 0 auto`; тёмная тема: `.booking-card` через `color-mix` в `index.css`.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`** (`LabelsSection`): добавлен `ProgressStagesSection` — 6 строк (last/extra/ending/start/middle/active), редактирование названия, цветов фон/плашка, порога, вкл/выкл, мини-превью карточки, кнопка «Сбросить по умолчанию».
+
 ### 03.12.2026 · 0b7ba97 · task 120.1: tooltips, wide auto-scroll, lifecycle pause
 
 **`kviz/client/src/pages/crm/SchedulePage.tsx`**:

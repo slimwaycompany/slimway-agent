@@ -8,6 +8,8 @@ import { startBookingsImport, runBookingsImport, getBookingsImportJob, resetBook
 import { batchAutoLabelsForDay, batchAutoLabelsToday } from '../core/clientAutoLabels';
 import type { ClientExtraData } from '../core/clientAutoLabels';
 import { runAutomation } from '../core/automation/engine';
+import { calcStageBySessionNo } from '../core/planStage';
+import type { StageConfig } from '../core/planStage';
 
 const BRANCH_ID         = '00000000-0000-0000-0000-000000000001';
 const GENERIC_CRM_ERROR = 'Ошибка кассы, сообщите администратору';
@@ -3215,6 +3217,46 @@ export function buildCrmRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
+  // ── Progress stage colors ─────────────────────────────────────────────────────
+
+  r.get('/kviz/api/crm/settings/progress-stages', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'settings.client-tags', 'view', session)) return;
+    try {
+      const { data } = await supabase.from('crm_settings').select('value')
+        .eq('branch_id', BRANCH_ID).eq('key', 'labels.progress').maybeSingle();
+      res.json((data as Record<string,unknown> | null)?.value ?? null);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.put('/kviz/api/crm/settings/progress-stages', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'settings.client-tags', 'edit', session)) return;
+    try {
+      const body = req.body as { stages?: unknown[] };
+      if (!Array.isArray(body.stages)) { res.status(400).json({ error: 'stages должны быть массивом' }); return; }
+      const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+      const VALID_KEYS = new Set(['last','extra','ending','start','middle','active']);
+      for (const s of body.stages as Record<string,unknown>[]) {
+        if (!VALID_KEYS.has(s.key as string)) { res.status(400).json({ error: `Неизвестный ключ: ${s.key}` }); return; }
+        if (typeof s.name !== 'string' || !s.name.trim()) { res.status(400).json({ error: 'Название обязательно' }); return; }
+        if (!COLOR_RE.test(s.bg as string))  { res.status(400).json({ error: `bg: неверный цвет для ${s.key}` }); return; }
+        if (!COLOR_RE.test(s.sat as string)) { res.status(400).json({ error: `sat: неверный цвет для ${s.key}` }); return; }
+        if (s.threshold !== undefined && s.threshold !== null) {
+          const v = Number(s.threshold);
+          const isPercent = (s.key === 'middle');
+          if (!Number.isInteger(v) || (isPercent ? (v < 1 || v > 99) : (v < 0 || v > 50))) {
+            res.status(400).json({ error: `threshold: неверное значение для ${s.key}` }); return;
+          }
+        }
+      }
+      const actor = session!.display_name;
+      await supabase.from('crm_settings').upsert({ branch_id: BRANCH_ID, key: 'labels.progress', value: body }, { onConflict: 'branch_id,key' });
+      await supabase.from('crm_audit_log').insert({ branch_id: BRANCH_ID, table_name: 'crm_settings', record_id: 'labels.progress', action: 'update', actor, new_values: body });
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
   // ── Booking labels ────────────────────────────────────────────────────────────
 
   r.get('/kviz/api/crm/booking-labels', async (req, res) => {
@@ -3474,19 +3516,39 @@ export function buildCrmRouter(): Router {
 
       const clientIdsForDay = [...new Set((bookingsRaw || []).map((b: Record<string,unknown>) => b.client_id as string).filter(Boolean))];
 
-      // Parallel: clients, plans, items, booking-labels, client-tag-links, booking-tag-links
-      const [clientsRes, plansRes, itemsRes, labelsRes, tagLinksRes, bookingTagLinksRes] = await Promise.all([
+      const clientPlanIdsForDay = [...new Set((bookingsRaw||[]).map((b:Record<string,unknown>) => b.client_plan_id as string).filter(Boolean))];
+      const planItemIdsForDay   = [...new Set((bookingsRaw||[]).map((b:Record<string,unknown>) => b.client_plan_item_id as string).filter(Boolean))];
+
+      // Parallel: clients, plans, items, booking-labels, client-tag-links, booking-tag-links,
+      //           client plan validity, attended bookings (for session_no), progress stage settings
+      const [clientsRes, plansRes, itemsRes, labelsRes, tagLinksRes, bookingTagLinksRes,
+             clientPlansRes, attendedRes, progressSettingRes] = await Promise.all([
         clientIdsForDay.length ? supabase.from('crm_clients').select('id,full_name,phone').in('id', clientIdsForDay) : Promise.resolve({ data: [] }),
         bookingIds.length ? supabase.from('crm_plans').select('id,name').in('id', [...new Set((bookingsRaw||[]).map((b:Record<string,unknown>) => b.plan_id as string).filter(Boolean))]) : Promise.resolve({ data: [] }),
-        bookingIds.length ? supabase.from('crm_client_plan_items').select('id,sessions_left,sessions_total').in('id', (bookingsRaw||[]).map((b:Record<string,unknown>) => b.client_plan_item_id as string).filter(Boolean)) : Promise.resolve({ data: [] }),
+        planItemIdsForDay.length ? supabase.from('crm_client_plan_items').select('id,sessions_left,sessions_total').in('id', planItemIdsForDay) : Promise.resolve({ data: [] }),
         bookingIds.length ? supabase.from('crm_booking_label_links').select('booking_id,label_id,crm_booking_labels(id,name,color,sort,short_name)').in('booking_id', bookingIds) : Promise.resolve({ data: [] }),
         clientIdsForDay.length ? supabase.from('crm_client_tag_links').select('client_id,tag_id').in('client_id', clientIdsForDay) : Promise.resolve({ data: [] }),
         bookingIds.length ? supabase.from('crm_booking_tag_links').select('booking_id,tag_id').in('booking_id', bookingIds) : Promise.resolve({ data: [] }),
+        clientPlanIdsForDay.length ? supabase.from('crm_client_plans').select('id,valid_until,extra_until').in('id', clientPlanIdsForDay) : Promise.resolve({ data: [] }),
+        planItemIdsForDay.length ? supabase.from('crm_bookings').select('client_plan_item_id,starts_at').in('client_plan_item_id', planItemIdsForDay).eq('status', 'attended') : Promise.resolve({ data: [] }),
+        supabase.from('crm_settings').select('value').eq('branch_id', BRANCH_ID).eq('key', 'labels.progress').maybeSingle(),
       ]);
 
-      const clientMap = new Map((clientsRes.data||[]).map((c:Record<string,unknown>) => [c.id, c]));
-      const planMap   = new Map((plansRes.data||[]).map((p:Record<string,unknown>) => [p.id, p]));
-      const itemMap   = new Map((itemsRes.data||[]).map((i:Record<string,unknown>) => [i.id, i]));
+      const clientMap     = new Map((clientsRes.data||[]).map((c:Record<string,unknown>) => [c.id, c]));
+      const planMap       = new Map((plansRes.data||[]).map((p:Record<string,unknown>) => [p.id, p]));
+      const itemMap       = new Map((itemsRes.data||[]).map((i:Record<string,unknown>) => [i.id, i]));
+      const clientPlanMap = new Map((clientPlansRes.data||[]).map((cp:Record<string,unknown>) => [cp.id as string, cp]));
+
+      // Build attended-bookings index: itemId → sorted starts_at[]
+      const attendedByItem = new Map<string, string[]>();
+      for (const a of (attendedRes.data||[]) as Record<string,unknown>[]) {
+        const id = a.client_plan_item_id as string;
+        if (!attendedByItem.has(id)) attendedByItem.set(id, []);
+        attendedByItem.get(id)!.push(a.starts_at as string);
+      }
+      for (const arr of attendedByItem.values()) arr.sort();
+
+      const progressStages = ((progressSettingRes as { data: Record<string,unknown> | null }).data?.value as { stages?: StageConfig[] } | null)?.stages ?? null;
       const labelsMap: Record<string, unknown[]> = {};
       for (const ll of labelsRes.data || []) {
         const lid = (ll as Record<string,unknown>).booking_id as string;
@@ -3548,17 +3610,45 @@ export function buildCrmRouter(): Router {
       }
 
       const bookings = (bookingsRaw || []).map((b: Record<string, unknown>) => {
-        const item = b.client_plan_item_id ? itemMap.get(b.client_plan_item_id as string) : null;
+        const itemId = b.client_plan_item_id as string | null;
+        const item = itemId ? (itemMap.get(itemId) as Record<string,unknown> | undefined) : null;
         const clientTags = clientTagsMap.get(b.client_id as string) ?? [];
         const bookingTags = bookingTagsMap.get(b.id as string) ?? [];
         const clientTagIdSet = new Set(clientTags.map(t => t.id));
         const tags = [...clientTags, ...bookingTags.filter(t => !clientTagIdSet.has(t.id))];
+
+        const sessTotal = (item?.sessions_total as number | null) ?? 0;
+        const sessLeft  = (item?.sessions_left  as number | null) ?? 0;
+
+        // Compute session number (1-based position in plan)
+        let sessionNo: number | null = null;
+        let stageResult = null;
+        if (sessTotal > 0 && itemId) {
+          const attended = attendedByItem.get(itemId) ?? [];
+          const attendedInCrm = attended.length;
+          const preCrmOffset  = Math.max(0, sessTotal - sessLeft - attendedInCrm);
+          const attendedBefore = attended.filter(sa => sa < (b.starts_at as string)).length;
+          sessionNo = attendedBefore + 1 + preCrmOffset;
+          const cp = b.client_plan_id ? clientPlanMap.get(b.client_plan_id as string) : null;
+          stageResult = calcStageBySessionNo(
+            sessionNo, sessTotal, b.booking_date as string,
+            (cp as Record<string,unknown> | null)?.valid_until as string | null,
+            (cp as Record<string,unknown> | null)?.extra_until as string | null,
+            progressStages,
+          );
+        }
+
         return {
           ...b,
           client: clientMap.get(b.client_id as string) ?? null,
           plan_name: b.plan_id ? (planMap.get(b.plan_id as string) as Record<string,unknown>)?.name ?? null : null,
-          sessions_left: (item as Record<string,unknown> | null)?.sessions_left ?? null,
-          sessions_total: (item as Record<string,unknown> | null)?.sessions_total ?? null,
+          sessions_left:  sessLeft,
+          sessions_total: sessTotal,
+          session_no:   sessionNo,
+          stage_key:    stageResult?.key    ?? null,
+          stage_name:   stageResult?.name   ?? null,
+          stage_bg:     stageResult?.bg     ?? null,
+          stage_sat:    stageResult?.sat    ?? null,
           labels: (labelsMap[b.id as string] || []).sort((a: unknown, b: unknown) => ((a as Record<string,unknown>).sort as number) - ((b as Record<string,unknown>).sort as number)),
           auto_labels: autoLabelsMap.get(b.id as string) ?? [],
           tags,

@@ -24,6 +24,89 @@ export const STAGE_DEFAULTS = {
   6: { bg: '#DCFCE7', sat: '#16A34A' }, // green (rest)
 };
 
+// New key-based stage system (used by schedule/day)
+export type StageKey = 'last' | 'extra' | 'ending' | 'start' | 'middle' | 'active';
+
+export interface StageConfig {
+  key: StageKey;
+  name: string;
+  bg: string;
+  sat: string;
+  threshold?: number; // sessions count for ending/start, percent for middle
+  enabled?: boolean;
+}
+
+export interface StageResult {
+  key: StageKey;
+  name: string;
+  bg: string;
+  sat: string;
+}
+
+export const STAGE_DEFAULTS_BY_KEY: Record<StageKey, { name: string; bg: string; sat: string }> = {
+  last:   { name: 'Последний сеанс',  bg: '#FEE2E2', sat: '#DC2626' },
+  extra:  { name: 'Доп. период',      bg: '#EDE9FE', sat: '#7C3AED' },
+  ending: { name: 'Заканчивается',    bg: '#FFEDD5', sat: '#EA580C' },
+  start:  { name: 'Начало',           bg: '#DBEAFE', sat: '#1D4ED8' },
+  middle: { name: 'В процессе',       bg: '#FEF3C7', sat: '#D97706' },
+  active: { name: 'Активен',          bg: '#DCFCE7', sat: '#16A34A' },
+};
+
+/** Compute stage by session number within the plan. */
+export function calcStageBySessionNo(
+  n: number,
+  total: number,
+  bookingDate: string,
+  validUntil: string | null,
+  extraUntil: string | null,
+  stages?: StageConfig[] | null,
+): StageResult | null {
+  if (total <= 0 || n <= 0) return null;
+  const cfg = new Map<StageKey, StageConfig>(stages?.map(s => [s.key, s]) ?? []);
+
+  function resolve(key: StageKey): StageResult | null {
+    const c = cfg.get(key);
+    if (c?.enabled === false) return null;
+    const def = STAGE_DEFAULTS_BY_KEY[key];
+    return { key, name: c?.name ?? def.name, bg: c?.bg ?? def.bg, sat: c?.sat ?? def.sat };
+  }
+
+  const R = total - n;
+
+  // 1. Last session
+  if (n >= total) return resolve('last');
+
+  // 2. Extra period
+  if (validUntil && extraUntil && bookingDate > validUntil && bookingDate <= extraUntil) {
+    const r = resolve('extra');
+    if (r) return r;
+  }
+
+  // 3. Ending (R ≤ threshold, default 4)
+  const endingThresh = cfg.get('ending')?.threshold ?? 4;
+  if (R <= endingThresh) {
+    const r = resolve('ending');
+    if (r) return r;
+  }
+
+  // 4. Start (n ≤ threshold, default 2)
+  const startThresh = cfg.get('start')?.threshold ?? 2;
+  if (n <= startThresh) {
+    const r = resolve('start');
+    if (r) return r;
+  }
+
+  // 5. Middle (R/T ≤ threshold%, default 60%)
+  const middleThresh = cfg.get('middle')?.threshold ?? 60;
+  if ((R / total) * 100 <= middleThresh) {
+    const r = resolve('middle');
+    if (r) return r;
+  }
+
+  // 6. Active
+  return resolve('active') ?? { key: 'active', ...STAGE_DEFAULTS_BY_KEY.active };
+}
+
 function nowUTC5(): Date { return new Date(Date.now() + 5 * 3600_000); }
 
 function calcStage(

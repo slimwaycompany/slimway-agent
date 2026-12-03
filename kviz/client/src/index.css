@@ -53,6 +53,9 @@ img, video, svg, iframe { max-width: 100%; }
 /* Text truncation utility */
 .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* ── Booking card stage color (dark mode: softer background) ── */
+[data-theme="dark"] .booking-card { background: color-mix(in srgb, var(--card-bg) 35%, var(--surface)) !important; }
+
 /* ── Schedule grid ── */
 .sched-scroll { scrollbar-width: none; -ms-overflow-style: none; }
 .sched-scroll::-webkit-scrollbar { display: none; }
