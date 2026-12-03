@@ -16,10 +16,10 @@
 | Отчёты | `modules/reports.md` | Отчёты | 🟢 | 02.12.2026 | task 121: отчёт «Возвраты» в группе «Продажи», компонент RefundsSection |
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 17.11.2026 | task 64: живой фон (blob-анимация), тени/стекло/покачивание, переходы слайдов, точки, прогресс, блик, вспышка, эффекты в редакторе |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 16.11.2026 | task 48-4: trial_24h без подарка; safeDeleteDelayed — cancelled только после OK/404 |
-| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 01.12.2026 | task 119: fitbase.disabled флаг, зеркало продаж (fitbaseSalesMirror), importOneFitbaseClient, lifecycle пагинация, FbSyncSettings редизайн |
+| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 03.12.2026 | task 120.1: is_archived filter на метки, LabelsSection v2, основной абонемент (кнопка+lifecycle pause), фильтр «Заморожен» в Клиентах |
 | CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 02.12.2026 | task 121: убран прямой возврат; блок «Возвраты к проведению» с одобренными заявками из BP |
-| CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟡 | 02.12.2026 | task 120: BookingCard v2 (светофор, батарейка, card_style/progress_pos), виды расписания, ui-prefs API; ранняя отмена в часах |
-| CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 01.12.2026 | task 117.1: fix React #130 — Icon name= вместо icon= (белый экран Настроек) |
+| CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟡 | 03.12.2026 | task 120.1: LabelTooltip в detail modal, wide auto-scroll, lifecycle пауза основного, Настройки→Метки, отметка с фото, основной абонемент |
+| CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 03.12.2026 | task 120.1: настройка freeze_stage_id в Автоматизации; crm_leads.frozen_prev_* колонки готовы |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |
 | Агрегатор мессенджеров | `modules/aggregator.md` | Агрегатор мессенджеров | 🟡 | 30.11.2026 | task 118.2: отправка 404 (fix route), channel_id из чата, реалтайм SSE, инкрементальные сообщения, кнопка «Повторить»; ждёт SQL+env |
 | UX/UI (дизайн-система, оболочка, мобильная) | `modules/ui.md` | UX/UI | 🟡 | 19.11.2026 | task 71: меню кружка поверх iframe (#top-bar stacking context fix) |

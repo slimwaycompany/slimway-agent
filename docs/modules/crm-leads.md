@@ -7,6 +7,14 @@
 
 ## Сделано
 
+### 03.12.2026 · 56dfe39 · task 120.1: настройка «Куда переносить замороженных»
+
+**`src/http/crmAutomation.ts`**: `GET/PUT /crm/settings/automation` обновлён — ключ `freeze.stage_id` читается и записывается в `crm_settings`.
+
+**`kviz/client/src/pages/crm/settings/AutomationSettings.tsx`**: добавлено поле «Куда переносить замороженных» — выпадающий список всех воронок с группировкой по воронкам (`<optgroup>`); значение `null` = «не переносить».
+
+**`crm_leads.frozen_prev_funnel_id` / `frozen_prev_stage_id`** (SQL выполнен Сергеем): колонки добавлены для сохранения позиции заявки до заморозки. Логика переноса заявки при заморозке/разморозке — ТЗ 120 ч.7, реализована только настройка; сам перенос (вызов при freeze/unfreeze) — следующий шаг.
+
 ### 01.12.2026 · task 117.1 · fix React #130: Icon с name= вместо icon= → белый экран в Настройках
 
 **`kviz/client/src/pages/crm/FunnelsSettings.tsx`**: импорт `SlidersHorizontal` из `lucide-react`; `<Icon name="SlidersHorizontal">` → `<Icon icon={SlidersHorizontal} size={16}>`.
