@@ -52,6 +52,21 @@ export const STAGE_DEFAULTS_BY_KEY: Record<StageKey, { name: string; bg: string;
   active: { name: 'Активен',          bg: '#DCFCE7', sat: '#16A34A' },
 };
 
+/** Human-readable description of a stage's matching rule (for tooltip). */
+export function stageRuleDesc(key: string, stages?: StageConfig[] | null): string {
+  const s = stages?.find(c => c.key === key);
+  const thresh = (s as StageConfig & { threshold?: number } | undefined)?.threshold;
+  switch (key) {
+    case 'last':   return 'Последний сеанс';
+    case 'extra':  return 'Доп. период (после срока абонемента)';
+    case 'ending': return `Осталось ≤ ${thresh ?? 4} сеансов`;
+    case 'start':  return `Использовано ≤ ${thresh ?? 2} сеансов`;
+    case 'middle': return `Осталось ≤ ${thresh ?? 60}%`;
+    case 'active': return 'Всё остальное';
+    default:       return '';
+  }
+}
+
 /** Compute stage by session number within the plan. */
 export function calcStageBySessionNo(
   n: number,

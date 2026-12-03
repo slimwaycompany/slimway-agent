@@ -34,10 +34,12 @@ interface BookingData {
   cancel_reason: string | null;
   client: { full_name: string; phone: string | null } | null;
   plan_name: string | null;
+  valid_until: string | null; extra_until: string | null;
   sessions_left: number | null; sessions_total: number | null;
   session_no: number | null;
   stage_key: string | null; stage_name: string | null;
   stage_bg: string | null; stage_sat: string | null;
+  stage_rule_desc: string | null;
   labels: BookingLabel[];
   auto_labels: AutoLabelData[];
   tags: ClientTagData[];
@@ -179,6 +181,12 @@ const BLK_H  = 32;
 
 // ── BookingCard ───────────────────────────────────────────────────────────────
 
+function fmtDateDMY(iso: string | null): string | null {
+  if (!iso) return null;
+  const [y, m, d] = iso.split('-');
+  return `${d}.${m}.${y}`;
+}
+
 function BookingCard({ b, showTime, isWide, onStatusChange }: {
   b: BookingData; showTime?: boolean; isWide?: boolean;
   onStatusChange?: () => void;
@@ -201,6 +209,19 @@ function BookingCard({ b, showTime, isWide, onStatusChange }: {
     if (ok) onStatusChange?.();
   }
 
+  // Stage tooltip content (shown when hovering stripe or card background)
+  const hasStage = !!(b.stage_key && b.stage_name);
+  const stageTooltip = hasStage ? (() => {
+    const n = b.session_no, T = b.sessions_total;
+    const sesLine = (n != null && T != null && T > 0)
+      ? `Сеанс ${n} из ${T}, после него останется ${T - n}`
+      : null;
+    const dateParts: string[] = [];
+    if (b.valid_until) dateParts.push(`срок до ${fmtDateDMY(b.valid_until)}`);
+    if (b.extra_until) dateParts.push(`доп. срок до ${fmtDateDMY(b.extra_until)}`);
+    return { sesLine, dateLine: dateParts.join(', ') || null };
+  })() : null;
+
   // Max 2 rows of emoji: auto (left) + tags (right), overflow +N
   const MAX_EMOJI = 8;
   const autoVisible = autoWithEmoji.slice(0, MAX_EMOJI);
@@ -208,7 +229,7 @@ function BookingCard({ b, showTime, isWide, onStatusChange }: {
   const tagVisible  = tagWithEmoji.slice(0, MAX_EMOJI);
   const tagHidden   = tagWithEmoji.length > MAX_EMOJI ? tagWithEmoji.slice(MAX_EMOJI) : [];
 
-  return (
+  const cardEl = (
     <div className="booking-card" style={{
       '--card-bg': cardBg, '--card-sat': leftStripe ?? 'transparent',
       background: 'var(--card-bg)', borderRadius: 4, height: '100%', boxSizing: 'border-box' as const,
@@ -279,6 +300,37 @@ function BookingCard({ b, showTime, isWide, onStatusChange }: {
         )}
       </div>
     </div>
+  );
+
+  if (!stageTooltip) return cardEl;
+
+  return (
+    <Tooltip.Provider delayDuration={1000}>
+      <Tooltip.Root>
+        <Tooltip.Trigger asChild>{cardEl}</Tooltip.Trigger>
+        <Tooltip.Portal>
+          <Tooltip.Content sideOffset={6} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 10px', fontSize: 12, zIndex: 9999, maxWidth: 260, boxShadow: '0 4px 16px rgba(0,0,0,.12)', fontFamily: "'Manrope',system-ui,sans-serif" }}>
+            {/* Stage name with color dot */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, marginBottom: 3 }}>
+              <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: '50%', background: b.stage_sat ?? b.stage_bg ?? '#ccc', flexShrink: 0 }} />
+              {b.stage_name}
+            </div>
+            {stageTooltip.sesLine && <div style={{ color: 'var(--text)', marginBottom: 3 }}>{stageTooltip.sesLine}</div>}
+            {b.plan_name && (
+              <div style={{ color: 'var(--text-2)', marginBottom: 3 }}>
+                {b.plan_name}{stageTooltip.dateLine ? ` · ${stageTooltip.dateLine}` : ''}
+              </div>
+            )}
+            {b.stage_rule_desc && (
+              <div style={{ color: 'var(--text-3)', borderTop: '1px solid var(--border)', marginTop: 4, paddingTop: 4 }}>
+                Почему этот цвет: {b.stage_rule_desc}
+              </div>
+            )}
+            <Tooltip.Arrow style={{ fill: 'var(--border)' }} />
+          </Tooltip.Content>
+        </Tooltip.Portal>
+      </Tooltip.Root>
+    </Tooltip.Provider>
   );
 }
 

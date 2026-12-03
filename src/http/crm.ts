@@ -8,7 +8,7 @@ import { startBookingsImport, runBookingsImport, getBookingsImportJob, resetBook
 import { batchAutoLabelsForDay, batchAutoLabelsToday } from '../core/clientAutoLabels';
 import type { ClientExtraData } from '../core/clientAutoLabels';
 import { runAutomation } from '../core/automation/engine';
-import { calcStageBySessionNo } from '../core/planStage';
+import { calcStageBySessionNo, stageRuleDesc } from '../core/planStage';
 import type { StageConfig } from '../core/planStage';
 
 const BRANCH_ID         = '00000000-0000-0000-0000-000000000001';
@@ -3621,6 +3621,9 @@ export function buildCrmRouter(): Router {
         const sessLeft  = (item?.sessions_left  as number | null) ?? 0;
 
         // Compute session number (1-based position in plan)
+        const cp = b.client_plan_id ? clientPlanMap.get(b.client_plan_id as string) as Record<string,unknown> | undefined : undefined;
+        const planValidUntil = (cp?.valid_until as string | null) ?? null;
+        const planExtraUntil = (cp?.extra_until as string | null) ?? null;
         let sessionNo: number | null = null;
         let stageResult = null;
         if (sessTotal > 0 && itemId) {
@@ -3629,12 +3632,9 @@ export function buildCrmRouter(): Router {
           const preCrmOffset  = Math.max(0, sessTotal - sessLeft - attendedInCrm);
           const attendedBefore = attended.filter(sa => sa < (b.starts_at as string)).length;
           sessionNo = attendedBefore + 1 + preCrmOffset;
-          const cp = b.client_plan_id ? clientPlanMap.get(b.client_plan_id as string) : null;
           stageResult = calcStageBySessionNo(
             sessionNo, sessTotal, b.booking_date as string,
-            (cp as Record<string,unknown> | null)?.valid_until as string | null,
-            (cp as Record<string,unknown> | null)?.extra_until as string | null,
-            progressStages,
+            planValidUntil, planExtraUntil, progressStages,
           );
         }
 
@@ -3644,11 +3644,14 @@ export function buildCrmRouter(): Router {
           plan_name: b.plan_id ? (planMap.get(b.plan_id as string) as Record<string,unknown>)?.name ?? null : null,
           sessions_left:  sessLeft,
           sessions_total: sessTotal,
+          valid_until:  planValidUntil,
+          extra_until:  planExtraUntil,
           session_no:   sessionNo,
           stage_key:    stageResult?.key    ?? null,
           stage_name:   stageResult?.name   ?? null,
           stage_bg:     stageResult?.bg     ?? null,
           stage_sat:    stageResult?.sat    ?? null,
+          stage_rule_desc: stageResult ? stageRuleDesc(stageResult.key, progressStages) : null,
           labels: (labelsMap[b.id as string] || []).sort((a: unknown, b: unknown) => ((a as Record<string,unknown>).sort as number) - ((b as Record<string,unknown>).sort as number)),
           auto_labels: autoLabelsMap.get(b.id as string) ?? [],
           tags,
