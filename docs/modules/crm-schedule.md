@@ -24,6 +24,16 @@
 - RPC: `crm_booking_create`, `crm_booking_set_status`, `crm_booking_cancel`, `crm_booking_move`, `crm_day_hours(p_date)` → (is_open, open_time, close_time)
 
 ## Сделано
+### 03.12.2026 · task 125 · Метки влево; allMarks; высота строки по расстоянию
+
+**`kviz/client/src/pages/crm/SchedulePage.tsx`**:
+- Row 4 (ручные метки): убран `justifyContent:'flex-end'` → метки теперь выровнены влево.
+- `allMarks = [...slots, ...extraTimes].sort(...)` где `extraTimes` — start-времена броней, которых нет среди обычных слотов.
+- `getMarkH(idx)` — высота строки = `(allMarks[i+1] - allMarks[i]) * PX_PER_MIN` (для последней — до конца дня). Раньше все строки имели фиксированную `rowH`.
+- Временна́я колонка и ячейки аппаратов итерируют `allMarks`, не `slots`; нестандартные строки — пунктирная граница и приглушённый цвет времени.
+- Серая полоса `grayH` убрана — её место теперь занимает последняя строка `allMarks`.
+- Клик на нестандартную строку: `freeTime: true` в `formCtx` → форма записи заголовком «📅+ Запись».
+
 ### 03.12.2026 · task 124: ПКМ «Карточка клиента» → КК, «Заявка в воронке» → воронка через оболочку
 
 **`SchedulePage.tsx`**: ContextMenu «Карточка клиента» → `setClientPopupId(b.client_id)` (как до 120.5); «Заявка в воронке» → `openClientLead(client_id)`; `BookingDetailModal` «Карточка клиента» → `onClientPopup`; «Заявка в воронке» → `onOpenClientLead`; все кнопки окна записи — цвет `--accent`. Модалки создания лида и назначения диетолога — на `open-funnel`/`open-reports` вместо `open-kviz`+`navigate()`. **`ClientsPage.tsx`**: тип `clientLead` исправлен (`lead_id` вместо `id`, убрано поле `title`); кнопка «↪ Заявка» — `open-funnel` с `funnel_id`+`lead_id` вместо `crm-open-lead`+`open-kviz`. **`public/shell-app.js`**: добавлены обработчики `open-funnel` (показывает вкладку «Воронка», создаёт/обновляет iframe с переданным path) и `open-reports` (аналогично для «Отчёты»).

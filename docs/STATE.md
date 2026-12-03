@@ -6,20 +6,20 @@
 
 | Модуль | Файл | Чат в claude.ai | Статус | Обновлено | Последнее изменение |
 |---|---|---|---|---|---|
-| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 02.12.2026 | task 121: вкладка Бизнес-процессы, кнопка База знаний, KB API + seeding |
+| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 03.12.2026 | task 125: повторный клик по вкладке → домой; одна кнопка смены (доверенный + нет смены → камера; смена есть → «Отметиться») |
 | Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 02.12.2026 | task 121: новые права bp.refunds, bp.refunds_approve, kassa.refunds, reports.refunds, kb.edit; TAB_BLOCK bp |
 | Агент воронки Fitbase | `modules/agent.md` | Агент и овчарка | 🟢 | 01.12.2026 | task 119: fitbase.disabled — все Fitbase-задачи уважают флаг; fitbaseSalesMirror — зеркало продаж каждые 15 мин |
 | Овчарка (окно уведомлений) | `modules/ovcharka.md` | Агент и овчарка | 🟢 | 19.11.2026 | task 72: sw.js не перехватывает navigate-запросы — FetchEvent network error исправлен |
-| Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 25.11.2026 | task 96: убрана кнопка «Закрытие смены» — перенесена в Кассу |
+| Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 03.12.2026 | task 125: одна кнопка смены в shell: нет устройства → серая; доверен+нет смены → камера+роль+start; доверен+смена → «Отметиться» |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 26.11.2026 | task 108Б: интервал замеров из params.days метки, timerLabel(intervalDays) в карточке клиента |
 | Отчёты | `modules/reports.md` | Отчёты | 🟢 | 02.12.2026 | task 121: отчёт «Возвраты» в группе «Продажи», компонент RefundsSection |
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 17.11.2026 | task 64: живой фон (blob-анимация), тени/стекло/покачивание, переходы слайдов, точки, прогресс, блик, вспышка, эффекты в редакторе |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 16.11.2026 | task 48-4: trial_24h без подарка; safeDeleteDelayed — cancelled только после OK/404 |
-| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 03.12.2026 | task 120.1: is_archived filter на метки, LabelsSection v2, основной абонемент (кнопка+lifecycle pause), фильтр «Заморожен» в Клиентах |
-| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 02.12.2026 | task 121: убран прямой возврат; блок «Возвраты к проведению» с одобренными заявками из BP |
-| CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 03.12.2026 | task 124: ПКМ «Карточка клиента» → КК, «Заявка в воронке» → воронка, open-funnel/open-reports в shell |
-| CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 03.12.2026 | task 120.1: настройка freeze_stage_id в Автоматизации; crm_leads.frozen_prev_* колонки готовы |
+| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 03.12.2026 | task 125: заморозка клиента — кнопка в шапке КК, freeze/unfreeze эндпоинты, freeze_until в crm_clients; PlanWindow — бейдж «⏸ Пауза» |
+| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 03.12.2026 | task 125: фикс POST /refund-requests — crm_sale_items без client_id; правка колонок created_by_name/decided_by_name/decision_comment |
+| CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 03.12.2026 | task 125: метки Row 4 влево; allMarks = slots ∪ booking starts; getMarkH — высота строки по следующей метке; freeTime на нестандартных слотах |
+| CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 03.12.2026 | task 125: лид переносится в «Заморожен» при заморозке клиента; авторазморозка через runCrmLifecycle; frozen_prev_* сохраняет этап |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |
 | Агрегатор мессенджеров | `modules/aggregator.md` | Агрегатор мессенджеров | 🟡 | 30.11.2026 | task 118.2: отправка 404 (fix route), channel_id из чата, реалтайм SSE, инкрементальные сообщения, кнопка «Повторить»; ждёт SQL+env |
 | UX/UI (дизайн-система, оболочка, мобильная) | `modules/ui.md` | UX/UI | 🟡 | 19.11.2026 | task 71: меню кружка поверх iframe (#top-bar stacking context fix) |

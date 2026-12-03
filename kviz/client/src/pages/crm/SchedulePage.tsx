@@ -321,7 +321,7 @@ function BookingCard({ b, showTime, isWide, showPlan, onStatusChange }: {
         )}
         {/* Row 4: manual tags (tall cards only) */}
         {!isShort && (
-          <div style={{ ...rowSty, justifyContent: 'flex-end' }}>
+          <div style={rowSty}>
             {hasTags && <EmojiRow items={tagVisible} hidden={tagHidden} isAuto={false} />}
           </div>
         )}
@@ -1573,6 +1573,15 @@ export default function SchedulePage() {
               (cfg.showCancelled || !['cancelled', 'late_cancel'].includes(b.status))
             );
 
+            // Add extra time marks for bookings at non-grid times
+            const slotSet = new Set(slots);
+            const extraTimes = [...new Set(bkgs.map(b => minsToStr(bookingTimeMins(b.starts_at))))]
+              .filter(t => { const m = strToMins(t); return !slotSet.has(t) && m >= dayStartMins && m < dayEndMins; });
+            const allMarks = [...slots, ...extraTimes].sort((a, b) => strToMins(a) - strToMins(b));
+            const getMarkH = (idx: number) => idx < allMarks.length - 1
+              ? (strToMins(allMarks[idx + 1]) - strToMins(allMarks[idx])) * PX_PER_MIN
+              : (dayEndMins - strToMins(allMarks[idx])) * PX_PER_MIN;
+
             const totalCols = realDevices.length + shownVirtual.length;
             const blockMinW = isDynamic ? 0 : TIME_W + totalCols * devW;
             // Dynamic mode: block weight = occupied columns (columns with bookings)
@@ -1638,16 +1647,12 @@ export default function SchedulePage() {
                     <div style={{ width: TIME_W, flexShrink: 0, position: 'sticky', left: 0, zIndex: 3, background: 'var(--surface,#fff)' }}>
                       {/* Column header */}
                       <div style={{ ...SS.cellHdr, background: 'var(--surface-2,#f8fafc)', borderRight: '1px solid var(--border,#e2e8f0)', borderBottom: '1px solid var(--border,#e2e8f0)' }}>Время</div>
-                      {/* Slot rows */}
-                      {slots.map(s => (
-                        <div key={s} style={{ height: rowH, display: 'flex', alignItems: 'flex-start', justifyContent: 'flex-start', paddingTop: 2, paddingLeft: 4, boxSizing: 'border-box', borderBottom: '1px solid var(--border,#e2e8f0)', borderRight: '1px solid var(--border,#e2e8f0)', fontSize: 10, color: 'var(--text-2,#64748b)', fontWeight: 600, background: 'var(--surface,#fff)' }}>
+                      {/* Slot rows (includes extra time marks for non-grid bookings) */}
+                      {allMarks.map((s, i) => (
+                        <div key={s} style={{ height: getMarkH(i), display: 'flex', alignItems: 'flex-start', justifyContent: 'flex-start', paddingTop: 2, paddingLeft: 4, boxSizing: 'border-box', borderBottom: slotSet.has(s) ? '1px solid var(--border,#e2e8f0)' : '1px dashed var(--border,#e2e8f0)', borderRight: '1px solid var(--border,#e2e8f0)', fontSize: 10, color: slotSet.has(s) ? 'var(--text-2,#64748b)' : 'var(--text-3,#94a3b8)', fontWeight: 600, background: 'var(--surface,#fff)' }}>
                           {s}
                         </div>
                       ))}
-                      {/* Gray strip */}
-                      {grayH > 0 && (
-                        <div style={{ height: grayH, borderRight: '1px solid var(--border,#e2e8f0)', background: 'var(--surface,#fff)' }} />
-                      )}
                       {/* Closing time label */}
                       <div style={{ height: HDR_H, display: 'flex', alignItems: 'center', justifyContent: 'flex-start', paddingLeft: 4, boxSizing: 'border-box', borderTop: '2px solid var(--border,#e2e8f0)', borderRight: '1px solid var(--border,#e2e8f0)', fontSize: 10, color: 'var(--text-2,#64748b)', fontWeight: 700, background: 'var(--surface,#fff)' }}>
                         {dayData.day_end}
@@ -1694,22 +1699,17 @@ export default function SchedulePage() {
                             }
                           </div>
 
-                          {/* Slot click rows */}
-                          {slots.map(s => (
+                          {/* Slot click rows (includes extra time marks for non-grid bookings) */}
+                          {allMarks.map((s, i) => (
                             <div key={s}
-                              style={{ height: rowH, background: colBg, borderBottom: cellBorder, borderRight: cellBorder, boxSizing: 'border-box', cursor: (!isRepair && canBook && !isPast) ? 'pointer' : 'default' }}
+                              style={{ height: getMarkH(i), background: colBg, borderBottom: slotSet.has(s) ? cellBorder : `1px dashed ${isVirt ? 'var(--border,#e2e8f0)' : 'var(--border,#e2e8f0)'}`, borderRight: cellBorder, boxSizing: 'border-box', cursor: (!isRepair && canBook && !isPast) ? 'pointer' : 'default' }}
                               onClick={() => {
                                 if (!isRepair && canBook && !isPast) {
-                                  setFormCtx({ type_code: block.type_code, slot: s, device_id: dev.id, isVirtualDevice: isVirt });
+                                  setFormCtx({ type_code: block.type_code, slot: s, device_id: dev.id, isVirtualDevice: isVirt, freeTime: !slotSet.has(s) ? true : undefined });
                                 }
                               }}
                             />
                           ))}
-
-                          {/* Gray strip (non-clickable) */}
-                          {grayH > 0 && (
-                            <div style={{ height: grayH, background: 'var(--surface-muted,#f1f5f9)', borderBottom: cellBorder, borderRight: cellBorder, boxSizing: 'border-box' }} />
-                          )}
 
                           {/* Closing line */}
                           <div style={{ height: HDR_H, background: 'var(--surface-2,#f8fafc)', borderTop: '2px solid var(--border,#e2e8f0)', borderRight: cellBorder, boxSizing: 'border-box' }} />

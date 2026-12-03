@@ -23,6 +23,10 @@
 - Функции: `crm_checkout(jsonb)`, `crm_refund(jsonb)` — одна транзакция; `crm_shift_expected_cash(uuid)`. Execute только у сервера.
 
 ## Сделано
+### 03.12.2026 · 04e0b2f · task 125 · Фикс POST /refund-requests (500 «позиция не найдена»)
+
+**`src/http/crm.ts`** (`POST /kviz/api/crm/refund-requests`): `crm_sale_items` не имеет колонок `client_id` и `client_plan_id` — их убрали. `client_id` теперь берётся из `crm_sales` по `sale_id`; `client_plan_id` — из `crm_client_plans` по `sale_id + plan_id`. `paid_amount = item.total`. Правка имён колонок: `created_name` → `created_by_name`, `decided_name` → `decided_by_name`, `decided_comment` → `decision_comment`.
+
 ### 02.12.2026 · task 121 · Убран прямой возврат; блок «Возвраты к проведению»
 
 **`KassaPage.tsx`**: удалён компонент `RefundDialog` и кнопка «Возврат» (ранее только admin). Добавлено состояние `approvedRequests` — загружается при открытии: `GET /kviz/api/crm/refund-requests?status=approved&limit=20`. Блок «Возвраты к проведению» появляется над историей смены, если есть одобренные заявки. Кнопка «Провести» вызывает `POST /kviz/api/crm/refund-requests/:id/execute` → `crm_refund` RPC.

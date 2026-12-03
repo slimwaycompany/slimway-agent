@@ -58,6 +58,21 @@
 - **Дубли аппаратов в составе (task 90, 24.11):** один аппарат не может повторяться ни внутри пула, ни между пулом и обычной строкой. Проверяется и на клиенте (`savePlan`, `SplitDialog`), и на сервере (`validateItems`, `/split`).
 
 ## Сделано
+### 03.12.2026 · 04e0b2f · task 125 · Заморозка на уровне клиента; бейдж «⏸ Пауза» в PlanWindow
+
+**`src/http/crm.ts`**:
+- `POST /kviz/api/crm/clients/:id/freeze` — принимает `{days, reason}`; замораживает все активные планы клиента через RPC `crm_plan_freeze`, обновляет `crm_clients.freeze_until`, добавляет комментарий, переносит лид в «Заморожен» (сохраняет `frozen_prev_funnel_id/stage_id`), ставит метку ❄️, пишет `crm_audit_log`, вызывает `runAutomation`.
+- `POST /kviz/api/crm/clients/:id/unfreeze` — разбраживает все frozen-планы через `crm_plan_unfreeze`, очищает `freeze_until`, восстанавливает лид из `frozen_prev_stage_id`, снимает метку ❄️, пишет аудит.
+- `runCrmLifecycle`: новый блок авторазморозки — ищет клиентов с `freeze_until ≤ today`, вызывает unfreeze для каждого; возвращает счётчик `unfrozen`.
+- Поиск метки ❄️: `is_active=true AND is_archived=false`.
+- Ошибки `crm_plan_freeze` RPC логируются в консоль и возвращают понятный текст (не скрытый generic-текст).
+
+**`kviz/client/src/pages/crm/PlanWindow.tsx`**: интерфейс `CPlan` дополнен `paused_by_main?: boolean`; бейдж «⏸ Пауза» (жёлтый) в строке статуса если `paused_by_main=true`. Кнопки заморозки плана убраны (остался только «Распределить» для needs_split).
+
+**`kviz/client/src/pages/crm/ClientsPage.tsx`**: интерфейс `ClientFull` дополнен `freeze_until: string | null`; в заголовке левой колонки — статус «❄ Заморожен до ДД.ММ» + кнопка «Разморозить» (если `freeze_until`) или кнопка «❄ Заморозить» (если есть активные планы). Компоненты `ClientFreezeDialog` и `ClientUnfreezeDialog` заменили старые `FreezeDialog`/`UnfreezeDialog`.
+
+⚠️ **Нужен SQL**: `ALTER TABLE crm_clients ADD COLUMN IF NOT EXISTS freeze_until date;`
+
 ### 03.12.2026 · 0b7ba97+bcf7ced+56dfe39+64aaf80 · task 120.1: метки v2, основной абонемент, заморозка, Настройки→Метки
 
 **`src/http/crm.ts`**:

@@ -38,6 +38,14 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 03.12.2026 · 04e0b2f · task 125 · Повторный клик по вкладке → домой; одна кнопка смены; редактор KB
+
+**`public/shell-app.js`** — повторный клик по активной вкладке: теперь отправляет `postMessage({type:'sw-nav-home'})` в iframe вместо перезагрузки (`App.tsx` перехватывает и инкрементирует `homeNonce` → `<Routes key={homeNonce}>` возвращает начальный роут).
+
+Одна кнопка смены: нет доверенного устройства → кнопка серая с подсказкой «Нет доверенного устройства»; доверенное + нет открытой смены → камера (получить фото) + выбор роли → `POST /kviz/api/shifts/start`; доверенное + смена открыта → «Отметиться» → `POST /kviz/api/checkin/mark`.
+
+Редактор KB (ч.2): `kbCanEdit = !!(SW_PERMS?.['kb.edit']?.level === 'edit')`. В KB-popup для admin добавлены кнопки «✎ Редактировать», «+ Статья», «+ Раздел», «Архивировать». `PUT /kviz/api/kb/articles/:id`, `POST /kviz/api/kb/articles`, `POST /kviz/api/kb/sections` добавлены в `kb.ts`.
+
 ### 02.12.2026 · task 121 · Вкладка Бизнес-процессы; База знаний
 
 **`src/http/shell.ts`**: добавлена вкладка «Бизнес-процессы» (`bp-pane`, `bp-iframe`, `/kviz/crm/bp`). Право `bp.refunds` / `bp.refunds_approve`. Кнопка «База знаний» (📖) в шапке — открывает полноэкранный popup с деревом разделов/статей, загружаемым из `GET /kviz/api/kb`.

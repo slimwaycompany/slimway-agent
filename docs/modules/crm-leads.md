@@ -7,6 +7,12 @@
 
 ## Сделано
 
+### 03.12.2026 · 04e0b2f · task 125 · Перенос лида при заморозке/разморозке клиента
+
+**`src/http/crm.ts`** (`POST /clients/:id/freeze` и `unfreeze`): при заморозке — ищет активную заявку клиента, сохраняет `frozen_prev_funnel_id/frozen_prev_stage_id`, переносит в этап «Заморожен» из `freeze.stage_id` настройки. При разморозке — восстанавливает лид из `frozen_prev_stage_id` (или берёт первый этап воронки). `runCrmLifecycle` авторазморозка: то же самое при `freeze_until ≤ today`.
+
+Колонки `frozen_prev_funnel_id/frozen_prev_stage_id` в `crm_leads` уже были добавлены в task 120.1 (SQL выполнен Сергеем).
+
 ### 03.12.2026 · 56dfe39 · task 120.1: настройка «Куда переносить замороженных»
 
 **`src/http/crmAutomation.ts`**: `GET/PUT /crm/settings/automation` обновлён — ключ `freeze.stage_id` читается и записывается в `crm_settings`.
