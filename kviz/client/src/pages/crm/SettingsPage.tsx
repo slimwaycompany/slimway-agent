@@ -2349,6 +2349,58 @@ function LabelsSection() {
         </div>
       </div>
       <ProgressStagesSection />
+      <NameColorsSection />
+    </div>
+  );
+}
+
+// ── CRM: Schedule Name Colors ─────────────────────────────────────────────────
+
+function NameColorsSection() {
+  const [colors, setColors] = useState<{ ok: string; bad: string; ok_dark: string; bad_dark: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const DEFAULTS = { ok: '#16a34a', bad: '#dc2626', ok_dark: '#4ade80', bad_dark: '#f87171' };
+
+  useEffect(() => {
+    fetch('/kviz/api/crm/settings/name-colors', { credentials: 'include' })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => setColors(d ?? DEFAULTS));
+  }, []);
+
+  async function save() {
+    if (!colors) return;
+    setSaving(true);
+    const r = await fetch('/kviz/api/crm/settings/name-colors', {
+      method: 'PUT', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(colors),
+    });
+    setSaving(false);
+    if (r.ok) toast.success('Сохранено');
+    else { const d = await r.json(); toast.error(d.error || 'Ошибка'); }
+  }
+
+  if (!colors) return null;
+  const fields: { key: keyof typeof DEFAULTS; label: string }[] = [
+    { key: 'ok',      label: 'Посещение (светлая тема)' },
+    { key: 'bad',     label: 'Пропуск/отмена (светлая)' },
+    { key: 'ok_dark', label: 'Посещение (тёмная тема)' },
+    { key: 'bad_dark',label: 'Пропуск/отмена (тёмная)' },
+  ];
+  return (
+    <div style={{ marginTop: 24 }}>
+      <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 12 }}>Цвет ФИО по статусу посещения</div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 12, marginBottom: 12 }}>
+        {fields.map(({ key, label }) => (
+          <label key={key} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+            <input type="color" value={colors[key]} onChange={e => setColors(c => ({ ...c!, [key]: e.target.value }))}
+              style={{ width: 32, height: 28, padding: 1, border: '1px solid var(--border)', borderRadius: 5, cursor: 'pointer' }} />
+            {label}
+          </label>
+        ))}
+      </div>
+      <button style={{ padding: '7px 16px', background: 'var(--primary,#02BDB6)', color: '#fff', border: 'none', borderRadius: 7, cursor: 'pointer', fontSize: 13 }} disabled={saving} onClick={save}>
+        {saving ? 'Сохраняем…' : 'Сохранить'}
+      </button>
     </div>
   );
 }

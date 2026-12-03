@@ -2463,19 +2463,33 @@ export function buildCrmRouter(): Router {
 
   // ── Bookings tab (full history incl. future, with group linkage) ─────────────
 
-  // GET /clients/:id/lead — most recent active lead for this client by phone
+  // GET /clients/:id/lead — most recent active lead for this client
   r.get('/kviz/api/crm/clients/:id/lead', async (req, res) => {
     if (!requireAuth(req, res)) return;
     try {
+      // Primary: by client_id column
+      const { data: lead1 } = await supabase.from('crm_leads')
+        .select('id,funnel_id,stage_id')
+        .eq('branch_id', BRANCH_ID).eq('client_id', req.params.id).eq('is_archived', false)
+        .order('updated_at', { ascending: false }).limit(1).maybeSingle();
+      if (lead1) {
+        const l = lead1 as Record<string, unknown>;
+        res.json({ lead_id: l.id, funnel_id: l.funnel_id, stage_id: l.stage_id });
+        return;
+      }
+      // Fallback: by phone
       const { data: client } = await supabase.from('crm_clients')
         .select('phone').eq('id', req.params.id).eq('branch_id', BRANCH_ID).maybeSingle();
       if (!client || !(client as Record<string, unknown>).phone) { res.json(null); return; }
       const phone = (client as Record<string, unknown>).phone as string;
-      const { data: lead } = await supabase.from('crm_leads')
-        .select('id,title,name,stage_id,funnel_id,fb_created_at')
+      const { data: lead2 } = await supabase.from('crm_leads')
+        .select('id,funnel_id,stage_id')
         .eq('branch_id', BRANCH_ID).eq('phone', phone).eq('is_archived', false)
-        .order('fb_created_at', { ascending: false }).limit(1).maybeSingle();
-      res.json(lead ?? null);
+        .order('updated_at', { ascending: false }).limit(1).maybeSingle();
+      if (lead2) {
+        const l = lead2 as Record<string, unknown>;
+        res.json({ lead_id: l.id, funnel_id: l.funnel_id, stage_id: l.stage_id });
+      } else { res.json(null); }
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -3255,6 +3269,34 @@ export function buildCrmRouter(): Router {
       const actor = session!.display_name;
       await supabase.from('crm_settings').upsert({ branch_id: BRANCH_ID, key: 'labels.progress', value: body }, { onConflict: 'branch_id,key' });
       await supabase.from('crm_audit_log').insert({ branch_id: BRANCH_ID, table_name: 'crm_settings', record_id: 'labels.progress', action: 'update', actor, new_values: body });
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Schedule name colors ─────────────────────────────────────────────────────
+
+  r.get('/kviz/api/crm/settings/name-colors', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'settings.client-tags', 'view', session)) return;
+    try {
+      const { data } = await supabase.from('crm_settings').select('value')
+        .eq('branch_id', BRANCH_ID).eq('key', 'schedule.name_colors').maybeSingle();
+      res.json((data as Record<string,unknown> | null)?.value ?? null);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.put('/kviz/api/crm/settings/name-colors', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'settings.client-tags', 'edit', session)) return;
+    try {
+      const b = req.body as Record<string, unknown>;
+      const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+      for (const [k, v] of Object.entries(b)) {
+        if (!COLOR_RE.test(String(v ?? ''))) { res.status(400).json({ error: `${k}: неверный цвет (#RRGGBB)` }); return; }
+      }
+      const actor = session!.display_name;
+      await supabase.from('crm_settings').upsert({ branch_id: BRANCH_ID, key: 'schedule.name_colors', value: b }, { onConflict: 'branch_id,key' });
+      await supabase.from('crm_audit_log').insert({ branch_id: BRANCH_ID, table_name: 'crm_settings', record_id: 'schedule.name_colors', action: 'update', actor, new_values: b });
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -5019,6 +5061,40 @@ export function buildCrmRouter(): Router {
         last_note_at: lastNoteByClient.get(c.id as string) ?? null,
         active_plan: activePlanByClient.get(c.id as string) ?? null,
       })));
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // Single client by id (used when navigating from schedule with client_id param)
+  r.get('/kviz/api/crm/reports/dietitian/clients/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'reports.dietitian', 'view', session)) return;
+    try {
+      let clientQ = supabase.from('crm_clients')
+        .select('id,full_name,phone,dietitian_user_id,manager_user_id')
+        .eq('branch_id', BRANCH_ID).eq('is_deleted', false).eq('id', req.params.id);
+      if (!seeAll(session, 'reports.dietitian')) clientQ = clientQ.eq('dietitian_user_id', session.id);
+      const { data: c, error } = await clientQ.maybeSingle();
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      if (!c) { res.json(null); return; }
+      const client = c as Record<string, unknown>;
+      const userIds = [client.dietitian_user_id, client.manager_user_id].filter(Boolean) as string[];
+      const [tagsRes, usersRes, plansRes, notesRes] = await Promise.all([
+        supabase.from('crm_client_tag_links').select('crm_client_tags(id,name,color)').eq('client_id', req.params.id),
+        userIds.length ? supabase.from('app_users').select('id,display_name').in('id', userIds) : Promise.resolve({ data: [] }),
+        supabase.from('crm_client_plans').select('crm_plans(name)').eq('client_id', req.params.id).in('status', ['active']).limit(1),
+        supabase.from('crm_dietitian_notes').select('created_at').eq('client_id', req.params.id).order('created_at', { ascending: false }).limit(1),
+      ]);
+      const userMap = new Map<string, string>();
+      for (const u of (usersRes.data || []) as Record<string,unknown>[]) userMap.set(u.id as string, u.display_name as string);
+      const tags = ((tagsRes.data || []) as Record<string,unknown>[]).map(tl => tl.crm_client_tags as Record<string,unknown>).filter(Boolean).map(t => ({ id: t.id as string, name: t.name as string, color: t.color as string }));
+      const activePlan = ((plansRes.data || []) as Record<string,unknown>[])[0]?.crm_plans as Record<string,unknown> | null;
+      res.json({
+        id: client.id, full_name: client.full_name, phone: client.phone,
+        dietitian_name: client.dietitian_user_id ? (userMap.get(client.dietitian_user_id as string) ?? null) : null,
+        manager_name: client.manager_user_id ? (userMap.get(client.manager_user_id as string) ?? null) : null,
+        tags, active_plan: activePlan?.name ?? null,
+        last_note_at: ((notesRes.data || []) as Record<string,unknown>[])[0]?.created_at ?? null,
+      });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

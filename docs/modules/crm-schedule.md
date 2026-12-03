@@ -24,6 +24,16 @@
 - RPC: `crm_booking_create`, `crm_booking_set_status`, `crm_booking_cancel`, `crm_booking_move`, `crm_day_hours(p_date)` → (is_open, open_time, close_time)
 
 ## Сделано
+### 03.12.2026 · task 120.5: карточка 4 строки CSS grid, fixed emoji, openClientLead/openDietReport, name-colors
+
+**`SchedulePage.tsx`**: `BookingCard` переписан на `display:grid; grid-template-rows:repeat(4,1fr); height:100%`, каждая строка `align-items:center`; ФИО `text-transform:uppercase`; эмодзи в fixed-size ячейках `20×20px` (22×22 wide), `flex-wrap:nowrap`, overflow в `+N`; короткие карточки (<64px по высоте `dur*PX_PER_MIN`) — `repeat(3,1fr)`, строки 3+4 сливаются. Добавлены `nameColors` state + load on mount + apply на `document.documentElement` как CSS vars; `openClientLead(clientId)` — `GET /clients/:id/lead` по `client_id`, navigate + postMessage к родителю или create-lead modal; `openDietReport(clientId)` — проверяет `dietitian_user_id`, navigate к `/reports?section=dietitian&client_id=…` или assign-dietitian modal; `BookingDetailModal` — новые props `onOpenClientLead/onOpenDietReport`; ContextMenu «Карточка клиента» → `openClientLead`, «Отчёт диетолога» → `openDietReport`.
+
+**`SettingsPage.tsx`**: `NameColorsSection` — 4 color pickers (ok/bad/ok_dark/bad_dark), `GET/PUT /kviz/api/crm/settings/name-colors`, добавлена после `ProgressStagesSection`.
+
+**`src/http/crm.ts`**: `GET /clients/:id/lead` исправлен — теперь ищет по `client_id` колонке (sort `updated_at desc`), fallback по телефону; возвращает `{lead_id, funnel_id, stage_id}`; новые `GET/PUT /kviz/api/crm/settings/name-colors`; `GET /kviz/api/crm/reports/dietitian/clients/:id` (single-client for dietitian reports).
+
+**`src/http/crmLeads.ts`**: `POST /kviz/api/crm/leads` — принимает `client_id` (имя/телефон из `crm_clients`) и `funnel_id` (или первая активная воронка).
+
 ### 03.12.2026 · task 120.4: карточка — без светофора, статус цветом ФИО, порядок строк, пакет и сеансы, glass; метки при любом статусе
 
 **`public/ui/tokens.css`**: добавлены `--status-ok-text`/`--status-bad-text` в обе темы (green-800/red-800 светлая, green-400/red-400 тёмная).

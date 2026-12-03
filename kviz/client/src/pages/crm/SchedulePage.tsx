@@ -226,8 +226,10 @@ function BookingCard({ b, showTime, isWide, showPlan, onStatusChange }: {
     return { sesLine, dateLine: dateParts.join(', ') || null };
   })() : null;
 
-  // Emoji rows: auto (row 3) + tags (row 4), overflow +N
-  const MAX_EMOJI = 6;
+  // Emoji grid: fixed-size cells, no wrap, overflow +N
+  const MAX_EMOJI   = 6;
+  const cellSize    = isWide ? 22 : 20;
+  const emojiFont   = isWide ? 18 : 16;
   const autoVisible = autoWithEmoji.slice(0, MAX_EMOJI);
   const autoHidden  = autoWithEmoji.length > MAX_EMOJI ? autoWithEmoji.slice(MAX_EMOJI) : [];
   const tagVisible  = tagWithEmoji.slice(0, MAX_EMOJI);
@@ -235,8 +237,37 @@ function BookingCard({ b, showTime, isWide, showPlan, onStatusChange }: {
   const hasAuto = autoWithEmoji.length > 0;
   const hasTags = tagWithEmoji.length > 0;
 
-  const emojiSize = isWide ? 18 : 16;
-  const emojiMaxH = isWide ? 46 : 38;
+  // Grid rows: 4 equal rows; short cards (<64px) merge rows 3+4
+  const cardHeight = bookingDurationMins(b) * PX_PER_MIN;
+  const isShort = cardHeight < 64;
+
+  const cellSty: React.CSSProperties = {
+    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+    width: cellSize, height: cellSize, fontSize: emojiFont, lineHeight: 1, flexShrink: 0,
+  };
+  const emojiRowSty: React.CSSProperties = {
+    display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'nowrap', overflow: 'hidden',
+  };
+  const rowSty: React.CSSProperties = {
+    display: 'flex', alignItems: 'center', overflow: 'hidden', minHeight: 0,
+  };
+
+  function EmojiRow({ items, hidden, isAuto }: { items: (AutoLabelData | ClientTagData)[]; hidden: (AutoLabelData | ClientTagData)[]; isAuto: boolean }) {
+    return (
+      <div style={emojiRowSty}>
+        {(items as (AutoLabelData & ClientTagData)[]).map((a, i) => (
+          <LabelTooltip key={i} emoji={a.emoji ?? null} name={a.name} description={a.description} appear_text={a.appear_text} disappear_text={a.disappear_text} params={(a as AutoLabelData).params} isAuto={isAuto}>
+            <span style={cellSty}>{a.emoji}</span>
+          </LabelTooltip>
+        ))}
+        {hidden.length > 0 && (
+          <LabelTooltip emoji={null} name={(hidden as (AutoLabelData & ClientTagData)[]).map(a => (a.emoji ?? '') + ' ' + a.name).join(', ')} isAuto={isAuto}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: cellSize, height: cellSize, fontSize: 10, color: 'var(--text-2)', flexShrink: 0 }}>+{hidden.length}</span>
+          </LabelTooltip>
+        )}
+      </div>
+    );
+  }
 
   const cardEl = (
     <div className="booking-card" style={{
@@ -246,58 +277,52 @@ function BookingCard({ b, showTime, isWide, showPlan, onStatusChange }: {
       borderRadius: 9, border: '1px solid var(--glass-border)',
       boxShadow: 'var(--sh-1)', height: '100%', boxSizing: 'border-box' as const,
       overflow: 'hidden', cursor: 'pointer', position: 'relative',
-      display: 'flex', flexDirection: 'column',
     } as React.CSSProperties}>
       {/* Left stripe */}
       {leftStripe && (
         <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, background: leftStripe, borderRadius: '9px 0 0 9px' }} />
       )}
-      {/* Content */}
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: `3px 5px 3px ${leftStripe ? 9 : 5}px`, minHeight: 0, overflow: 'hidden' }}>
-        {/* Row 1: Name */}
-        <div style={{ fontWeight: 700, fontSize: isWide ? 16 : 14, color: nameColor, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: 1.3, flexShrink: 0 }}>
-          {name2}{showTime && <span style={{ fontWeight: 400, opacity: 0.7 }}> {bookingSlotTime(b.starts_at)}</span>}
+      {/* Grid content */}
+      <div style={{
+        display: 'grid',
+        gridTemplateRows: isShort ? 'repeat(3, 1fr)' : 'repeat(4, 1fr)',
+        height: '100%', boxSizing: 'border-box',
+        padding: `3px 5px 3px ${leftStripe ? 9 : 5}px`,
+        overflow: 'hidden',
+      }}>
+        {/* Row 1: Name (uppercase, color by status) */}
+        <div style={{ ...rowSty, fontWeight: 700, fontSize: isWide ? 16 : 14, color: nameColor, textTransform: 'uppercase' }}>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
+            {name2}
+          </span>
+          {showTime && <span style={{ fontWeight: 400, opacity: 0.7, textTransform: 'none', flexShrink: 0, marginLeft: 3 }}>{bookingSlotTime(b.starts_at)}</span>}
         </div>
-        {/* Row 2: Plan name + n/T */}
-        {showPlan && b.plan_name && (
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 2, fontSize: 12, color: 'var(--text-2)', lineHeight: 1.2, flexShrink: 0, minWidth: 0 }}>
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
-              {b.plan_name}{b.is_main_plan ? ' осн.' : ''}
-            </span>
-            {planNT && <span style={{ flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>{planNT}</span>}
+        {/* Row 2: Plan name left + n/T right */}
+        <div style={{ ...rowSty, fontSize: 12, color: 'var(--text-2)', gap: 2, minWidth: 0 }}>
+          {showPlan && b.plan_name && (
+            <>
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
+                {b.plan_name}{b.is_main_plan ? ' осн.' : ''}
+              </span>
+              {planNT && <span style={{ flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>{planNT}</span>}
+            </>
+          )}
+        </div>
+        {/* Row 3: auto-labels (or merged auto+tag on short card) */}
+        {isShort ? (
+          <div style={rowSty}>
+            {hasAuto && <EmojiRow items={autoVisible} hidden={autoHidden} isAuto={true} />}
+            {hasTags && <div style={{ marginLeft: hasAuto ? 4 : 0, ...emojiRowSty }}><EmojiRow items={tagVisible} hidden={tagHidden} isAuto={false} /></div>}
+          </div>
+        ) : (
+          <div style={rowSty}>
+            {hasAuto && <EmojiRow items={autoVisible} hidden={autoHidden} isAuto={true} />}
           </div>
         )}
-        {/* Rows 3-4: Emoji — glued to bottom */}
-        {(hasAuto || hasTags) && (
-          <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 1, flexShrink: 0, lineHeight: 1, overflow: 'hidden' }}>
-            {hasAuto && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 2, fontSize: emojiSize, maxHeight: emojiMaxH, overflow: 'hidden' }}>
-                {autoVisible.map((a, i) => (
-                  <LabelTooltip key={i} emoji={a.emoji} name={a.name} description={a.description} appear_text={a.appear_text} disappear_text={a.disappear_text} params={a.params} isAuto={true}>
-                    {a.emoji}
-                  </LabelTooltip>
-                ))}
-                {autoHidden.length > 0 && (
-                  <LabelTooltip emoji={null} name={autoHidden.map(a => a.emoji + ' ' + a.name).join(', ')} isAuto={true}>
-                    <span style={{ fontSize: 10, color: 'var(--text-2)', lineHeight: '16px' }}>+{autoHidden.length}</span>
-                  </LabelTooltip>
-                )}
-              </div>
-            )}
-            {hasTags && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 2, fontSize: emojiSize, justifyContent: 'flex-end', maxHeight: emojiMaxH, overflow: 'hidden' }}>
-                {tagVisible.map((t, i) => (
-                  <LabelTooltip key={i} emoji={t.emoji ?? null} name={t.name} description={t.description} appear_text={t.appear_text} disappear_text={t.disappear_text} isAuto={false}>
-                    {t.emoji}
-                  </LabelTooltip>
-                ))}
-                {tagHidden.length > 0 && (
-                  <LabelTooltip emoji={null} name={tagHidden.map(t => (t.emoji ?? '') + ' ' + t.name).join(', ')} isAuto={false}>
-                    <span style={{ fontSize: 10, color: 'var(--text-2)', lineHeight: '16px' }}>+{tagHidden.length}</span>
-                  </LabelTooltip>
-                )}
-              </div>
-            )}
+        {/* Row 4: manual tags (tall cards only) */}
+        {!isShort && (
+          <div style={{ ...rowSty, justifyContent: 'flex-end' }}>
+            {hasTags && <EmojiRow items={tagVisible} hidden={tagHidden} isAuto={false} />}
           </div>
         )}
       </div>
@@ -660,12 +685,14 @@ function fmtDate(iso: string): string {
 
 function BookingDetailModal({
   booking, allBookings, canBook, canAttend, canRescheduleFuture, isAdmin,
-  onClose, onDone, onRefresh, onClientPopup,
+  onClose, onDone, onRefresh, onClientPopup, onOpenClientLead, onOpenDietReport,
 }: {
   booking: BookingData; allBookings: BookingData[];
   canBook: boolean; canAttend: boolean; canRescheduleFuture: boolean; isAdmin: boolean;
   onClose: () => void; onDone: (changed: boolean) => void; onRefresh: () => void;
   onClientPopup: () => void;
+  onOpenClientLead: (clientId: string) => void;
+  onOpenDietReport: (clientId: string) => void;
 }) {
   const navigate = useNavigate();
   const [det, setDet]             = useState<BookingDetails | null>(null);
@@ -1005,9 +1032,9 @@ function BookingDetailModal({
         {/* Bottom navigation links */}
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 8, paddingTop: 12, borderTop: '1px solid var(--border,#e2e8f0)', fontSize: 13 }}>
           <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent,#263CD9)', padding: 0, fontSize: 13, fontFamily: 'inherit' }}
-            onClick={onClientPopup}>Карточка клиента</button>
+            onClick={() => { onClose(); onOpenClientLead(booking.client_id); }}>Карточка клиента</button>
           <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent,#263CD9)', padding: 0, fontSize: 13, fontFamily: 'inherit' }}
-            onClick={() => { onClose(); navigate(`/reports/dietitian?client_id=${booking.client_id}`); }}>Отчёт диетолога</button>
+            onClick={() => { onClose(); onOpenDietReport(booking.client_id); }}>Отчёт диетолога</button>
           <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: det?.lead_id ? 'var(--accent,#263CD9)' : 'var(--text-3)', padding: 0, fontSize: 13, fontFamily: 'inherit' }}
             onClick={async () => {
               const lid = det?.lead_id ?? (await fetch(`/kviz/api/crm/clients/${booking.client_id}/lead`, { credentials: 'include' }).then(r => r.ok ? r.json().then((d: Record<string,unknown>) => d?.id ?? null) : null));
@@ -1166,11 +1193,23 @@ export default function SchedulePage() {
   type UiPrefs = { schedule_view: 'default' | 'dynamic' | 'wide'; card_style: 'fill' | 'stripe' | 'sticker'; progress_pos: 'top' | 'left'; show_plan?: boolean };
   const [uiPrefs, setUiPrefs] = useState<UiPrefs>({ schedule_view: 'default', card_style: 'fill', progress_pos: 'top' });
 
+  type NameColors = { ok: string; bad: string; ok_dark: string; bad_dark: string };
+  const [nameColors, setNameColors] = useState<NameColors | null>(null);
+
   useEffect(() => {
     apiJ('GET', '/kviz/api/me/ui-prefs').then(({ ok, data }) => {
       if (ok && data) setUiPrefs(p => ({ ...p, ...(data as Partial<UiPrefs>) }));
     });
+    apiJ('GET', '/kviz/api/crm/settings/name-colors').then(({ ok, data }) => {
+      if (ok && data) setNameColors(data as NameColors);
+    });
   }, []);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty('--status-ok-text',  nameColors?.ok   ?? '');
+    root.style.setProperty('--status-bad-text', nameColors?.bad  ?? '');
+  }, [nameColors]);
 
   async function saveUiPref(patch: Partial<UiPrefs>) {
     setUiPrefs(p => ({ ...p, ...patch }));
@@ -1203,6 +1242,48 @@ export default function SchedulePage() {
   const nearbyTimer = useRef<number | null>(null);
   const schedScrollRef = useRef<HTMLDivElement>(null);
   const autoScrollRaf  = useRef<number | null>(null);
+
+  // Create-lead modal state (Карточка клиента → воронка)
+  const [leadModalClientId, setLeadModalClientId] = useState<string | null>(null);
+  const [leadModalFunnels, setLeadModalFunnels]   = useState<{ id: string; name: string }[]>([]);
+  const [leadModalSelFunnel, setLeadModalSelFunnel] = useState('');
+  const [leadModalBusy, setLeadModalBusy]         = useState(false);
+
+  // Assign-dietitian modal state (Отчёт диетолога)
+  const [dietModalClientId, setDietModalClientId] = useState<string | null>(null);
+  const [dietModalUsers, setDietModalUsers]       = useState<{ id: string; display_name: string }[]>([]);
+  const [dietModalSelUser, setDietModalSelUser]   = useState('');
+  const [dietModalBusy, setDietModalBusy]         = useState(false);
+
+  async function openClientLead(clientId: string) {
+    const { ok, data } = await apiJ('GET', `/kviz/api/crm/clients/${clientId}/lead`);
+    if (ok && data && (data as { lead_id?: string }).lead_id) {
+      const { lead_id, funnel_id } = data as { lead_id: string; funnel_id: string };
+      window.parent?.postMessage({ type: 'open-kviz', path: `/crm/funnel?funnel_id=${funnel_id}&lead_id=${lead_id}` }, '*');
+      navigate(`/crm/funnel?funnel_id=${funnel_id}&lead_id=${lead_id}`);
+    } else {
+      const { ok: fo, data: fd } = await apiJ('GET', '/kviz/api/crm/funnels');
+      const funnels = (fo && Array.isArray(fd) ? (fd as { id: string; name: string; is_active: boolean }[]).filter(f => f.is_active) : []);
+      setLeadModalFunnels(funnels);
+      setLeadModalSelFunnel(funnels[0]?.id ?? '');
+      setLeadModalClientId(clientId);
+    }
+  }
+
+  async function openDietReport(clientId: string) {
+    const { ok, data } = await apiJ('GET', `/kviz/api/crm/clients/${clientId}`);
+    const hasDiet = ok && (data as Record<string,unknown>)?.dietitian_user_id;
+    if (hasDiet) {
+      window.parent?.postMessage({ type: 'open-kviz', path: `/reports?section=dietitian&client_id=${clientId}` }, '*');
+      navigate(`/reports?section=dietitian&client_id=${clientId}`);
+    } else {
+      const { ok: uo, data: ud } = await apiJ('GET', '/kviz/api/crm/users/dietitians');
+      const users = (uo && Array.isArray(ud)) ? ud as { id: string; display_name: string }[] : [];
+      setDietModalUsers(users);
+      setDietModalSelUser(users[0]?.id ?? '');
+      setDietModalClientId(clientId);
+    }
+  }
 
   function startAutoScroll(dir: 1 | -1) {
     if (autoScrollRaf.current != null) return;
@@ -1663,8 +1744,8 @@ export default function SchedulePage() {
                                   </ContextMenu.Trigger>
                                   <ContextMenu.Portal>
                                     <ContextMenu.Content style={{ background: 'var(--surface,#fff)', border: '1px solid var(--border,#e2e8f0)', borderRadius: 8, padding: 4, minWidth: 200, boxShadow: '0 4px 16px rgba(0,0,0,.12)', zIndex: 2000, fontFamily: "'Manrope',system-ui,sans-serif", fontSize: 13, color: 'var(--text,#1a202c)' }}>
-                                      <ContextMenu.Item style={SS.cmItem} onSelect={() => setClientPopupId(b.client_id)}>Карточка клиента</ContextMenu.Item>
-                                      <ContextMenu.Item style={SS.cmItem} onSelect={() => navigate(`/reports/dietitian?client_id=${b.client_id}`)}>Отчёт диетолога</ContextMenu.Item>
+                                      <ContextMenu.Item style={SS.cmItem} onSelect={() => openClientLead(b.client_id)}>Карточка клиента</ContextMenu.Item>
+                                      <ContextMenu.Item style={SS.cmItem} onSelect={() => openDietReport(b.client_id)}>Отчёт диетолога</ContextMenu.Item>
                                       <ContextMenu.Item style={SS.cmItem} onSelect={async () => {
                                         const r = await fetch(`/kviz/api/crm/clients/${b.client_id}/lead`, { credentials: 'include' });
                                         const lead = r.ok ? await r.json() : null;
@@ -1722,7 +1803,9 @@ export default function SchedulePage() {
           onClose={() => setDetail(null)}
           onDone={(ch) => { if (ch) loadDay(date); setDetail(null); }}
           onRefresh={() => loadDay(date)}
-          onClientPopup={() => { setClientPopupId(detail.client_id); setDetail(null); }} />
+          onClientPopup={() => { setClientPopupId(detail.client_id); setDetail(null); }}
+          onOpenClientLead={(cid) => { setDetail(null); openClientLead(cid); }}
+          onOpenDietReport={(cid) => { setDetail(null); openDietReport(cid); }} />
       )}
       {smsBlock && dayData && (
         <SmsDialog type_code={smsBlock}
@@ -1741,6 +1824,70 @@ export default function SchedulePage() {
               onClose={() => setClientPopupId(null)}
               onEdit={() => { setClientPopupId(null); navigate(`/crm/clients#client=${clientPopupId}`); }}
             />
+          </div>
+        </div>
+      )}
+
+      {/* Create lead modal */}
+      {leadModalClientId && (
+        <div style={SS.overlay} onClick={() => setLeadModalClientId(null)}>
+          <div onClick={e => e.stopPropagation()} style={{ background: 'var(--surface,#fff)', borderRadius: 12, padding: 24, minWidth: 300, maxWidth: 400, fontFamily: "'Manrope',system-ui,sans-serif" }}>
+            <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 16 }}>У клиента нет карточки</div>
+            {leadModalFunnels.length > 0 && (
+              <div style={{ marginBottom: 12 }}>
+                <label style={{ fontSize: 12, color: 'var(--text-2)', display: 'block', marginBottom: 4 }}>Воронка</label>
+                <select value={leadModalSelFunnel} onChange={e => setLeadModalSelFunnel(e.target.value)}
+                  style={{ width: '100%', padding: '7px 10px', border: '1px solid var(--border)', borderRadius: 7, fontSize: 13, background: 'var(--surface)' }}>
+                  {leadModalFunnels.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+                </select>
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button style={{ ...SS.smallBtn }} onClick={() => setLeadModalClientId(null)}>Отмена</button>
+              <button style={{ ...SS.smallBtn, background: 'var(--primary,#02BDB6)', color: '#fff' }} disabled={leadModalBusy} onClick={async () => {
+                setLeadModalBusy(true);
+                const { ok, data } = await apiJ('POST', '/kviz/api/crm/leads', { client_id: leadModalClientId, funnel_id: leadModalSelFunnel });
+                setLeadModalBusy(false);
+                if (!ok) { toast.error((data as { error: string }).error || 'Ошибка'); return; }
+                const newLead = data as { id: string; funnel_id: string };
+                setLeadModalClientId(null);
+                window.parent?.postMessage({ type: 'open-kviz', path: `/crm/funnel?funnel_id=${newLead.funnel_id}&lead_id=${newLead.id}` }, '*');
+                navigate(`/crm/funnel?funnel_id=${newLead.funnel_id}&lead_id=${newLead.id}`);
+              }}>Создать карточку</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Assign dietitian modal */}
+      {dietModalClientId && (
+        <div style={SS.overlay} onClick={() => setDietModalClientId(null)}>
+          <div onClick={e => e.stopPropagation()} style={{ background: 'var(--surface,#fff)', borderRadius: 12, padding: 24, minWidth: 300, maxWidth: 400, fontFamily: "'Manrope',system-ui,sans-serif" }}>
+            <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 16 }}>Диетолог не назначен</div>
+            {dietModalUsers.length > 0 ? (
+              <div style={{ marginBottom: 12 }}>
+                <label style={{ fontSize: 12, color: 'var(--text-2)', display: 'block', marginBottom: 4 }}>Диетолог</label>
+                <select value={dietModalSelUser} onChange={e => setDietModalSelUser(e.target.value)}
+                  style={{ width: '100%', padding: '7px 10px', border: '1px solid var(--border)', borderRadius: 7, fontSize: 13, background: 'var(--surface)' }}>
+                  {dietModalUsers.map(u => <option key={u.id} value={u.id}>{u.display_name}</option>)}
+                </select>
+              </div>
+            ) : <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 12 }}>Нет пользователей с ролью диетолога</div>}
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button style={{ ...SS.smallBtn }} onClick={() => setDietModalClientId(null)}>Отмена</button>
+              {dietModalSelUser && (
+                <button style={{ ...SS.smallBtn, background: 'var(--primary,#02BDB6)', color: '#fff' }} disabled={dietModalBusy} onClick={async () => {
+                  setDietModalBusy(true);
+                  const { ok, data } = await apiJ('PATCH', `/kviz/api/crm/clients/${dietModalClientId}`, { dietitian_user_id: dietModalSelUser });
+                  setDietModalBusy(false);
+                  if (!ok) { toast.error((data as { error: string }).error || 'Ошибка'); return; }
+                  const cid = dietModalClientId;
+                  setDietModalClientId(null);
+                  window.parent?.postMessage({ type: 'open-kviz', path: `/reports?section=dietitian&client_id=${cid}` }, '*');
+                  navigate(`/reports?section=dietitian&client_id=${cid}`);
+                }}>Назначить и открыть отчёт</button>
+              )}
+            </div>
           </div>
         </div>
       )}

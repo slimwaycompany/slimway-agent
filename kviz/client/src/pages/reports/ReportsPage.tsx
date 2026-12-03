@@ -144,7 +144,11 @@ const LS_OPEN_GROUPS = 'reports-open-groups';
 
 export default function ReportsPage() {
   const [section, setSection] = useState<Section | null>(() => {
-    try { return (sessionStorage.getItem('reports-section') as Section | null) ?? null; } catch { return null; }
+    try {
+      const urlSec = new URLSearchParams(window.location.search).get('section') as Section | null;
+      if (urlSec) return urlSec;
+      return (sessionStorage.getItem('reports-section') as Section | null) ?? null;
+    } catch { return null; }
   });
   const [role, setRole] = useState<string>('manager');
   const [openGroups, setOpenGroups] = useState<Set<string>>(() => {
@@ -4861,10 +4865,14 @@ function DietitianSection() {
 
   useEffect(() => { load(); }, []);
   useEffect(() => {
-    if (clientIdParam && clients.length > 0) {
-      const c = clients.find(cl => cl.id === clientIdParam);
-      if (c) openClient(c);
-    }
+    if (!clientIdParam) return;
+    if (clients.length === 0) return;
+    const c = clients.find(cl => cl.id === clientIdParam);
+    if (c) { openClient(c); return; }
+    // Not in first 100 — fetch by id
+    fetch(`/kviz/api/crm/reports/dietitian/clients/${clientIdParam}`, { credentials: 'include' })
+      .then(r => r.ok ? r.json() : null)
+      .then((cl: DietClient | null) => { if (cl) { setClients(prev => [cl, ...prev]); openClient(cl); } });
   }, [clientIdParam, clients]);
 
   return (

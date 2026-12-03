@@ -568,38 +568,61 @@ export function buildCrmLeadsRouter(): Router {
     const session = getSession(req)!;
     try {
       const b = req.body as Record<string, unknown>;
-      const name = String(b.name ?? '').trim();
-      if (!name) { res.status(400).json({ error: 'Укажите имя' }); return; }
-      const phone = normPhone(b.phone);
-      if (!phone) { res.status(400).json({ error: 'Укажите корректный номер телефона' }); return; }
+      const clientId = b.client_id ? String(b.client_id) : null;
 
-      // Find active funnel "Новые заявки"
+      let name: string, phone: string, surname: string;
+      if (clientId) {
+        // Get name/phone from crm_clients
+        const { data: cl } = await supabase.from('crm_clients')
+          .select('full_name,phone').eq('id', clientId).eq('branch_id', BRANCH_ID).maybeSingle();
+        if (!cl) { res.status(400).json({ error: 'Клиент не найден' }); return; }
+        const parts = ((cl as Record<string,unknown>).full_name as string ?? '').trim().split(/\s+/);
+        name = parts[0] ?? '—';
+        surname = parts.slice(1).join(' ');
+        phone = normPhone((cl as Record<string,unknown>).phone) ?? '';
+      } else {
+        name = String(b.name ?? '').trim();
+        if (!name) { res.status(400).json({ error: 'Укажите имя' }); return; }
+        phone = normPhone(b.phone) ?? '';
+        if (!phone) { res.status(400).json({ error: 'Укажите корректный номер телефона' }); return; }
+        surname = String(b.surname ?? '').trim();
+      }
+
+      // Find funnel: by funnel_id param or first active funnel named "Новые заявки"
       const { data: funnels } = await supabase.from('crm_funnels')
         .select('id,name').eq('branch_id', BRANCH_ID).eq('is_active', true);
-      const funnel = (funnels || []).find(f => (f as Record<string, unknown>).name as string ? ((f as Record<string, unknown>).name as string).toLowerCase().includes('новые заявки') : false);
+      const funnelList = (funnels || []) as Record<string, unknown>[];
+      let funnel: Record<string, unknown> | undefined;
+      if (b.funnel_id) {
+        funnel = funnelList.find(f => f.id === b.funnel_id);
+      } else {
+        funnel = funnelList.find(f => (f.name as string ?? '').toLowerCase().includes('новые заявки')) ?? funnelList[0];
+      }
       if (!funnel) { res.status(422).json({ error: 'funnel_not_found' }); return; }
 
-      // Find system inbox stage (kind='inbox', funnel_id IS NULL)
+      // Find system inbox stage
       const { data: inboxStage } = await supabase.from('crm_funnel_stages')
         .select('id').eq('branch_id', BRANCH_ID).eq('kind', 'inbox').is('funnel_id', null).maybeSingle();
       if (!inboxStage) { res.status(422).json({ error: 'inbox_stage_not_found' }); return; }
 
-      // Duplicate check: non-archived lead with same phone
+      // Duplicate check
       if (!b.force) {
-        const { data: dup } = await supabase.from('crm_leads')
-          .select('id').eq('branch_id', BRANCH_ID).eq('phone', phone).eq('is_archived', false).maybeSingle();
+        const dupQ = supabase.from('crm_leads').select('id').eq('branch_id', BRANCH_ID).eq('is_archived', false);
+        const { data: dup } = clientId
+          ? await dupQ.eq('client_id', clientId).maybeSingle()
+          : await dupQ.eq('phone', phone).maybeSingle();
         if (dup) { res.status(409).json({ error: 'duplicate', lead_id: (dup as Record<string, unknown>).id }); return; }
       }
 
-      const surname = String(b.surname ?? '').trim();
       const title = [name, surname].filter(Boolean).join(' ');
-      const funnelId = (funnel as Record<string, unknown>).id as string;
+      const funnelId = funnel.id as string;
       const stageId = (inboxStage as Record<string, unknown>).id as string;
 
       const { data, error } = await supabase.from('crm_leads').insert({
         branch_id: BRANCH_ID, origin: 'manual', fitbase_id: null,
         title, name, surname: surname || null, phone,
         funnel_id: funnelId, stage_id: stageId,
+        ...(clientId ? { client_id: clientId } : {}),
         budget: '0', tags: [], custom_fields: {},
         fb_created_at: new Date().toISOString(),
         synced_at: new Date().toISOString(),

@@ -460,15 +460,21 @@ export default function FunnelPage() {
   useEffect(() => { localStorage.setItem('crm-filter-preset',   fDatePreset); }, [fDatePreset]);
   useEffect(() => { localStorage.setItem('crm-funnel-view',     viewMode);  }, [viewMode]);
 
+  // URL params for direct navigation from schedule (e.g. openClientLead)
+  const urlFunnelId = useRef(new URLSearchParams(window.location.search).get('funnel_id') ?? '');
+  const urlLeadId   = useRef(new URLSearchParams(window.location.search).get('lead_id')   ?? '');
+
   // Load reference data on mount
   useEffect(() => {
     api('GET', '/kviz/api/crm/funnels').then(({ ok, data }) => {
       if (ok && Array.isArray(data)) {
         const active = (data as Funnel[]).filter(f => f.is_active);
         setFunnels(active);
-        const saved = sessionStorage.getItem('crm-funnel-id');
-        const first = active[0]?.id ?? '';
-        setSelFunnelId(saved && active.find(f => f.id === saved) ? saved : first);
+        const urlFid = urlFunnelId.current;
+        const saved  = sessionStorage.getItem('crm-funnel-id');
+        const prefer = urlFid && active.find(f => f.id === urlFid) ? urlFid : saved;
+        const first  = active[0]?.id ?? '';
+        setSelFunnelId(prefer && active.find(f => f.id === prefer) ? prefer : first);
       }
     });
     api('GET', '/kviz/api/crm/lost-reasons').then(({ ok, data }) => {
@@ -486,7 +492,7 @@ export default function FunnelPage() {
     api('GET', '/kviz/api/crm/settings/funnels').then(({ ok, data }) => {
       if (ok) setShowStageHelper(Boolean((data as Record<string,unknown>).show_stage_helper));
     });
-    // Open lead from duplicate link
+    // Open lead from duplicate link or from URL param
     const handleOpenLead = (e: Event) => {
       const id = (e as CustomEvent<string>).detail;
       setOpenLead({ id } as Lead);
@@ -494,6 +500,19 @@ export default function FunnelPage() {
     window.addEventListener('crm-open-lead', handleOpenLead);
     return () => window.removeEventListener('crm-open-lead', handleOpenLead);
   }, []);
+
+  // Open lead from URL param once funnel is selected
+  useEffect(() => {
+    const lid = urlLeadId.current;
+    if (!lid || !selFunnelId) return;
+    urlLeadId.current = ''; // consume once
+    setOpenLead({ id: lid } as Lead);
+    // Clean URL params without navigation
+    const url = new URL(window.location.href);
+    url.searchParams.delete('funnel_id');
+    url.searchParams.delete('lead_id');
+    window.history.replaceState(null, '', url.toString());
+  }, [selFunnelId]);
 
   const loadLeads = useCallback(() => {
     if (!selFunnelId) return;
