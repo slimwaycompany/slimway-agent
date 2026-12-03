@@ -1378,6 +1378,7 @@ export function buildCrmRouter(): Router {
 
         // Personal tag pre-filter
         const filterTagId = req.query.filter_tag as string | undefined;
+        const filterFrozen = req.query.filter_frozen === '1';
         let filteredIds = allIds;
         if (filterTagId) {
           const tagClientData = await inChunks<Record<string,unknown>>(allIds, (chunk) =>
@@ -1385,6 +1386,14 @@ export function buildCrmRouter(): Router {
           );
           const tagSet = new Set(tagClientData.map(r => r.client_id as string));
           filteredIds = allIds.filter(id => tagSet.has(id));
+          if (!filteredIds.length) { res.json({ items: [], total: 0 }); return; }
+        }
+        if (filterFrozen) {
+          const frozenData = await inChunks<Record<string,unknown>>(filteredIds, (chunk) =>
+            supabase.from('crm_client_plans').select('client_id').eq('status', 'frozen').in('client_id', chunk) as any
+          );
+          const frozenSet = new Set(frozenData.map(r => r.client_id as string));
+          filteredIds = filteredIds.filter(id => frozenSet.has(id));
           if (!filteredIds.length) { res.json({ items: [], total: 0 }); return; }
         }
 

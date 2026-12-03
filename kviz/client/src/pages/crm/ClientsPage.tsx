@@ -94,6 +94,7 @@ interface ClientFull extends ClientRow {
   instagram: string | null; tiktok: string | null; email: string | null;
   manager_user_id: string | null; dietitian_user_id: string | null;
   dietitian_assigned_at: string | null;
+  main_client_plan_id: string | null;
 }
 
 interface DeviceType { code: string; name: string }
@@ -869,6 +870,12 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
     loadFeed();
   }
 
+  async function setMainPlan(planId: string | null) {
+    const { ok, data } = await apiJSON('PATCH', `/kviz/api/crm/clients/${clientId}/main-plan`, { plan_id: planId });
+    if (!ok) { toast.error((data as { error?: string }).error || 'Ошибка'); return; }
+    loadClient(); loadSummary();
+  }
+
   async function addTag(tagId: string) {
     const { ok, data } = await apiJSON('POST', `/kviz/api/crm/clients/${clientId}/tags`, { tag_id: tagId });
     if (!ok) { toast.error(data.error || 'Ошибка'); return; }
@@ -1095,13 +1102,21 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
                   <div style={{ fontSize: 12, color: 'var(--text-2)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.03em' }}>Абонементы</div>
                   {activePlans.map(cp => {
                     const st = PLAN_STATUS[cp.status] ?? { text: cp.status, color: 'var(--text-2)', bg: 'var(--surface-2)' };
+                    const isMain = client.main_client_plan_id === cp.id || (activePlans.length === 1 && !client.main_client_plan_id);
                     return (
                       <div key={cp.id} className="cp-window" style={{ cursor: 'pointer', marginTop: 0 }}
                         onClick={() => setPlanDetailId(cp.id)}>
                         <div className="cp-window-body">
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                             <span style={{ fontWeight: 600, fontSize: 14 }}>{cp.plan?.name ?? cp.name ?? '—'}</span>
-                            <span className="cp-plan-status" style={{ background: st.bg, color: st.color, flexShrink: 0 }}>{st.text}</span>
+                            <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexShrink: 0 }}>
+                              {isMain && activePlans.length > 1 && <span style={{ fontSize: 11, background: 'var(--primary-soft,#e0fdf4)', color: 'var(--primary,#02BDB6)', padding: '1px 7px', borderRadius: 10, fontWeight: 600 }}>Основной</span>}
+                              {!isMain && activePlans.length > 1 && (
+                                <button style={{ fontSize: 11, background: 'none', border: '1px solid var(--border)', borderRadius: 10, padding: '1px 7px', cursor: 'pointer', color: 'var(--text-2)', fontFamily: 'inherit' }}
+                                  onClick={e => { e.stopPropagation(); void setMainPlan(cp.id); }}>Сделать основным</button>
+                              )}
+                              <span className="cp-plan-status" style={{ background: st.bg, color: st.color }}>{st.text}</span>
+                            </div>
                           </div>
                           {cp.valid_until && <div style={{ fontSize: 13, color: 'var(--text-2)', marginTop: 2 }}>До: {fmtDate(cp.valid_until)}</div>}
                           {cp.price != null && <div style={{ fontSize: 13, color: 'var(--text-2)' }}>{cp.price.toLocaleString('ru-RU')} ₸{cp.sold_by ? ` · ${cp.sold_by}` : ''}</div>}
@@ -1986,6 +2001,7 @@ export default function ClientsPage() {
   const [filterComplete, setFilterComplete] = useState('');
   const [filterMinDays, setFilterMinDays] = useState('');
   const [filterLabel, setFilterLabel] = useState('');
+  const [filterFrozen, setFilterFrozen] = useState(false);
   const [allClientTags, setAllClientTags] = useState<ClientTag[]>([]);
   const [loading, setLoading]   = useState(false);
   const [popupId, setPopupId]   = useState<string | null>(() => {
@@ -2045,12 +2061,13 @@ export default function ClientsPage() {
     if (filterMinDays) params.set('min_days', filterMinDays);
     if (filterLabel.startsWith('tag:')) params.set('filter_tag', filterLabel.slice(4));
     else if (filterLabel) params.set('filter_auto_label', filterLabel);
+    if (filterFrozen) params.set('filter_frozen', '1');
     const r = await fetch(`/kviz/api/crm/clients?${params}`, { credentials: 'include' });
     const d = await r.json();
     const items: ClientRow[] = d?.items ?? (Array.isArray(d) ? d : []);
     setClients(items); setTotal(d?.total ?? items.length); setOffset(items.length);
     setLoading(false);
-  }, [search, filterSource, filterComplete, sortCol, sortDir, filterMinDays, filterLabel]);
+  }, [search, filterSource, filterComplete, sortCol, sortDir, filterMinDays, filterLabel, filterFrozen]);
 
   async function loadMore() {
     setLoading(true);
@@ -2063,6 +2080,7 @@ export default function ClientsPage() {
     if (filterMinDays) params.set('min_days', filterMinDays);
     if (filterLabel.startsWith('tag:')) params.set('filter_tag', filterLabel.slice(4));
     else if (filterLabel) params.set('filter_auto_label', filterLabel);
+    if (filterFrozen) params.set('filter_frozen', '1');
     const r = await fetch(`/kviz/api/crm/clients?${params}`, { credentials: 'include' });
     const d = await r.json();
     const items: ClientRow[] = d?.items ?? (Array.isArray(d) ? d : []);
@@ -2189,19 +2207,24 @@ export default function ClientsPage() {
         <select style={SL.filter} value={filterLabel} onChange={e => setFilterLabel(e.target.value)}>
           <option value="">Все метки</option>
           <optgroup label="Автометки">
-            <option value="new_client">Новый клиент</option>
-            <option value="subscription_ending">Абонемент заканчивается</option>
-            <option value="measure_overdue">Замер просрочен</option>
-            <option value="measure_soon">Замер скоро</option>
-            <option value="incomplete_profile">Анкета неполная</option>
-            <option value="birthday">День рождения</option>
+            <option value="renewal_talk">🔁 Нужен разговор</option>
+            <option value="weight_stuck">📈 Вес стоит</option>
+            <option value="inbody_due">📊 InBody</option>
+            <option value="partial_paid">💰 Долг</option>
+            <option value="body_due">📏 Замер тела</option>
+            <option value="rare_visits">⏳ Редко ходит</option>
+            <option value="review_ask">⭐ Отзыв</option>
           </optgroup>
           {allClientTags.length > 0 && (
             <optgroup label="Личные метки">
-              {allClientTags.map(t => <option key={t.id} value={`tag:${t.id}`}>{t.name}</option>)}
+              {allClientTags.map(t => <option key={t.id} value={`tag:${t.id}`}>{t.emoji ? `${t.emoji} ` : ''}{t.name}</option>)}
             </optgroup>
           )}
         </select>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 13, whiteSpace: 'nowrap', cursor: 'pointer' }}>
+          <input type="checkbox" checked={filterFrozen} onChange={e => setFilterFrozen(e.target.checked)} />
+          ❄️ Заморожен
+        </label>
         {/* Mobile sort select */}
         {isMobile && (
           <select style={SL.filter} value={`${sortCol}_${sortDir}`} onChange={e => {
