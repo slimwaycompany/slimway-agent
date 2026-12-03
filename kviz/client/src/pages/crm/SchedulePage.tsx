@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useContext, useRef, useMemo } from 'r
 import { CalendarPlus, SlidersHorizontal } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import * as ContextMenu from '@radix-ui/react-context-menu';
+import * as Tooltip from '@radix-ui/react-tooltip';
 import { PermContext, usePerm } from '../../lib/permContext';
 import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
@@ -20,8 +21,8 @@ interface DayBlock {
   virtual_devices?: VirtualDevice[];
 }
 interface BookingLabel { id: number; name: string; color: string; sort: number; short_name?: string | null }
-interface AutoLabelData { code: string; name: string; short_name: string; color: string; sort: number; emoji: string | null; card_style: string | null }
-interface ClientTagData { id: string; name: string; short_name: string | null; color: string; card_style: string | null; only_dietitian: boolean | null; emoji?: string | null }
+interface AutoLabelData { code: string; name: string; short_name: string; color: string; sort: number; emoji: string | null; card_style: string | null; description?: string | null; appear_text?: string | null; disappear_text?: string | null; params?: Record<string,unknown> | null }
+interface ClientTagData { id: string; name: string; short_name: string | null; color: string; card_style: string | null; only_dietitian: boolean | null; emoji?: string | null; description?: string | null; appear_text?: string | null; disappear_text?: string | null }
 interface BookingData {
   id: string; group_id: string; booking_date: string;
   starts_at: string; ends_at: string;
@@ -57,6 +58,7 @@ interface ClientOption {
   crm_plans: { id: string; name: string } | null;
   items: { id: string; device_type_code: string | null; device_type_codes?: string[] | null; phase: string; sessions_left: number | null; sessions_total: number | null; is_unlimited?: boolean; daily_limit?: number | null; booked_ahead: number }[];
 }
+type ClientOptionsResp = { plans: ClientOption[]; free_services: { id: string; name: string }[]; main_plan_id?: string | null };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -88,24 +90,58 @@ function nowLineOffset(dayStart: string): number | null {
   if (nowMins < startMins) return null;
   return (nowMins - startMins) * PX_PER_MIN;
 }
-function cardFillColor(b: BookingData): string | null {
-  if (b.status === 'attended') return '#22c55e';
-  if (['cancelled','no_show','late_cancel'].includes(b.status)) return '#7f1d1d';
-  const fill = b.auto_labels.find(a => a.card_style === 'fill');
-  if (fill) return fill.color;
-  return null;
-}
-function cardOutlineColor(b: BookingData): string | null {
-  const a = b.auto_labels.find(al => al.card_style === 'outline');
-  if (a) return a.color;
-  const t = (b.tags || []).find(t => t.card_style === 'outline');
-  return t?.color ?? null;
-}
 function textOnHex(hex: string | null): string {
   if (!hex) return 'var(--text)';
   const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
   return 0.2126 * (r / 255) + 0.7152 * (g / 255) + 0.0722 * (b / 255) > 0.4 ? '#1a202c' : '#ffffff';
 }
+function labelParamsText(params: Record<string,unknown> | null | undefined): string {
+  if (!params) return '';
+  return Object.entries(params).map(([k, v]) => `${k}: ${v}`).join(', ');
+}
+
+function LabelTooltip({ emoji, name, description, appear_text, disappear_text, params, isAuto, children }: {
+  emoji: string | null; name: string; description?: string | null;
+  appear_text?: string | null; disappear_text?: string | null; params?: Record<string,unknown> | null;
+  isAuto?: boolean; children: React.ReactNode;
+}) {
+  const extra = labelParamsText(params);
+  return (
+    <Tooltip.Provider delayDuration={1000}>
+      <Tooltip.Root>
+        <Tooltip.Trigger asChild><span style={{ cursor: 'default', fontSize: 'inherit', lineHeight: 1 }}>{children}</span></Tooltip.Trigger>
+        <Tooltip.Portal>
+          <Tooltip.Content sideOffset={4} style={{
+            background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8,
+            padding: '8px 12px', boxShadow: '0 4px 16px rgba(0,0,0,0.12)',
+            width: 300, maxWidth: '90vw', zIndex: 9999, color: 'var(--text)', fontSize: 13,
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+              {emoji && <span style={{ fontSize: 28, lineHeight: 1 }}>{emoji}</span>}
+              <div style={{ flex: 1 }}>
+                <div style={{ fontWeight: 700, fontSize: 14 }}>{name}</div>
+                {isAuto !== undefined && (
+                  <span style={{
+                    display: 'inline-block', fontSize: 11, padding: '1px 6px', borderRadius: 10,
+                    background: isAuto ? 'var(--accent-muted, #e0e7ff)' : 'var(--surface-2)',
+                    color: isAuto ? 'var(--accent, #263CD9)' : 'var(--text-2)',
+                    marginTop: 2,
+                  }}>{isAuto ? 'Автоматическая' : 'Ручная'}</span>
+                )}
+              </div>
+            </div>
+            {description && <p style={{ margin: '4px 0', color: 'var(--text-2)', fontSize: 12, lineHeight: 1.4 }}>{description}</p>}
+            {appear_text && <p style={{ margin: '4px 0', fontSize: 12 }}><b>Появляется:</b> {appear_text}</p>}
+            {disappear_text && <p style={{ margin: '4px 0', fontSize: 12 }}><b>Исчезает:</b> {disappear_text}</p>}
+            {extra && <p style={{ margin: '4px 0', fontSize: 11, color: 'var(--text-3)' }}>{extra}</p>}
+            <Tooltip.Arrow style={{ fill: 'var(--border)' }} />
+          </Tooltip.Content>
+        </Tooltip.Portal>
+      </Tooltip.Root>
+    </Tooltip.Provider>
+  );
+}
+
 function fmtWeekday(iso: string): string {
   const d = new Date(iso + 'T12:00:00+05:00');
   const days = ['воскресенье','понедельник','вторник','среда','четверг','пятница','суббота'];
@@ -175,41 +211,42 @@ function BookingCard({ b, showTime, cardStyle, progressPos, onStatusChange }: {
   const cs = cardStyle ?? 'fill';
   const pp = progressPos ?? 'top';
   const stage = cardStage(b);
-  const isMuted = ['cancelled','no_show','late_cancel'].includes(b.status);
   const isAttended = b.status === 'attended';
   const isNegative = ['no_show','cancelled','late_cancel'].includes(b.status);
 
-  const fillColor = cardFillColor(b);
-  const outlineColor = cardOutlineColor(b);
+  // Stage color is the ONLY source of card color; status never changes it
+  let cardBg = stage ? `var(--stage-${stage}-bg)` : 'var(--surface)';
+  let leftStripe: string | null = stage ? `var(--stage-${stage}-sat)` : null;
+  let stageDot: string | null = null;
+  if (cs === 'fill') { leftStripe = null; }
+  else if (cs === 'stripe') { cardBg = 'var(--surface)'; }
+  else if (cs === 'sticker') { cardBg = 'var(--surface)'; stageDot = leftStripe; leftStripe = null; }
 
-  let cardBg = 'var(--surface)';
-  let leftStripe: string | null = null;
-  if (cs === 'fill' && fillColor) { cardBg = fillColor; }
-  else if (cs === 'stripe') { leftStripe = stage ? `var(--stage-${stage}-sat)` : (fillColor ?? null); }
-  else if (cs === 'sticker') { cardBg = stage ? `var(--stage-${stage}-bg)` : (fillColor ?? 'var(--surface)'); }
-
-  const cardFg = (cs === 'fill' && fillColor) ? textOnHex(fillColor) : 'var(--text)';
   const pct = (b.sessions_total ?? 0) > 0 ? Math.round(((b.sessions_left ?? 0) / b.sessions_total!) * 100) : 0;
   const hasBatt = stage !== null && (b.sessions_total ?? 0) > 0;
   const battBg  = stage ? `var(--stage-${stage}-bg)`  : 'var(--surface-3)';
   const battSat = stage ? `var(--stage-${stage}-sat)` : 'var(--text-3)';
 
   const name2 = (b.client?.full_name ?? '—').trim().split(/\s+/).slice(0, 2).join(' ');
-  const autoEmojis = (b.auto_labels || []).map(a => a.emoji).filter(Boolean) as string[];
-  const tagEmojis  = (b.tags || []).map(t => t.emoji).filter(Boolean) as string[];
+  const autoLabels = b.auto_labels || [];
+  const tagLabels  = b.tags || [];
+  const autoEmojis = autoLabels.map(a => a.emoji).filter(Boolean) as string[];
+  const tagEmojis  = tagLabels.map(t => t.emoji).filter(Boolean) as string[];
 
   async function quickStatus(s: string) {
     const { ok } = await apiJ('POST', `/kviz/api/crm/schedule/bookings/${b.id}/status`, { status: s, only_this: true });
     if (ok) onStatusChange?.();
   }
 
+  const sesStr = (b.sessions_total ?? 0) > 0
+    ? `${b.sessions_left ?? 0}/${b.sessions_total}`
+    : null;
+
   return (
     <div style={{
       background: cardBg, borderRadius: 4, height: '100%', boxSizing: 'border-box' as const,
       overflow: 'hidden', cursor: 'pointer', position: 'relative',
       display: 'flex', flexDirection: 'column',
-      border: outlineColor ? `2px solid ${outlineColor}` : undefined,
-      opacity: isMuted ? 0.65 : 1,
     }}>
       {/* Left stripe for card_style=stripe */}
       {leftStripe && (
@@ -217,44 +254,65 @@ function BookingCard({ b, showTime, cardStyle, progressPos, onStatusChange }: {
       )}
       {/* Battery bar — top (horizontal) */}
       {hasBatt && pp === 'top' && (
-        <div style={{ height: 3, background: battBg, flexShrink: 0 }}>
-          <div style={{ height: '100%', width: `${pct}%`, background: battSat }} />
-        </div>
+        <LabelTooltip emoji={null} name={`Сеансов: ${sesStr}`} isAuto={undefined}>
+          <div style={{ height: 3, background: battBg, flexShrink: 0 }}>
+            <div style={{ height: '100%', width: `${pct}%`, background: battSat }} />
+          </div>
+        </LabelTooltip>
       )}
       {/* Content row */}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'row', minHeight: 0 }}>
         {/* Battery bar — left (vertical) */}
         {hasBatt && pp === 'left' && !leftStripe && (
-          <div style={{ width: 3, background: battBg, flexShrink: 0, borderRadius: 2, marginLeft: 1, alignSelf: 'stretch', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
-            <div style={{ height: `${pct}%`, background: battSat, borderRadius: 2 }} />
-          </div>
+          <LabelTooltip emoji={null} name={`Сеансов: ${sesStr}`} isAuto={undefined}>
+            <div style={{ width: 3, background: battBg, flexShrink: 0, borderRadius: 2, marginLeft: 1, alignSelf: 'stretch', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
+              <div style={{ height: `${pct}%`, background: battSat, borderRadius: 2 }} />
+            </div>
+          </LabelTooltip>
         )}
         <div style={{ flex: 1, padding: `1px 3px 1px ${leftStripe ? 7 : 3}px`, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
           {/* Name: Фамилия Имя, one line */}
-          <div style={{ fontWeight: 700, fontSize: 11, color: cardFg, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: 1.3, flexShrink: 0 }}>
+          <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: 1.3, flexShrink: 0 }}>
+            {stageDot && <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: stageDot, marginRight: 4, verticalAlign: 'middle', flexShrink: 0 }} />}
             {name2}{showTime && <span style={{ fontWeight: 400, opacity: 0.7 }}> {bookingSlotTime(b.starts_at)}</span>}
           </div>
           {/* Traffic light */}
-          <div style={{ display: 'flex', gap: 1, flexShrink: 0, lineHeight: 1 }}>
-            <span title="Пришёл" style={{ opacity: isAttended ? 1 : 0.3, fontSize: 11, cursor: 'pointer', userSelect: 'none' as const }}
-              onClick={e => { e.stopPropagation(); if (!isAttended) void quickStatus('attended'); }}>✅</span>
-            <span title="Записан" style={{ opacity: (!isAttended && !isNegative) ? 1 : 0.3, fontSize: 11, cursor: 'pointer', userSelect: 'none' as const }}
-              onClick={e => { e.stopPropagation(); if (isAttended || isNegative) void quickStatus('booked'); }}>🟡</span>
-            <span title="Не пришёл" style={{ opacity: isNegative ? 1 : 0.3, fontSize: 11, cursor: 'pointer', userSelect: 'none' as const }}
-              onClick={e => { e.stopPropagation(); if (!isNegative) void quickStatus('no_show'); }}>❌</span>
-          </div>
+          <Tooltip.Provider delayDuration={1000}>
+            <div style={{ display: 'flex', gap: 1, flexShrink: 0, lineHeight: 1 }}>
+              <Tooltip.Root><Tooltip.Trigger asChild>
+                <span style={{ opacity: isAttended ? 1 : 0.3, fontSize: 18, cursor: 'pointer', userSelect: 'none' as const }}
+                  onClick={e => { e.stopPropagation(); if (!isAttended) void quickStatus('attended'); }}>✅</span>
+              </Tooltip.Trigger><Tooltip.Portal><Tooltip.Content sideOffset={4} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 6, padding: '4px 8px', fontSize: 12, zIndex: 9999 }}>Пришёл<Tooltip.Arrow style={{ fill: 'var(--border)' }} /></Tooltip.Content></Tooltip.Portal></Tooltip.Root>
+              <Tooltip.Root><Tooltip.Trigger asChild>
+                <span style={{ opacity: (!isAttended && !isNegative) ? 1 : 0.3, fontSize: 18, cursor: 'pointer', userSelect: 'none' as const }}
+                  onClick={e => { e.stopPropagation(); if (isAttended || isNegative) void quickStatus('booked'); }}>🟡</span>
+              </Tooltip.Trigger><Tooltip.Portal><Tooltip.Content sideOffset={4} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 6, padding: '4px 8px', fontSize: 12, zIndex: 9999 }}>Записан<Tooltip.Arrow style={{ fill: 'var(--border)' }} /></Tooltip.Content></Tooltip.Portal></Tooltip.Root>
+              <Tooltip.Root><Tooltip.Trigger asChild>
+                <span style={{ opacity: isNegative ? 1 : 0.3, fontSize: 18, cursor: 'pointer', userSelect: 'none' as const }}
+                  onClick={e => { e.stopPropagation(); if (!isNegative) void quickStatus('no_show'); }}>❌</span>
+              </Tooltip.Trigger><Tooltip.Portal><Tooltip.Content sideOffset={4} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 6, padding: '4px 8px', fontSize: 12, zIndex: 9999 }}>Не пришёл<Tooltip.Arrow style={{ fill: 'var(--border)' }} /></Tooltip.Content></Tooltip.Portal></Tooltip.Root>
+            </div>
+          </Tooltip.Provider>
           {/* Emoji: auto (left) + tags (right) */}
           {(autoEmojis.length > 0 || tagEmojis.length > 0) && (
             <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 'auto', overflow: 'hidden', flexShrink: 0, lineHeight: 1 }}>
               {autoEmojis.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', maxWidth: '62%', gap: 0, fontSize: 11 }}>
-                  {autoEmojis.slice(0, 8).map((em, i) => <span key={i}>{em}</span>)}
-                  {autoEmojis.length > 8 && <span style={{ fontSize: 9, color: cardFg, opacity: 0.7 }}>+{autoEmojis.length - 8}</span>}
+                <div style={{ display: 'flex', flexWrap: 'wrap', maxWidth: '62%', gap: 0, fontSize: 18 }}>
+                  {autoLabels.filter(a => a.emoji).slice(0, 8).map((a, i) => (
+                    <LabelTooltip key={i} emoji={a.emoji} name={a.name} description={a.description} appear_text={a.appear_text} disappear_text={a.disappear_text} params={a.params} isAuto={true}>
+                      {a.emoji}
+                    </LabelTooltip>
+                  ))}
+                  {autoEmojis.length > 8 && <span style={{ fontSize: 9, color: 'var(--text)', opacity: 0.7 }}>+{autoEmojis.length - 8}</span>}
                 </div>
               )}
               {tagEmojis.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', maxWidth: '38%', gap: 0, fontSize: 11, justifyContent: 'flex-end' }}>
-                  {tagEmojis.slice(0, 6).map((em, i) => <span key={i}>{em}</span>)}
+                <div style={{ display: 'flex', flexWrap: 'wrap', maxWidth: '38%', gap: 0, fontSize: 18, justifyContent: 'flex-end' }}>
+                  {tagLabels.filter(t => t.emoji).slice(0, 6).map((t, i) => (
+                    <LabelTooltip key={i} emoji={t.emoji ?? null} name={t.name} description={t.description} appear_text={t.appear_text} disappear_text={t.disappear_text} isAuto={false}>
+                      {t.emoji}
+                    </LabelTooltip>
+                  ))}
                 </div>
               )}
             </div>
@@ -278,7 +336,7 @@ function BookingFormPanel({
   const [clientQ, setClientQ]     = useState('');
   const [clients, setClients]     = useState<{ id: string; full_name: string; phone: string | null }[]>([]);
   const [selClient, setSelClient] = useState<{ id: string; full_name: string } | null>(null);
-  const [options, setOptions]     = useState<{ plans: ClientOption[]; free_services: { id: string; name: string }[] } | null>(null);
+  const [options, setOptions]     = useState<ClientOptionsResp | null>(null);
   const [planId, setPlanId]       = useState('');
   const [serviceId, setServiceId] = useState('');
   const [slot, setSlot]           = useState(ctx.slot ?? '');
@@ -302,18 +360,22 @@ function BookingFormPanel({
   useEffect(() => {
     if (!selClient) { setOptions(null); setPlanId(''); return; }
     apiJ('GET', `/kviz/api/crm/schedule/client-options?client_id=${selClient.id}`)
-      .then(({ ok, data }) => { if (ok) setOptions(data as typeof options); });
+      .then(({ ok, data }) => { if (ok) setOptions(data as ClientOptionsResp); });
   }, [selClient]);
 
   useEffect(() => {
     if (!options) return;
-    const mp = options.plans.filter(p =>
+    const matchingForType = options.plans.filter(p =>
       p.items.some(it =>
         it.device_type_code === ctx.type_code ||
         (Array.isArray(it.device_type_codes) && it.device_type_codes.includes(ctx.type_code))
       )
     );
-    if (mp.length === 1) setPlanId(mp[0].id);
+    // Prefer main plan if it matches, else auto-select if only one candidate
+    const mainId = options.main_plan_id;
+    const mainMatch = mainId ? matchingForType.find(p => p.plan_id === mainId || p.id === mainId) : null;
+    if (mainMatch) setPlanId(mainMatch.id);
+    else if (matchingForType.length === 1) setPlanId(matchingForType[0].id);
   }, [options]);
 
   function searchClients(q: string) {
@@ -1474,7 +1536,7 @@ export default function SchedulePage() {
                       const cellBorder = isVirt ? '1px dashed var(--border,#e2e8f0)' : '1px solid var(--border,#e2e8f0)';
 
                       return (
-                        <div key={dev.id} style={{ flex: isDynamic ? '1 1 0' : `1 1 ${devW}px`, ...(isDynamic ? {} : { minWidth: devW }), position: 'relative' }}>
+                        <div key={dev.id} style={{ flex: isDynamic ? `${1 + devBookings.length} 1 0` : `0 0 ${devW}px`, ...(isDynamic ? { minWidth: 44 } : {}), position: 'relative' }}>
                           {/* Column header */}
                           <div style={{
                             ...SS.cellHdr,

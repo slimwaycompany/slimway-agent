@@ -5,6 +5,7 @@ const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
 export interface AutoLabelResult {
   code: string; name: string; short_name: string; color: string; sort: number;
   emoji: string | null; card_style: string | null; description?: string | null;
+  appear_text?: string | null; disappear_text?: string | null; params?: Record<string,unknown> | null;
 }
 
 export interface ClientExtraData {
@@ -22,6 +23,7 @@ export interface BookingInputForLabels {
 type LabelDef = {
   code: string; name: string; short_name: string; color: string; sort: number;
   emoji: string | null; card_style: string | null; description: string | null;
+  appear_text: string | null; disappear_text: string | null;
   params: Record<string, unknown>;
 };
 
@@ -30,14 +32,14 @@ function daysDiff(from: Date, to: Date): number { return (to.getTime() - from.ge
 
 async function loadDefs(): Promise<Map<string, LabelDef>> {
   const { data } = await supabase.from('crm_client_auto_labels')
-    .select('code,name,short_name,color,sort,params,emoji,card_style,description')
+    .select('code,name,short_name,color,sort,params,emoji,card_style,description,appear_text,disappear_text')
     .eq('is_active', true).eq('is_archived', false).order('sort');
   if (!data || data.length === 0) return new Map();
   return new Map((data as LabelDef[]).map(d => [d.code, d]));
 }
 
 function pushLabel(labels: AutoLabelResult[], def: LabelDef) {
-  labels.push({ code: def.code, name: def.name, short_name: def.short_name, color: def.color, sort: def.sort, emoji: def.emoji ?? null, card_style: def.card_style ?? null, description: def.description ?? null });
+  labels.push({ code: def.code, name: def.name, short_name: def.short_name, color: def.color, sort: def.sort, emoji: def.emoji ?? null, card_style: def.card_style ?? null, description: def.description ?? null, appear_text: def.appear_text ?? null, disappear_text: def.disappear_text ?? null, params: def.params ?? null });
 }
 
 function p(def: LabelDef, key: string, fallback: number): number {

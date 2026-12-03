@@ -431,7 +431,7 @@ async function batchEnrich(
     planIds.length ? supabase.from('crm_plans').select('id,name').in('id', planIds) : Promise.resolve({ data: [] as Record<string,unknown>[] }),
     saleIds.length && pmIds.length ? supabase.from('crm_sale_payments').select('sale_id,amount').in('sale_id', saleIds).in('payment_method_id', pmIds) : Promise.resolve({ data: [] as Record<string,unknown>[] }),
     saleIds.length ? supabase.from('crm_refunds').select('id,sale_id').in('sale_id', saleIds) : Promise.resolve({ data: [] as Record<string,unknown>[] }),
-    allTagIds.length ? supabase.from('crm_client_tags').select('id,name,color').in('id', allTagIds).eq('is_active', true) : Promise.resolve({ data: [] as Record<string,unknown>[] }),
+    allTagIds.length ? supabase.from('crm_client_tags').select('id,name,color').in('id', allTagIds).eq('is_active', true).eq('is_archived', false) : Promise.resolve({ data: [] as Record<string,unknown>[] }),
     bodyClientIds.length ? supabase.from('body_measurements').select('client_id,measured_at').in('client_id', bodyClientIds).order('measured_at', { ascending: false }) : Promise.resolve({ data: [] as Record<string,unknown>[] }),
   ]);
 
@@ -2623,6 +2623,21 @@ export function buildCrmRouter(): Router {
       if (error) { res.status(400).json({ error: translateRpcError(error.message) }); return; }
       if (cpFull?.client_id) {
         await supabase.from('crm_client_comments').insert({ client_id: cpFull.client_id, kind: 'freeze', text: reason, author: session.display_name });
+        // Move lead to freeze stage if configured
+        const { data: fzSetting } = await supabase.from('crm_settings').select('value').eq('branch_id', BRANCH_ID).eq('key', 'freeze.stage_id').single();
+        const fzStageId = (fzSetting as Record<string,unknown> | null)?.value as string | undefined;
+        if (fzStageId) {
+          const { data: stage } = await supabase.from('crm_funnel_stages').select('id,funnel_id').eq('id', fzStageId).single();
+          if (stage) {
+            const { data: lead } = await supabase.from('crm_leads').select('id,funnel_id,stage_id').eq('client_id', cpFull.client_id).eq('is_archived', false).order('updated_at', { ascending: false }).limit(1).maybeSingle();
+            if (lead) {
+              await supabase.from('crm_leads').update({ funnel_id: (stage as Record<string,unknown>).funnel_id, stage_id: fzStageId, frozen_prev_funnel_id: (lead as Record<string,unknown>).funnel_id, frozen_prev_stage_id: (lead as Record<string,unknown>).stage_id }).eq('id', (lead as Record<string,unknown>).id);
+            }
+          }
+        }
+        // Set ❄️ tag if present
+        const { data: fzTag } = await supabase.from('crm_client_tags').select('id').eq('branch_id', BRANCH_ID).ilike('name', '%заморозк%').eq('is_active', true).limit(1).maybeSingle();
+        if (fzTag) await supabase.from('crm_client_tag_links').upsert({ client_id: cpFull.client_id, tag_id: (fzTag as Record<string,unknown>).id }, { onConflict: 'client_id,tag_id' });
         runAutomation({ clientIds: [cpFull.client_id] }).catch(console.error);
       }
       await writeAudit('client_plan', req.params.id, `freeze:${days}d`, session.display_name);
@@ -2645,6 +2660,17 @@ export function buildCrmRouter(): Router {
       if (error) { res.status(400).json({ error: translateRpcError(error.message) }); return; }
       if (cp.client_id) {
         await supabase.from('crm_client_comments').insert({ client_id: cp.client_id, kind: 'unfreeze', text: reason, author: session.display_name });
+        // Restore lead position saved before freeze
+        const { data: frozenLead } = await supabase.from('crm_leads')
+          .select('id,frozen_prev_funnel_id,frozen_prev_stage_id').eq('client_id', cp.client_id)
+          .eq('is_archived', false).order('updated_at', { ascending: false }).limit(1).maybeSingle();
+        const fl = frozenLead as Record<string,unknown> | null;
+        if (fl?.frozen_prev_stage_id) {
+          await supabase.from('crm_leads').update({ funnel_id: fl.frozen_prev_funnel_id, stage_id: fl.frozen_prev_stage_id, frozen_prev_funnel_id: null, frozen_prev_stage_id: null }).eq('id', fl.id);
+        }
+        // Remove ❄️ tag if present
+        const { data: fzTag } = await supabase.from('crm_client_tags').select('id').eq('branch_id', BRANCH_ID).ilike('name', '%заморозк%').eq('is_active', true).limit(1).maybeSingle();
+        if (fzTag) await supabase.from('crm_client_tag_links').delete().eq('client_id', cp.client_id).eq('tag_id', (fzTag as Record<string,unknown>).id);
         runAutomation({ clientIds: [cp.client_id] }).catch(console.error);
       }
       await writeAudit('client_plan', req.params.id, 'unfreeze', session.display_name);
@@ -2788,9 +2814,9 @@ export function buildCrmRouter(): Router {
     if (!requireAuth(req, res)) return;
     try {
       const { data, error } = await supabase.from('crm_client_tags')
-        .select('id,name,short_name,color,card_style,only_dietitian,sort,is_active').eq('branch_id', BRANCH_ID).eq('is_active', true).order('sort').order('name');
+        .select('id,name,short_name,color,card_style,only_dietitian,sort,is_active,emoji,description,appear_text,disappear_text').eq('branch_id', BRANCH_ID).eq('is_active', true).eq('is_archived', false).order('sort').order('name');
       if (error) { res.status(500).json({ error: error.message }); return; }
-      res.json([...SYSTEM_TAG_DEFS, ...(data ?? [])]);
+      res.json(data ?? []);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -2803,11 +2829,11 @@ export function buildCrmRouter(): Router {
       if (b.color && !/^#[0-9a-fA-F]{6}$/.test(String(b.color))) { res.status(400).json({ error: 'Цвет: #RRGGBB' }); return; }
       if (b.card_style !== undefined && !['none','fill','outline'].includes(String(b.card_style))) { res.status(400).json({ error: 'card_style: none|fill|outline' }); return; }
       const { data, error } = await supabase.from('crm_client_tags').insert({
-        branch_id: BRANCH_ID, name: String(b.name).trim(),
-        color: b.color ? String(b.color) : '#6366f1', is_active: true,
-        short_name: b.short_name ? String(b.short_name).trim().slice(0, 4) : null,
-        card_style: b.card_style ? String(b.card_style) : 'none',
-        only_dietitian: Boolean(b.only_dietitian ?? false),
+        branch_id: BRANCH_ID, name: String(b.name).trim(), is_active: true,
+        emoji: b.emoji ? String(b.emoji).trim() : null,
+        description: b.description ? String(b.description).trim() : null,
+        appear_text: b.appear_text ? String(b.appear_text).trim() : null,
+        disappear_text: b.disappear_text ? String(b.disappear_text).trim() : null,
         sort: b.sort !== undefined ? Number(b.sort) : 0,
       }).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
@@ -2822,18 +2848,13 @@ export function buildCrmRouter(): Router {
       const b = req.body as Record<string, unknown>;
       const upd: Record<string, unknown> = {};
       if (b.name !== undefined) upd.name = String(b.name).trim();
-      if (b.short_name !== undefined) upd.short_name = b.short_name ? String(b.short_name).trim().slice(0, 4) : null;
-      if (b.color !== undefined) {
-        if (!/^#[0-9a-fA-F]{6}$/.test(String(b.color))) { res.status(400).json({ error: 'Цвет: #RRGGBB' }); return; }
-        upd.color = String(b.color);
-      }
-      if (b.card_style !== undefined) {
-        if (!['none','fill','outline'].includes(String(b.card_style))) { res.status(400).json({ error: 'card_style: none|fill|outline' }); return; }
-        upd.card_style = String(b.card_style);
-      }
-      if (b.only_dietitian !== undefined) upd.only_dietitian = Boolean(b.only_dietitian);
+      if (b.emoji !== undefined) upd.emoji = b.emoji ? String(b.emoji).trim() : null;
+      if (b.description !== undefined) upd.description = b.description ? String(b.description).trim() : null;
+      if (b.appear_text !== undefined) upd.appear_text = b.appear_text ? String(b.appear_text).trim() : null;
+      if (b.disappear_text !== undefined) upd.disappear_text = b.disappear_text ? String(b.disappear_text).trim() : null;
       if (b.sort !== undefined) upd.sort = Number(b.sort);
       if (b.is_active !== undefined) upd.is_active = Boolean(b.is_active);
+      if (b.is_archived !== undefined) upd.is_archived = Boolean(b.is_archived);
       const { data, error } = await supabase.from('crm_client_tags').update(upd).eq('id', req.params.id).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json(data);
@@ -2862,7 +2883,7 @@ export function buildCrmRouter(): Router {
       const tagIds = (data ?? []).map((l: Record<string,unknown>) => l.tag_id as string);
       let tags: Record<string,unknown>[] = [];
       if (tagIds.length) {
-        const { data: ts } = await supabase.from('crm_client_tags').select('id,name,color').in('id', tagIds).eq('is_active', true);
+        const { data: ts } = await supabase.from('crm_client_tags').select('id,name,color').in('id', tagIds).eq('is_active', true).eq('is_archived', false);
         tags = (ts ?? []) as Record<string,unknown>[];
       }
       res.json(tags);
@@ -3389,10 +3410,10 @@ export function buildCrmRouter(): Router {
       // Second parallel: auto-labels + tag rows
       const [autoLabelsMap, tagRowsRes] = await Promise.all([
         batchAutoLabelsForDay(bookingsForLabel),
-        tagIds.length ? supabase.from('crm_client_tags').select('id,name,short_name,color,card_style,only_dietitian').in('id', tagIds).eq('is_active', true) : Promise.resolve({ data: [] as Record<string,unknown>[] }),
+        tagIds.length ? supabase.from('crm_client_tags').select('id,name,short_name,color,card_style,only_dietitian,emoji,description,appear_text,disappear_text').in('id', tagIds).eq('is_active', true).eq('is_archived', false) : Promise.resolve({ data: [] as Record<string,unknown>[] }),
       ]);
 
-      type TagRow = { id: string; name: string; short_name: string | null; color: string; card_style: string | null; only_dietitian: boolean | null };
+      type TagRow = { id: string; name: string; short_name: string | null; color: string; card_style: string | null; only_dietitian: boolean | null; emoji?: string | null; description?: string | null; appear_text?: string | null; disappear_text?: string | null };
       const tagRowMap = new Map<string, TagRow>();
       for (const t of (tagRowsRes.data || []) as Record<string,unknown>[]) tagRowMap.set(t.id as string, t as TagRow);
 
@@ -3479,12 +3500,13 @@ export function buildCrmRouter(): Router {
       const clientId = req.query.client_id as string;
       if (!clientId) { res.status(400).json({ error: 'client_id обязателен' }); return; }
 
-      const [plansRes, freeRes, bookedRes] = await Promise.all([
+      const [plansRes, freeRes, bookedRes, clientRes] = await Promise.all([
         supabase.from('crm_client_plans')
           .select('id,plan_id,status,valid_until,extra_until,activated_at,allowed_weekdays,time_from,time_to,crm_plans!plan_id(id,name),crm_client_plan_items(id,device_type_code,device_type_codes,phase,sessions_left,sessions_total,is_unlimited,daily_limit)')
           .eq('client_id', clientId).in('status', ['active','not_activated']),
         supabase.from('crm_plans').select('id,name').eq('kind','service').eq('is_free_booking',true).eq('is_active',true),
         supabase.from('crm_bookings').select('client_plan_item_id').eq('client_id', clientId).in('status',['booked','confirmed']).not('client_plan_item_id','is',null),
+        supabase.from('crm_clients').select('main_client_plan_id').eq('id', clientId).single(),
       ]);
 
       const bookedAhead: Record<string, number> = {};
@@ -3500,7 +3522,27 @@ export function buildCrmRouter(): Router {
         })),
       }));
 
-      res.json({ plans, free_services: freeRes.data || [] });
+      const mainPlanId = (clientRes.data as Record<string,unknown> | null)?.main_client_plan_id as string | null ?? null;
+      res.json({ plans, free_services: freeRes.data || [], main_plan_id: mainPlanId });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Main plan ─────────────────────────────────────────────────────────────────
+
+  r.patch('/kviz/api/crm/clients/:id/main-plan', async (req, res) => {
+    if (!requireAuth(req, res)) return;
+    const session = getSession(req)!;
+    try {
+      const b = req.body as Record<string, unknown>;
+      const planId = b.plan_id ? String(b.plan_id) : null;
+      if (planId) {
+        const { data: cp } = await supabase.from('crm_client_plans').select('id,client_id').eq('id', planId).eq('client_id', req.params.id).single();
+        if (!cp) { res.status(404).json({ error: 'Абонемент не найден' }); return; }
+      }
+      const { error } = await supabase.from('crm_clients').update({ main_client_plan_id: planId }).eq('id', req.params.id);
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      await writeAudit('crm_client', req.params.id, planId ? `main_plan:${planId}` : 'main_plan:clear', session.display_name);
+      res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -3758,7 +3800,7 @@ export function buildCrmRouter(): Router {
     if (!requirePerm(req, res, 'settings.client_tags', 'view', session)) return;
     try {
       const { data, error } = await supabase.from('crm_client_auto_labels')
-        .select('code,name,short_name,color,sort,is_active,params,emoji,card_style').order('sort');
+        .select('code,name,short_name,color,sort,is_active,params,emoji,card_style,description,appear_text,disappear_text').eq('is_archived', false).order('sort');
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json(data || []);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -3799,6 +3841,9 @@ export function buildCrmRouter(): Router {
         if (!['none','fill','outline'].includes(String(b.card_style))) { res.status(400).json({ error: 'card_style: none|fill|outline' }); return; }
         upd.card_style = String(b.card_style);
       }
+      if (b.description !== undefined) upd.description = b.description ? String(b.description).trim() : null;
+      if (b.appear_text !== undefined) upd.appear_text = b.appear_text ? String(b.appear_text).trim() : null;
+      if (b.disappear_text !== undefined) upd.disappear_text = b.disappear_text ? String(b.disappear_text).trim() : null;
 
       // Validate and merge params
       if (b.params !== undefined && typeof b.params === 'object') {
@@ -3806,8 +3851,13 @@ export function buildCrmRouter(): Router {
         const limits: Record<string, [number, number]> = {
           days: [1, 365], visits: [1, 20], sessions: [0, 20],
           kg: [0.1, 5], per_week: [1, 7], weeks: [1, 8], min_plan_days: [1, 365],
+          sessions_left: [0, 50], grams: [1, 5000],
         };
         for (const [key, val] of Object.entries(p)) {
+          if (key === 'mode') {
+            if (!['penultimate', 'last'].includes(String(val))) { res.status(400).json({ error: 'mode: penultimate|last' }); return; }
+            continue;
+          }
           const lim = limits[key];
           if (!lim) continue;
           const n = Number(val);
@@ -4356,7 +4406,7 @@ export function buildCrmRouter(): Router {
       const tagIds = (tagLinks ?? []).map((l: Record<string,unknown>) => l.tag_id as string);
       let personal_tags: Record<string,unknown>[] = [];
       if (tagIds.length) {
-        const { data: ts } = await supabase.from('crm_client_tags').select('id,name,color').in('id', tagIds).eq('is_active', true);
+        const { data: ts } = await supabase.from('crm_client_tags').select('id,name,color').in('id', tagIds).eq('is_active', true).eq('is_archived', false);
         personal_tags = (ts ?? []) as Record<string,unknown>[];
       }
 

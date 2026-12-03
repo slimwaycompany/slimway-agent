@@ -41,11 +41,12 @@ export function buildCrmAutomationRouter(): Router {
     try {
       const { data } = await supabase.from('crm_settings')
         .select('key,value').eq('branch_id', BRANCH_ID)
-        .in('key', ['automation.min_plan_price', 'automation.manual_hold_hours']);
+        .in('key', ['automation.min_plan_price', 'automation.manual_hold_hours', 'freeze.stage_id']);
       const map = new Map((data ?? []).map(r => [r.key as string, r.value as string]));
       res.json({
         min_plan_price:    Number(map.get('automation.min_plan_price')    ?? 40000),
         manual_hold_hours: Number(map.get('automation.manual_hold_hours') ?? 24),
+        freeze_stage_id:   map.get('freeze.stage_id') ?? null,
       });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -65,6 +66,12 @@ export function buildCrmAutomationRouter(): Router {
         const v = Number(b.manual_hold_hours);
         if (!Number.isFinite(v) || v < 0) { res.status(400).json({ error: 'Неверное количество часов' }); return; }
         pairs.push({ key: 'automation.manual_hold_hours', value: String(v) });
+      }
+      if ('freeze_stage_id' in b) {
+        const v = b.freeze_stage_id;
+        if (v !== null && typeof v !== 'string') { res.status(400).json({ error: 'Неверный этап заморозки' }); return; }
+        if (v) pairs.push({ key: 'freeze.stage_id', value: v });
+        else pairs.push({ key: 'freeze.stage_id', value: '' });
       }
       for (const { key, value } of pairs) {
         await supabase.from('crm_settings').upsert({ branch_id: BRANCH_ID, key, value }, { onConflict: 'branch_id,key' });

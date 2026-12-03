@@ -423,8 +423,10 @@ export default function ManagerPage() {
         <div style={s.checkinBlock}>
           <div style={s.checkinLabel}>{checkinStatus.device_name ?? 'Студия'}</div>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button style={s.btnCheckinIn}  onClick={() => openCheckinModal('in')}>Пришла</button>
-            <button style={s.btnCheckinOut} onClick={() => openCheckinModal('out')}>Ушла</button>
+            <button
+              style={shiftData?.my_shift?.status === 'open' ? s.btnCheckinOut : s.btnCheckinIn}
+              onClick={() => openCheckinModal(shiftData?.my_shift?.status === 'open' ? 'out' : 'in')}
+            >Отметиться</button>
           </div>
         </div>
       )}
