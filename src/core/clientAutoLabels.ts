@@ -163,8 +163,6 @@ export async function batchAutoLabelsForDay(
   const now = nowUTC5();
 
   for (const b of bookings) {
-    if (['cancelled', 'no_show', 'late_cancel'].includes(b.status)) continue;
-
     const labels: AutoLabelResult[] = [];
     const clientPlan  = b.client_plan_id ? planById.get(b.client_plan_id) : null;
     const bodyClient  = bodyClientByClient.get(b.client_id);

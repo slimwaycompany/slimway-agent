@@ -3525,21 +3525,22 @@ export function buildCrmRouter(): Router {
       //           client plan validity, attended bookings (for session_no), progress stage settings
       const [clientsRes, plansRes, itemsRes, labelsRes, tagLinksRes, bookingTagLinksRes,
              clientPlansRes, attendedRes, progressSettingRes] = await Promise.all([
-        clientIdsForDay.length ? supabase.from('crm_clients').select('id,full_name,phone').in('id', clientIdsForDay) : Promise.resolve({ data: [] }),
+        clientIdsForDay.length ? supabase.from('crm_clients').select('id,full_name,phone,main_client_plan_id').in('id', clientIdsForDay) : Promise.resolve({ data: [] }),
         bookingIds.length ? supabase.from('crm_plans').select('id,name').in('id', [...new Set((bookingsRaw||[]).map((b:Record<string,unknown>) => b.plan_id as string).filter(Boolean))]) : Promise.resolve({ data: [] }),
         planItemIdsForDay.length ? supabase.from('crm_client_plan_items').select('id,sessions_left,sessions_total').in('id', planItemIdsForDay) : Promise.resolve({ data: [] }),
         bookingIds.length ? supabase.from('crm_booking_label_links').select('booking_id,label_id,crm_booking_labels(id,name,color,sort,short_name)').in('booking_id', bookingIds) : Promise.resolve({ data: [] }),
         clientIdsForDay.length ? supabase.from('crm_client_tag_links').select('client_id,tag_id').in('client_id', clientIdsForDay) : Promise.resolve({ data: [] }),
         bookingIds.length ? supabase.from('crm_booking_tag_links').select('booking_id,tag_id').in('booking_id', bookingIds) : Promise.resolve({ data: [] }),
-        clientPlanIdsForDay.length ? supabase.from('crm_client_plans').select('id,valid_until,extra_until').in('id', clientPlanIdsForDay) : Promise.resolve({ data: [] }),
+        clientPlanIdsForDay.length ? supabase.from('crm_client_plans').select('id,name,valid_until,extra_until').in('id', clientPlanIdsForDay) : Promise.resolve({ data: [] }),
         planItemIdsForDay.length ? supabase.from('crm_bookings').select('client_plan_item_id,starts_at').in('client_plan_item_id', planItemIdsForDay).eq('status', 'attended') : Promise.resolve({ data: [] }),
         supabase.from('crm_settings').select('value').eq('branch_id', BRANCH_ID).eq('key', 'labels.progress').maybeSingle(),
       ]);
 
-      const clientMap     = new Map((clientsRes.data||[]).map((c:Record<string,unknown>) => [c.id, c]));
-      const planMap       = new Map((plansRes.data||[]).map((p:Record<string,unknown>) => [p.id, p]));
-      const itemMap       = new Map((itemsRes.data||[]).map((i:Record<string,unknown>) => [i.id, i]));
-      const clientPlanMap = new Map((clientPlansRes.data||[]).map((cp:Record<string,unknown>) => [cp.id as string, cp]));
+      const clientMap        = new Map((clientsRes.data||[]).map((c:Record<string,unknown>) => [c.id, c]));
+      const clientMainPlanMap = new Map((clientsRes.data||[]).map((c:Record<string,unknown>) => [c.id as string, c.main_client_plan_id as string | null]));
+      const planMap          = new Map((plansRes.data||[]).map((p:Record<string,unknown>) => [p.id, p]));
+      const itemMap          = new Map((itemsRes.data||[]).map((i:Record<string,unknown>) => [i.id, i]));
+      const clientPlanMap    = new Map((clientPlansRes.data||[]).map((cp:Record<string,unknown>) => [cp.id as string, cp]));
 
       // Build attended-bookings index: itemId → sorted starts_at[]
       const attendedByItem = new Map<string, string[]>();
@@ -3643,7 +3644,7 @@ export function buildCrmRouter(): Router {
         return {
           ...b,
           client: clientMap.get(b.client_id as string) ?? null,
-          plan_name: b.plan_id ? (planMap.get(b.plan_id as string) as Record<string,unknown>)?.name ?? null : null,
+          plan_name: (cp?.name as string | null) ?? (b.plan_id ? (planMap.get(b.plan_id as string) as Record<string,unknown>)?.name ?? null : null),
           sessions_left:  sessLeft,
           sessions_total: sessTotal,
           valid_until:  planValidUntil,
@@ -3658,6 +3659,7 @@ export function buildCrmRouter(): Router {
           auto_labels: autoLabelsMap.get(b.id as string) ?? [],
           tags,
           booking_tag_ids: bookingTags.map(t => t.id),
+          is_main_plan: !!b.client_plan_id && clientMainPlanMap.get(b.client_id as string) === b.client_plan_id,
         };
       });
 

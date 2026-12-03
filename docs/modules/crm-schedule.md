@@ -24,6 +24,26 @@
 - RPC: `crm_booking_create`, `crm_booking_set_status`, `crm_booking_cancel`, `crm_booking_move`, `crm_day_hours(p_date)` → (is_open, open_time, close_time)
 
 ## Сделано
+### 03.12.2026 · task 120.4: карточка — без светофора, статус цветом ФИО, порядок строк, пакет и сеансы, glass; метки при любом статусе
+
+**`public/ui/tokens.css`**: добавлены `--status-ok-text`/`--status-bad-text` в обе темы (green-800/red-800 светлая, green-400/red-400 тёмная).
+
+**`kviz/client/src/index.css`**: `.booking-card:hover` → `var(--sh-2)` shadow; тёмная тема: `color-mix` с `var(--surface)`.
+
+**`src/core/clientAutoLabels.ts`**: убран `continue` на строках `cancelled/no_show/late_cancel` — авто-метки теперь считаются для всех статусов (счётчики визитов уже фильтруются по `status='attended'`).
+
+**`src/http/crm.ts`** (`schedule/day`): clients-запрос дополнен `main_client_plan_id`; clientPlans-запрос дополнен `name`; добавлена `clientMainPlanMap`; `plan_name` берётся из `cp.name` (клиентский пакет) с фолбэком на шаблон; добавлено поле `is_main_plan`.
+
+**`src/http/kviz.ts`**: `show_plan` добавлен в список разрешённых ключей `ui-prefs`.
+
+**`kviz/client/src/pages/crm/SchedulePage.tsx`**:
+- `BookingData` + `is_main_plan?: boolean`.
+- `UiPrefs` + `show_plan?: boolean`.
+- `BookingCard` полностью переписан: убраны светофоры; цвет ФИО по статусу (`--status-ok-text`/`--status-bad-text`/`--text`); строки: 1 — ФИО жирно; 2 — `plan_name` + «осн.» если главный + `n/T` справа (управляется `showPlan`); 3 — авто-эмодзи; 4 — ручные теги; glass-стиль: `color-mix(in srgb, var(--card-bg) 85%, transparent)`, `blur(6px)`, `var(--glass-border)`, `var(--sh-1)`.
+- Лейбл-дропдаун: переключатель «Показывать пакет» вверху с разделителем.
+- Внешний wrapper карточки: `left: 3, right: 3` (было 2).
+- `showPlan={uiPrefs.show_plan !== false}` передаётся в `<BookingCard>`.
+
 ### 03.12.2026 · f1379cc · task 120.3: динамичный/широкий — ширина блоков, логика цветов в Настройках, подсказка плашки, убран счётчик
 
 **`src/core/planStage.ts`**: добавлены `StageRule` (`type`, `from`, `to`); `StageConfig` получил поле `rule?: StageRule`; `calcStageBySessionNo` — если stages содержат `rule`-поля, работает по новой логике (сортировка по `sort`, перебор правил last/extra/session_no/left_count/left_pct/used_pct/else), иначе legacy threshold; `stageRuleDesc(key, stages)` — human-readable описание правила для подсказки.
