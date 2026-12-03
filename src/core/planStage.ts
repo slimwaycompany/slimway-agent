@@ -27,17 +27,25 @@ export const STAGE_DEFAULTS = {
 // New key-based stage system (used by schedule/day)
 export type StageKey = 'last' | 'extra' | 'ending' | 'start' | 'middle' | 'active';
 
+export interface StageRule {
+  type: 'last' | 'extra' | 'session_no' | 'left_count' | 'left_pct' | 'used_pct' | 'else';
+  from: number | null;
+  to: number | null;
+}
+
 export interface StageConfig {
-  key: StageKey;
+  key: string; // built-in StageKey or custom UUID
   name: string;
   bg: string;
   sat: string;
-  threshold?: number; // sessions count for ending/start, percent for middle
+  threshold?: number; // legacy: sessions count for ending/start, percent for middle
   enabled?: boolean;
+  sort?: number;
+  rule?: StageRule; // new: explicit rule (presence triggers rule-based logic)
 }
 
 export interface StageResult {
-  key: StageKey;
+  key: string;
   name: string;
   bg: string;
   sat: string;
@@ -55,7 +63,22 @@ export const STAGE_DEFAULTS_BY_KEY: Record<StageKey, { name: string; bg: string;
 /** Human-readable description of a stage's matching rule (for tooltip). */
 export function stageRuleDesc(key: string, stages?: StageConfig[] | null): string {
   const s = stages?.find(c => c.key === key);
-  const thresh = (s as StageConfig & { threshold?: number } | undefined)?.threshold;
+  if (s?.rule) {
+    const { type, from, to } = s.rule;
+    const rng = (a: number | null, b: number | null) =>
+      a != null && b != null ? `от ${a} до ${b}` : a != null ? `≥ ${a}` : b != null ? `≤ ${b}` : '';
+    switch (type) {
+      case 'last':       return 'Последний сеанс';
+      case 'extra':      return 'Доп. период (после срока абонемента)';
+      case 'session_no': return `Номер сеанса ${rng(from, to)}`.trim();
+      case 'left_count': return `Осталось сеансов ${rng(from, to)}`.trim();
+      case 'left_pct':   return `Осталось % ${rng(from, to)}`.trim();
+      case 'used_pct':   return `Использовано % ${rng(from, to)}`.trim();
+      case 'else':       return 'Всё остальное';
+    }
+  }
+  // Legacy threshold fallback
+  const thresh = s?.threshold;
   switch (key) {
     case 'last':   return 'Последний сеанс';
     case 'extra':  return 'Доп. период (после срока абонемента)';
@@ -77,48 +100,52 @@ export function calcStageBySessionNo(
   stages?: StageConfig[] | null,
 ): StageResult | null {
   if (total <= 0 || n <= 0) return null;
-  const cfg = new Map<StageKey, StageConfig>(stages?.map(s => [s.key, s]) ?? []);
 
+  const hasRules = stages?.some(s => s.rule != null) ?? false;
+
+  if (hasRules && stages) {
+    // Rule-based system (new format from Part 5)
+    const R = total - n;
+    const leftPct  = (R / total) * 100;
+    const usedPct  = (n / total) * 100;
+    const isExtra  = !!(validUntil && extraUntil && bookingDate > validUntil && bookingDate <= extraUntil);
+    const sorted = [...stages].filter(s => s.enabled !== false && s.rule).sort((a, b) => (a.sort ?? 999) - (b.sort ?? 999));
+    for (const s of sorted) {
+      const rule = s.rule!;
+      let matches = false;
+      switch (rule.type) {
+        case 'last':       matches = n >= total; break;
+        case 'extra':      matches = isExtra; break;
+        case 'session_no': matches = (rule.from == null || n >= rule.from) && (rule.to == null || n <= rule.to); break;
+        case 'left_count': matches = (rule.from == null || R >= rule.from) && (rule.to == null || R <= rule.to); break;
+        case 'left_pct':   matches = (rule.from == null || leftPct >= rule.from) && (rule.to == null || leftPct <= rule.to); break;
+        case 'used_pct':   matches = (rule.from == null || usedPct >= rule.from) && (rule.to == null || usedPct <= rule.to); break;
+        case 'else':       matches = true; break;
+      }
+      if (matches) return { key: s.key, name: s.name, bg: s.bg, sat: s.sat };
+    }
+    return null;
+  }
+
+  // Legacy threshold-based logic
+  const cfg = new Map<string, StageConfig>(stages?.map(s => [s.key, s]) ?? []);
   function resolve(key: StageKey): StageResult | null {
     const c = cfg.get(key);
     if (c?.enabled === false) return null;
     const def = STAGE_DEFAULTS_BY_KEY[key];
     return { key, name: c?.name ?? def.name, bg: c?.bg ?? def.bg, sat: c?.sat ?? def.sat };
   }
-
   const R = total - n;
-
-  // 1. Last session
   if (n >= total) return resolve('last');
-
-  // 2. Extra period
   if (validUntil && extraUntil && bookingDate > validUntil && bookingDate <= extraUntil) {
-    const r = resolve('extra');
-    if (r) return r;
+    const r = resolve('extra'); if (r) return r;
   }
-
-  // 3. Ending (R ≤ threshold, default 4)
   const endingThresh = cfg.get('ending')?.threshold ?? 4;
-  if (R <= endingThresh) {
-    const r = resolve('ending');
-    if (r) return r;
-  }
-
-  // 4. Start (n ≤ threshold, default 2)
+  if (R <= endingThresh) { const r = resolve('ending'); if (r) return r; }
   const startThresh = cfg.get('start')?.threshold ?? 2;
-  if (n <= startThresh) {
-    const r = resolve('start');
-    if (r) return r;
-  }
-
-  // 5. Middle (R/T ≤ threshold%, default 60%)
+  if (n <= startThresh) { const r = resolve('start'); if (r) return r; }
   const middleThresh = cfg.get('middle')?.threshold ?? 60;
-  if ((R / total) * 100 <= middleThresh) {
-    const r = resolve('middle');
-    if (r) return r;
-  }
-
-  // 6. Active
+  if ((R / total) * 100 <= middleThresh) { const r = resolve('middle'); if (r) return r; }
   return resolve('active') ?? { key: 'active', ...STAGE_DEFAULTS_BY_KEY.active };
 }
 

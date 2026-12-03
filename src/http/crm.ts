@@ -3236,17 +3236,19 @@ export function buildCrmRouter(): Router {
       const body = req.body as { stages?: unknown[] };
       if (!Array.isArray(body.stages)) { res.status(400).json({ error: 'stages должны быть массивом' }); return; }
       const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-      const VALID_KEYS = new Set(['last','extra','ending','start','middle','active']);
+      const VALID_RULE_TYPES = new Set(['last','extra','session_no','left_count','left_pct','used_pct','else']);
       for (const s of body.stages as Record<string,unknown>[]) {
-        if (!VALID_KEYS.has(s.key as string)) { res.status(400).json({ error: `Неизвестный ключ: ${s.key}` }); return; }
+        if (typeof s.key !== 'string' || !s.key.trim()) { res.status(400).json({ error: 'key обязателен' }); return; }
         if (typeof s.name !== 'string' || !s.name.trim()) { res.status(400).json({ error: 'Название обязательно' }); return; }
         if (!COLOR_RE.test(s.bg as string))  { res.status(400).json({ error: `bg: неверный цвет для ${s.key}` }); return; }
         if (!COLOR_RE.test(s.sat as string)) { res.status(400).json({ error: `sat: неверный цвет для ${s.key}` }); return; }
-        if (s.threshold !== undefined && s.threshold !== null) {
-          const v = Number(s.threshold);
-          const isPercent = (s.key === 'middle');
-          if (!Number.isInteger(v) || (isPercent ? (v < 1 || v > 99) : (v < 0 || v > 50))) {
-            res.status(400).json({ error: `threshold: неверное значение для ${s.key}` }); return;
+        if (s.rule != null) {
+          const rule = s.rule as Record<string,unknown>;
+          if (!VALID_RULE_TYPES.has(rule.type as string)) { res.status(400).json({ error: `rule.type неверный для ${s.key}` }); return; }
+          if (rule.from != null && typeof rule.from !== 'number') { res.status(400).json({ error: 'rule.from должен быть числом' }); return; }
+          if (rule.to != null && typeof rule.to !== 'number') { res.status(400).json({ error: 'rule.to должен быть числом' }); return; }
+          if (rule.from != null && rule.to != null && (rule.from as number) > (rule.to as number)) {
+            res.status(400).json({ error: `rule: from > to для ${s.key}` }); return;
           }
         }
       }

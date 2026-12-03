@@ -2355,36 +2355,90 @@ function LabelsSection() {
 
 // ── CRM: Progress Stage Colors ────────────────────────────────────────────────
 
-interface ProgressStage { key: string; name: string; bg: string; sat: string; threshold?: number | null; enabled?: boolean }
+interface StageRule { type: 'last'|'extra'|'session_no'|'left_count'|'left_pct'|'used_pct'|'else'; from: number|null; to: number|null }
+interface ProgressStage { key: string; name: string; bg: string; sat: string; enabled?: boolean; sort?: number; rule: StageRule }
 
-const PROGRESS_STAGE_ORDER: Array<{ key: string; label: string; hasThresh: boolean; threshLabel: string }> = [
-  { key: 'last',   label: 'Последний сеанс', hasThresh: false, threshLabel: '' },
-  { key: 'extra',  label: 'Доп. период',      hasThresh: false, threshLabel: '' },
-  { key: 'ending', label: 'Заканчивается',    hasThresh: true,  threshLabel: 'R ≤ N сеансов' },
-  { key: 'start',  label: 'Начало',           hasThresh: true,  threshLabel: 'n ≤ N сеансов' },
-  { key: 'middle', label: 'В процессе',       hasThresh: true,  threshLabel: 'R/T ≤ N%' },
-  { key: 'active', label: 'Активен',          hasThresh: false, threshLabel: '' },
+const BUILTIN_KEYS = new Set(['last','extra','ending','start','middle','active']);
+
+const STAGE_DEFAULTS_NEW: ProgressStage[] = [
+  { key: 'last',   name: 'Последний сеанс', bg: '#FEE2E2', sat: '#DC2626', enabled: true, sort: 0, rule: { type: 'last',       from: null, to: null } },
+  { key: 'extra',  name: 'Доп. период',     bg: '#EDE9FE', sat: '#7C3AED', enabled: true, sort: 1, rule: { type: 'extra',      from: null, to: null } },
+  { key: 'ending', name: 'Заканчивается',   bg: '#FFEDD5', sat: '#EA580C', enabled: true, sort: 2, rule: { type: 'left_count', from: 0,    to: 4    } },
+  { key: 'start',  name: 'Начало',          bg: '#DBEAFE', sat: '#1D4ED8', enabled: true, sort: 3, rule: { type: 'session_no', from: 1,    to: 2    } },
+  { key: 'middle', name: 'В процессе',      bg: '#FEF3C7', sat: '#D97706', enabled: true, sort: 4, rule: { type: 'left_pct',   from: 0,    to: 60   } },
+  { key: 'active', name: 'Активен',         bg: '#DCFCE7', sat: '#16A34A', enabled: true, sort: 5, rule: { type: 'else',       from: null, to: null } },
 ];
 
-const PROGRESS_DEFAULTS: Record<string, { name: string; bg: string; sat: string; threshold?: number }> = {
-  last:   { name: 'Последний сеанс', bg: '#FEE2E2', sat: '#DC2626' },
-  extra:  { name: 'Доп. период',     bg: '#EDE9FE', sat: '#7C3AED' },
-  ending: { name: 'Заканчивается',   bg: '#FFEDD5', sat: '#EA580C', threshold: 4 },
-  start:  { name: 'Начало',          bg: '#DBEAFE', sat: '#1D4ED8', threshold: 2 },
-  middle: { name: 'В процессе',      bg: '#FEF3C7', sat: '#D97706', threshold: 60 },
-  active: { name: 'Активен',         bg: '#DCFCE7', sat: '#16A34A' },
-};
+type OldStage = { key: string; name: string; bg: string; sat: string; threshold?: number|null; enabled?: boolean };
+function migrateOldStage(s: OldStage): ProgressStage {
+  const def = STAGE_DEFAULTS_NEW.find(d => d.key === s.key);
+  if (def) return { ...def, name: s.name, bg: s.bg, sat: s.sat, enabled: s.enabled ?? true };
+  return { key: s.key, name: s.name, bg: s.bg, sat: s.sat, enabled: s.enabled ?? true, rule: { type: 'else', from: null, to: null } };
+}
+
+const RULE_TYPE_OPTIONS: Array<{ value: StageRule['type']; label: string; hasRange: boolean }> = [
+  { value: 'last',       label: 'Последний сеанс',  hasRange: false },
+  { value: 'extra',      label: 'Доп. срок',        hasRange: false },
+  { value: 'session_no', label: 'Номер сеанса',     hasRange: true  },
+  { value: 'left_count', label: 'Осталось сеансов', hasRange: true  },
+  { value: 'left_pct',   label: 'Осталось %',       hasRange: true  },
+  { value: 'used_pct',   label: 'Использовано %',   hasRange: true  },
+  { value: 'else',       label: 'Всё остальное',    hasRange: false },
+];
+
+function ruleDesc(rule: StageRule): string {
+  const rng = (a: number|null, b: number|null) =>
+    a != null && b != null ? `от ${a} до ${b}` : a != null ? `≥ ${a}` : b != null ? `≤ ${b}` : '';
+  switch (rule.type) {
+    case 'last':       return 'Последний сеанс (n = T)';
+    case 'extra':      return 'Доп. период (после срока абонемента)';
+    case 'session_no': return `Номер сеанса ${rng(rule.from, rule.to)}`.trim();
+    case 'left_count': return `Осталось сеансов ${rng(rule.from, rule.to)}`.trim();
+    case 'left_pct':   return `Осталось % ${rng(rule.from, rule.to)}`.trim();
+    case 'used_pct':   return `Использовано % ${rng(rule.from, rule.to)}`.trim();
+    case 'else':       return 'Всё остальное';
+  }
+}
+
+function calcStageFull(n: number, total: number, isExtra: boolean, stages: ProgressStage[]): ProgressStage | null {
+  const R = total - n;
+  const leftPct = (R / total) * 100;
+  const usedPct = (n / total) * 100;
+  for (const s of stages) {
+    if (s.enabled === false) continue;
+    const rule = s.rule;
+    let m = false;
+    switch (rule.type) {
+      case 'last':       m = n >= total; break;
+      case 'extra':      m = isExtra; break;
+      case 'session_no': m = (rule.from == null || n >= rule.from) && (rule.to == null || n <= rule.to); break;
+      case 'left_count': m = (rule.from == null || R >= rule.from) && (rule.to == null || R <= rule.to); break;
+      case 'left_pct':   m = (rule.from == null || leftPct >= rule.from) && (rule.to == null || leftPct <= rule.to); break;
+      case 'used_pct':   m = (rule.from == null || usedPct >= rule.from) && (rule.to == null || usedPct <= rule.to); break;
+      case 'else':       m = true; break;
+    }
+    if (m) return s;
+  }
+  return null;
+}
+
+const SB: React.CSSProperties = { padding: '2px 6px', background: 'none', border: '1px solid var(--border)', borderRadius: 4, fontSize: 11, cursor: 'pointer', fontFamily: 'inherit', color: 'var(--text)' };
+const CHECK_PLANS = [8, 12, 20, 24];
 
 function ProgressStagesSection() {
   const [stages, setStages] = useState<ProgressStage[]>([]);
   const [saving, setSaving] = useState(false);
+  const [checkTotal, setCheckTotal] = useState(12);
+  const [checkN, setCheckN] = useState(6);
+  const [checkExtra, setCheckExtra] = useState(false);
 
   async function load() {
     const { ok, data } = await api('GET', '/kviz/api/crm/settings/progress-stages');
     if (ok && data && Array.isArray((data as { stages?: unknown }).stages)) {
-      setStages((data as { stages: ProgressStage[] }).stages);
+      const raw = (data as { stages: Array<ProgressStage & OldStage> }).stages;
+      setStages(raw.map((s, i) => s.rule ? { ...s, sort: s.sort ?? i } : migrateOldStage(s)));
     } else {
-      setStages(PROGRESS_STAGE_ORDER.map(r => ({ key: r.key, ...PROGRESS_DEFAULTS[r.key]!, enabled: true })));
+      setStages(STAGE_DEFAULTS_NEW.map((s, i) => ({ ...s, sort: i })));
     }
   }
   useEffect(() => { load(); }, []);
@@ -2392,7 +2446,33 @@ function ProgressStagesSection() {
   function patch(key: string, field: Partial<ProgressStage>) {
     setStages(prev => prev.map(s => s.key === key ? { ...s, ...field } : s));
   }
-
+  function patchRule(key: string, ruleField: Partial<StageRule>) {
+    setStages(prev => prev.map(s => s.key === key ? { ...s, rule: { ...s.rule, ...ruleField } } : s));
+  }
+  function move(key: string, dir: -1 | 1) {
+    setStages(prev => {
+      const idx = prev.findIndex(s => s.key === key);
+      if (idx < 0) return prev;
+      const next = idx + dir;
+      if (next < 0 || next >= prev.length) return prev;
+      if (prev[idx].rule.type === 'else' || prev[next].rule.type === 'else') return prev;
+      const arr = [...prev];
+      [arr[idx], arr[next]] = [arr[next], arr[idx]];
+      return arr.map((s, i) => ({ ...s, sort: i }));
+    });
+  }
+  function addCustom() {
+    setStages(prev => {
+      const key = `custom_${Date.now()}`;
+      const newStage: ProgressStage = { key, name: 'Новый этап', bg: '#F1F5F9', sat: '#94A3B8', enabled: true, rule: { type: 'session_no', from: 1, to: 1 } };
+      const elseIdx = prev.findIndex(s => s.rule.type === 'else');
+      const arr = elseIdx >= 0 ? [...prev.slice(0, elseIdx), newStage, ...prev.slice(elseIdx)] : [...prev, newStage];
+      return arr.map((s, i) => ({ ...s, sort: i }));
+    });
+  }
+  function del(key: string) {
+    setStages(prev => prev.filter(s => s.key !== key).map((s, i) => ({ ...s, sort: i })));
+  }
   async function save() {
     setSaving(true);
     const { ok, data } = await api('PUT', '/kviz/api/crm/settings/progress-stages', { stages });
@@ -2401,69 +2481,141 @@ function ProgressStagesSection() {
     setSaving(false);
   }
 
-  function resetDefaults() {
-    setStages(PROGRESS_STAGE_ORDER.map(r => ({ key: r.key, ...PROGRESS_DEFAULTS[r.key]!, enabled: true })));
-  }
-
-  const stageMap = new Map(stages.map(s => [s.key, s]));
+  const checkResult = stages.length > 0 ? calcStageFull(checkN, checkTotal, checkExtra, stages) : null;
 
   return (
     <div style={{ marginBottom: 28 }}>
       <div style={S.subTitle}>Цвета сеансов</div>
-      <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>Цвет карточки записи зависит от номера сеанса в абонементе.</div>
+      <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>Цвет карточки зависит от номера сеанса. Порядок важен — первое совпавшее правило побеждает.</div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
-        {PROGRESS_STAGE_ORDER.map(meta => {
-          const s = stageMap.get(meta.key) ?? { key: meta.key, ...PROGRESS_DEFAULTS[meta.key]!, enabled: true };
+        {stages.map((s, idx) => {
           const enabled = s.enabled !== false;
+          const isBuiltin = BUILTIN_KEYS.has(s.key);
+          const rTypeOpt = RULE_TYPE_OPTIONS.find(o => o.value === s.rule.type) ?? RULE_TYPE_OPTIONS[0];
+          const isFirst = idx === 0;
+          const isLast  = idx === stages.length - 1;
+          const canMoveUp   = !isFirst && s.rule.type !== 'else';
+          const canMoveDown = !isLast && s.rule.type !== 'else' && stages[idx + 1]?.rule.type !== 'else';
           return (
-            <div key={meta.key} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '10px 12px', opacity: enabled ? 1 : 0.5, background: 'var(--surface)' }}>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                {/* Mini card preview */}
-                <div style={{ width: 36, height: 36, borderRadius: 4, background: s.bg, flexShrink: 0, position: 'relative', overflow: 'hidden', border: '1px solid var(--border)' }}>
-                  <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, background: s.sat }} />
-                  <div style={{ position: 'absolute', top: 2, right: 4, fontSize: 8, fontWeight: 700, color: '#1a202c' }}>1/10</div>
+            <div key={s.key} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '8px 12px', opacity: enabled ? 1 : 0.5, background: 'var(--surface)' }}>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexShrink: 0 }}>
+                  <button style={{ ...SB, opacity: canMoveUp ? 1 : 0.3 }} disabled={!canMoveUp} onClick={() => move(s.key, -1)}>↑</button>
+                  <button style={{ ...SB, opacity: canMoveDown ? 1 : 0.3 }} disabled={!canMoveDown} onClick={() => move(s.key, 1)}>↓</button>
                 </div>
-                {/* Name */}
-                <input style={{ ...S.inp, flex: 1, minWidth: 100 }} value={s.name}
-                  onChange={e => patch(meta.key, { name: e.target.value })} />
-                {/* BG color */}
-                <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+                <div style={{ width: 32, height: 32, borderRadius: 4, background: s.bg, flexShrink: 0, position: 'relative', overflow: 'hidden', border: '1px solid var(--border)' }}>
+                  <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, background: s.sat }} />
+                </div>
+                <input style={{ ...S.inp, flex: 1, minWidth: 80, padding: '5px 8px', fontSize: 13 }} value={s.name}
+                  onChange={e => patch(s.key, { name: e.target.value })} />
+                <label style={{ display: 'flex', alignItems: 'center', gap: 3, fontSize: 12 }}>
                   Фон:
-                  <input type="color" value={s.bg} style={{ width: 28, height: 28, padding: 1, border: '1px solid var(--border)', borderRadius: 4, cursor: 'pointer', background: 'transparent' }}
-                    onChange={e => patch(meta.key, { bg: e.target.value })} />
-                  <input style={{ ...S.inp, width: 72, fontFamily: 'monospace', fontSize: 11 }} value={s.bg}
-                    onChange={e => { if (/^#[0-9a-fA-F]{0,6}$/.test(e.target.value)) patch(meta.key, { bg: e.target.value }); }} />
+                  <input type="color" value={s.bg} style={{ width: 24, height: 24, padding: 1, border: '1px solid var(--border)', borderRadius: 4, cursor: 'pointer', background: 'transparent' }}
+                    onChange={e => patch(s.key, { bg: e.target.value })} />
+                  <input style={{ ...S.inp, width: 68, fontFamily: 'monospace', fontSize: 11, padding: '3px 6px' }} value={s.bg}
+                    onChange={e => { if (/^#[0-9a-fA-F]{0,6}$/.test(e.target.value)) patch(s.key, { bg: e.target.value }); }} />
                 </label>
-                {/* SAT color */}
-                <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 3, fontSize: 12 }}>
                   Плашка:
-                  <input type="color" value={s.sat} style={{ width: 28, height: 28, padding: 1, border: '1px solid var(--border)', borderRadius: 4, cursor: 'pointer', background: 'transparent' }}
-                    onChange={e => patch(meta.key, { sat: e.target.value })} />
-                  <input style={{ ...S.inp, width: 72, fontFamily: 'monospace', fontSize: 11 }} value={s.sat}
-                    onChange={e => { if (/^#[0-9a-fA-F]{0,6}$/.test(e.target.value)) patch(meta.key, { sat: e.target.value }); }} />
+                  <input type="color" value={s.sat} style={{ width: 24, height: 24, padding: 1, border: '1px solid var(--border)', borderRadius: 4, cursor: 'pointer', background: 'transparent' }}
+                    onChange={e => patch(s.key, { sat: e.target.value })} />
+                  <input style={{ ...S.inp, width: 68, fontFamily: 'monospace', fontSize: 11, padding: '3px 6px' }} value={s.sat}
+                    onChange={e => { if (/^#[0-9a-fA-F]{0,6}$/.test(e.target.value)) patch(s.key, { sat: e.target.value }); }} />
                 </label>
-                {/* Threshold (ending/start/middle) */}
-                {meta.hasThresh && (
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
-                    {meta.threshLabel}:
-                    <input type="number" style={{ ...S.inp, width: 56 }} min={0} max={meta.key === 'middle' ? 99 : 50}
-                      value={s.threshold ?? PROGRESS_DEFAULTS[meta.key]?.threshold ?? 0}
-                      onChange={e => patch(meta.key, { threshold: Number(e.target.value) })} />
-                  </label>
+                {!isBuiltin && (
+                  <button style={{ ...SB, color: '#ef4444', borderColor: '#ef4444' }} onClick={() => del(s.key)}>✕</button>
                 )}
-                {/* Enable toggle */}
-                <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, flexShrink: 0, cursor: 'pointer' }}>
-                  <input type="checkbox" checked={enabled} onChange={e => patch(meta.key, { enabled: e.target.checked })} />
+                <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, flexShrink: 0, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={enabled} onChange={e => patch(s.key, { enabled: e.target.checked })} />
                   {enabled ? 'Вкл' : 'Выкл'}
                 </label>
               </div>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 12, color: 'var(--text-2)', flexShrink: 0 }}>Когда этот цвет:</span>
+                <select style={{ ...S.inp, fontSize: 12, padding: '4px 8px', width: 'auto' }} value={s.rule.type}
+                  onChange={e => {
+                    const t = e.target.value as StageRule['type'];
+                    const hasR = RULE_TYPE_OPTIONS.find(o => o.value === t)?.hasRange ?? false;
+                    patchRule(s.key, { type: t, from: hasR ? (s.rule.from ?? 0) : null, to: hasR ? (s.rule.to ?? 10) : null });
+                  }}>
+                  {RULE_TYPE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+                {rTypeOpt.hasRange && (
+                  <>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 3, fontSize: 12 }}>
+                      от <input type="number" style={{ ...S.inp, width: 52, padding: '3px 6px', fontSize: 12 }} value={s.rule.from ?? ''} placeholder="—"
+                        onChange={e => patchRule(s.key, { from: e.target.value === '' ? null : Number(e.target.value) })} />
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 3, fontSize: 12 }}>
+                      до <input type="number" style={{ ...S.inp, width: 52, padding: '3px 6px', fontSize: 12 }} value={s.rule.to ?? ''} placeholder="—"
+                        onChange={e => patchRule(s.key, { to: e.target.value === '' ? null : Number(e.target.value) })} />
+                    </label>
+                  </>
+                )}
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 3 }}>{ruleDesc(s.rule)}</div>
             </div>
           );
         })}
       </div>
-      <div style={{ display: 'flex', gap: 8 }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
         <button style={S.editBtn} onClick={save} disabled={saving}>{saving ? 'Сохранение…' : 'Сохранить'}</button>
-        <button style={S.editBtn} onClick={resetDefaults}>Сбросить по умолчанию</button>
+        <button style={S.editBtn} onClick={addCustom}>+ Цвет</button>
+        <button style={S.editBtn} onClick={() => setStages(STAGE_DEFAULTS_NEW.map((s, i) => ({ ...s, sort: i })))}>Сбросить</button>
+      </div>
+
+      {/* Проверить */}
+      <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '12px', background: 'var(--surface-2,#f8fafc)' }}>
+        <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 10 }}>Проверить</div>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+            Всего: <input type="number" style={{ ...S.inp, width: 52, padding: '3px 6px', fontSize: 12 }} min={1} value={checkTotal}
+              onChange={e => setCheckTotal(Math.max(1, Number(e.target.value)))} />
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+            Сеанс №: <input type="number" style={{ ...S.inp, width: 52, padding: '3px 6px', fontSize: 12 }} min={1} value={checkN}
+              onChange={e => setCheckN(Math.max(1, Number(e.target.value)))} />
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, cursor: 'pointer' }}>
+            <input type="checkbox" checked={checkExtra} onChange={e => setCheckExtra(e.target.checked)} /> Доп. период
+          </label>
+          {checkResult ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+              <div style={{ width: 22, height: 22, borderRadius: 3, background: checkResult.bg, border: '1px solid var(--border)', position: 'relative', overflow: 'hidden', flexShrink: 0 }}>
+                <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 3, background: checkResult.sat }} />
+              </div>
+              <span style={{ fontSize: 12, fontWeight: 600 }}>{checkResult.name}</span>
+            </div>
+          ) : <span style={{ fontSize: 12, color: 'var(--text-3)' }}>Нет этапа</span>}
+        </div>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ borderCollapse: 'collapse', fontSize: 11 }}>
+            <thead>
+              <tr>
+                <th style={{ padding: '2px 6px', textAlign: 'left', color: 'var(--text-2)', fontWeight: 600 }}>№</th>
+                {CHECK_PLANS.map(p => <th key={p} style={{ padding: '2px 6px', color: 'var(--text-2)', fontWeight: 600 }}>{p}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {Array.from({ length: Math.max(...CHECK_PLANS) }, (_, i) => i + 1).map(n => (
+                <tr key={n} style={{ borderTop: '1px solid var(--border)' }}>
+                  <td style={{ padding: '2px 6px', color: 'var(--text-2)' }}>{n}</td>
+                  {CHECK_PLANS.map(p => {
+                    if (n > p) return <td key={p} />;
+                    const r = calcStageFull(n, p, false, stages);
+                    return (
+                      <td key={p} style={{ padding: '2px 4px', textAlign: 'center' }}>
+                        <div style={{ display: 'inline-flex', width: 16, height: 16, borderRadius: 2, background: r?.bg ?? 'var(--surface-muted,#f1f5f9)', border: '1px solid var(--border)', position: 'relative', overflow: 'hidden' }} title={r?.name ?? '—'}>
+                          {r && <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 2, background: r.sat }} />}
+                        </div>
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );
