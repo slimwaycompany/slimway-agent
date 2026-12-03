@@ -1032,15 +1032,11 @@ function BookingDetailModal({
         {/* Bottom navigation links */}
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 8, paddingTop: 12, borderTop: '1px solid var(--border,#e2e8f0)', fontSize: 13 }}>
           <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent,#263CD9)', padding: 0, fontSize: 13, fontFamily: 'inherit' }}
-            onClick={() => { onClose(); onOpenClientLead(booking.client_id); }}>Карточка клиента</button>
+            onClick={onClientPopup}>Карточка клиента</button>
           <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent,#263CD9)', padding: 0, fontSize: 13, fontFamily: 'inherit' }}
             onClick={() => { onClose(); onOpenDietReport(booking.client_id); }}>Отчёт диетолога</button>
-          <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: det?.lead_id ? 'var(--accent,#263CD9)' : 'var(--text-3)', padding: 0, fontSize: 13, fontFamily: 'inherit' }}
-            onClick={async () => {
-              const lid = det?.lead_id ?? (await fetch(`/kviz/api/crm/clients/${booking.client_id}/lead`, { credentials: 'include' }).then(r => r.ok ? r.json().then((d: Record<string,unknown>) => d?.id ?? null) : null));
-              if (lid) { window.dispatchEvent(new CustomEvent('crm-open-lead', { detail: lid })); window.parent?.postMessage({ type: 'open-kviz', path: '/crm/funnel' }, '*'); onClose(); }
-              else toast.info('Заявок нет');
-            }}>Заявка в воронке</button>
+          <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent,#263CD9)', padding: 0, fontSize: 13, fontFamily: 'inherit' }}
+            onClick={() => { onClose(); onOpenClientLead(booking.client_id); }}>Заявка в воронке</button>
         </div>
       </div>
     </div>
@@ -1259,8 +1255,7 @@ export default function SchedulePage() {
     const { ok, data } = await apiJ('GET', `/kviz/api/crm/clients/${clientId}/lead`);
     if (ok && data && (data as { lead_id?: string }).lead_id) {
       const { lead_id, funnel_id } = data as { lead_id: string; funnel_id: string };
-      window.parent?.postMessage({ type: 'open-kviz', path: `/crm/funnel?funnel_id=${funnel_id}&lead_id=${lead_id}` }, '*');
-      navigate(`/crm/funnel?funnel_id=${funnel_id}&lead_id=${lead_id}`);
+      window.parent?.postMessage({ type: 'open-funnel', path: `/kviz/crm/funnel?funnel_id=${funnel_id}&lead_id=${lead_id}` }, location.origin);
     } else {
       const { ok: fo, data: fd } = await apiJ('GET', '/kviz/api/crm/funnels');
       const funnels = (fo && Array.isArray(fd) ? (fd as { id: string; name: string; is_active: boolean }[]).filter(f => f.is_active) : []);
@@ -1274,8 +1269,7 @@ export default function SchedulePage() {
     const { ok, data } = await apiJ('GET', `/kviz/api/crm/clients/${clientId}`);
     const hasDiet = ok && (data as Record<string,unknown>)?.dietitian_user_id;
     if (hasDiet) {
-      window.parent?.postMessage({ type: 'open-kviz', path: `/reports?section=dietitian&client_id=${clientId}` }, '*');
-      navigate(`/reports?section=dietitian&client_id=${clientId}`);
+      window.parent?.postMessage({ type: 'open-reports', path: `/kviz/reports?section=dietitian&client_id=${clientId}` }, location.origin);
     } else {
       const { ok: uo, data: ud } = await apiJ('GET', '/kviz/api/crm/users/dietitians');
       const users = (uo && Array.isArray(ud)) ? ud as { id: string; display_name: string }[] : [];
@@ -1744,16 +1738,9 @@ export default function SchedulePage() {
                                   </ContextMenu.Trigger>
                                   <ContextMenu.Portal>
                                     <ContextMenu.Content style={{ background: 'var(--surface,#fff)', border: '1px solid var(--border,#e2e8f0)', borderRadius: 8, padding: 4, minWidth: 200, boxShadow: '0 4px 16px rgba(0,0,0,.12)', zIndex: 2000, fontFamily: "'Manrope',system-ui,sans-serif", fontSize: 13, color: 'var(--text,#1a202c)' }}>
-                                      <ContextMenu.Item style={SS.cmItem} onSelect={() => openClientLead(b.client_id)}>Карточка клиента</ContextMenu.Item>
+                                      <ContextMenu.Item style={SS.cmItem} onSelect={() => setClientPopupId(b.client_id)}>Карточка клиента</ContextMenu.Item>
                                       <ContextMenu.Item style={SS.cmItem} onSelect={() => openDietReport(b.client_id)}>Отчёт диетолога</ContextMenu.Item>
-                                      <ContextMenu.Item style={SS.cmItem} onSelect={async () => {
-                                        const r = await fetch(`/kviz/api/crm/clients/${b.client_id}/lead`, { credentials: 'include' });
-                                        const lead = r.ok ? await r.json() : null;
-                                        if (lead?.id) {
-                                          window.dispatchEvent(new CustomEvent('crm-open-lead', { detail: lead.id }));
-                                          window.parent?.postMessage({ type: 'open-kviz', path: '/crm/funnel' }, '*');
-                                        } else { toast.info('Заявок нет'); }
-                                      }}>Заявка в воронке</ContextMenu.Item>
+                                      <ContextMenu.Item style={SS.cmItem} onSelect={() => openClientLead(b.client_id)}>Заявка в воронке</ContextMenu.Item>
                                       <ContextMenu.Separator style={{ height: 1, background: 'var(--border,#e2e8f0)', margin: '4px 0' }} />
                                       <ContextMenu.Sub>
                                         <ContextMenu.SubTrigger style={SS.cmItem}>Изменить статус ▸</ContextMenu.SubTrigger>
@@ -1851,8 +1838,7 @@ export default function SchedulePage() {
                 if (!ok) { toast.error((data as { error: string }).error || 'Ошибка'); return; }
                 const newLead = data as { id: string; funnel_id: string };
                 setLeadModalClientId(null);
-                window.parent?.postMessage({ type: 'open-kviz', path: `/crm/funnel?funnel_id=${newLead.funnel_id}&lead_id=${newLead.id}` }, '*');
-                navigate(`/crm/funnel?funnel_id=${newLead.funnel_id}&lead_id=${newLead.id}`);
+                window.parent?.postMessage({ type: 'open-funnel', path: `/kviz/crm/funnel?funnel_id=${newLead.funnel_id}&lead_id=${newLead.id}` }, location.origin);
               }}>Создать карточку</button>
             </div>
           </div>
@@ -1883,8 +1869,7 @@ export default function SchedulePage() {
                   if (!ok) { toast.error((data as { error: string }).error || 'Ошибка'); return; }
                   const cid = dietModalClientId;
                   setDietModalClientId(null);
-                  window.parent?.postMessage({ type: 'open-kviz', path: `/reports?section=dietitian&client_id=${cid}` }, '*');
-                  navigate(`/reports?section=dietitian&client_id=${cid}`);
+                  window.parent?.postMessage({ type: 'open-reports', path: `/kviz/reports?section=dietitian&client_id=${cid}` }, location.origin);
                 }}>Назначить и открыть отчёт</button>
               )}
             </div>

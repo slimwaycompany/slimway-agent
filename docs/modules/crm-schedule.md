@@ -24,6 +24,10 @@
 - RPC: `crm_booking_create`, `crm_booking_set_status`, `crm_booking_cancel`, `crm_booking_move`, `crm_day_hours(p_date)` → (is_open, open_time, close_time)
 
 ## Сделано
+### 03.12.2026 · task 124: ПКМ «Карточка клиента» → КК, «Заявка в воронке» → воронка через оболочку
+
+**`SchedulePage.tsx`**: ContextMenu «Карточка клиента» → `setClientPopupId(b.client_id)` (как до 120.5); «Заявка в воронке» → `openClientLead(client_id)`; `BookingDetailModal` «Карточка клиента» → `onClientPopup`; «Заявка в воронке» → `onOpenClientLead`; все кнопки окна записи — цвет `--accent`. Модалки создания лида и назначения диетолога — на `open-funnel`/`open-reports` вместо `open-kviz`+`navigate()`. **`ClientsPage.tsx`**: тип `clientLead` исправлен (`lead_id` вместо `id`, убрано поле `title`); кнопка «↪ Заявка» — `open-funnel` с `funnel_id`+`lead_id` вместо `crm-open-lead`+`open-kviz`. **`public/shell-app.js`**: добавлены обработчики `open-funnel` (показывает вкладку «Воронка», создаёт/обновляет iframe с переданным path) и `open-reports` (аналогично для «Отчёты»).
+
 ### 03.12.2026 · task 120.5: карточка 4 строки CSS grid, fixed emoji, openClientLead/openDietReport, name-colors
 
 **`SchedulePage.tsx`**: `BookingCard` переписан на `display:grid; grid-template-rows:repeat(4,1fr); height:100%`, каждая строка `align-items:center`; ФИО `text-transform:uppercase`; эмодзи в fixed-size ячейках `20×20px` (22×22 wide), `flex-wrap:nowrap`, overflow в `+N`; короткие карточки (<64px по высоте `dur*PX_PER_MIN`) — `repeat(3,1fr)`, строки 3+4 сливаются. Добавлены `nameColors` state + load on mount + apply на `document.documentElement` как CSS vars; `openClientLead(clientId)` — `GET /clients/:id/lead` по `client_id`, navigate + postMessage к родителю или create-lead modal; `openDietReport(clientId)` — проверяет `dietitian_user_id`, navigate к `/reports?section=dietitian&client_id=…` или assign-dietitian modal; `BookingDetailModal` — новые props `onOpenClientLead/onOpenDietReport`; ContextMenu «Карточка клиента» → `openClientLead`, «Отчёт диетолога» → `openDietReport`.
@@ -360,6 +364,10 @@
 - App.tsx: маршрут `/crm/schedule` → `SchedulePage`; check-mobile.js: добавлена секция `classes`.
 
 ## Открытые баги
+- **03.12.2026 — метки на карточке брони (Сергей, в следующий фикс после 120.5):** раньше автометки были прижаты к левому краю, ручные — к правому. Теперь и автоматические, и ручные метки начинаются с ЛЕВОГО края (каждый ряд — `justify-content: flex-start`), во всех трёх видах Расписания и в окне записи.
+**03.12.2026 — тред «Доделать хвосты пакета 120–122» (найдено по коду, ТЗ по «собирай»):**
+- **Нет строки для записи на нестандартное время (ТЗ 120, не сделано).** Шкала = только `getSlots(day_start, day_end, grid_step_minutes)` (`SchedulePage.tsx` ~1559, строки одинаковой высоты `rowH`). Нужно: метки шкалы блока на этот день = шаги сетки ∪ времена начала броней этого блока в этот день; высота строки = (следующая метка − текущая) × PX_PER_MIN (карточки позиционируются по минутам — не ломаются); клик по строке 13:15 открывает запись на 13:15. В другие дни строки нет. Поправить и список времени в форме записи (~593), если он строится из slots.
+
 - **03.12.2026 — проверить на проде** (ТЗ 120.1): батарейка и цвет этапа в BookingCard (пробный стенд нет — Сергей); мобильная вёрстка Настройки → Метки и Менеджер → Отметиться (`npm run check:mobile` не запускался, нет браузера).
 - **Старые метки** — исправлено в коммите 64aaf80 (is_archived filter везде), но `GET /client-auto-labels` и `GET /client-tags` теперь фильтруют `is_archived=false`. Проверить, что старые метки не видны в Настройках и Расписании.
 - **02.12.2026, ревью `4b7584d`:** ч.5 «Динамичный» — вес колонки по наличию записей добавлен (`flex: ${1+devBookings.length} 1 0`), но полная формула «пустая = 44 px» реализована через `minWidth: 44` а не фиксированной шириной. Работает — но не идеально по узким пустым колонкам.

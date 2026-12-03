@@ -18,7 +18,7 @@
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 16.11.2026 | task 48-4: trial_24h без подарка; safeDeleteDelayed — cancelled только после OK/404 |
 | CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 03.12.2026 | task 120.1: is_archived filter на метки, LabelsSection v2, основной абонемент (кнопка+lifecycle pause), фильтр «Заморожен» в Клиентах |
 | CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 02.12.2026 | task 121: убран прямой возврат; блок «Возвраты к проведению» с одобренными заявками из BP |
-| CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 03.12.2026 | task 120.5: карточка CSS grid 4 строки, emoji fixed 20px, openClientLead/openDietReport, name-colors в Настройках |
+| CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 03.12.2026 | task 124: ПКМ «Карточка клиента» → КК, «Заявка в воронке» → воронка, open-funnel/open-reports в shell |
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 03.12.2026 | task 120.1: настройка freeze_stage_id в Автоматизации; crm_leads.frozen_prev_* колонки готовы |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |
 | Агрегатор мессенджеров | `modules/aggregator.md` | Агрегатор мессенджеров | 🟡 | 30.11.2026 | task 118.2: отправка 404 (fix route), channel_id из чата, реалтайм SSE, инкрементальные сообщения, кнопка «Повторить»; ждёт SQL+env |

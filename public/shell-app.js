@@ -526,6 +526,40 @@
         if (fc) fc.src = d.path;
       }
     }
+    if (d.type === 'open-funnel') {
+      var fp2 = $('funnel-pane');
+      if (!fp2) return;
+      showTab('funnel');
+      if (d.path) {
+        var ffn = $('funnel-iframe');
+        if (ffn) {
+          ffn.src = d.path;
+        } else {
+          var fnRightId2 = $('side-fn-to-chats') ? 'side-fn-to-chats' : ($('side-fn-to-cashier') ? 'side-fn-to-cashier' : null);
+          lazyIframe('funnel-pane', 'funnel-iframe', d.path, fnRightId2);
+          funnelCreated = true;
+        }
+      }
+    }
+    if (d.type === 'open-reports') {
+      var rp2 = $('reports-pane');
+      if (!rp2) return;
+      showTab('reports');
+      if (d.path) {
+        var frep2 = $('reports-iframe');
+        if (frep2) {
+          frep2.src = d.path;
+        } else {
+          var sideToSettings2 = $('side-to-settings');
+          var newFrep = document.createElement('iframe');
+          newFrep.id = 'reports-iframe'; newFrep.className = 'frame';
+          newFrep.src = d.path; newFrep.setAttribute('allow', 'camera; clipboard-write');
+          if (sideToSettings2) rp2.insertBefore(newFrep, sideToSettings2);
+          else rp2.appendChild(newFrep);
+          reportsCreated = true;
+        }
+      }
+    }
     if (d.type === 'open-cashier') {
       showTab('cashier');
     }

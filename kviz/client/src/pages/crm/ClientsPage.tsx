@@ -714,7 +714,7 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
   const [unfreezeId, setUnfreezeId] = useState<string | null>(null);
   const [splitPlan, setSplitPlan] = useState<ClientPlan | null>(null);
   const [centerTab, setCenterTab] = useState<'important' | 'visits' | 'bookings'>('important');
-  const [clientLead, setClientLead] = useState<{ id: string; title: string | null; stage_id: string | null; funnel_id: string | null } | null | undefined>(undefined);
+  const [clientLead, setClientLead] = useState<{ lead_id: string; funnel_id: string | null; stage_id: string | null } | null | undefined>(undefined);
   const [visits, setVisits] = useState<{ id: string; source: 'crm'|'fitbase'; date: string; time: string|null; status: string; label: string|null }[] | null>(null);
   const [visitsTotal, setVisitsTotal] = useState(0);
   const [visitsFilter, setVisitsFilter] = useState<'all'|'attended'|'no_show'|'cancelled'>('all');
@@ -984,8 +984,8 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
                 <div style={{ marginBottom: 8 }}>
                   {clientLead ? (
                     <button className="cp-btn" style={{ fontSize: 12 }}
-                      onClick={() => { window.dispatchEvent(new CustomEvent('crm-open-lead', { detail: clientLead.id })); window.parent?.postMessage({ type: 'open-kviz', path: '/crm/funnel' }, '*'); }}>
-                      ↪ Заявка: {clientLead.title ?? 'открыть'}
+                      onClick={() => { window.parent?.postMessage({ type: 'open-funnel', path: `/kviz/crm/funnel?funnel_id=${clientLead.funnel_id}&lead_id=${clientLead.lead_id}` }, location.origin); }}>
+                      ↪ Заявка
                     </button>
                   ) : (
                     <span style={{ fontSize: 12, color: 'var(--text-3)' }}>Нет активной заявки</span>
