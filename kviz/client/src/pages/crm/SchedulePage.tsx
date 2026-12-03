@@ -271,10 +271,13 @@ function BookingCard({ b, showTime, cardStyle, progressPos, onStatusChange }: {
           </LabelTooltip>
         )}
         <div style={{ flex: 1, padding: `1px 3px 1px ${leftStripe ? 7 : 3}px`, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
-          {/* Name: Фамилия Имя, one line */}
-          <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: 1.3, flexShrink: 0 }}>
-            {stageDot && <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: stageDot, marginRight: 4, verticalAlign: 'middle', flexShrink: 0 }} />}
-            {name2}{showTime && <span style={{ fontWeight: 400, opacity: 0.7 }}> {bookingSlotTime(b.starts_at)}</span>}
+          {/* Name row + sessions count top-right */}
+          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 2, flexShrink: 0 }}>
+            <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: 1.3, minWidth: 0 }}>
+              {stageDot && <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: stageDot, marginRight: 4, verticalAlign: 'middle', flexShrink: 0 }} />}
+              {name2}{showTime && <span style={{ fontWeight: 400, opacity: 0.7 }}> {bookingSlotTime(b.starts_at)}</span>}
+            </div>
+            {sesStr && <span style={{ fontSize: 12, color: 'var(--text-2)', flexShrink: 0, lineHeight: 1.3 }}>{sesStr}</span>}
           </div>
           {/* Traffic light */}
           <Tooltip.Provider delayDuration={1000}>
@@ -297,7 +300,7 @@ function BookingCard({ b, showTime, cardStyle, progressPos, onStatusChange }: {
           {(autoEmojis.length > 0 || tagEmojis.length > 0) && (
             <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 'auto', overflow: 'hidden', flexShrink: 0, lineHeight: 1 }}>
               {autoEmojis.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', maxWidth: '62%', gap: 0, fontSize: 18 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', maxWidth: '62%', gap: 4, fontSize: 18 }}>
                   {autoLabels.filter(a => a.emoji).slice(0, 8).map((a, i) => (
                     <LabelTooltip key={i} emoji={a.emoji} name={a.name} description={a.description} appear_text={a.appear_text} disappear_text={a.disappear_text} params={a.params} isAuto={true}>
                       {a.emoji}
@@ -307,7 +310,7 @@ function BookingCard({ b, showTime, cardStyle, progressPos, onStatusChange }: {
                 </div>
               )}
               {tagEmojis.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', maxWidth: '38%', gap: 0, fontSize: 18, justifyContent: 'flex-end' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', maxWidth: '38%', gap: 4, fontSize: 18, justifyContent: 'flex-end' }}>
                   {tagLabels.filter(t => t.emoji).slice(0, 6).map((t, i) => (
                     <LabelTooltip key={i} emoji={t.emoji ?? null} name={t.name} description={t.description} appear_text={t.appear_text} disappear_text={t.disappear_text} isAuto={false}>
                       {t.emoji}

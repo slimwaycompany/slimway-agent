@@ -2069,34 +2069,44 @@ function LeadTagsSection() {
 
 // ── CRM: Client Tags ───────────────────────────────────────────────────────────
 
-interface ClientTagRow { id: string; name: string; short_name: string | null; color: string | null; card_style: string; only_dietitian: boolean; sort: number; is_system: boolean; is_active: boolean }
+interface ClientTagRow {
+  id: string; name: string; emoji: string | null;
+  description: string | null; appear_text: string | null; disappear_text: string | null;
+  sort: number; is_active: boolean;
+}
+interface AutoLabelRow {
+  code: string; name: string; emoji: string | null; short_name: string; color: string; sort: number;
+  is_active: boolean; params: Record<string, unknown>;
+  description: string | null; appear_text: string | null; disappear_text: string | null;
+}
 
-const AL_PARAM_LABELS: Record<string, Record<string, string>> = {
-  new_client:    { visits: 'Визитов до «нового»' },
-  plan_ending:   { sessions: 'Осталось сеансов', days: 'Осталось дней' },
-  no_visits:     { days: 'Дней без визитов' },
-  weight_plateau: { kg: 'Порог разницы кг' },
-  irregular:     { per_week: 'Визитов/нед', weeks: 'Недель' },
-  measure_body:  { min_plan_days: 'Мин. дней абонемента' },
+const AL_PARAM_DEFS: Record<string, Array<{ key: string; label: string; type: 'number' | 'select'; opts?: [string, string][] }>> = {
+  renewal_talk: [{ key: 'sessions_left', label: 'Порог (осталось сеансов)', type: 'number' }],
+  weight_stuck: [{ key: 'grams', label: 'Порог разницы веса (г)', type: 'number' }],
+  inbody_due:   [{ key: 'days', label: 'Интервал (дней)', type: 'number' }],
+  partial_paid: [],
+  body_due:     [{ key: 'days', label: 'Интервал (дней)', type: 'number' }],
+  rare_visits:  [{ key: 'per_week', label: 'Порог визитов/нед', type: 'number' }],
+  review_ask:   [{ key: 'mode', label: 'На каком сеансе', type: 'select', opts: [['penultimate', 'Предпоследнем'], ['last', 'Последнем']] }],
 };
 
-const BLOCKED_AL = new Set(['debt', 'payment_overdue']);
-
-interface AutoLabelNameEdit { name: string; short_name: string }
-
 function LabelsSection() {
-  const [tags, setTags]       = useState<ClientTagRow[]>([]);
-  const [autoLabels, setAutoLabels] = useState<{ code: string; name: string; short_name: string; color: string; sort: number; is_active: boolean; params: Record<string,number>; emoji: string | null; card_style: string | null }[]>([]);
-  const [autoEdits, setAutoEdits]   = useState<Record<string, Record<string, string>>>({});
-  const [nameEdits, setNameEdits]   = useState<Record<string, AutoLabelNameEdit>>({});
-  const [inbodyDays, setInbodyDays] = useState('7');
-  const [bodyDays, setBodyDays]     = useState('7');
-  const [err, setErr]         = useState('');
-  const [newName, setNewName]   = useState('');
-  const [newColor, setNewColor] = useState('#02BDB6');
-  const [newShortName, setNewShortName] = useState('');
-  const [newCardStyle, setNewCardStyle] = useState<'none'|'fill'|'outline'>('none');
-  const [newOnlyDietitian, setNewOnlyDietitian] = useState(false);
+  const [tags, setTags]           = useState<ClientTagRow[]>([]);
+  const [autoLabels, setAutoLabels] = useState<AutoLabelRow[]>([]);
+  // local editable text state per auto-label: { name, appear_text, disappear_text, description }
+  const [alTexts, setAlTexts]     = useState<Record<string, { name: string; description: string; appear_text: string; disappear_text: string }>>({});
+  // local param edits per auto-label
+  const [alParams, setAlParams]   = useState<Record<string, Record<string, string>>>({});
+  // expanded auto-label (shows detail fields)
+  const [alOpen, setAlOpen]       = useState<string | null>(null);
+  // create form
+  const [newName, setNewName]     = useState('');
+  const [newEmoji, setNewEmoji]   = useState('');
+  const [newDesc, setNewDesc]     = useState('');
+  // editing tag id
+  const [editId, setEditId]       = useState<string | null>(null);
+  const [editData, setEditData]   = useState<Partial<ClientTagRow>>({});
+  const [err, setErr]             = useState('');
 
   async function load() {
     const [tagsR, alR] = await Promise.all([
@@ -2105,190 +2115,153 @@ function LabelsSection() {
     ]);
     if (Array.isArray(tagsR)) setTags(tagsR as ClientTagRow[]);
     if (Array.isArray(alR)) {
-      const rows = alR as typeof autoLabels;
+      const rows = alR as AutoLabelRow[];
       setAutoLabels(rows);
-      const edits: Record<string, Record<string, string>> = {};
-      const names: Record<string, AutoLabelNameEdit> = {};
+      const texts: typeof alTexts = {};
+      const params: typeof alParams = {};
       for (const r of rows) {
-        edits[r.code] = Object.fromEntries(Object.entries(r.params || {}).map(([k, v]) => [k, String(v)]));
-        names[r.code] = { name: r.name, short_name: r.short_name };
+        texts[r.code] = { name: r.name, description: r.description ?? '', appear_text: r.appear_text ?? '', disappear_text: r.disappear_text ?? '' };
+        params[r.code] = Object.fromEntries(Object.entries(r.params || {}).map(([k, v]) => [k, String(v)]));
       }
-      setAutoEdits(edits);
-      setNameEdits(names);
-      const ib = rows.find(r => r.code === 'measure_inbody');
-      const bd = rows.find(r => r.code === 'measure_body');
-      if (ib) setInbodyDays(String(ib.params?.days ?? 7));
-      if (bd) setBodyDays(String(bd.params?.days ?? 7));
+      setAlTexts(texts);
+      setAlParams(params);
     }
   }
   useEffect(() => { load(); }, []);
 
   async function saveAL(code: string, patch: Record<string, unknown>) {
     const { ok, data } = await api('PATCH', `/kviz/api/crm/client-auto-labels/${code}`, patch);
-    if (ok) load();
-    else toast.error((data as { error?: string }).error || 'Ошибка');
+    if (!ok) toast.error((data as { error?: string }).error || 'Ошибка');
+    else { load(); toast.success('Сохранено'); }
   }
 
-  async function saveInterval(code: string, days: string) {
-    const n = Number(days);
-    if (!Number.isFinite(n) || n < 1 || n > 365) { toast.error('Интервал: 1–365 дней'); return; }
-    await saveAL(code, { params: { days: n } });
+  async function saveALTexts(code: string) {
+    const t = alTexts[code];
+    if (!t || !t.name.trim()) { toast.error('Укажите название'); return; }
+    await saveAL(code, { name: t.name.trim(), description: t.description || null, appear_text: t.appear_text || null, disappear_text: t.disappear_text || null });
   }
 
   async function saveALParams(code: string) {
-    const rawEdits = autoEdits[code] || {};
-    const params: Record<string, number> = {};
-    for (const [k, v2] of Object.entries(rawEdits)) {
-      const n = Number(v2);
-      if (!Number.isFinite(n)) { toast.error(`Неверное значение для «${k}»`); return; }
-      params[k] = n;
+    const defs = AL_PARAM_DEFS[code] || [];
+    const params: Record<string, unknown> = {};
+    for (const def of defs) {
+      const val = alParams[code]?.[def.key] ?? '';
+      if (def.type === 'select') { params[def.key] = val; }
+      else {
+        const n = Number(val);
+        if (!Number.isFinite(n)) { toast.error(`Укажите значение для «${def.label}»`); return; }
+        params[def.key] = n;
+      }
     }
     await saveAL(code, { params });
-  }
-
-  async function saveALName(code: string) {
-    const ne = nameEdits[code];
-    if (!ne) return;
-    const name = ne.name.trim();
-    const sn   = ne.short_name.trim();
-    if (!name) { toast.error('Укажите название'); return; }
-    if (!sn)   { toast.error('Укажите короткое название'); return; }
-    await saveAL(code, { name, short_name: sn });
   }
 
   async function createTag() {
     if (!newName.trim()) return;
     const { ok, data } = await api('POST', '/kviz/api/crm/client-tags', {
-      name: newName.trim(), color: newColor,
-      short_name: newShortName.trim() || null,
-      card_style: newCardStyle, only_dietitian: newOnlyDietitian,
+      name: newName.trim(), emoji: newEmoji.trim() || null, description: newDesc.trim() || null,
     });
-    if (!ok) { setErr(data?.error ?? 'Ошибка'); return; }
-    setNewName(''); setNewShortName(''); load();
+    if (!ok) { setErr((data as { error?: string }).error ?? 'Ошибка'); return; }
+    setNewName(''); setNewEmoji(''); setNewDesc(''); load();
   }
 
-  async function delTag(tag: ClientTagRow) {
-    if (tag.is_system) { setErr('Системные метки нельзя удалить'); return; }
-    if (!await showConfirm(`Удалить метку «${tag.name}»?`)) return;
-    const { ok, data } = await api('DELETE', `/kviz/api/crm/client-tags/${tag.id}`);
-    if (!ok) { setErr(data?.error ?? 'Ошибка'); return; }
+  async function archiveTag(id: string) {
+    const { ok, data } = await api('PATCH', `/kviz/api/crm/client-tags/${id}`, { is_archived: true });
+    if (!ok) { setErr((data as { error?: string }).error ?? 'Ошибка'); return; }
     load();
   }
 
-  function txHex(hex: string): string {
-    if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return '#1a202c';
-    const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
-    return 0.2126 * (r / 255) + 0.7152 * (g / 255) + 0.0722 * (b / 255) > 0.4 ? '#1a202c' : '#ffffff';
+  async function saveTagEdit(id: string) {
+    const { ok, data } = await api('PATCH', `/kviz/api/crm/client-tags/${id}`, editData);
+    if (!ok) { setErr((data as { error?: string }).error ?? 'Ошибка'); return; }
+    setEditId(null); load();
   }
+
+  const textaStyle: React.CSSProperties = { ...S.inp, width: '100%', resize: 'vertical' as const, minHeight: 44, padding: '6px 8px', fontSize: 12, lineHeight: 1.4 };
 
   return (
     <div style={S.section}>
-      {/* Интервал замеров */}
-      <div style={{ marginBottom: 24 }}>
-        <div style={S.subTitle}>Интервал замеров</div>
-        <div style={{ display: 'flex', gap: 24, marginTop: 10, flexWrap: 'wrap' }}>
-          <div>
-            <label style={S.label}>InBody — каждые N дней</label>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <input type="number" min={1} max={365} style={{ ...S.inp, width: 80 }}
-                value={inbodyDays} onChange={e => setInbodyDays(e.target.value)} />
-              <button style={S.editBtn} onClick={() => saveInterval('measure_inbody', inbodyDays)}>Сохранить</button>
-            </div>
-          </div>
-          <div>
-            <label style={S.label}>Замер тела — каждые N дней</label>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <input type="number" min={1} max={365} style={{ ...S.inp, width: 80 }}
-                value={bodyDays} onChange={e => setBodyDays(e.target.value)} />
-              <button style={S.editBtn} onClick={() => saveInterval('measure_body', bodyDays)}>Сохранить</button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Системные метки */}
-      <div style={{ marginBottom: 24 }}>
-        <div style={S.subTitle}>Системные метки</div>
-        <div style={{ marginTop: 6, marginBottom: 10, fontSize: 12, color: 'var(--text-2)' }}>
-          Считаются автоматически при открытии расписания и списка клиентов.
-        </div>
+      {/* ── Автоматические метки ── */}
+      <div style={{ marginBottom: 28 }}>
+        <div style={S.subTitle}>Автоматические</div>
+        <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>Ставятся и снимаются автоматически по правилам.</div>
         <div style={S.list}>
           {autoLabels.map(row => {
-            const paramDefs = AL_PARAM_LABELS[row.code] || {};
-            const edits = autoEdits[row.code] || {};
-            const ne = nameEdits[row.code] || { name: row.name, short_name: row.short_name };
-            const isBlocked = BLOCKED_AL.has(row.code);
-            const isInterval = row.code === 'measure_inbody' || row.code === 'measure_body';
+            const defs = AL_PARAM_DEFS[row.code] || [];
+            const isOpen = alOpen === row.code;
+            const t = alTexts[row.code] || { name: row.name, description: '', appear_text: '', disappear_text: '' };
+            const p = alParams[row.code] || {};
             return (
-              <div key={row.code} style={{ ...S.row, flexDirection: 'column', alignItems: 'flex-start', gap: 8 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', flexWrap: 'wrap' }}>
-                  {/* Preview chip */}
-                  <span style={{ display: 'inline-block', background: row.color, color: txHex(row.color), padding: '2px 8px', borderRadius: 4, fontSize: 11, fontWeight: 700, flexShrink: 0 }}>
-                    {ne.short_name || row.short_name}
-                  </span>
-                  {/* Editable name */}
-                  <input
-                    style={{ ...S.inp, flex: 1, minWidth: 120, fontSize: 13, fontWeight: 500 }}
-                    value={ne.name}
-                    onChange={e => setNameEdits(prev => ({ ...prev, [row.code]: { ...ne, name: e.target.value } }))}
-                    onBlur={() => saveALName(row.code)}
-                    onKeyDown={e => e.key === 'Enter' && saveALName(row.code)}
-                  />
-                  {/* Editable short name */}
-                  <input
-                    style={{ ...S.inp, width: 70, fontSize: 11 }}
-                    value={ne.short_name}
-                    placeholder="Аббр."
-                    maxLength={12}
-                    onChange={e => setNameEdits(prev => ({ ...prev, [row.code]: { ...ne, short_name: e.target.value } }))}
-                    onBlur={() => saveALName(row.code)}
-                    onKeyDown={e => e.key === 'Enter' && saveALName(row.code)}
-                  />
-                  {/* Toggle */}
-                  {isBlocked
-                    ? <span style={{ fontSize: 11, color: 'var(--text-3)', flexShrink: 0 }}>Включится, когда в Кассе появятся предоплата и рассрочка</span>
-                    : (
-                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer', flexShrink: 0 }}>
-                        <input type="checkbox" checked={row.is_active}
-                          onChange={e => saveAL(row.code, { is_active: e.target.checked })} />
-                        {row.is_active ? 'Вкл' : 'Выкл'}
-                      </label>
-                    )}
-                  {/* Emoji */}
-                  <input
-                    style={{ ...S.inp, width: 50, fontSize: 16, textAlign: 'center', padding: '2px 4px' }}
-                    value={row.emoji ?? ''}
-                    placeholder="🏷"
-                    title="Эмодзи"
-                    onChange={e => setAutoLabels(prev => prev.map(r => r.code === row.code ? { ...r, emoji: e.target.value } : r))}
-                    onBlur={e => saveAL(row.code, { emoji: e.target.value || null })} />
-                  {/* Card style */}
-                  <select value={row.card_style ?? 'none'}
-                    style={{ ...S.inp, width: 100, padding: '3px 6px', fontSize: 11 }}
-                    onChange={e => { const v = e.target.value; setAutoLabels(prev => prev.map(r => r.code === row.code ? { ...r, card_style: v } : r)); saveAL(row.code, { card_style: v }); }}>
-                    <option value="none">— карточка</option>
-                    <option value="fill">Заливка</option>
-                    <option value="outline">Контур</option>
-                  </select>
-                  {/* Color */}
-                  <input type="color" value={row.color}
-                    style={{ width: 32, height: 24, padding: 1, border: '1px solid var(--border)', borderRadius: 4, cursor: 'pointer', flexShrink: 0 }}
-                    onChange={e => setAutoLabels(prev => prev.map(r => r.code === row.code ? { ...r, color: e.target.value } : r))}
-                    onBlur={e => saveAL(row.code, { color: e.target.value })} />
+              <div key={row.code} style={{ ...S.row, flexDirection: 'column', alignItems: 'stretch', gap: 0, padding: 0 }}>
+                {/* Header row */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', cursor: 'pointer' }}
+                  onClick={() => setAlOpen(isOpen ? null : row.code)}>
+                  <span style={{ fontSize: 24, lineHeight: 1, flexShrink: 0, minWidth: 28 }}>{row.emoji ?? '🏷'}</span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, fontSize: 14, color: 'var(--text)' }}>{row.name}</div>
+                    {row.appear_text && <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{row.appear_text}</div>}
+                  </div>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer', flexShrink: 0 }} onClick={e => e.stopPropagation()}>
+                    <input type="checkbox" checked={row.is_active} onChange={e => saveAL(row.code, { is_active: e.target.checked })} />
+                    {row.is_active ? 'Вкл' : 'Выкл'}
+                  </label>
+                  <span style={{ fontSize: 11, color: 'var(--text-3)', flexShrink: 0 }}>{isOpen ? '▲' : '▼'}</span>
                 </div>
-                {/* Params (not for interval codes — those are managed above) */}
-                {!isInterval && Object.keys(paramDefs).length > 0 && !isBlocked && (
-                  <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', paddingLeft: 4 }}>
-                    {Object.entries(paramDefs).map(([key, label]) => (
-                      <div key={key} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                        <label style={{ fontSize: 11, color: 'var(--text-3)' }}>{label}</label>
-                        <input type="number" step={key === 'kg' ? 0.1 : 1}
-                          style={{ ...S.inp, width: 70, padding: '4px 6px' }}
-                          value={edits[key] ?? ''}
-                          onChange={e => setAutoEdits(prev => ({ ...prev, [row.code]: { ...(prev[row.code] || {}), [key]: e.target.value } }))} />
+                {/* Expanded */}
+                {isOpen && (
+                  <div style={{ padding: '0 12px 12px', borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                      <div style={{ flex: 1, minWidth: 120 }}>
+                        <label style={S.label}>Эмодзи</label>
+                        <input style={{ ...S.inp, width: 60, fontSize: 18, textAlign: 'center' }}
+                          value={row.emoji ?? ''} placeholder="🏷"
+                          onChange={e => setAutoLabels(prev => prev.map(r => r.code === row.code ? { ...r, emoji: e.target.value } : r))}
+                          onBlur={e => saveAL(row.code, { emoji: e.target.value || null })} />
                       </div>
-                    ))}
-                    <button style={S.editBtn} onClick={() => saveALParams(row.code)}>Сохранить</button>
+                      <div style={{ flex: 3, minWidth: 160 }}>
+                        <label style={S.label}>Название</label>
+                        <input style={{ ...S.inp, width: '100%' }} value={t.name}
+                          onChange={e => setAlTexts(prev => ({ ...prev, [row.code]: { ...t, name: e.target.value } }))} />
+                      </div>
+                    </div>
+                    <div>
+                      <label style={S.label}>Что значит</label>
+                      <textarea style={textaStyle} value={t.description}
+                        onChange={e => setAlTexts(prev => ({ ...prev, [row.code]: { ...t, description: e.target.value } }))} />
+                    </div>
+                    <div>
+                      <label style={S.label}>Когда появляется</label>
+                      <textarea style={textaStyle} value={t.appear_text}
+                        onChange={e => setAlTexts(prev => ({ ...prev, [row.code]: { ...t, appear_text: e.target.value } }))} />
+                    </div>
+                    <div>
+                      <label style={S.label}>Когда исчезает</label>
+                      <textarea style={textaStyle} value={t.disappear_text}
+                        onChange={e => setAlTexts(prev => ({ ...prev, [row.code]: { ...t, disappear_text: e.target.value } }))} />
+                    </div>
+                    <button style={{ ...S.editBtn, alignSelf: 'flex-start' }} onClick={() => saveALTexts(row.code)}>Сохранить тексты</button>
+                    {defs.length > 0 && (
+                      <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+                        <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8, color: 'var(--text-2)' }}>Параметры правила</div>
+                        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                          {defs.map(def => (
+                            <div key={def.key} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                              <label style={S.label}>{def.label}</label>
+                              {def.type === 'select' ? (
+                                <select style={{ ...S.inp, width: 160 }} value={p[def.key] ?? ''}
+                                  onChange={e => setAlParams(prev => ({ ...prev, [row.code]: { ...(prev[row.code] || {}), [def.key]: e.target.value } }))}>
+                                  {(def.opts || []).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                                </select>
+                              ) : (
+                                <input type="number" style={{ ...S.inp, width: 90 }} value={p[def.key] ?? ''}
+                                  onChange={e => setAlParams(prev => ({ ...prev, [row.code]: { ...(prev[row.code] || {}), [def.key]: e.target.value } }))} />
+                              )}
+                            </div>
+                          ))}
+                          <button style={S.editBtn} onClick={() => saveALParams(row.code)}>Сохранить</button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -2297,40 +2270,79 @@ function LabelsSection() {
         </div>
       </div>
 
-      {/* Ручные метки */}
+      {/* ── Ручные метки ── */}
       <div>
-        <div style={S.subTitle}>Ручные метки</div>
+        <div style={S.subTitle}>Ручные</div>
         {err && <div style={{ ...S.errBox, marginTop: 8 }}>{err}<button style={{ marginLeft: 8, background: 'none', border: 'none', cursor: 'pointer' }} onClick={() => setErr('')}>✕</button></div>}
-        <div style={{ display: 'flex', gap: 8, marginTop: 10, marginBottom: 12, flexWrap: 'wrap' }}>
-          <input style={{ ...S.inp, flex: 1, minWidth: 140 }} placeholder="Название метки" value={newName}
-            onChange={e => setNewName(e.target.value)} onKeyDown={e => e.key === 'Enter' && createTag()} />
-          <input style={{ ...S.inp, width: 70 }} placeholder="Аббр." maxLength={4} value={newShortName}
-            onChange={e => setNewShortName(e.target.value)} title="Краткое название (1–4 знака)" />
-          <input type="color" value={newColor} onChange={e => setNewColor(e.target.value)}
-            style={{ width: 36, height: 36, padding: 2, border: '1px solid var(--border)', borderRadius: 6, cursor: 'pointer' }} title="Цвет метки" />
-          <select value={newCardStyle} onChange={e => setNewCardStyle(e.target.value as 'none'|'fill'|'outline')} style={{ ...S.inp, width: 110 }}>
-            <option value="none">— стиль карточки</option>
-            <option value="fill">Заливка</option>
-            <option value="outline">Контур</option>
-          </select>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, whiteSpace: 'nowrap' }}>
-            <input type="checkbox" checked={newOnlyDietitian} onChange={e => setNewOnlyDietitian(e.target.checked)} />
-            Только диетолог
-          </label>
-          <button style={S.addBtn} onClick={createTag}>+ Метка</button>
+        {/* Create form */}
+        <div style={{ display: 'flex', gap: 8, marginTop: 10, marginBottom: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <div>
+            <label style={S.label}>Эмодзи</label>
+            <input style={{ ...S.inp, width: 60, fontSize: 18, textAlign: 'center' }} placeholder="🏷" value={newEmoji}
+              onChange={e => setNewEmoji(e.target.value)} />
+          </div>
+          <div style={{ flex: 2, minWidth: 120 }}>
+            <label style={S.label}>Название</label>
+            <input style={{ ...S.inp, width: '100%' }} placeholder="Название метки" value={newName}
+              onChange={e => setNewName(e.target.value)} onKeyDown={e => e.key === 'Enter' && createTag()} />
+          </div>
+          <div style={{ flex: 3, minWidth: 160 }}>
+            <label style={S.label}>Что значит (необязательно)</label>
+            <input style={{ ...S.inp, width: '100%' }} placeholder="Описание" value={newDesc}
+              onChange={e => setNewDesc(e.target.value)} />
+          </div>
+          <button style={{ ...S.addBtn, flexShrink: 0 }} onClick={createTag}>+ Метка</button>
         </div>
         <div style={S.list}>
           {tags.map(t => (
-            <div key={t.id} style={S.row}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, flexWrap: 'wrap' }}>
-                {t.color && <span style={{ width: 12, height: 12, borderRadius: '50%', background: t.color, flexShrink: 0 }} />}
-                <span style={{ fontSize: 13, color: 'var(--text)', fontWeight: 500 }}>{t.name}</span>
-                {t.short_name && <span style={{ fontSize: 11, color: 'var(--text-3)' }}>[{t.short_name}]</span>}
-                {t.card_style !== 'none' && <span style={S.badge}>{t.card_style === 'fill' ? 'заливка' : 'контур'}</span>}
-                {t.only_dietitian && <span style={{ ...S.badge, background: '#ede9fe', color: '#7c3aed' }}>диетолог</span>}
-                {t.is_system && <span style={S.badge}>системная</span>}
-              </div>
-              {!t.is_system && <button style={S.delBtn} onClick={() => delTag(t)}>Удалить</button>}
+            <div key={t.id} style={{ ...S.row, flexDirection: 'column', alignItems: 'stretch', gap: 0, padding: 0 }}>
+              {editId === t.id ? (
+                <div style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                    <div>
+                      <label style={S.label}>Эмодзи</label>
+                      <input style={{ ...S.inp, width: 60, fontSize: 18, textAlign: 'center' }}
+                        value={editData.emoji ?? ''} onChange={e => setEditData(d => ({ ...d, emoji: e.target.value || null }))} />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 120 }}>
+                      <label style={S.label}>Название</label>
+                      <input style={{ ...S.inp, width: '100%' }} value={editData.name ?? ''}
+                        onChange={e => setEditData(d => ({ ...d, name: e.target.value }))} />
+                    </div>
+                  </div>
+                  <div>
+                    <label style={S.label}>Что значит</label>
+                    <textarea style={textaStyle} value={editData.description ?? ''}
+                      onChange={e => setEditData(d => ({ ...d, description: e.target.value }))} />
+                  </div>
+                  <div>
+                    <label style={S.label}>Когда появляется</label>
+                    <textarea style={textaStyle} value={editData.appear_text ?? ''}
+                      onChange={e => setEditData(d => ({ ...d, appear_text: e.target.value }))} />
+                  </div>
+                  <div>
+                    <label style={S.label}>Когда исчезает</label>
+                    <textarea style={textaStyle} value={editData.disappear_text ?? ''}
+                      onChange={e => setEditData(d => ({ ...d, disappear_text: e.target.value }))} />
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button style={S.editBtn} onClick={() => saveTagEdit(t.id)}>Сохранить</button>
+                    <button style={S.editBtn} onClick={() => setEditId(null)}>Отмена</button>
+                  </div>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px' }}>
+                  <span style={{ fontSize: 24, lineHeight: 1, flexShrink: 0, minWidth: 28 }}>{t.emoji ?? '🏷'}</span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, fontSize: 14, color: 'var(--text)' }}>{t.name}</div>
+                    {t.description && <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 1 }}>{t.description}</div>}
+                  </div>
+                  <div style={S.rowActions}>
+                    <button style={S.editBtn} onClick={() => { setEditId(t.id); setEditData({ name: t.name, emoji: t.emoji, description: t.description, appear_text: t.appear_text, disappear_text: t.disappear_text }); }}>Изменить</button>
+                    <button style={S.delBtn} onClick={async () => { if (await showConfirm(`Перенести метку «${t.name}» в архив?`)) archiveTag(t.id); }}>В архив</button>
+                  </div>
+                </div>
+              )}
             </div>
           ))}
           {tags.length === 0 && <div style={S.empty}>Ручные метки не созданы</div>}

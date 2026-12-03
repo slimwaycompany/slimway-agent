@@ -20,7 +20,7 @@ interface AutoRule {
 interface Condition { type: string; params: Record<string, string | number> }
 interface TaskAction { type_id: string | null; text: string; due_in_hours: number; responsible: string }
 interface RunStats { matched: number; moved: number; created: number; skipped: number }
-interface AutoSettings { min_plan_price: number; manual_hold_hours: number }
+interface AutoSettings { min_plan_price: number; manual_hold_hours: number; freeze_stage_id: string | null }
 interface LogEntry {
   id: string; rule_id: string; rule_name: string; lead_id: string | null;
   lead_title: string | null; action: string; mode: string;
@@ -476,7 +476,7 @@ export default function AutomationSettings() {
   const [funnels, setFunnels]   = useState<Funnel[]>([]);
   const [stages, setStages]     = useState<Stage[]>([]);
   const [taskTypes, setTaskTypes] = useState<TaskType[]>([]);
-  const [settings, setSettings] = useState<AutoSettings>({ min_plan_price: 40000, manual_hold_hours: 24 });
+  const [settings, setSettings] = useState<AutoSettings>({ min_plan_price: 40000, manual_hold_hours: 24, freeze_stage_id: null });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [settingsDraft, setSettingsDraft] = useState<AutoSettings | null>(null);
@@ -622,6 +622,19 @@ export default function AutomationSettings() {
             <input style={{ ...inp, width: 100 }} type="number" min="0"
               value={settingsDraft.manual_hold_hours}
               onChange={e => setSettingsDraft(d => d ? { ...d, manual_hold_hours: Number(e.target.value) } : d)} />
+            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 4, marginTop: 10 }}>Куда переносить замороженных клиентов</label>
+            <select style={{ ...inp, width: 240 }}
+              value={settingsDraft.freeze_stage_id ?? ''}
+              onChange={e => setSettingsDraft(d => d ? { ...d, freeze_stage_id: e.target.value || null } : d)}>
+              <option value="">— не переносить —</option>
+              {funnels.map(f => (
+                <optgroup key={f.id} label={f.name}>
+                  {stages.filter(s => s.funnel_id === f.id).map(s => (
+                    <option key={s.id} value={s.id}>{s.name}</option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
             <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
               <button onClick={saveSettings} disabled={settingsSaving} style={{ padding: '7px 16px', background: 'var(--primary)', color: 'var(--on-primary)', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 700, cursor: settingsSaving ? 'wait' : 'pointer', fontFamily: 'inherit' }}>{settingsSaving ? '…' : 'Сохранить'}</button>
               <button onClick={() => setSettingsOpen(false)} style={{ padding: '7px 14px', background: 'none', border: '1px solid var(--border)', borderRadius: 8, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit', color: 'var(--text)' }}>Отмена</button>
