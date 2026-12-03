@@ -173,13 +173,14 @@ const STATUS_RU: Record<string, string> = { active: 'активен', not_activa
 const PX_PER_MIN = 2.47; // 1.9 × 1.3 per task 120
 const TIME_W = 44;
 const DEV_W  = 96;
+const WIDE_DEV_W = Math.max(220, Math.round(DEV_W * 1.4)); // 220px min per ТЗ 120.3
 const HDR_H  = 26;
 const BLK_H  = 32;
 
 // ── BookingCard ───────────────────────────────────────────────────────────────
 
-function BookingCard({ b, showTime, onStatusChange }: {
-  b: BookingData; showTime?: boolean;
+function BookingCard({ b, showTime, isWide, onStatusChange }: {
+  b: BookingData; showTime?: boolean; isWide?: boolean;
   onStatusChange?: () => void;
 }) {
   const isAttended = b.status === 'attended';
@@ -199,10 +200,6 @@ function BookingCard({ b, showTime, onStatusChange }: {
     const { ok } = await apiJ('POST', `/kviz/api/crm/schedule/bookings/${b.id}/status`, { status: s, only_this: true });
     if (ok) onStatusChange?.();
   }
-
-  const sesStr = (b.sessions_total ?? 0) > 0 && b.session_no != null
-    ? `${b.session_no}/${b.sessions_total}`
-    : null;
 
   // Max 2 rows of emoji: auto (left) + tags (right), overflow +N
   const MAX_EMOJI = 8;
@@ -224,12 +221,11 @@ function BookingCard({ b, showTime, onStatusChange }: {
       )}
       {/* Content */}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: `1px 3px 1px ${leftStripe ? 7 : 3}px`, minHeight: 0, overflow: 'hidden' }}>
-        {/* Name row + session counter */}
-        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 2, flexShrink: 0 }}>
-          <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: 1.3, minWidth: 0 }}>
+        {/* Name row */}
+        <div style={{ display: 'flex', alignItems: 'flex-start', flexShrink: 0 }}>
+          <div style={{ fontWeight: 700, fontSize: isWide ? 16 : 14, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: 1.3, minWidth: 0 }}>
             {name2}{showTime && <span style={{ fontWeight: 400, opacity: 0.7 }}> {bookingSlotTime(b.starts_at)}</span>}
           </div>
-          {sesStr && <span style={{ fontSize: 12, color: 'var(--text-2)', flexShrink: 0, lineHeight: 1.3 }}>{sesStr}</span>}
         </div>
         {/* Traffic light */}
         <Tooltip.Provider delayDuration={1000}>
@@ -252,7 +248,7 @@ function BookingCard({ b, showTime, onStatusChange }: {
         {(autoVisible.length > 0 || tagVisible.length > 0) && (
           <div style={{ marginTop: 'auto', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexShrink: 0, lineHeight: 1, overflow: 'hidden' }}>
             {autoVisible.length > 0 && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 2, fontSize: 16, maxHeight: 40, overflow: 'hidden' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 2, fontSize: isWide ? 18 : 16, maxHeight: isWide ? 46 : 40, overflow: 'hidden' }}>
                 {autoVisible.map((a, i) => (
                   <LabelTooltip key={i} emoji={a.emoji} name={a.name} description={a.description} appear_text={a.appear_text} disappear_text={a.disappear_text} params={a.params} isAuto={true}>
                     {a.emoji}
@@ -266,7 +262,7 @@ function BookingCard({ b, showTime, onStatusChange }: {
               </div>
             )}
             {tagVisible.length > 0 && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 2, fontSize: 16, justifyContent: 'flex-end', maxHeight: 40, overflow: 'hidden' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 2, fontSize: isWide ? 18 : 16, justifyContent: 'flex-end', maxHeight: isWide ? 46 : 40, overflow: 'hidden' }}>
                 {tagVisible.map((t, i) => (
                   <LabelTooltip key={i} emoji={t.emoji ?? null} name={t.name} description={t.description} appear_text={t.appear_text} disappear_text={t.disappear_text} isAuto={false}>
                     {t.emoji}
@@ -1415,7 +1411,7 @@ export default function SchedulePage() {
           {(() => {
             const isWide    = uiPrefs.schedule_view === 'wide';
             const isDynamic = uiPrefs.schedule_view === 'dynamic';
-            const devW = isWide ? Math.round(DEV_W * 1.4) : DEV_W;
+            const devW = isWide ? WIDE_DEV_W : DEV_W;
             return dayData.blocks.map(block => {
             const cfg = blockCfg[block.type_code] || { showCancelled: false, showRepair: false, extraVirtual: 0 };
             const slots = getSlots(dayData.day_start, dayData.day_end, block.grid_step_minutes);
@@ -1443,10 +1439,12 @@ export default function SchedulePage() {
 
             const totalCols = realDevices.length + shownVirtual.length;
             const blockMinW = isDynamic ? 0 : TIME_W + totalCols * devW;
+            // Dynamic mode: block weight = occupied columns (columns with bookings)
+            const occupiedCols = [...realDevices, ...shownVirtual].filter(dev => bkgs.some(b => b.device_id === dev.id)).length;
 
             return (
               <div key={block.type_code} className="sched-block"
-                style={{ ...SS.block, flex: isWide ? '0 0 auto' : isDynamic ? '1 1 0' : `${totalCols} 1 0`, ...(isDynamic ? { minWidth: 0 } : isWide ? {} : { minWidth: blockMinW }) }}>
+                style={{ ...SS.block, flex: isDynamic ? (occupiedCols > 0 ? `${occupiedCols} 1 0` : '0 0 auto') : isWide ? '0 0 auto' : `${totalCols} 1 0`, ...(isDynamic ? { minWidth: 0 } : isWide ? {} : { minWidth: blockMinW }) }}>
                 {/* Header */}
                 <div style={SS.blockHdr}>
                   <span style={{ ...SS.blockTitle, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{block.name.toUpperCase()}</span>
@@ -1538,7 +1536,7 @@ export default function SchedulePage() {
                           flex: isDynamic
                             ? (devBookings.length ? '1 1 0' : '0 0 44px')
                             : isWide ? `0 0 ${devW}px` : `1 1 ${devW}px`,
-                          minWidth: isDynamic ? 44 : undefined, position: 'relative',
+                          minWidth: isDynamic ? (devBookings.length ? devW : 44) : undefined, position: 'relative',
                         }}>
                           {/* Column header */}
                           <div style={{
@@ -1599,7 +1597,7 @@ export default function SchedulePage() {
                                       title="ЛКМ — открыть, ПКМ — меню"
                                       onClick={e => { e.stopPropagation(); setDetail(b); }}
                                     >
-                                      <BookingCard b={b} showTime={isNonSlot} onStatusChange={() => loadDay(date)} />
+                                      <BookingCard b={b} showTime={isNonSlot} isWide={isWide} onStatusChange={() => loadDay(date)} />
                                     </div>
                                   </ContextMenu.Trigger>
                                   <ContextMenu.Portal>
