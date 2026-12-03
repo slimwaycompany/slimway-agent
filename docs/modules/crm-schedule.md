@@ -24,6 +24,20 @@
 - RPC: `crm_booking_create`, `crm_booking_set_status`, `crm_booking_cancel`, `crm_booking_move`, `crm_day_hours(p_date)` → (is_open, open_time, close_time)
 
 ## Сделано
+### 03.12.2026 · f1379cc · task 120.3: динамичный/широкий — ширина блоков, логика цветов в Настройках, подсказка плашки, убран счётчик
+
+**`src/core/planStage.ts`**: добавлены `StageRule` (`type`, `from`, `to`); `StageConfig` получил поле `rule?: StageRule`; `calcStageBySessionNo` — если stages содержат `rule`-поля, работает по новой логике (сортировка по `sort`, перебор правил last/extra/session_no/left_count/left_pct/used_pct/else), иначе legacy threshold; `stageRuleDesc(key, stages)` — human-readable описание правила для подсказки.
+
+**`src/http/crm.ts`** (`schedule/day`): в ответ добавлены `valid_until`, `extra_until` (из clientPlanMap), `stage_rule_desc` (через `stageRuleDesc`). PUT `/progress-stages`: убрано ограничение на 6 встроенных ключей (custom UUIDs разрешены), добавлена валидация rule-объекта.
+
+**`kviz/client/src/pages/crm/SchedulePage.tsx`**:
+- Часть 1 (Динамичный): блок без записей → `flex: 0 0 auto`; блок с записями → `flex: occupiedCols 1 0`; занятая колонка → `minWidth: devW` (96px).
+- Часть 2 (Широкий): `WIDE_DEV_W = 220px` (константа); name fontSize 14→16, emoji 16→18 при `isWide`.
+- Часть 3: убран счётчик `session_no/sessions_total` из правого верхнего угла карточки.
+- Часть 4: `BookingData` расширен `valid_until`, `extra_until`, `stage_rule_desc`; `BookingCard` оборачивается в `Tooltip.Root` (Radix) с задержкой 1 с — показывает название этапа (цветная точка), «Сеанс N из T», план + срок + доп.срок, «Почему этот цвет: …».
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`** (`ProgressStagesSection`): полный редизайн — `StageRule`, `ProgressStage` с `rule`; условие вместо порога (dropdown: последний/доп.срок/номер/осталось-сеансов/осталось-%-/использовано-%-/всё-остальное); от/до-поля; стрелки ↑↓; кнопка «+ Цвет»; встроенные 6 только отключать; «Проверить» с вводом total/n/extra + мини-таблица 8/12/20/24; миграция старого формата при загрузке.
+
 ### 03.12.2026 · task 120.2 · Карточка: цвет по номеру сеанса, пастель + плашка, сетка эмодзи; 3 вида расписания
 
 **`src/core/planStage.ts`**: добавлены `StageKey`, `StageConfig`, `StageResult`, `STAGE_DEFAULTS_BY_KEY`; функция `calcStageBySessionNo(n, total, bookingDate, validUntil, extraUntil, stages?)` — приоритет: last(n=T) → extra(дата > valid_until ≤ extra_until) → ending(R≤threshold) → start(n≤threshold) → middle(R/T≤threshold%) → active.
