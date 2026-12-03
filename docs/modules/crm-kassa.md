@@ -136,6 +136,11 @@
 - Ждём отчёт.
 
 ## Открытые баги
+**03.12.2026 — тред «Доделать хвосты пакета 120–122» (найдено по коду, ТЗ по «собирай»):**
+- **Заявка на возврат не создаётся (ТЗ 121).** `POST /kviz/api/crm/refund-requests` (`src/http/crm.ts` ~5391) читает из `crm_sale_items` колонки `client_id, client_plan_id` — их в таблице нет (есть sale_id, item_type, plan_id, name, qty, unit_price, total) → select падает → 404 «Позиция продажи не найдена». Чинить: клиент — из `crm_sales.client_id`, абонемент — `crm_client_plans` где `sale_id`=продажа и `plan_id`=позиция (запасной вариант client_id+plan_id), сумма — `total` позиции. То же в `GET /bp/sale/:id/items` (сеансы считаются по несуществующему `item.client_plan_id`, поэтому в окне «plan · 59 000 ₸» без названия и посещений).
+- **Список заявок 500.** `GET /refund-requests` встраивает `crm_clients(...)`, `crm_sales(...)`, `crm_sale_items(name)`, а в SQL-121 у `crm_refund_requests` нет внешних ключей → PostgREST не находит связь. Нужен SQL с FK (выдан в чате 03.12) + reload schema.
+- **Имена колонок не совпадают с базой:** код пишет `created_name`, `decided_name`, `decided_comment`; в таблице `created_by_name`, `decided_by_name`, `decision_comment`. Поправить в `crm.ts` (insert/update PATCH/cancel), `BpPage.tsx`, `KassaPage.tsx` (~817). `ReportsPage.tsx` уже на правильных именах, кроме `decided_comment` → `decision_comment`.
+
 - **(25.11.2026) Продажа за 0 ₸:** #1060 «крос тест» — абонемент заведён с ценой 0, касса продала. Решить: запрещать продажу абонемента с ценой 0, если он не помечен «Бесплатная — запись без кассы»?
 - Phone format migration: если в crm_clients уже есть записи с форматом `+7XXXXXXXXXX` (старый код), их нужно исправить: `UPDATE crm_clients SET phone = regexp_replace(phone, '^\+', '') WHERE phone LIKE '+%';`
 

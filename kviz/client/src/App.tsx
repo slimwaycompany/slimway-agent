@@ -101,6 +101,7 @@ export default function App() {
 
   // Listen for theme change or tab-home navigation from parent shell
   const navigate = useNavigate();
+  const [homeNonce, setHomeNonce] = useState(0);
   useEffect(() => {
     function onMsg(e: MessageEvent) {
       if (!e.data) return;
@@ -112,10 +113,13 @@ export default function App() {
         else root.removeAttribute('data-theme');
         try { localStorage.setItem('sw-theme', t); } catch {}
       } else if (e.data.type === 'sw-nav-home') {
-        // Shell clicked active tab — navigate to this tab's root route
+        // Shell clicked active tab — force full remount at tab's root route
         const home = (e.data.home as string) ?? '';
         const path = home.startsWith('/kviz') ? (home.slice(5) || '/') : (home || '/');
+        // clear per-section UI state so pages start fresh
+        try { sessionStorage.removeItem('crm-settings-section'); sessionStorage.removeItem('reports-section'); } catch {}
         navigate(path, { replace: true });
+        setHomeNonce(n => n + 1);
       }
     }
     window.addEventListener('message', onMsg);
@@ -124,7 +128,7 @@ export default function App() {
 
   return (
     <ConfirmProvider>
-    <Routes>
+    <Routes key={homeNonce}>
       <Route path="/results" element={<ResultsPage />} />
       <Route path="/r/:token" element={<SharePage />} />
       <Route path="/" element={<ErrorBoundary name="home"><RequireAuth><HomePage /></RequireAuth></ErrorBoundary>} />

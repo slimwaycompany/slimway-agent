@@ -117,6 +117,10 @@
 - Сервер, Supabase, cron, `job_runs` / `job_locks`, `/health`.
 
 ## Открытые баги
+**03.12.2026 — тред «Доделать хвосты пакета 120–122» (найдено по коду, ТЗ по «собирай»):**
+- **Клик по активной вкладке не возвращает на стартовый экран (проверено Сергеем 03.12).** Оболочка шлёт `sw-nav-home` (`public/shell-app.js` showTab), `App.tsx` делает `navigate(path)` на тот же путь — React Router не перемонтирует страницу, состояние (открытый клиент, раздел Настроек, модалки, вкладка БП) остаётся. Чинить: при `sw-nav-home` увеличивать счётчик и ставить его `key` на `<Routes>` (или на страницу) → страница монтируется заново; плюс сбрасывать query-параметры и сохранённый в localStorage раздел, если страница его восстанавливает.
+- **База знаний: нет кнопки «Редактировать».** API есть (`PUT /kviz/api/kb/articles/:id`, право `kb.edit` или admin; сид не перезаписывает статьи с `edited_by_admin=true`), но окно в `public/shell-app.js` (loadKbArticle) только показывает текст. Нужно: кнопка «Редактировать» у статьи (видна при `window.SW_PERMS["kb.edit"]` или admin) → поле заголовка + textarea markdown + «Сохранить/Отмена», тосты `window.ui.toast`; по желанию — «+ Статья» в разделе (нужен POST, сейчас нет).
+
 - **48 ошибок `tsc --noEmit`** в несвязанных модулях (выявлено хотфикс 89b-1, 24.11.2026): `App.tsx`, `kviz/client/src/components/tv/` (ImageBox, TvBackground, TvScreen, TvScreenEditor, tvScreenLayout.ts), `src/pages/ResultsPage.tsx`, `SummaryPage.tsx`, `src/pages/crm/FunnelPage.tsx`, `StagePopup.tsx`, `src/pages/manager/ManagerPage.tsx`, `src/pages/crm/ClientPage.tsx` (если есть), `src/pages/measure/NewMeasurePage.tsx`, `src/pages/reports/ReportsPage.tsx`, `src/utils/inbody.ts`, `parseLookinBodyCSV.ts`. Не добавлять `tsc --noEmit` в `npm run build` — слишком много, в чужих модулях. Чинить по одному при работе с соответствующим модулем.
 
 ## Следующее

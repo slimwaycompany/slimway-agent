@@ -884,13 +884,17 @@
   } catch (e) {}
 
   // ── База знаний ─────────────────────────────────────────────────────────────
-  var kbBtn     = $('kb-btn');
-  var kbOverlay = $('kb-overlay');
-  var kbPopup   = $('kb-popup');
-  var kbClose   = $('kb-close');
-  var kbSearch  = $('kb-search');
-  var kbNav     = $('kb-nav');
-  var kbContent = $('kb-content');
+  var kbBtn       = $('kb-btn');
+  var kbOverlay   = $('kb-overlay');
+  var kbPopup     = $('kb-popup');
+  var kbClose     = $('kb-close');
+  var kbSearch    = $('kb-search');
+  var kbNav       = $('kb-nav');
+  var kbContent   = $('kb-content');
+  var kbAddSecBtn = $('kb-add-sec-btn');
+  var kbCanEdit   = !!(window.SW_PERMS && window.SW_PERMS['kb.edit'] && window.SW_PERMS['kb.edit'].level === 'edit');
+
+  if (kbCanEdit && kbAddSecBtn) kbAddSecBtn.style.display = '';
 
   function kbClose_() {
     if (kbOverlay) kbOverlay.style.display = 'none';
@@ -906,6 +910,113 @@
   if (kbClose) kbClose.onclick = kbClose_;
   if (kbOverlay) kbOverlay.onclick = kbClose_;
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && kbPopup && kbPopup.style.display === 'flex') kbClose_(); });
+
+  function kbMiniModal(title, placeholder, onSave) {
+    var ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;z-index:502;background:rgba(0,0,0,0.4);display:flex;align-items:center;justify-content:center;padding:16px';
+    ov.innerHTML = '<div style="background:var(--surface);border-radius:12px;padding:20px 24px;width:min(360px,90vw);display:flex;flex-direction:column;gap:12px">' +
+      '<div style="font-size:15px;font-weight:700;color:var(--text)">' + title + '</div>' +
+      '<input id="kb-mini-inp" placeholder="' + placeholder + '" style="padding:9px 12px;border:1.5px solid var(--input-border,var(--border));border-radius:8px;font-size:14px;font-family:inherit;background:var(--input-bg);color:var(--text);outline:none" />' +
+      '<div style="display:flex;gap:8px;justify-content:flex-end">' +
+      '<button id="kb-mini-cancel" style="padding:7px 14px;background:none;border:1px solid var(--border);border-radius:8px;font-size:13px;cursor:pointer;font-family:inherit;color:var(--text-2)">Отмена</button>' +
+      '<button id="kb-mini-ok" style="padding:7px 14px;background:var(--primary);color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit">Создать</button>' +
+      '</div></div>';
+    document.body.appendChild(ov);
+    var inp = ov.querySelector('#kb-mini-inp');
+    inp.focus();
+    function close() { document.body.removeChild(ov); }
+    ov.querySelector('#kb-mini-cancel').onclick = close;
+    ov.addEventListener('click', function(e) { if (e.target === ov) close(); });
+    ov.querySelector('#kb-mini-ok').onclick = function() {
+      var val = inp.value.trim();
+      if (!val) return;
+      close();
+      onSave(val);
+    };
+    inp.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter') { var val = inp.value.trim(); if (val) { close(); onSave(val); } }
+      if (e.key === 'Escape') close();
+    });
+  }
+
+  if (kbAddSecBtn) {
+    kbAddSecBtn.onclick = function() {
+      kbMiniModal('Новый раздел', 'Название раздела', function(title) {
+        fetch('/kviz/api/kb/sections', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: title }) })
+          .then(function(r) { return r.json(); }).then(function(d) {
+            if (d.error) { window.ui && window.ui.toast({ type: 'error', text: d.error }); return; }
+            kbPopup.dataset.loaded = '';
+            loadKbSections();
+          });
+      });
+    };
+  }
+
+  function kbShowEditForm(a) {
+    kbContent.innerHTML = '';
+    var wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex;flex-direction:column;gap:12px';
+    var lbl1 = document.createElement('div');
+    lbl1.style.cssText = 'font-size:12px;font-weight:700;color:var(--text-2)';
+    lbl1.textContent = 'Заголовок';
+    var titleInp = document.createElement('input');
+    titleInp.value = a.title || '';
+    titleInp.style.cssText = 'padding:9px 12px;border:1.5px solid var(--input-border,var(--border));border-radius:8px;font-size:14px;font-family:inherit;background:var(--input-bg);color:var(--text);outline:none';
+    var lbl2 = document.createElement('div');
+    lbl2.style.cssText = 'font-size:12px;font-weight:700;color:var(--text-2)';
+    lbl2.textContent = 'Текст (Markdown)';
+    var bodyInp = document.createElement('textarea');
+    bodyInp.value = a.body || '';
+    bodyInp.rows = 20;
+    bodyInp.style.cssText = 'padding:9px 12px;border:1.5px solid var(--input-border,var(--border));border-radius:8px;font-size:13px;font-family:monospace;background:var(--input-bg);color:var(--text);outline:none;resize:vertical;width:100%;box-sizing:border-box';
+    var btns = document.createElement('div');
+    btns.style.cssText = 'display:flex;gap:8px';
+    var saveBtn = document.createElement('button');
+    saveBtn.textContent = 'Сохранить';
+    saveBtn.style.cssText = 'padding:9px 20px;background:var(--primary);color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;font-family:inherit';
+    var cancelBtn = document.createElement('button');
+    cancelBtn.textContent = 'Отмена';
+    cancelBtn.style.cssText = 'padding:9px 16px;background:none;border:1px solid var(--border);border-radius:8px;font-size:14px;cursor:pointer;font-family:inherit;color:var(--text-2)';
+    saveBtn.onclick = function() {
+      saveBtn.disabled = true; saveBtn.textContent = '…';
+      fetch('/kviz/api/kb/articles/' + a.id, { method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: titleInp.value.trim(), body: bodyInp.value }) })
+        .then(function(r) { return r.json(); }).then(function(d) {
+          if (d.ok) {
+            kbPopup.dataset.loaded = '';
+            loadKbSections();
+            loadKbArticle(a.id);
+          } else {
+            window.ui && window.ui.toast({ type: 'error', text: d.error || 'Ошибка' });
+            saveBtn.disabled = false; saveBtn.textContent = 'Сохранить';
+          }
+        }).catch(function() { saveBtn.disabled = false; saveBtn.textContent = 'Сохранить'; });
+    };
+    cancelBtn.onclick = function() { loadKbArticle(a.id); };
+    btns.appendChild(saveBtn);
+    btns.appendChild(cancelBtn);
+    wrap.appendChild(lbl1); wrap.appendChild(titleInp);
+    wrap.appendChild(lbl2); wrap.appendChild(bodyInp);
+    wrap.appendChild(btns);
+    kbContent.appendChild(wrap);
+    titleInp.focus();
+  }
+
+  function kbArchiveItem(type, id, name) {
+    var msg = type === 'article' ? 'Архивировать статью «' + name + '»?' : 'Архивировать раздел «' + name + '»?';
+    var url = type === 'article' ? '/kviz/api/kb/articles/' + id : '/kviz/api/kb/sections/' + id;
+    window.ui.confirm(msg).then(function(ok) {
+      if (!ok) return;
+      fetch(url, { method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ is_archived: true }) })
+        .then(function(r) { return r.json(); }).then(function(d) {
+          if (!d.ok) { window.ui && window.ui.toast({ type: 'error', text: d.error || 'Ошибка' }); return; }
+          kbPopup.dataset.loaded = '';
+          if (type === 'article') {
+            kbContent.innerHTML = '<p style="color:var(--text-2)">Статья архивирована</p>';
+          }
+          loadKbSections();
+        });
+    });
+  }
 
   function mdToHtml(md) {
     if (!md) return '';
@@ -928,7 +1039,31 @@
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (a) {
         if (!a) { kbContent.innerHTML = '<p style="color:var(--red)">Статья не найдена</p>'; return; }
-        kbContent.innerHTML = '<h2 style="margin-bottom:16px;font-size:20px;font-weight:700">' + (a.title || '') + '</h2><div>' + mdToHtml(a.body) + '</div>';
+        kbContent.innerHTML = '';
+        var header = document.createElement('div');
+        header.style.cssText = 'display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px';
+        var titleEl = document.createElement('h2');
+        titleEl.style.cssText = 'font-size:20px;font-weight:700;margin:0;flex:1';
+        titleEl.textContent = a.title || '';
+        header.appendChild(titleEl);
+        if (kbCanEdit) {
+          var actions = document.createElement('div');
+          actions.style.cssText = 'display:flex;gap:6px;flex-shrink:0;padding-top:4px';
+          var editBtn = document.createElement('button');
+          editBtn.textContent = '✎ Редактировать';
+          editBtn.style.cssText = 'padding:5px 12px;background:var(--primary);color:#fff;border:none;border-radius:7px;font-size:12px;cursor:pointer;font-family:inherit';
+          editBtn.onclick = function() { kbShowEditForm(a); };
+          var archBtn = document.createElement('button');
+          archBtn.textContent = 'Архивировать';
+          archBtn.style.cssText = 'padding:5px 12px;background:none;color:var(--text-2);border:1px solid var(--border);border-radius:7px;font-size:12px;cursor:pointer;font-family:inherit';
+          archBtn.onclick = function() { kbArchiveItem('article', a.id, a.title); };
+          actions.appendChild(editBtn); actions.appendChild(archBtn);
+          header.appendChild(actions);
+        }
+        kbContent.appendChild(header);
+        var body = document.createElement('div');
+        body.innerHTML = mdToHtml(a.body);
+        kbContent.appendChild(body);
         // highlight active nav item
         if (kbNav) {
           var btns = kbNav.querySelectorAll('button[data-id]');
@@ -950,10 +1085,21 @@
         sections.forEach(function (s) {
           var sec = document.createElement('div');
           sec.style.cssText = 'padding:0 8px 4px';
-          var title = document.createElement('div');
-          title.style.cssText = 'padding:8px 12px 4px;font-size:11px;font-weight:700;color:var(--text-2);letter-spacing:.05em;text-transform:uppercase';
-          title.textContent = s.title;
-          sec.appendChild(title);
+          var secHead = document.createElement('div');
+          secHead.style.cssText = 'display:flex;align-items:center;gap:4px;padding:8px 12px 4px';
+          var secTitle = document.createElement('div');
+          secTitle.style.cssText = 'flex:1;font-size:11px;font-weight:700;color:var(--text-2);letter-spacing:.05em;text-transform:uppercase';
+          secTitle.textContent = s.title;
+          secHead.appendChild(secTitle);
+          if (kbCanEdit) {
+            var archSecBtn = document.createElement('button');
+            archSecBtn.title = 'Архивировать раздел';
+            archSecBtn.textContent = '✕';
+            archSecBtn.style.cssText = 'background:none;border:none;cursor:pointer;font-size:11px;color:var(--text-2);padding:0 2px;line-height:1';
+            archSecBtn.onclick = (function(sId, sTitle) { return function() { kbArchiveItem('section', sId, sTitle); }; })(s.id, s.title);
+            secHead.appendChild(archSecBtn);
+          }
+          sec.appendChild(secHead);
           (s.articles || []).forEach(function (a) {
             var btn = document.createElement('button');
             btn.setAttribute('data-id', String(a.id));
@@ -964,6 +1110,23 @@
             btn.onclick = function () { loadKbArticle(a.id); };
             sec.appendChild(btn);
           });
+          if (kbCanEdit) {
+            var addArtBtn = document.createElement('button');
+            addArtBtn.textContent = '+ Статья';
+            addArtBtn.style.cssText = 'width:100%;text-align:left;padding:5px 12px;border:none;background:none;cursor:pointer;font-size:12px;font-family:inherit;border-radius:6px;color:var(--primary)';
+            addArtBtn.onclick = (function(sId) { return function() {
+              kbMiniModal('Новая статья', 'Заголовок статьи', function(title) {
+                fetch('/kviz/api/kb/articles', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ section_id: sId, title: title, body: '' }) })
+                  .then(function(r) { return r.json(); }).then(function(d) {
+                    if (d.error) { window.ui && window.ui.toast({ type: 'error', text: d.error }); return; }
+                    kbPopup.dataset.loaded = '';
+                    loadKbSections();
+                    if (d.id) setTimeout(function() { loadKbArticle(d.id); }, 300);
+                  });
+              });
+            }; })(s.id);
+            sec.appendChild(addArtBtn);
+          }
           kbNav.appendChild(sec);
         });
         kbPopup.dataset.loaded = '1';

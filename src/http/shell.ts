@@ -476,6 +476,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="20" height="20" style="color:var(--primary);flex-shrink:0"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
     <span style="font-size:16px;font-weight:700;color:var(--text);flex:1">База знаний</span>
     <input id="kb-search" type="search" placeholder="Поиск…" style="width:min(260px,40vw);padding:7px 12px;border:1.5px solid var(--border);border-radius:8px;font-size:14px;font-family:inherit;background:var(--input-bg);color:var(--text);outline:none" />
+    <button id="kb-add-sec-btn" style="display:none;padding:5px 10px;background:none;border:1px solid var(--border);border-radius:7px;font-size:12px;cursor:pointer;color:var(--text);font-family:inherit;white-space:nowrap">+ Раздел</button>
     <button id="kb-close" style="width:36px;height:36px;border-radius:8px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text-2);font-size:20px" aria-label="Закрыть">✕</button>
   </div>
   <div style="flex:1;display:flex;overflow:hidden">

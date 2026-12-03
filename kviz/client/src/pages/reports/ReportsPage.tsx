@@ -5017,7 +5017,7 @@ interface RefundRq {
   id: string; number: number; status: string;
   approved_amount: number | null; calc_amount: number;
   reason: string | null; created_by_name: string; created_at: string;
-  decided_by_name: string | null; decided_at: string | null; decided_comment: string | null;
+  decided_by_name: string | null; decided_at: string | null; decision_comment: string | null;
   done_by_name: string | null; done_at: string | null;
   crm_clients: { full_name: string; phone: string } | null;
   crm_sales: { number: number } | null;
@@ -5097,7 +5097,7 @@ function RefundsSection() {
                     <td style={cs.td}>
                       {tab === 'done'
                         ? (r.done_by_name ? `${r.done_by_name}, ${fmtRefundDate(r.done_at)}` : '—')
-                        : (r.decided_by_name ? `${r.decided_by_name}${r.decided_comment ? ': ' + r.decided_comment : ''}` : '—')}
+                        : (r.decided_by_name ? `${r.decided_by_name}${r.decision_comment ? ': ' + r.decision_comment : ''}` : '—')}
                     </td>
                   </tr>
                 ))}

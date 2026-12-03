@@ -227,6 +227,22 @@ export async function runCrmLifecycle(): Promise<Record<string, number>> {
     }
   }
 
+  // Daily shift: extend valid_until / extra_until by +1 day for all paused_by_main plans not yet shifted today
+  const { data: toShift } = await supabase.from('crm_client_plans')
+    .select('id, valid_until, extra_until')
+    .eq('paused_by_main', true)
+    .eq('status', 'active')
+    .or(`pause_shifted_on.is.null,pause_shifted_on.lt.${today}`);
+  for (const sp of toShift ?? []) {
+    const newValid = sp.valid_until ? addDays(sp.valid_until as string, 1) : null;
+    const newExtra = sp.extra_until ? addDays(sp.extra_until as string, 1) : null;
+    await supabase.from('crm_client_plans').update({
+      pause_shifted_on: today,
+      ...(newValid ? { valid_until: newValid } : {}),
+      ...(newExtra ? { extra_until: newExtra } : {}),
+    }).eq('id', sp.id);
+  }
+
   // Activate: not_activated where planned_start_date <= today OR auto_activate_on <= today
   // Skip if client has a different active main plan (secondary waits its turn)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -293,13 +309,41 @@ export async function runCrmLifecycle(): Promise<Record<string, number>> {
     }
   }
 
-  return { activated, expired, paused, unpaused };
+  // Auto-unfreeze clients whose freeze_until has passed
+  let unfrozen = 0;
+  const { data: toUnfreeze } = await supabase.from('crm_clients')
+    .select('id').not('freeze_until', 'is', null).lte('freeze_until', today).eq('is_deleted', false);
+  for (const cl of toUnfreeze ?? []) {
+    const clientId = cl.id as string;
+    const { data: frozenPlans } = await supabase.from('crm_client_plans').select('id').eq('client_id', clientId).eq('status', 'frozen');
+    for (const fp of frozenPlans ?? []) {
+      const { error } = await supabase.rpc('crm_plan_unfreeze', { p_plan_id: fp.id });
+      if (!error) await writeAudit('client_plan', fp.id as string, 'unfreeze', 'system');
+    }
+    await supabase.from('crm_clients').update({ freeze_until: null }).eq('id', clientId);
+    // Restore lead position
+    const { data: frozenLead } = await supabase.from('crm_leads').select('id,frozen_prev_funnel_id,frozen_prev_stage_id').eq('client_id', clientId).eq('is_archived', false).order('updated_at', { ascending: false }).limit(1).maybeSingle();
+    const fl = frozenLead as Record<string,unknown> | null;
+    if (fl?.frozen_prev_stage_id) {
+      await supabase.from('crm_leads').update({ funnel_id: fl.frozen_prev_funnel_id, stage_id: fl.frozen_prev_stage_id, frozen_prev_funnel_id: null, frozen_prev_stage_id: null }).eq('id', fl.id);
+    } else if (fl?.frozen_prev_funnel_id) {
+      const { data: firstStage } = await supabase.from('crm_funnel_stages').select('id').eq('funnel_id', fl.frozen_prev_funnel_id as string).order('sort', { ascending: true }).limit(1).maybeSingle();
+      await supabase.from('crm_leads').update({ funnel_id: fl.frozen_prev_funnel_id, stage_id: (firstStage as Record<string,unknown> | null)?.id ?? null, frozen_prev_funnel_id: null, frozen_prev_stage_id: null }).eq('id', fl.id);
+    }
+    // Remove freeze tag
+    const { data: fzTag } = await supabase.from('crm_client_tags').select('id').eq('branch_id', BRANCH_ID).ilike('name', '%заморозк%').eq('is_active', true).eq('is_archived', false).limit(1).maybeSingle();
+    if (fzTag) await supabase.from('crm_client_tag_links').delete().eq('client_id', clientId).eq('tag_id', (fzTag as Record<string,unknown>).id);
+    await writeAudit('client', clientId, 'unfreeze_auto', 'system');
+    unfrozen++;
+  }
+
+  return { activated, expired, paused, unpaused, unfrozen };
 }
 
 async function unpauseByMain(clientId: string, expiredMainId: string): Promise<number> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data: paused } = await supabase.from('crm_client_plans')
-    .select('id, paused_at, paused_days_total, valid_until, extra_until')
+    .select('id, paused_at, paused_days_total, pause_shifted_on, valid_until, extra_until')
     .eq('client_id', clientId)
     .eq('paused_by_main', true)
     .in('status', ['active']);
@@ -308,18 +352,23 @@ async function unpauseByMain(clientId: string, expiredMainId: string): Promise<n
   const now = Date.now();
   const comments: string[] = [];
   for (const pp of paused as any[]) {
-    const pausedAt = pp.paused_at ? new Date(pp.paused_at as string).getTime() : now;
-    const days = Math.max(0, Math.round((now - pausedAt) / 86400000));
-    const newValid = pp.valid_until ? addDays(pp.valid_until as string, days) : null;
-    const newExtra = pp.extra_until ? addDays(pp.extra_until as string, days) : null;
+    let days = 0;
+    let newValid = null, newExtra = null;
+    if (!pp.pause_shifted_on) {
+      // Legacy: daily shifting was not used — calculate days from paused_at
+      const pausedAt = pp.paused_at ? new Date(pp.paused_at as string).getTime() : now;
+      days = Math.max(0, Math.round((now - pausedAt) / 86400000));
+      newValid = pp.valid_until ? addDays(pp.valid_until as string, days) : null;
+      newExtra = pp.extra_until ? addDays(pp.extra_until as string, days) : null;
+    }
     await supabase.from('crm_client_plans').update({
-      paused_by_main: false, paused_at: null,
+      paused_by_main: false, paused_at: null, pause_shifted_on: null,
       paused_days_total: ((pp.paused_days_total as number) ?? 0) + days,
       ...(newValid ? { valid_until: newValid } : {}),
       ...(newExtra ? { extra_until: newExtra } : {}),
     }).eq('id', pp.id);
     await writeAudit('client_plan', pp.id as string, 'unpaused_by_main', 'system');
-    comments.push(`абонемент …${(pp.id as string).slice(-6)} продлён на ${days} дн.`);
+    comments.push(`абонемент …${(pp.id as string).slice(-6)} ${days > 0 ? `продлён на ${days} дн.` : 'возобновлён'}`);
   }
 
   // Elect next main plan (earliest by created_at)
@@ -2349,7 +2398,7 @@ export function buildCrmRouter(): Router {
       // Trigger lifecycle update for this client's plans
       const today = todayUtc5();
       const { data: cps } = await supabase.from('crm_client_plans')
-        .select('id,plan_id,source,name,status,planned_start_date,auto_activate_on,valid_until,extra_until,activated_at,purchased_at,freeze_days_used,sessions_total,sessions_left,needs_split,allowed_weekdays,time_from,time_to,price,sale_id,sold_by,crm_client_plan_items(*)')
+        .select('id,plan_id,source,name,status,planned_start_date,auto_activate_on,valid_until,extra_until,activated_at,purchased_at,freeze_days_used,sessions_total,sessions_left,needs_split,allowed_weekdays,time_from,time_to,price,sale_id,sold_by,paused_by_main,crm_client_plan_items(*)')
         .eq('client_id', req.params.id).order('purchased_at', { ascending: false });
 
       for (const cp of cps || []) {
@@ -2746,7 +2795,10 @@ export function buildCrmRouter(): Router {
       if (!reason) { res.status(400).json({ error: 'Укажите причину заморозки' }); return; }
       const { data: cpFull } = await supabase.from('crm_client_plans').select('client_id').eq('id', req.params.id).single();
       const { error } = await supabase.rpc('crm_plan_freeze', { p_plan_id: req.params.id, p_days: days });
-      if (error) { res.status(400).json({ error: translateRpcError(error.message) }); return; }
+      if (error) {
+        console.error('[crm_plan_freeze] error:', error.message);
+        res.status(400).json({ error: `Не удалось заморозить: ${error.message}` }); return;
+      }
       if (cpFull?.client_id) {
         await supabase.from('crm_client_comments').insert({ client_id: cpFull.client_id, kind: 'freeze', text: reason, author: session.display_name });
         // Move lead to freeze stage if configured
@@ -3790,7 +3842,111 @@ export function buildCrmRouter(): Router {
       }
       const { error } = await supabase.from('crm_clients').update({ main_client_plan_id: planId }).eq('id', req.params.id);
       if (error) { res.status(500).json({ error: error.message }); return; }
+      // Immediately pause other active plans by main
+      if (planId) {
+        const { data: others } = await supabase.from('crm_client_plans')
+          .select('id').eq('client_id', req.params.id).neq('id', planId)
+          .eq('status', 'active').eq('paused_by_main', false);
+        for (const sp of others ?? []) {
+          await supabase.from('crm_client_plans').update({ paused_by_main: true, paused_at: new Date().toISOString() }).eq('id', sp.id);
+          await writeAudit('client_plan', sp.id as string, 'paused_by_main', session.display_name);
+        }
+      }
       await writeAudit('crm_client', req.params.id, planId ? `main_plan:${planId}` : 'main_plan:clear', session.display_name);
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Client-level freeze / unfreeze ───────────────────────────────────────────
+
+  r.post('/kviz/api/crm/clients/:id/freeze', async (req, res) => {
+    if (!requireAuth(req, res)) return;
+    const session = getSession(req)!;
+    try {
+      const b = req.body as Record<string, unknown>;
+      const days = n0(b.days);
+      if (!days || days < 1 || days > 365) { res.status(400).json({ error: 'Укажите дни заморозки (1–365)' }); return; }
+      const reason = typeof b.reason === 'string' ? b.reason.trim() : '';
+      if (!reason) { res.status(400).json({ error: 'Укажите причину заморозки' }); return; }
+
+      const { data: activePlans } = await supabase.from('crm_client_plans')
+        .select('id').eq('client_id', req.params.id).eq('status', 'active');
+      if (!activePlans?.length) { res.status(400).json({ error: 'Нет активных абонементов для заморозки' }); return; }
+
+      const errors: string[] = [];
+      for (const cp of activePlans) {
+        const { error } = await supabase.rpc('crm_plan_freeze', { p_plan_id: cp.id, p_days: days });
+        if (error) { console.error('[crm_plan_freeze] client freeze error:', error.message, 'plan:', cp.id); errors.push(error.message); }
+        else await writeAudit('client_plan', cp.id as string, `freeze:${days}d`, session.display_name);
+      }
+      if (errors.length === activePlans.length) {
+        res.status(400).json({ error: `Не удалось заморозить: ${errors[0]}` }); return;
+      }
+
+      const freezeUntil = addDays(todayUtc5(), days);
+      await supabase.from('crm_clients').update({ freeze_until: freezeUntil }).eq('id', req.params.id);
+      await supabase.from('crm_client_comments').insert({ client_id: req.params.id, kind: 'freeze', text: reason, author: session.display_name });
+
+      // Move lead to freeze stage if configured
+      const { data: fzSetting } = await supabase.from('crm_settings').select('value').eq('branch_id', BRANCH_ID).eq('key', 'freeze.stage_id').single();
+      const fzStageId = (fzSetting as Record<string,unknown> | null)?.value as string | undefined;
+      if (fzStageId) {
+        const { data: stage } = await supabase.from('crm_funnel_stages').select('id,funnel_id').eq('id', fzStageId).single();
+        if (stage) {
+          const { data: lead } = await supabase.from('crm_leads').select('id,funnel_id,stage_id').eq('client_id', req.params.id).eq('is_archived', false).order('updated_at', { ascending: false }).limit(1).maybeSingle();
+          if (lead) {
+            await supabase.from('crm_leads').update({ funnel_id: (stage as Record<string,unknown>).funnel_id, stage_id: fzStageId, frozen_prev_funnel_id: (lead as Record<string,unknown>).funnel_id, frozen_prev_stage_id: (lead as Record<string,unknown>).stage_id }).eq('id', (lead as Record<string,unknown>).id);
+          } else {
+            const { data: cl } = await supabase.from('crm_clients').select('manager_user_id').eq('id', req.params.id).single();
+            await supabase.from('crm_leads').insert({ branch_id: BRANCH_ID, client_id: req.params.id, funnel_id: (stage as Record<string,unknown>).funnel_id, stage_id: fzStageId, manager_user_id: (cl as Record<string,unknown>)?.manager_user_id ?? null });
+          }
+        }
+      }
+
+      const { data: fzTag } = await supabase.from('crm_client_tags').select('id').eq('branch_id', BRANCH_ID).ilike('name', '%заморозк%').eq('is_active', true).eq('is_archived', false).limit(1).maybeSingle();
+      if (fzTag) await supabase.from('crm_client_tag_links').upsert({ client_id: req.params.id, tag_id: (fzTag as Record<string,unknown>).id }, { onConflict: 'client_id,tag_id' });
+
+      runAutomation({ clientIds: [req.params.id] }).catch(console.error);
+      await writeAudit('client', req.params.id, `freeze:${days}d`, session.display_name);
+      res.json({ ok: true, freeze_until: freezeUntil });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.post('/kviz/api/crm/clients/:id/unfreeze', async (req, res) => {
+    if (!requireAuth(req, res)) return;
+    const session = getSession(req)!;
+    try {
+      const b = req.body as Record<string, unknown>;
+      const reason = typeof b.reason === 'string' ? b.reason.trim() : '';
+      if (!reason) { res.status(400).json({ error: 'Укажите причину разморозки' }); return; }
+
+      const { data: frozenPlans } = await supabase.from('crm_client_plans')
+        .select('id').eq('client_id', req.params.id).eq('status', 'frozen');
+      for (const cp of frozenPlans ?? []) {
+        const { error } = await supabase.rpc('crm_plan_unfreeze', { p_plan_id: cp.id });
+        if (error) console.error('[crm_plan_unfreeze] error:', error.message, 'plan:', cp.id);
+        else await writeAudit('client_plan', cp.id as string, 'unfreeze', session.display_name);
+      }
+
+      await supabase.from('crm_clients').update({ freeze_until: null }).eq('id', req.params.id);
+      await supabase.from('crm_client_comments').insert({ client_id: req.params.id, kind: 'unfreeze', text: reason, author: session.display_name });
+
+      // Restore lead position
+      const { data: frozenLead } = await supabase.from('crm_leads').select('id,frozen_prev_funnel_id,frozen_prev_stage_id').eq('client_id', req.params.id).eq('is_archived', false).order('updated_at', { ascending: false }).limit(1).maybeSingle();
+      const fl = frozenLead as Record<string,unknown> | null;
+      if (fl?.frozen_prev_stage_id) {
+        await supabase.from('crm_leads').update({ funnel_id: fl.frozen_prev_funnel_id, stage_id: fl.frozen_prev_stage_id, frozen_prev_funnel_id: null, frozen_prev_stage_id: null }).eq('id', fl.id);
+      } else if (fl?.frozen_prev_funnel_id) {
+        // Funnel set but no stage — go to first stage
+        const { data: firstStage } = await supabase.from('crm_funnel_stages').select('id').eq('funnel_id', fl.frozen_prev_funnel_id as string).order('sort', { ascending: true }).limit(1).maybeSingle();
+        await supabase.from('crm_leads').update({ funnel_id: fl.frozen_prev_funnel_id, stage_id: (firstStage as Record<string,unknown> | null)?.id ?? null, frozen_prev_funnel_id: null, frozen_prev_stage_id: null }).eq('id', fl.id);
+      }
+
+      const { data: fzTag } = await supabase.from('crm_client_tags').select('id').eq('branch_id', BRANCH_ID).ilike('name', '%заморозк%').eq('is_active', true).eq('is_archived', false).limit(1).maybeSingle();
+      if (fzTag) await supabase.from('crm_client_tag_links').delete().eq('client_id', req.params.id).eq('tag_id', (fzTag as Record<string,unknown>).id);
+
+      runAutomation({ clientIds: [req.params.id] }).catch(console.error);
+      await writeAudit('client', req.params.id, 'unfreeze', session.display_name);
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -5317,17 +5473,19 @@ export function buildCrmRouter(): Router {
       const usedItemIds = new Set((existingRq ?? []).map(r => String((r as any).sale_item_id)));
       const items = ((saleData as any).crm_sale_items as Record<string,unknown>[]) ?? [];
       const enrichedItems = await Promise.all(items.map(async (item) => {
-        let plan_name = null, sessions_total = 0, sessions_used = 0;
-        if (item.client_plan_id) {
+        let plan_name = null, sessions_total = 0, sessions_used = 0, client_plan_id: string | null = null;
+        if ((item as any).plan_id) {
           const { data: cp } = await supabase.from('crm_client_plans')
-            .select('name,sessions_total,sessions_left').eq('id', String(item.client_plan_id)).single();
+            .select('id,name,sessions_total,sessions_left')
+            .eq('sale_id', String(saleData.id)).eq('plan_id', String((item as any).plan_id)).single();
           if (cp) {
+            client_plan_id = String((cp as any).id);
             plan_name = (cp as any).name;
             sessions_total = Number((cp as any).sessions_total ?? 0);
             sessions_used = sessions_total - Number((cp as any).sessions_left ?? 0);
           }
         }
-        return { ...item, plan_name, sessions_total, sessions_used, has_pending_request: usedItemIds.has(String(item.id)) };
+        return { ...item, plan_name, sessions_total, sessions_used, client_plan_id, has_pending_request: usedItemIds.has(String(item.id)) };
       }));
       res.json({ id: (saleData as any).id, total: (saleData as any).total, client_id: (saleData as any).client_id, payments: (saleData as any).crm_sale_payments, items: enrichedItems });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -5387,18 +5545,29 @@ export function buildCrmRouter(): Router {
         if ((existing ?? []).length > 0) { res.status(400).json({ error: 'Для этой позиции уже есть активная заявка на возврат' }); return; }
       }
       let paid_amount = 0, client_id_v = '', client_plan_id: string | null = null, visits_used = 0, sessions_total = 0;
+      const { data: sale } = await supabase.from('crm_sales').select('client_id,total').eq('id', String(sale_id)).single();
+      if (!sale) { res.status(404).json({ error: 'Продажа не найдена' }); return; }
+      client_id_v = String((sale as any).client_id ?? '');
       if (sale_item_id) {
         const { data: item } = await supabase.from('crm_sale_items')
-          .select('client_id,client_plan_id,unit_price').eq('id', String(sale_item_id)).single();
+          .select('id,sale_id,item_type,plan_id,name,unit_price,total').eq('id', String(sale_item_id)).single();
         if (!item) { res.status(404).json({ error: 'Позиция продажи не найдена' }); return; }
-        paid_amount = Number((item as any).unit_price ?? 0);
-        client_id_v = String((item as any).client_id ?? '');
-        client_plan_id = (item as any).client_plan_id ? String((item as any).client_plan_id) : null;
+        if (String((item as any).sale_id) !== String(sale_id)) { res.status(400).json({ error: 'Позиция не из этой продажи' }); return; }
+        paid_amount = Number((item as any).total ?? 0);
+        if ((item as any).plan_id) {
+          const { data: cp } = await supabase.from('crm_client_plans')
+            .select('id').eq('sale_id', String(sale_id)).eq('plan_id', String((item as any).plan_id)).maybeSingle();
+          if (cp) {
+            client_plan_id = String((cp as any).id);
+          } else {
+            const { data: cp2 } = await supabase.from('crm_client_plans')
+              .select('id').eq('client_id', client_id_v).eq('plan_id', String((item as any).plan_id))
+              .order('created_at', { ascending: false }).limit(1).maybeSingle();
+            if (cp2) client_plan_id = String((cp2 as any).id);
+          }
+        }
       } else {
-        const { data: sale } = await supabase.from('crm_sales').select('client_id,total').eq('id', String(sale_id)).single();
-        if (!sale) { res.status(404).json({ error: 'Продажа не найдена' }); return; }
         paid_amount = Number((sale as any).total ?? 0);
-        client_id_v = String((sale as any).client_id ?? '');
       }
       if (client_plan_id && recount_visits) {
         const { data: cp } = await supabase.from('crm_client_plans')
@@ -5411,7 +5580,7 @@ export function buildCrmRouter(): Router {
         client_id: client_id_v, client_plan_id, status: 'new',
         fee_on: Boolean(fee_on), fee_percent: Number(fee_percent), recount_visits: Boolean(recount_visits), full_refund: Boolean(full_refund),
         paid_amount, ...calc, approved_amount: calc.calc_amount, visits_used,
-        reason: String(reason ?? ''), created_by: session.id, created_name: session.display_name, created_at: new Date().toISOString(),
+        reason: String(reason ?? ''), created_by: session.id, created_by_name: session.display_name, created_at: new Date().toISOString(),
       }).select().single();
       if (rqErr) { console.error('[refund-request create]', rqErr); res.status(500).json({ error: 'Ошибка создания заявки на возврат' }); return; }
       await writeAudit('crm_refund_requests', String((rq as any).id), 'create', session.display_name);
@@ -5434,12 +5603,12 @@ export function buildCrmRouter(): Router {
         const approved_amount = newStatus === 'approved' ? (b.approved_amount !== undefined ? Number(b.approved_amount) : (rq as any).calc_amount) : null;
         await supabase.from('crm_refund_requests').update({
           status: newStatus, approved_amount, payments_plan: newStatus === 'approved' ? (Array.isArray(b.payments_plan) ? b.payments_plan : (rq as any).payments_plan) : null,
-          decided_by: session.id, decided_name: session.display_name, decided_at: new Date().toISOString(), decided_comment: String(b.comment ?? ''),
+          decided_by: session.id, decided_by_name: session.display_name, decided_at: new Date().toISOString(), decision_comment: String(b.comment ?? ''),
         }).eq('id', req.params.id);
       } else if (newStatus === 'cancelled') {
         if ((rq as any).created_by !== session.id && session.role !== 'admin') { res.status(403).json({ error: 'Можно отменить только свою заявку' }); return; }
         if ((rq as any).status !== 'new') { res.status(400).json({ error: 'Нельзя отменить рассмотренную заявку' }); return; }
-        await supabase.from('crm_refund_requests').update({ status: 'cancelled', decided_at: new Date().toISOString(), decided_name: session.display_name }).eq('id', req.params.id);
+        await supabase.from('crm_refund_requests').update({ status: 'cancelled', decided_at: new Date().toISOString(), decided_by_name: session.display_name }).eq('id', req.params.id);
       } else { res.status(400).json({ error: 'Недопустимый статус' }); return; }
       await writeAudit('crm_refund_requests', req.params.id, newStatus, session.display_name);
       const { data: updated } = await supabase.from('crm_refund_requests').select('*').eq('id', req.params.id).single();

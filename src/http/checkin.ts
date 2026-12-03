@@ -57,7 +57,7 @@ function hashToken(token: string): string {
 }
 
 // Look up trusted device by cookie, return device row or null
-async function getTrustedDevice(req: Request): Promise<Record<string, unknown> | null> {
+export async function getTrustedDevice(req: Request): Promise<Record<string, unknown> | null> {
   const raw = readCookieHeader(req, COOKIE_NAME) ?? req.headers['x-sw-device'];
   const deviceId = parseDeviceCookie(typeof raw === 'string' ? raw : undefined);
   if (!deviceId) return null;
@@ -73,7 +73,7 @@ async function getTrustedDevice(req: Request): Promise<Record<string, unknown> |
 }
 
 // Get today's schedule for a user (fact preferred over plan)
-async function getTodaySchedule(userName: string): Promise<{
+export async function getTodaySchedule(userName: string): Promise<{
   start: string | null; end: string | null; role: 'call_center' | 'consultant' | null
 } | null> {
   const today = yekToday();
@@ -92,7 +92,7 @@ async function getTodaySchedule(userName: string): Promise<{
 }
 
 // Get arrive_before_minutes setting
-async function getArriveBeforeMinutes(): Promise<number> {
+export async function getArriveBeforeMinutes(): Promise<number> {
   const { data } = await supabase
     .from('control_settings')
     .select('value')
@@ -121,7 +121,7 @@ async function getCheckinHiddenPositions(): Promise<string[]> {
 }
 
 // Upload base64 JPEG to shift-photos bucket
-async function uploadPhoto(base64: string, userId: string, type: 'in' | 'out'): Promise<string> {
+export async function uploadPhoto(base64: string, userId: string, type: 'in' | 'out'): Promise<string> {
   const buf = Buffer.from(base64.replace(/^data:image\/\w+;base64,/, ''), 'base64');
   if (buf.byteLength > 500_000) throw new Error('Фото слишком большое (макс. 500 КБ)');
 
@@ -138,7 +138,7 @@ async function uploadPhoto(base64: string, userId: string, type: 'in' | 'out'): 
 }
 
 // Get short-lived signed URL for a photo path
-async function getPhotoUrl(path: string, seconds = 7 * 24 * 3600): Promise<string> {
+export async function getPhotoUrl(path: string, seconds = 7 * 24 * 3600): Promise<string> {
   const { data } = await supabase.storage.from('shift-photos').createSignedUrl(path, seconds);
   return data?.signedUrl ?? '';
 }

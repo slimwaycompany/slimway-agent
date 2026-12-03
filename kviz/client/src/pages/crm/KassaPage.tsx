@@ -814,7 +814,7 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
                       {client ? String(client.full_name) : 'Клиент'} · {String(r.reason || '')}
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--text-3)' }}>
-                      Согласовал: {String(r.decided_name || '')}
+                      Согласовал: {String(r.decided_by_name || '')}
                     </div>
                   </div>
                   <button

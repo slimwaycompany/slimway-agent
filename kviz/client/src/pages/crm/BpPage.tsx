@@ -7,8 +7,8 @@ type RqStatus = 'new' | 'approved' | 'rejected' | 'done' | 'cancelled';
 
 interface RefundRequest {
   id: string; number: number; status: RqStatus;
-  created_at: string; created_name: string;
-  decided_name?: string; decided_at?: string; decided_comment?: string;
+  created_at: string; created_by_name: string;
+  decided_by_name?: string; decided_at?: string; decision_comment?: string;
   reason: string;
   paid_amount: number; calc_amount: number; approved_amount: number | null;
   fee_on: boolean; fee_percent: number; fee_amount: number;
@@ -25,7 +25,7 @@ interface Sale {
 }
 
 interface SaleItem {
-  id: string; item_type: string; unit_price: number; client_plan_id: string | null;
+  id: string; item_type: string; unit_price: number; total: number; client_plan_id: string | null;
   plan_name: string | null; sessions_total: number; sessions_used: number;
   has_pending_request: boolean;
 }
@@ -82,7 +82,7 @@ function CreateRequestModal({ onDone, onClose }: { onDone: () => void; onClose: 
   }
 
   function updateCalc(item: SaleItem, _feeOn: boolean, _feePct: number, _recount: boolean, _full: boolean) {
-    const paid = item.unit_price;
+    const paid = item.total;
     const fee = _feeOn ? Math.round(paid * _feePct / 100) : 0;
     const visits = (!_full && _recount && item.sessions_total > 0) ? Math.round(paid * item.sessions_used / item.sessions_total) : 0;
     setCalc({ fee_amount: fee, visits_amount: visits, calc_amount: Math.max(0, paid - fee - visits) });
@@ -144,7 +144,7 @@ function CreateRequestModal({ onDone, onClose }: { onDone: () => void; onClose: 
             {saleItems.map(it => (
               <div key={it.id} onClick={() => !it.has_pending_request && pickItem(it)}
                 style={{ padding: '10px 12px', borderRadius: 8, border: `1px solid ${it.has_pending_request ? 'var(--border)' : 'var(--border)'}`, marginBottom: 6, cursor: it.has_pending_request ? 'default' : 'pointer', background: 'var(--surface-2)', opacity: it.has_pending_request ? 0.5 : 1 }}>
-                <div style={{ fontWeight: 600, fontSize: 13 }}>{it.item_type}{it.plan_name ? ` · ${it.plan_name}` : ''} — {fmtMoney(it.unit_price)}</div>
+                <div style={{ fontWeight: 600, fontSize: 13 }}>{it.item_type}{it.plan_name ? ` · ${it.plan_name}` : ''} — {fmtMoney(it.total)}</div>
                 {it.sessions_total > 0 && <div style={{ fontSize: 12, color: 'var(--text-2)' }}>Занятий: {it.sessions_used} из {it.sessions_total}</div>}
                 {it.has_pending_request && <div style={{ fontSize: 12, color: 'var(--warning)' }}>Есть активная заявка</div>}
               </div>
@@ -156,7 +156,7 @@ function CreateRequestModal({ onDone, onClose }: { onDone: () => void; onClose: 
         {step === 'settings' && selItem && (
           <>
             <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 12 }}>
-              {selItem.item_type}{selItem.plan_name ? ` · ${selItem.plan_name}` : ''} · {fmtMoney(selItem.unit_price)}
+              {selItem.item_type}{selItem.plan_name ? ` · ${selItem.plan_name}` : ''} · {fmtMoney(selItem.total)}
             </div>
 
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, cursor: 'pointer', fontSize: 14 }}>
@@ -342,12 +342,12 @@ export default function BpPage() {
                   {rq.approved_amount !== null && rq.approved_amount !== rq.calc_amount && ` · Согласовано: ${fmtMoney(rq.approved_amount)}`}
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>
-                  {rq.reason} · {fmtDT(rq.created_at)} · {rq.created_name}
+                  {rq.reason} · {fmtDT(rq.created_at)} · {rq.created_by_name}
                 </div>
-                {rq.decided_name && (
+                {rq.decided_by_name && (
                   <div style={{ fontSize: 12, color: 'var(--text-3)' }}>
-                    {rq.status === 'rejected' ? 'Отклонил' : 'Согласовал'}: {rq.decided_name}
-                    {rq.decided_comment && ` · ${rq.decided_comment}`}
+                    {rq.status === 'rejected' ? 'Отклонил' : 'Согласовал'}: {rq.decided_by_name}
+                    {rq.decision_comment && ` · ${rq.decision_comment}`}
                   </div>
                 )}
               </div>

@@ -127,5 +127,63 @@ export function buildKbRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
+  // PATCH /kviz/api/kb/articles/:id — archive
+  r.patch('/kviz/api/kb/articles/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'kb.edit', 'edit') && session.role !== 'admin') { res.status(403).json({ error: 'Нет права' }); return; }
+    try {
+      const { is_archived } = req.body as Record<string, unknown>;
+      const { error } = await supabase.from('kb_articles').update({ is_archived: Boolean(is_archived), updated_by_name: session.display_name, updated_at: new Date().toISOString() }).eq('id', req.params.id);
+      if (error) { res.status(500).json({ error: 'Ошибка' }); return; }
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // POST /kviz/api/kb/articles — create
+  r.post('/kviz/api/kb/articles', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'kb.edit', 'edit') && session.role !== 'admin') { res.status(403).json({ error: 'Нет права' }); return; }
+    try {
+      const { section_id, title, body = '' } = req.body as Record<string, string>;
+      if (!section_id || !title?.trim()) { res.status(400).json({ error: 'section_id и title обязательны' }); return; }
+      const { data: maxRow } = await supabase.from('kb_articles').select('sort').eq('section_id', section_id).order('sort', { ascending: false }).limit(1).maybeSingle();
+      const sort = maxRow ? Number((maxRow as any).sort ?? 0) + 10 : 10;
+      const { data, error } = await supabase.from('kb_articles').insert({ section_id, title: title.trim(), body: body ?? '', sort, is_archived: false, edited_by_admin: true, updated_by_name: session.display_name, updated_at: new Date().toISOString() }).select().single();
+      if (error) { res.status(500).json({ error: 'Ошибка создания статьи' }); return; }
+      res.json(data);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // POST /kviz/api/kb/sections — create
+  r.post('/kviz/api/kb/sections', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'kb.edit', 'edit') && session.role !== 'admin') { res.status(403).json({ error: 'Нет права' }); return; }
+    try {
+      const { title } = req.body as Record<string, string>;
+      if (!title?.trim()) { res.status(400).json({ error: 'title обязателен' }); return; }
+      const { data: maxRow } = await supabase.from('kb_sections').select('sort').order('sort', { ascending: false }).limit(1).maybeSingle();
+      const sort = maxRow ? Number((maxRow as any).sort ?? 0) + 10 : 10;
+      const { data, error } = await supabase.from('kb_sections').insert({ title: title.trim(), sort, is_archived: false, edited_by_admin: true }).select().single();
+      if (error) { res.status(500).json({ error: 'Ошибка создания раздела' }); return; }
+      res.json(data);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // PATCH /kviz/api/kb/sections/:id — archive
+  r.patch('/kviz/api/kb/sections/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'kb.edit', 'edit') && session.role !== 'admin') { res.status(403).json({ error: 'Нет права' }); return; }
+    try {
+      const { is_archived } = req.body as Record<string, unknown>;
+      const { error } = await supabase.from('kb_sections').update({ is_archived: Boolean(is_archived), edited_by_admin: true }).eq('id', req.params.id);
+      if (error) { res.status(500).json({ error: 'Ошибка' }); return; }
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
   return r;
 }

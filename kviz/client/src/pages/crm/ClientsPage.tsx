@@ -95,6 +95,7 @@ interface ClientFull extends ClientRow {
   manager_user_id: string | null; dietitian_user_id: string | null;
   dietitian_assigned_at: string | null;
   main_client_plan_id: string | null;
+  freeze_until: string | null;
 }
 
 interface DeviceType { code: string; name: string }
@@ -106,7 +107,7 @@ interface ClientPlan {
   id: string; plan_id: string | null; source?: string; name?: string | null; status: string;
   purchased_at: string; activated_at: string | null; valid_until: string | null;
   sessions_total?: number | null; sessions_left?: number | null; needs_split?: boolean;
-  freeze_days_used?: number | null;
+  freeze_days_used?: number | null; paused_by_main?: boolean;
   allowed_weekdays?: number[] | null; time_from?: string | null; time_to?: string | null;
   price?: number | null; sale_id?: string | null; sold_by?: string | null;
   plan: { id: string; name: string; kind: string; freeze_days?: number | null; extra_days?: number | null } | null;
@@ -459,10 +460,10 @@ function ClientForm({ client, adSources, onSave, onCancel }: {
   );
 }
 
-// ── FreezeDialog ───────────────────────────────────────────────────────────────
+// ── ClientFreezeDialog ─────────────────────────────────────────────────────────
 
-function FreezeDialog({ planId, maxDays, onDone, onClose }: {
-  planId: string; maxDays: number; onDone: () => void; onClose: () => void;
+function ClientFreezeDialog({ clientId, maxDays, onDone, onClose }: {
+  clientId: string; maxDays: number; onDone: (freezeUntil: string) => void; onClose: () => void;
 }) {
   const [days, setDays] = useState(7);
   const [reason, setReason] = useState('');
@@ -472,10 +473,10 @@ function FreezeDialog({ planId, maxDays, onDone, onClose }: {
   async function submit() {
     if (!reason.trim()) { setErr('Укажите причину заморозки'); return; }
     setLoading(true); setErr('');
-    const { ok, data } = await apiJSON('POST', `/kviz/api/crm/client-plans/${planId}/freeze`, { days, reason: reason.trim() });
-    if (!ok) { setErr(data.error || 'Ошибка'); setLoading(false); return; }
-    toast.success('Абонемент заморожен');
-    onDone();
+    const { ok, data } = await apiJSON('POST', `/kviz/api/crm/clients/${clientId}/freeze`, { days, reason: reason.trim() });
+    if (!ok) { setErr((data as { error?: string }).error || 'Ошибка'); setLoading(false); return; }
+    toast.success('Клиент заморожен');
+    onDone((data as { freeze_until?: string }).freeze_until ?? '');
   }
 
   const inp: React.CSSProperties = { width: '100%', padding: '8px 12px', border: '1.5px solid var(--input-border)', borderRadius: 8, fontSize: 14, fontFamily: 'inherit', boxSizing: 'border-box' as const };
@@ -484,7 +485,7 @@ function FreezeDialog({ planId, maxDays, onDone, onClose }: {
     <div style={{ position: 'fixed', inset: 0, zIndex: 600, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
       onClick={onClose}>
       <div style={{ background: 'var(--surface)', borderRadius: 16, padding: 24, width: 320, boxShadow: '0 8px 32px rgba(0,0,0,.2)' }} onClick={e => e.stopPropagation()}>
-        <h3 style={{ margin: '0 0 16px', fontSize: 15, fontWeight: 700 }}>Заморозить абонемент</h3>
+        <h3 style={{ margin: '0 0 16px', fontSize: 15, fontWeight: 700 }}>❄ Заморозить клиента</h3>
         {err && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 10 }}>{err}</div>}
         <label style={{ fontSize: 13, display: 'block', marginBottom: 6 }}>
           Дней заморозки {maxDays > 0 && <span style={{ color: 'var(--text-2)' }}>(лимит: {maxDays})</span>}
@@ -502,10 +503,10 @@ function FreezeDialog({ planId, maxDays, onDone, onClose }: {
   );
 }
 
-// ── UnfreezeDialog ─────────────────────────────────────────────────────────────
+// ── ClientUnfreezeDialog ───────────────────────────────────────────────────────
 
-function UnfreezeDialog({ planId, onDone, onClose }: {
-  planId: string; onDone: () => void; onClose: () => void;
+function ClientUnfreezeDialog({ clientId, onDone, onClose }: {
+  clientId: string; onDone: () => void; onClose: () => void;
 }) {
   const [reason, setReason] = useState('');
   const [loading, setLoading] = useState(false);
@@ -514,9 +515,9 @@ function UnfreezeDialog({ planId, onDone, onClose }: {
   async function submit() {
     if (!reason.trim()) { setErr('Укажите причину разморозки'); return; }
     setLoading(true); setErr('');
-    const { ok, data } = await apiJSON('POST', `/kviz/api/crm/client-plans/${planId}/unfreeze`, { reason: reason.trim() });
-    if (!ok) { setErr(data.error || 'Ошибка'); setLoading(false); return; }
-    toast.success('Абонемент разморожен');
+    const { ok, data } = await apiJSON('POST', `/kviz/api/crm/clients/${clientId}/unfreeze`, { reason: reason.trim() });
+    if (!ok) { setErr((data as { error?: string }).error || 'Ошибка'); setLoading(false); return; }
+    toast.success('Клиент разморожен');
     onDone();
   }
 
@@ -524,7 +525,7 @@ function UnfreezeDialog({ planId, onDone, onClose }: {
     <div style={{ position: 'fixed', inset: 0, zIndex: 600, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
       onClick={onClose}>
       <div style={{ background: 'var(--surface)', borderRadius: 16, padding: 24, width: 320, boxShadow: '0 8px 32px rgba(0,0,0,.2)' }} onClick={e => e.stopPropagation()}>
-        <h3 style={{ margin: '0 0 16px', fontSize: 15, fontWeight: 700 }}>Разморозить абонемент</h3>
+        <h3 style={{ margin: '0 0 16px', fontSize: 15, fontWeight: 700 }}>Разморозить клиента</h3>
         {err && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 10 }}>{err}</div>}
         <label style={{ fontSize: 13, display: 'block', marginBottom: 6 }}>Причина <span style={{ color: 'var(--danger)' }}>*</span></label>
         <textarea value={reason} onChange={e => setReason(e.target.value)} placeholder="Укажите причину…"
@@ -710,8 +711,8 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
   const [balance, setBalance] = useState<ClientBalance | null>(null);
   const [newComment, setNewComment] = useState('');
   const [savingComment, setSavingComment] = useState(false);
-  const [freezeId, setFreezeId] = useState<string | null>(null);
-  const [unfreezeId, setUnfreezeId] = useState<string | null>(null);
+  const [clientFreezeOpen, setClientFreezeOpen] = useState(false);
+  const [clientUnfreezeOpen, setClientUnfreezeOpen] = useState(false);
   const [splitPlan, setSplitPlan] = useState<ClientPlan | null>(null);
   const [centerTab, setCenterTab] = useState<'important' | 'visits' | 'bookings'>('important');
   const [clientLead, setClientLead] = useState<{ lead_id: string; funnel_id: string | null; stage_id: string | null } | null | undefined>(undefined);
@@ -1061,6 +1062,29 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
                 {canEdit && <button className="cp-btn" style={{ fontSize: 12 }} onClick={onEdit}>✎ Редактировать</button>}
               </div>
 
+              {/* Freeze status / button */}
+              {canEdit && (() => {
+                if (client.freeze_until) {
+                  return (
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: 13, fontWeight: 600, color: '#3730a3', background: '#e0e7ff', padding: '2px 10px', borderRadius: 20 }}>
+                        ❄ Заморожен до {fmtDate(client.freeze_until)}
+                      </span>
+                      <button className="cp-btn" style={{ fontSize: 12 }} onClick={() => setClientUnfreezeOpen(true)}>Разморозить</button>
+                    </div>
+                  );
+                }
+                const activePlanCount = (plans ?? []).filter(p => p.status === 'active').length;
+                if (activePlanCount > 0) {
+                  return (
+                    <div style={{ marginBottom: 8 }}>
+                      <button className="cp-btn" style={{ fontSize: 12 }} onClick={() => setClientFreezeOpen(true)}>❄ Заморозить</button>
+                    </div>
+                  );
+                }
+                return null;
+              })()}
+
               {/* Метки */}
               <div className="cp-tags" style={{ marginBottom: 10 }}>
                 {(summary?.auto_labels ?? []).map(al => (
@@ -1115,6 +1139,7 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
                                 <button style={{ fontSize: 11, background: 'none', border: '1px solid var(--border)', borderRadius: 10, padding: '1px 7px', cursor: 'pointer', color: 'var(--text-2)', fontFamily: 'inherit' }}
                                   onClick={e => { e.stopPropagation(); void setMainPlan(cp.id); }}>Сделать основным</button>
                               )}
+                              {cp.paused_by_main && <span style={{ fontSize: 11, background: '#fef9c3', color: '#92400e', padding: '1px 7px', borderRadius: 10, fontWeight: 600 }}>⏸ Пауза</span>}
                               <span className="cp-plan-status" style={{ background: st.bg, color: st.color }}>{st.text}</span>
                             </div>
                           </div>
@@ -1286,8 +1311,6 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
                   {filteredPlans.map(cp => {
                     const st = PLAN_STATUS[cp.status] ?? { text: cp.status, color: 'var(--text-2)', bg: 'var(--surface-2)' };
                     const planName = (cp.plan?.name ?? cp.name ?? cp.plan_id ?? '—') as string;
-                    const freezeDays = (cp.plan?.freeze_days ?? 0) as number;
-                    const usedDays = (cp.freeze_days_used ?? 0) as number;
                     return (
                       <div key={cp.id} className="cp-plan-row"
                         style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', fontSize: 13 }}
@@ -1323,21 +1346,10 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
                         {formatPlanRestriction(cp) && (
                           <div style={{ fontSize: 11, color: 'var(--warning)', marginTop: 2 }}>{formatPlanRestriction(cp)}</div>
                         )}
-                        {canEdit && (
+                        {canEdit && cp.needs_split && (
                           <div style={{ display: 'flex', gap: 4, marginTop: 6, flexWrap: 'wrap' }}
                             onClick={e => e.stopPropagation()}>
-                            {cp.status === 'active' && (
-                              <button className="cp-btn" style={{ fontSize: 11 }} onClick={() => setFreezeId(cp.id)}>❄ Заморозить</button>
-                            )}
-                            {cp.status === 'frozen' && (
-                              <button className="cp-btn" style={{ fontSize: 11 }} onClick={() => setUnfreezeId(cp.id)}>▶ Разморозить</button>
-                            )}
-                            {cp.needs_split && (
-                              <button className="cp-btn" style={{ fontSize: 11, color: 'var(--warning)' }} onClick={() => setSplitPlan(cp)}>⚡ Распределить</button>
-                            )}
-                            {freezeDays > 0 && cp.status === 'active' && (
-                              <span style={{ fontSize: 11, color: 'var(--text-3)' }}>❄ {freezeDays - usedDays} д. осталось</span>
-                            )}
+                            <button className="cp-btn" style={{ fontSize: 11, color: 'var(--warning)' }} onClick={() => setSplitPlan(cp)}>⚡ Распределить</button>
                           </div>
                         )}
                       </div>
@@ -1661,27 +1673,28 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
         </div>
       </div>
 
-      {/* Freeze dialog */}
-      {freezeId && (() => {
-        const cp = (plans ?? []).find(p => p.id === freezeId);
-        const freezeDays = (cp?.plan?.freeze_days ?? 0) as number;
-        const usedDays = (cp?.freeze_days_used ?? 0) as number;
+      {/* Client freeze dialog */}
+      {clientFreezeOpen && (() => {
+        const minLeft = (plans ?? []).filter(p => p.status === 'active').reduce((min, p) => {
+          const left = (p.plan?.freeze_days ?? 0) - (p.freeze_days_used ?? 0);
+          return left < min ? left : min;
+        }, 365);
         return (
-          <FreezeDialog
-            planId={freezeId}
-            maxDays={role === 'admin' ? 365 : freezeDays - usedDays}
-            onDone={() => { setFreezeId(null); reloadPlans(); }}
-            onClose={() => setFreezeId(null)}
+          <ClientFreezeDialog
+            clientId={clientId}
+            maxDays={role === 'admin' ? 365 : minLeft}
+            onDone={(freezeUntil) => { setClientFreezeOpen(false); setClient(c => c ? { ...c, freeze_until: freezeUntil } : c); reloadPlans(); loadFeed(); }}
+            onClose={() => setClientFreezeOpen(false)}
           />
         );
       })()}
 
-      {/* Unfreeze dialog */}
-      {unfreezeId && (
-        <UnfreezeDialog
-          planId={unfreezeId}
-          onDone={() => { setUnfreezeId(null); reloadPlans(); }}
-          onClose={() => setUnfreezeId(null)}
+      {/* Client unfreeze dialog */}
+      {clientUnfreezeOpen && (
+        <ClientUnfreezeDialog
+          clientId={clientId}
+          onDone={() => { setClientUnfreezeOpen(false); setClient(c => c ? { ...c, freeze_until: null } : c); reloadPlans(); loadFeed(); }}
+          onClose={() => setClientUnfreezeOpen(false)}
         />
       )}
 
@@ -1704,8 +1717,8 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
             plan={cp}
             dtNameMap={dtNameMap}
             canEdit={canEdit}
-            onFreeze={() => setFreezeId(cp.id)}
-            onUnfreeze={() => setUnfreezeId(cp.id)}
+            onFreeze={() => {}}
+            onUnfreeze={() => {}}
             onSplit={() => setSplitPlan(cp)}
             onClose={() => setPlanDetailId(null)}
           />

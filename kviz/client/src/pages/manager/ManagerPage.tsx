@@ -116,6 +116,7 @@ export default function ManagerPage() {
 
   // Check-in state
   const [checkinStatus, setCheckinStatus] = useState<{ trusted: boolean; device_name: string | null; hide_on_mobile: boolean } | null>(null);
+  const [checkinForShiftStart, setCheckinForShiftStart] = useState(false);
   const [checkinOpen, setCheckinOpen]     = useState<'in' | 'out' | null>(null);
   const [checkinPhoto, setCheckinPhoto]   = useState<string | null>(null);
   const [checkinRole, setCheckinRole]     = useState<'call_center' | 'consultant' | ''>('');
@@ -150,36 +151,39 @@ export default function ManagerPage() {
 
   async function submitCheckin(photoOverride?: string | null) {
     const photo = photoOverride !== undefined ? photoOverride : checkinPhoto;
-    // For 'in', photo is required; for 'out', no photo needed
     if (checkinOpen === 'in' && !photo) return;
     if (checkinBusy) return;
     setCheckinBusy(true); setCheckinErr('');
     try {
-      const body: Record<string, unknown> = { type: checkinOpen };
-      if (photo) body.photo = photo.replace(/^data:image\/\w+;base64,/, '');
-      if (checkinRole) body.role = checkinRole;
-      const r = await fetch('/kviz/api/checkin/mark', {
-        method: 'POST', credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
+      const photoStripped = photo ? photo.replace(/^data:image\/\w+;base64,/, '') : undefined;
+      let url: string; let body: Record<string, unknown>;
+      if (checkinForShiftStart) {
+        url = '/kviz/api/shifts/start';
+        body = { photo: photoStripped, role: checkinRole || undefined, replacing: replacing || undefined, comment: commentStart || undefined };
+      } else {
+        url = '/kviz/api/checkin/mark';
+        body = { type: checkinOpen, ...(photoStripped ? { photo: photoStripped } : {}), ...(checkinRole ? { role: checkinRole } : {}) };
+      }
+      const r = await fetch(url, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const d = await r.json();
       if (r.status === 400 && d.require_role) { setRequireRole(true); setCheckinBusy(false); return; }
       if (!r.ok) { setCheckinErr(d.error || 'Ошибка'); setCheckinBusy(false); return; }
       setCheckinOk(true);
-      setTimeout(() => { setCheckinOpen(null); setCheckinOk(false); stopStream(); }, 1500);
+      if (checkinForShiftStart) { setCommentStart(''); setReplacing(''); }
+      setTimeout(() => { setCheckinOpen(null); setCheckinOk(false); stopStream(); loadShift(); }, 1500);
     } catch (e) { setCheckinErr(String(e)); }
     setCheckinBusy(false);
   }
 
-  function openCheckinModal(type: 'in' | 'out') {
+  function openCheckinModal(type: 'in' | 'out', forShiftStart = false) {
+    setCheckinForShiftStart(forShiftStart);
     setCheckinOpen(type); setCheckinPhoto(null);
     setRequireRole(false); setCheckinRole('');
     setCheckinErr(''); setCheckinOk(false);
-    // For 'out', don't start camera
   }
 
   function closeCheckinModal() {
+    setCheckinForShiftStart(false);
     setCheckinOpen(null); stopStream(); setCheckinPhoto(null);
     setRequireRole(false); setCheckinRole(''); setCheckinErr(''); setCheckinOk(false);
   }
@@ -240,6 +244,11 @@ export default function ManagerPage() {
   }, [load, loadShift, loadWeekReels]);
 
   const startShift = async () => {
+    if (checkinStatus?.trusted) {
+      // Trusted device: open camera → will POST /shifts/start with photo
+      openCheckinModal('in', true);
+      return;
+    }
     setShiftBusy(true); setShiftErr(null);
     try {
       const r = await fetch('/kviz/api/shifts/start', {
@@ -365,6 +374,10 @@ export default function ManagerPage() {
               <div style={s.shiftActive}>
                 На смене с {fmtHHMM(shiftData.my_shift.started_at)} · {fmtDuration(shiftData.my_shift.started_at)}
               </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {checkinStatus?.trusted && !(checkinStatus.hide_on_mobile && window.innerWidth <= 640) && (
+                <button style={s.btnCheckinOut} onClick={() => openCheckinModal('out')}>Отметиться</button>
+              )}
               {!confirmEnd ? (
                 <button style={s.btnEndShift} onClick={() => setConfirmEnd(true)}>Закончить смену</button>
               ) : (
@@ -386,6 +399,7 @@ export default function ManagerPage() {
                 </div>
               )}
               {shiftErr && <div style={s.shiftErr}>{shiftErr}</div>}
+              </div>
             </>
           ) : (
             <>
@@ -418,25 +432,12 @@ export default function ManagerPage() {
         </div>
       )}
 
-      {/* Check-in block: only on trusted device */}
-      {checkinStatus?.trusted && !(checkinStatus.hide_on_mobile && window.innerWidth <= 640) && (
-        <div style={s.checkinBlock}>
-          <div style={s.checkinLabel}>{checkinStatus.device_name ?? 'Студия'}</div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button
-              style={shiftData?.my_shift?.status === 'open' ? s.btnCheckinOut : s.btnCheckinIn}
-              onClick={() => openCheckinModal(shiftData?.my_shift?.status === 'open' ? 'out' : 'in')}
-            >Отметиться</button>
-          </div>
-        </div>
-      )}
-
       {/* Check-in modal */}
       {checkinOpen && (
         <div style={s.ciOverlay} onClick={closeCheckinModal}>
           <div style={s.ciModal} onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-              <div style={{ fontSize: 16, fontWeight: 700 }}>{checkinOpen === 'in' ? '📸 Пришла на смену' : '👋 Ушла со смены'}</div>
+              <div style={{ fontSize: 16, fontWeight: 700 }}>{checkinForShiftStart ? '📸 Начать смену' : checkinOpen === 'in' ? '📸 Пришла на смену' : '👋 Ушла со смены'}</div>
               <button style={s.iconBtn} onClick={closeCheckinModal}>✕</button>
             </div>
             {checkinOk ? (

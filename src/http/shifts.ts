@@ -3,6 +3,9 @@ import { supabase } from '../db/supabase';
 import { getSession, requireAdmin } from './auth';
 import { env } from '../config';
 import { postToControlSheet } from '../jobs/controlSheetSync';
+import { getTrustedDevice, uploadPhoto, getPhotoUrl, getTodaySchedule, getArriveBeforeMinutes } from './checkin';
+
+const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
 
 // YEK = UTC+5
 const YEK_MS = 5 * 3600_000;
@@ -279,8 +282,35 @@ export function buildShiftsRouter(): Router {
       if (existing) { res.status(409).json({ error: 'Смена уже открыта — закройте предыдущую смену' }); return; }
 
       const b = req.body as Record<string, unknown>;
+      const photoBase64 = typeof b.photo === 'string' ? b.photo : null;
       const now   = new Date().toISOString();
       const today = yekToday();
+
+      // Extra checkin fields when photo is provided (trusted device start)
+      let photoPath: string | null = null;
+      let role: 'call_center' | 'consultant' | null = null;
+      let lateMinutes: number | null = null;
+      let deviceId: string | null = null;
+
+      if (photoBase64) {
+        const device = await getTrustedDevice(req as unknown as import('express').Request);
+        if (!device) { res.status(403).json({ error: 'Фото можно отправить только с компьютера студии' }); return; }
+        deviceId = String(device.id);
+        try { photoPath = await uploadPhoto(photoBase64, String(session.id), 'in'); } catch (e) { res.status(400).json({ error: String(e) }); return; }
+        const schedule = await getTodaySchedule(session.display_name);
+        const arriveBeforeMin = await getArriveBeforeMinutes();
+        role = schedule?.role ?? null;
+        if (!role && b.role) {
+          const r2 = String(b.role);
+          if (r2 === 'call_center' || r2 === 'consultant') role = r2;
+        }
+        if (!role) { res.status(400).json({ error: 'Укажите роль (call center или консультант)', require_role: true }); return; }
+        if (schedule?.start) {
+          const dueAt = new Date(`${today}T${schedule.start}:00+05:00`).getTime() - arriveBeforeMin * 60_000;
+          const arrivedAt = new Date(now).getTime();
+          lateMinutes = arrivedAt > dueAt ? Math.round((arrivedAt - dueAt) / 60_000) : 0;
+        }
+      }
 
       const { data: shift, error } = await supabase.from('staff_shifts')
         .insert({
@@ -291,6 +321,7 @@ export function buildShiftsRouter(): Router {
           status:     'open',
           replacing:  b.replacing || null,
           comment:    b.comment   || null,
+          ...(photoPath ? { photo_in_path: photoPath, role, device_id: deviceId, late_minutes: lateMinutes, ip: req.ip ?? null } : {}),
           sheet_synced_start: false,
           sheet_synced_end:   false,
         })
@@ -315,6 +346,24 @@ export function buildShiftsRouter(): Router {
           }
         }
       } catch { /* non-fatal */ }
+
+      // If photo was provided, do checkin tracking (control_shift_marks + control sheet)
+      if (photoPath && deviceId) {
+        try {
+          await supabase.from('control_trusted_devices').update({ last_seen_at: now }).eq('id', deviceId);
+          await supabase.from('control_shift_marks').upsert({
+            branch_id: BRANCH_ID, shift_date: today, user_name: session.display_name,
+            marked_at: now, source: 'staff_shifts',
+          }, { onConflict: 'branch_id,shift_date,user_name', ignoreDuplicates: false });
+          let photoUrl = '';
+          try { photoUrl = await getPhotoUrl(photoPath); } catch {}
+          const { data: nameMapCfg } = await supabase.from('control_settings').select('value').eq('branch_id', BRANCH_ID).eq('key', 'staff_name_map').maybeSingle();
+          const nameMap = ((nameMapCfg as any)?.value ?? {}) as Record<string, string>;
+          const fullName = Object.entries(nameMap).find(([, v]) => v === session.display_name)?.[0] ?? session.display_name;
+          const roleLabel = role === 'call_center' ? 'КЦ' : role === 'consultant' ? 'КОНС' : '';
+          await postToControlSheet({ action: 'mark', date: yekDateDDMMYYYY(now), time: yekHHMM(now), branch: 'Казына', name: fullName, photo: photoUrl, type: 'Приход', role: roleLabel, shift_id: String(shift.id) });
+        } catch (e) { console.warn('[shifts/start] checkin tracking failed:', (e as Error).message); }
+      }
 
       let sheetOk = false;
       try {
