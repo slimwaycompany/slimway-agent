@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useContext } from 'react';
 import {
   DndContext, DragEndEvent, DragOverlay, DragStartEvent,
   PointerSensor, TouchSensor, useSensor, useSensors,
@@ -6,7 +6,8 @@ import {
 } from '@dnd-kit/core';
 import LeadDrawer from './LeadDrawer';
 import StagePopup, { type PopupStage } from './StagePopup';
-import { useRole } from '../../lib/permContext';
+import { useRole, PermContext } from '../../lib/permContext';
+import { useCachedApi } from '../../lib/useCachedApi';
 import { useLive } from '../../lib/live';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -392,6 +393,9 @@ function CreateLeadModal({ funnels, onCreated, onClose }: { funnels: Funnel[]; o
 export default function FunnelPage() {
   const role = useRole();
   const isAdmin = role === 'admin';
+  const { display_name: userName } = useContext(PermContext);
+  const userRef = useRef(userName);
+  userRef.current = userName;
 
   const [funnels, setFunnels]           = useState<Funnel[]>([]);
   const [showStageHelper, setShowStageHelper] = useState(true);
@@ -401,6 +405,35 @@ export default function FunnelPage() {
   const [appUsers, setAppUsers]         = useState<AppUser[]>([]);
   const [adSources, setAdSources]       = useState<AdSource[]>([]);
   const [allTags, setAllTags]           = useState<LeadTag[]>([]);
+
+  // ── Cached reference data ────────────────────────────────────────────────────
+  const { data: funnelsData,  refreshing: refRefreshing } = useCachedApi<Funnel[]>(userName, 'funnels',         '/kviz/api/crm/funnels');
+  const { data: lostRData }                                = useCachedApi<LostReason[]>(userName, 'lost-reasons',  '/kviz/api/crm/lost-reasons');
+  const { data: appUsersData }                             = useCachedApi<AppUser[]>(userName, 'app-users',       '/kviz/api/crm/app-users');
+  const { data: adSrcData }                                = useCachedApi<AdSource[]>(userName, 'ad-sources',     '/kviz/api/crm/ad-sources');
+  const { data: tagsData }                                 = useCachedApi<LeadTag[]>(userName, 'lead-tags',       '/kviz/api/crm/lead-tags');
+  const { data: funnelCfg }                                = useCachedApi<Record<string,unknown>>(userName, 'funnel-settings', '/kviz/api/crm/settings/funnels');
+
+  const funnelInitRef = useRef(false);
+  useEffect(() => {
+    if (!funnelsData) return;
+    const active = (funnelsData as Funnel[]).filter(f => f.is_active);
+    setFunnels(active);
+    if (!funnelInitRef.current) {
+      funnelInitRef.current = true;
+      const urlFid = urlFunnelId.current;
+      const saved  = sessionStorage.getItem('crm-funnel-id');
+      const prefer = urlFid && active.find(f => f.id === urlFid) ? urlFid : saved;
+      const first  = active[0]?.id ?? '';
+      setSelFunnelId(prefer && active.find(f => f.id === prefer) ? prefer : first);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [funnelsData]);
+  useEffect(() => { if (lostRData)    setLostReasons(lostRData);    }, [lostRData]);
+  useEffect(() => { if (appUsersData) setAppUsers(appUsersData);     }, [appUsersData]);
+  useEffect(() => { if (adSrcData)    setAdSources(adSrcData);       }, [adSrcData]);
+  useEffect(() => { if (tagsData)     setAllTags(tagsData);           }, [tagsData]);
+  useEffect(() => { if (funnelCfg)    setShowStageHelper(Boolean(funnelCfg.show_stage_helper)); }, [funnelCfg]);
   const [search, setSearch]             = useState('');
   const [dSearch, setDSearch]           = useState(''); // debounced search
   const [showArchived, setShowArchived] = useState(false);
@@ -464,35 +497,8 @@ export default function FunnelPage() {
   const urlFunnelId = useRef(new URLSearchParams(window.location.search).get('funnel_id') ?? '');
   const urlLeadId   = useRef(new URLSearchParams(window.location.search).get('lead_id')   ?? '');
 
-  // Load reference data on mount
+  // Open lead from duplicate link or from URL param
   useEffect(() => {
-    api('GET', '/kviz/api/crm/funnels').then(({ ok, data }) => {
-      if (ok && Array.isArray(data)) {
-        const active = (data as Funnel[]).filter(f => f.is_active);
-        setFunnels(active);
-        const urlFid = urlFunnelId.current;
-        const saved  = sessionStorage.getItem('crm-funnel-id');
-        const prefer = urlFid && active.find(f => f.id === urlFid) ? urlFid : saved;
-        const first  = active[0]?.id ?? '';
-        setSelFunnelId(prefer && active.find(f => f.id === prefer) ? prefer : first);
-      }
-    });
-    api('GET', '/kviz/api/crm/lost-reasons').then(({ ok, data }) => {
-      if (ok && Array.isArray(data)) setLostReasons(data as LostReason[]);
-    });
-    api('GET', '/kviz/api/crm/app-users').then(({ ok, data }) => {
-      if (ok && Array.isArray(data)) setAppUsers(data as AppUser[]);
-    });
-    api('GET', '/kviz/api/crm/ad-sources').then(({ ok, data }) => {
-      if (ok && Array.isArray(data)) setAdSources(data as AdSource[]);
-    });
-    api('GET', '/kviz/api/crm/lead-tags').then(({ ok, data }) => {
-      if (ok && Array.isArray(data)) setAllTags(data as LeadTag[]);
-    });
-    api('GET', '/kviz/api/crm/settings/funnels').then(({ ok, data }) => {
-      if (ok) setShowStageHelper(Boolean((data as Record<string,unknown>).show_stage_helper));
-    });
-    // Open lead from duplicate link or from URL param
     const handleOpenLead = (e: Event) => {
       const id = (e as CustomEvent<string>).detail;
       setOpenLead({ id } as Lead);
@@ -520,6 +526,7 @@ export default function FunnelPage() {
     if (abortCtrl.current) abortCtrl.current.abort();
     abortCtrl.current = new AbortController();
     const params = new URLSearchParams({ funnel_id: selFunnelId });
+    const noFilters = !dSearch && !showArchived && !fManager && !fAdSource && !fTag && !fDateFrom && !fDateTo;
     if (dSearch)    params.set('search',          dSearch);
     if (showArchived) params.set('is_archived',   '1');
     if (fManager)   params.set('manager_user_id', fManager);
@@ -527,9 +534,24 @@ export default function FunnelPage() {
     if (fTag)       params.set('tag',             fTag);
     if (fDateFrom)  params.set('created_from',    fDateFrom);
     if (fDateTo)    params.set('created_to',      fDateTo);
+    // Show stale cached leads immediately (unfiltered view only)
+    if (noFilters) {
+      try {
+        const stale = localStorage.getItem(`cca:${userRef.current}:leads:${selFunnelId}`);
+        if (stale) setLeads(JSON.parse(stale) as Lead[]);
+      } catch {}
+    }
     fetch(`/kviz/api/crm/leads?${params}`, { credentials: 'include', signal: abortCtrl.current.signal })
       .then(r => { if (r.status === 401) { window.parent?.postMessage({ type: 'auth-required' }, '*'); throw new Error('401'); } return r.json(); })
-      .then(data => { if (Array.isArray(data)) setLeads(data as Lead[]); setLoading(false); })
+      .then(data => {
+        if (Array.isArray(data)) {
+          setLeads(data as Lead[]);
+          if (noFilters) {
+            try { localStorage.setItem(`cca:${userRef.current}:leads:${selFunnelId}`, JSON.stringify(data)); } catch {}
+          }
+        }
+        setLoading(false);
+      })
       .catch(e => { if ((e as Error).name !== 'AbortError') setLoading(false); });
   }, [selFunnelId, dSearch, showArchived, fManager, fAdSource, fTag, fDateFrom, fDateTo]);
 
@@ -632,7 +654,8 @@ export default function FunnelPage() {
   const isMobile = typeof window !== 'undefined' && window.innerWidth <= 640;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--surface-2)', overflow: 'hidden' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--surface-2)', overflow: 'hidden', position: 'relative' }}>
+      {refRefreshing && <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 2, background: 'var(--primary)', zIndex: 1000 }} />}
       {/* Header */}
       <div style={{ background: 'var(--surface)', borderBottom: '1px solid var(--border)', padding: '10px 16px', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', flexShrink: 0 }}>
         <select

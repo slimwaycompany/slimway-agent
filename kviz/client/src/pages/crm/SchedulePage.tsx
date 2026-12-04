@@ -9,6 +9,8 @@ import { showConfirm } from '../../lib/confirm';
 import { itemLabel } from '../../utils/planItemLabel';
 import { planMatchesSlot } from '../../lib/planRestriction';
 import { ClientPopup } from './ClientsPage';
+import { useCachedApi } from '../../lib/useCachedApi';
+import { useLive } from '../../lib/live';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -1192,14 +1194,13 @@ export default function SchedulePage() {
   type NameColors = { ok: string; bad: string; ok_dark: string; bad_dark: string };
   const [nameColors, setNameColors] = useState<NameColors | null>(null);
 
-  useEffect(() => {
-    apiJ('GET', '/kviz/api/me/ui-prefs').then(({ ok, data }) => {
-      if (ok && data) setUiPrefs(p => ({ ...p, ...(data as Partial<UiPrefs>) }));
-    });
-    apiJ('GET', '/kviz/api/crm/settings/name-colors').then(({ ok, data }) => {
-      if (ok && data) setNameColors(data as NameColors);
-    });
-  }, []);
+  const { data: uiPrefsData } = useCachedApi<Partial<UiPrefs>>(display_name, 'ui-prefs', '/kviz/api/me/ui-prefs');
+  const { data: nameColorsData } = useCachedApi<NameColors>(display_name, 'name-colors', '/kviz/api/crm/settings/name-colors');
+  useEffect(() => { if (uiPrefsData)     setUiPrefs(p => ({ ...p, ...uiPrefsData }));     }, [uiPrefsData]);
+  useEffect(() => { if (nameColorsData)  setNameColors(nameColorsData);                    }, [nameColorsData]);
+
+  const userNameRef = useRef(display_name);
+  userNameRef.current = display_name;
 
   useEffect(() => {
     const root = document.documentElement;
@@ -1341,15 +1342,37 @@ export default function SchedulePage() {
       .sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime()) ?? [];
   }, [matchedBids, dayData]);
 
-  const loadDay = useCallback(async (d: string) => {
-    setLoading(true);
+  const loadDay = useCallback(async (d: string, quiet = false) => {
+    const cacheKey = `cca:${userNameRef.current}:schedule:${d}`;
+    if (!quiet) {
+      setLoading(true);
+      try { const s = localStorage.getItem(cacheKey); if (s) setDayData(JSON.parse(s) as DayData); } catch {}
+    }
     const { ok, data } = await apiJ('GET', `/kviz/api/crm/schedule/day?date=${d}`);
-    setLoading(false);
-    if (ok) setDayData(data as DayData);
-    else toast.error((data as { error: string }).error || 'Не удалось загрузить расписание');
+    if (!quiet) setLoading(false);
+    if (ok) {
+      if (!quiet) setDayData(data as DayData);
+      try { localStorage.setItem(cacheKey, JSON.stringify(data)); } catch {}
+    } else if (!quiet) {
+      toast.error((data as { error: string }).error || 'Не удалось загрузить расписание');
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => { loadDay(date); setNotesCount(0); }, [date, loadDay]);
+  useEffect(() => {
+    loadDay(date);
+    setNotesCount(0);
+    // Prefetch neighbors into cache
+    const prev = new Date(new Date(date).getTime() - 86400_000).toISOString().slice(0, 10);
+    const next = new Date(new Date(date).getTime() + 86400_000).toISOString().slice(0, 10);
+    loadDay(prev, true);
+    loadDay(next, true);
+  }, [date, loadDay]);
+
+  useLive(['schedule'], (e) => {
+    const evDate = e?.date;
+    if (!evDate || evDate === date) loadDay(date);
+  });
   useEffect(() => { const t = setInterval(() => setNowTick(n => n + 1), 60_000); return () => clearInterval(t); }, []);
   useEffect(() => {
     fetch('/kviz/api/crm/ad-sources', { credentials: 'include' }).then(r => r.json()).then(d => { if (Array.isArray(d)) setAdSources(d); }).catch(() => {});

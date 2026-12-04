@@ -683,7 +683,7 @@
       es.addEventListener('live', function (ev) {
         try {
           var d = JSON.parse(ev.data);
-          broadcastLive({ type: 'live', topic: d.topic, id: d.id, action: d.action, by: d.by });
+          broadcastLive({ type: 'live', topic: d.topic, id: d.id, action: d.action, by: d.by, date: d.date });
           if (d.topic === 'chats') pollChatsUnread();
         } catch (e) {}
       });

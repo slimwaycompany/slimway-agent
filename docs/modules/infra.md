@@ -38,6 +38,22 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 04.12.2026 · 736f568 · task 128 · Server-Timing, gzip, refCache справочников, shell live-relay date
+
+**`src/http/kviz.ts`** — middleware `router.use('/kviz/api', ...)` добавляет `Server-Timing: total;dur=N` и логирует `[slow]` при >500 мс; SSE (`/live`) исключён.
+
+**`src/index.ts`** — `compression` gzip перед static; SSE `/kviz/api/live` исключён через `filter`.
+
+**`src/lib/refCache.ts`** (новый) — `cacheGet/cacheSet/cacheInvalidate/cacheInvalidatePrefix`, TTL 5 мин, in-memory Map.
+
+**`src/core/liveBus.ts`** — `LiveEvent.date?: string` добавлено.
+
+**`public/shell-app.js`** — SSE live-relay теперь передаёт `date: d.date` в postMessage.
+
+**`kviz/client/src/lib/useCachedApi.ts`** (новый) — `useCachedApi(user, key, url)`: localStorage stale-while-revalidate, `reload()`, очищается по ключу `cca:*`.
+
+**`kviz/client/src/lib/live.ts`** — `useLive(topics, onChange)` теперь передаёт event в колбэк (опционально); дебаунс передаёт последнее событие.
+
 ### 04.12.2026 · task 126 · Режимы сервера: обслуживание, АЗ5 (Supabase заглушка), ПЗ1 (маска данных)
 
 **`src/http/vault.ts`** (см. protect.md): содержит `buildMaintenanceMiddleware()` и `buildPz1Middleware()`.

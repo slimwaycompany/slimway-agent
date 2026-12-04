@@ -7,6 +7,14 @@
 
 ## Сделано
 
+### 04.12.2026 · 736f568 · task 128 · refCache справочников; useCachedApi в FunnelPage
+
+**`src/http/crmLeads.ts`** — refCache для `funnels` (middleware-invalidate на non-GET `/crm/(funnels|funnel-stages)`), `lead-tags`, `lost-reasons`, `app-users`.
+
+**`src/http/crm.ts`** — refCache для `ad-sources`, `payment-methods`, `booking-labels` с invalidate на мутациях.
+
+**`kviz/client/src/pages/crm/FunnelPage.tsx`** — 6 `useCachedApi` вместо ручных fetch в mount-effect: `funnels`, `lost-reasons`, `app-users`, `ad-sources`, `lead-tags`, `funnel-settings`. Stale из localStorage → тонкая полоска top (cyan) пока идёт refresh. Кеш лидов по воронке при отсутствии фильтров (`cca:{user}:leads:{funnel_id}`).
+
 ### 03.12.2026 · 04e0b2f · task 125 · Перенос лида при заморозке/разморозке клиента
 
 **`src/http/crm.ts`** (`POST /clients/:id/freeze` и `unfreeze`): при заморозке — ищет активную заявку клиента, сохраняет `frozen_prev_funnel_id/frozen_prev_stage_id`, переносит в этап «Заморожен» из `freeze.stage_id` настройки. При разморозке — восстанавливает лид из `frozen_prev_stage_id` (или берёт первый этап воронки). `runCrmLifecycle` авторазморозка: то же самое при `freeze_until ≤ today`.

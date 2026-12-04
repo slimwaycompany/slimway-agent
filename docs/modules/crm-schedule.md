@@ -24,6 +24,14 @@
 - RPC: `crm_booking_create`, `crm_booking_set_status`, `crm_booking_cancel`, `crm_booking_move`, `crm_day_hours(p_date)` → (is_open, open_time, close_time)
 
 ## Сделано
+### 04.12.2026 · 736f568 · task 128 · emitLive на записи; useCachedApi + prefetch в SchedulePage
+
+**`src/http/crm.ts`** — все 6 booking-мутаций (`create`, `status`, `cancel`, `move`, `patch`, `labels`) теперь вызывают `emitLive({ topic: 'schedule', date: 'YYYY-MM-DD' })`. `move` эмитит дату до И после переноса.
+
+**`src/http/crm.ts`** — refCache для `device-types`, `booking-labels`, `name-colors` с invalidate на мутациях.
+
+**`kviz/client/src/pages/crm/SchedulePage.tsx`** — `useCachedApi` для `name-colors` и `ui-prefs`. `loadDay(d, quiet?)`: при `quiet=false` читает stale из localStorage → показывает немедленно, после fetch обновляет и пишет в кеш. Prefetch ±1 день (quiet=true) при переходе. `useLive(['schedule'], e => { if (!e?.date || e.date === date) loadDay(date); })` — обновляет только открытый день.
+
 ### 04.12.2026 · 3f83e32 · task 126 ч2 · Плашка пробного занятия
 
 **`src/core/planStage.ts`**: добавлен тип правила `'trial'` в `VALID_RULE_TYPES`; логика: бронь с `is_free_booking=true` и план «Пробное занятие» при включённом правиле 'trial' получает его `bg`/`sat`/`name`; `session_no=null`.
