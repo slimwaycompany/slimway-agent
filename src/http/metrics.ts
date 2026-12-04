@@ -770,7 +770,7 @@ export function buildMetricsRouter(): Router {
 
       const isDayOff = (date: string): boolean => {
         const di = diMap.get(date);
-        return di?.is_day_off != null ? (di.is_day_off as boolean) : (date === from);
+        return di?.is_day_off != null ? (di.is_day_off as boolean) : false;
       };
 
       // Plan distribution
