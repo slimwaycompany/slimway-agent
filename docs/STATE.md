@@ -8,7 +8,7 @@
 |---|---|---|---|---|---|
 | Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 04.12.2026 | task 126: режимы сервера — обслуживание (503), АЗ5 (Supabase заглушка), ПЗ1 (маска данных); buildMaintenanceMiddleware / buildPz1Middleware |
 | Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 04.12.2026 | task 126: трекинг сессий (sid в токене, app_sessions, revoke); 2FA (TOTP otplib, SecuritySection) |
-| Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 04.12.2026 | task 126: сейф администратора — vault.ts, сессии, снимок паролей, обслуживание, АЗ5, ПЗ1 |
+| Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 04.12.2026 | task 126.1: express.json для vault, wrap()-хелпер try/catch, vapi() — «Нет связи» только при сетевой ошибке |
 | Склад | `modules/sklad.md` | CRM: касса | ⚪ | 04.12.2026 | task 126 ч3: вкладка Склад — 5 заглушек, право sklad.main |
 | Агент воронки Fitbase | `modules/agent.md` | Агент и овчарка | 🟢 | 01.12.2026 | task 119: fitbase.disabled — все Fitbase-задачи уважают флаг; fitbaseSalesMirror — зеркало продаж каждые 15 мин |
 | Овчарка (окно уведомлений) | `modules/ovcharka.md` | Агент и овчарка | 🟢 | 19.11.2026 | task 72: sw.js не перехватывает navigate-запросы — FetchEvent network error исправлен |

@@ -426,6 +426,17 @@ function logoutAll(){
 // ── Mount vault routes ────────────────────────────────────────────────────────
 
 export function mountVaultRoutes(app: Application): void {
+  // body parser for all vault API routes — mounted here because vault routes are
+  // registered before the global express.json() in index.ts
+  app.use('/kviz/api/vault', express.json({ limit: '100kb' }));
+
+  // helper: wraps async handlers so uncaught errors always produce a JSON response
+  const wrap = (fn: (req: express.Request, res: express.Response) => Promise<void>): express.RequestHandler =>
+    async (req, res) => {
+      try { await fn(req, res); }
+      catch (e) { console.error('[vault]', e); if (!res.headersSent) res.status(500).json({ error: 'Ошибка сервера сейфа' }); }
+    };
+
   // Live link vault page — works always, including maintenance and AZ5
   if (env.VAULT_PATH) {
     app.get(`/${env.VAULT_PATH}`, (_req, res) => {
@@ -442,7 +453,7 @@ export function mountVaultRoutes(app: Application): void {
   }
 
   // POST /kviz/api/vault/auth
-  app.post('/kviz/api/vault/auth', async (req, res) => {
+  app.post('/kviz/api/vault/auth', wrap(async (req, res) => {
     if (!env.ADMIN_VAULT_PASSWORD_HASH) {
       res.status(503).json({ error: 'Сейф не настроен (нет ADMIN_VAULT_PASSWORD_HASH)' }); return;
     }
@@ -465,7 +476,7 @@ export function mountVaultRoutes(app: Application): void {
     const token = issueVaultToken();
     await vaultLog('vault_auth', { ip });
     res.json({ token });
-  });
+  }));
 
   // GET /kviz/api/vault/status
   app.get('/kviz/api/vault/status', (req, res) => {
@@ -480,7 +491,7 @@ export function mountVaultRoutes(app: Application): void {
 
   // ── Sessions ──────────────────────────────────────────────────────────────
 
-  app.get('/kviz/api/vault/sessions', async (req, res) => {
+  app.get('/kviz/api/vault/sessions', wrap(async (req, res) => {
     if (!requireVaultToken(req, res)) return;
     const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
     const { data, error } = await supabase
@@ -492,9 +503,9 @@ export function mountVaultRoutes(app: Application): void {
       .limit(200);
     if (error) { res.status(500).json({ error: error.message }); return; }
     res.json(data || []);
-  });
+  }));
 
-  app.delete('/kviz/api/vault/sessions/:id', async (req, res) => {
+  app.delete('/kviz/api/vault/sessions/:id', wrap(async (req, res) => {
     if (!requireVaultToken(req, res)) return;
     const { id } = req.params;
     const { error } = await supabase.from('app_sessions')
@@ -503,9 +514,9 @@ export function mountVaultRoutes(app: Application): void {
     if (error) { res.status(500).json({ error: error.message }); return; }
     await vaultLog('revoke_session', { session_id: id });
     res.json({ ok: true });
-  });
+  }));
 
-  app.post('/kviz/api/vault/sessions/revoke-user/:userId', async (req, res) => {
+  app.post('/kviz/api/vault/sessions/revoke-user/:userId', wrap(async (req, res) => {
     if (!requireVaultToken(req, res)) return;
     const { userId } = req.params;
     await supabase.from('app_sessions')
@@ -514,11 +525,11 @@ export function mountVaultRoutes(app: Application): void {
     await bumpAuthVersion(userId);
     await vaultLog('revoke_user_sessions', { user_id: userId });
     res.json({ ok: true });
-  });
+  }));
 
   // ── Logout all ────────────────────────────────────────────────────────────
 
-  app.post('/kviz/api/vault/logout-all', async (req, res) => {
+  app.post('/kviz/api/vault/logout-all', wrap(async (req, res) => {
     if (!requireVaultToken(req, res)) return;
     const { except_me, actor_id } = req.body as Record<string, unknown>;
     const now = new Date().toISOString();
@@ -532,11 +543,11 @@ export function mountVaultRoutes(app: Application): void {
     }
     await vaultLog('logout_all', { except_me: Boolean(except_me) });
     res.json({ ok: true });
-  });
+  }));
 
   // ── Mass password reset ───────────────────────────────────────────────────
 
-  app.post('/kviz/api/vault/mass-reset-passwords', async (req, res) => {
+  app.post('/kviz/api/vault/mass-reset-passwords', wrap(async (req, res) => {
     if (!requireVaultToken(req, res)) return;
     if (!env.MASS_RESET_PASSWORD) {
       res.status(503).json({ error: 'MASS_RESET_PASSWORD не задан в env' }); return;
@@ -570,11 +581,11 @@ export function mountVaultRoutes(app: Application): void {
     }
     await vaultLog('mass_reset_passwords', { count: (users || []).length, errors: errors.length });
     res.json({ ok: true, errors });
-  });
+  }));
 
   // ── Password snapshots ────────────────────────────────────────────────────
 
-  app.get('/kviz/api/vault/password-snapshots', async (req, res) => {
+  app.get('/kviz/api/vault/password-snapshots', wrap(async (req, res) => {
     if (!requireVaultToken(req, res)) return;
     const { data, error } = await supabase.from('app_password_snapshots')
       .select('id,created_at,created_by,reason,restored_at,restored_by,data')
@@ -585,9 +596,9 @@ export function mountVaultRoutes(app: Application): void {
       restored_at: s.restored_at, restored_by: s.restored_by,
       count: Array.isArray(s.data) ? (s.data as unknown[]).length : 0,
     })));
-  });
+  }));
 
-  app.post('/kviz/api/vault/password-snapshots/:id/restore', async (req, res) => {
+  app.post('/kviz/api/vault/password-snapshots/:id/restore', wrap(async (req, res) => {
     if (!requireVaultToken(req, res)) return;
     const { id } = req.params;
     const { actor_name } = req.body as Record<string, unknown>;
@@ -605,29 +616,29 @@ export function mountVaultRoutes(app: Application): void {
       .update({ restored_at: new Date().toISOString(), restored_by: String(actor_name || 'vault') }).eq('id', id);
     await vaultLog('restore_passwords', { snapshot_id: id, errors: errors.length });
     res.json({ ok: true, errors });
-  });
+  }));
 
   // ── Maintenance mode ──────────────────────────────────────────────────────
 
-  app.post('/kviz/api/vault/maintenance/enable', async (req, res) => {
+  app.post('/kviz/api/vault/maintenance/enable', wrap(async (req, res) => {
     if (!requireVaultToken(req, res)) return;
     _maintenance = true;
     const persisted = await renderSetEnv('SYS_MAINTENANCE', '1');
     await vaultLog('maintenance_enable', { persisted });
     res.json({ ok: true, persisted });
-  });
+  }));
 
-  app.post('/kviz/api/vault/maintenance/disable', async (req, res) => {
+  app.post('/kviz/api/vault/maintenance/disable', wrap(async (req, res) => {
     if (!requireVaultToken(req, res)) return;
     _maintenance = false;
     const persisted = await renderDeleteEnv('SYS_MAINTENANCE');
     await vaultLog('maintenance_disable', { persisted });
     res.json({ ok: true, persisted });
-  });
+  }));
 
   // ── AZ5 ───────────────────────────────────────────────────────────────────
 
-  app.post('/kviz/api/vault/az5/enable', async (req, res) => {
+  app.post('/kviz/api/vault/az5/enable', wrap(async (req, res) => {
     if (!requireVaultToken(req, res)) return;
     const { confirm_word, vault_password } = req.body as Record<string, unknown>;
     if (confirm_word !== 'АЗ5') { res.status(400).json({ error: 'Введите АЗ5 для подтверждения' }); return; }
@@ -649,10 +660,10 @@ export function mountVaultRoutes(app: Application): void {
     activateAz5(); _az5 = true;
     await vaultLog('az5_enable', { dry });
     res.json({ ok: true, dry });
-  });
+  }));
 
   // AZ5 restore — no vault token required (DB may be down); verifies vault password directly
-  app.post('/kviz/api/vault/az5/restore', async (req, res) => {
+  app.post('/kviz/api/vault/az5/restore', wrap(async (req, res) => {
     const { vault_password } = req.body as Record<string, unknown>;
     if (!vault_password || typeof vault_password !== 'string') {
       res.status(400).json({ error: 'Требуется пароль сейфа' }); return;
@@ -677,30 +688,30 @@ export function mountVaultRoutes(app: Application): void {
     }
     await vaultLog('az5_restore', {});
     res.json({ ok: true });
-  });
+  }));
 
   // ── PZ1 ───────────────────────────────────────────────────────────────────
 
-  app.post('/kviz/api/vault/pz1/enable', async (req, res) => {
+  app.post('/kviz/api/vault/pz1/enable', wrap(async (req, res) => {
     if (!requireVaultToken(req, res)) return;
     _pz1 = true;
     _pz1Salt = crypto.randomBytes(16).toString('hex');
     const persisted = await renderSetEnv('SYS_PZ1', '1');
     await vaultLog('pz1_enable', { persisted });
     res.json({ ok: true, persisted });
-  });
+  }));
 
-  app.post('/kviz/api/vault/pz1/disable', async (req, res) => {
+  app.post('/kviz/api/vault/pz1/disable', wrap(async (req, res) => {
     if (!requireVaultToken(req, res)) return;
     _pz1 = false;
     const persisted = await renderDeleteEnv('SYS_PZ1');
     await vaultLog('pz1_disable', { persisted });
     res.json({ ok: true, persisted });
-  });
+  }));
 
   // ── 2FA admin reset ───────────────────────────────────────────────────────
 
-  app.post('/kviz/api/vault/2fa/reset/:userId', async (req, res) => {
+  app.post('/kviz/api/vault/2fa/reset/:userId', wrap(async (req, res) => {
     if (!requireVaultToken(req, res)) return;
     const { userId } = req.params;
     const { error } = await supabase.from('app_users')
@@ -713,5 +724,5 @@ export function mountVaultRoutes(app: Application): void {
     await bumpAuthVersion(userId);
     await vaultLog('2fa_reset', { user_id: userId });
     res.json({ ok: true });
-  });
+  }));
 }

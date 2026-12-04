@@ -4927,7 +4927,12 @@ function VaultSection() {
       method, credentials: 'include',
       headers: { 'Content-Type': 'application/json', 'x-vault-token': token },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    }).then(async r => { const d = await r.json().catch(() => ({})); return { ok: r.ok, data: d }; });
+    }).then(async r => {
+      const text = await r.text().catch(() => '');
+      let data: Record<string, unknown> = {};
+      try { data = JSON.parse(text); } catch { data = { error: `Ошибка сервера (код ${r.status})` }; }
+      return { ok: r.ok, data };
+    }).catch(() => ({ ok: false, data: { error: 'Нет связи' } as Record<string, unknown> }));
   }
 
   async function doAuth() {
