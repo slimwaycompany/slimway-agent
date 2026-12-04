@@ -2407,18 +2407,19 @@ function NameColorsSection() {
 
 // ── CRM: Progress Stage Colors ────────────────────────────────────────────────
 
-interface StageRule { type: 'last'|'extra'|'session_no'|'left_count'|'left_pct'|'used_pct'|'else'; from: number|null; to: number|null }
+interface StageRule { type: 'last'|'extra'|'session_no'|'left_count'|'left_pct'|'used_pct'|'else'|'trial'; from: number|null; to: number|null }
 interface ProgressStage { key: string; name: string; bg: string; sat: string; enabled?: boolean; sort?: number; rule: StageRule }
 
-const BUILTIN_KEYS = new Set(['last','extra','ending','start','middle','active']);
+const BUILTIN_KEYS = new Set(['last','extra','ending','start','middle','active','trial']);
 
 const STAGE_DEFAULTS_NEW: ProgressStage[] = [
-  { key: 'last',   name: 'Последний сеанс', bg: '#FEE2E2', sat: '#DC2626', enabled: true, sort: 0, rule: { type: 'last',       from: null, to: null } },
-  { key: 'extra',  name: 'Доп. период',     bg: '#EDE9FE', sat: '#7C3AED', enabled: true, sort: 1, rule: { type: 'extra',      from: null, to: null } },
-  { key: 'ending', name: 'Заканчивается',   bg: '#FFEDD5', sat: '#EA580C', enabled: true, sort: 2, rule: { type: 'left_count', from: 0,    to: 4    } },
-  { key: 'start',  name: 'Начало',          bg: '#DBEAFE', sat: '#1D4ED8', enabled: true, sort: 3, rule: { type: 'session_no', from: 1,    to: 2    } },
-  { key: 'middle', name: 'В процессе',      bg: '#FEF3C7', sat: '#D97706', enabled: true, sort: 4, rule: { type: 'left_pct',   from: 0,    to: 60   } },
-  { key: 'active', name: 'Активен',         bg: '#DCFCE7', sat: '#16A34A', enabled: true, sort: 5, rule: { type: 'else',       from: null, to: null } },
+  { key: 'last',   name: 'Последний сеанс',  bg: '#FEE2E2', sat: '#DC2626', enabled: true, sort: 0, rule: { type: 'last',       from: null, to: null } },
+  { key: 'extra',  name: 'Доп. период',      bg: '#EDE9FE', sat: '#7C3AED', enabled: true, sort: 1, rule: { type: 'extra',      from: null, to: null } },
+  { key: 'ending', name: 'Заканчивается',    bg: '#FFEDD5', sat: '#EA580C', enabled: true, sort: 2, rule: { type: 'left_count', from: 0,    to: 4    } },
+  { key: 'start',  name: 'Начало',           bg: '#DBEAFE', sat: '#1D4ED8', enabled: true, sort: 3, rule: { type: 'session_no', from: 1,    to: 2    } },
+  { key: 'middle', name: 'В процессе',       bg: '#FEF3C7', sat: '#D97706', enabled: true, sort: 4, rule: { type: 'left_pct',   from: 0,    to: 60   } },
+  { key: 'active', name: 'Активен',          bg: '#DCFCE7', sat: '#16A34A', enabled: true, sort: 5, rule: { type: 'else',       from: null, to: null } },
+  { key: 'trial',  name: 'Пробное занятие',  bg: '#F3E8FF', sat: '#263CD9', enabled: true, sort: 6, rule: { type: 'trial',      from: null, to: null } },
 ];
 
 type OldStage = { key: string; name: string; bg: string; sat: string; threshold?: number|null; enabled?: boolean };
@@ -2431,6 +2432,7 @@ function migrateOldStage(s: OldStage): ProgressStage {
 const RULE_TYPE_OPTIONS: Array<{ value: StageRule['type']; label: string; hasRange: boolean }> = [
   { value: 'last',       label: 'Последний сеанс',  hasRange: false },
   { value: 'extra',      label: 'Доп. срок',        hasRange: false },
+  { value: 'trial',      label: 'Пробный',          hasRange: false },
   { value: 'session_no', label: 'Номер сеанса',     hasRange: true  },
   { value: 'left_count', label: 'Осталось сеансов', hasRange: true  },
   { value: 'left_pct',   label: 'Осталось %',       hasRange: true  },
@@ -2444,6 +2446,7 @@ function ruleDesc(rule: StageRule): string {
   switch (rule.type) {
     case 'last':       return 'Последний сеанс (n = T)';
     case 'extra':      return 'Доп. период (после срока абонемента)';
+    case 'trial':      return 'Пробное занятие (is_free_booking=true)';
     case 'session_no': return `Номер сеанса ${rng(rule.from, rule.to)}`.trim();
     case 'left_count': return `Осталось сеансов ${rng(rule.from, rule.to)}`.trim();
     case 'left_pct':   return `Осталось % ${rng(rule.from, rule.to)}`.trim();
@@ -2463,6 +2466,7 @@ function calcStageFull(n: number, total: number, isExtra: boolean, stages: Progr
     switch (rule.type) {
       case 'last':       m = n >= total; break;
       case 'extra':      m = isExtra; break;
+      case 'trial':      m = false; break; // trial is plan-based, not shown in preview
       case 'session_no': m = (rule.from == null || n >= rule.from) && (rule.to == null || n <= rule.to); break;
       case 'left_count': m = (rule.from == null || R >= rule.from) && (rule.to == null || R <= rule.to); break;
       case 'left_pct':   m = (rule.from == null || leftPct >= rule.from) && (rule.to == null || leftPct <= rule.to); break;

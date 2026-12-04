@@ -159,6 +159,12 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'kb.edit',               label: 'База знаний (редакт.)', kind: 'row' },
     ],
   },
+  {
+    key: 'sklad', label: 'Склад', icon: '📦',
+    rows: [
+      { key: 'sklad.main', label: 'Склад', kind: 'row' },
+    ],
+  },
 ];
 
 // Shell tab name → PERM_CATALOG block key (cashier tab → kassa block)
@@ -175,6 +181,7 @@ export const TAB_BLOCK: Record<string, string> = {
   measure:  'measure',
   reports:  'reports',
   settings: 'settings',
+  sklad:    'sklad',
 };
 
 export type PresetPerm = { perm_key: string; level: 'view' | 'edit'; see_all: boolean };

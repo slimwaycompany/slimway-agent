@@ -839,16 +839,15 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
 
 // ── ShiftClosed ────────────────────────────────────────────────────────────────
 
-function ShiftClosed({ role, kassaToken, onOpened }: { role: string; kassaToken: string; onOpened: () => void }) {
-  const [openingCash, setOpeningCash] = useState('');
+interface LastClosed { counted_cash: number; number: number; closed_at: string }
+
+function ShiftClosed({ kassaToken, lastClosed, onOpened }: { kassaToken: string; lastClosed: LastClosed | null; onOpened: () => void }) {
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
 
   async function openShift() {
     setErr(''); setSaving(true);
-    const body: Record<string, unknown> = {};
-    if (role === 'admin' && openingCash !== '') body.opening_cash = Number(openingCash);
-    const { ok, data } = await api('POST', '/kviz/api/crm/shifts', body, kassaToken);
+    const { ok, data } = await api('POST', '/kviz/api/crm/shifts', {}, kassaToken);
     setSaving(false);
     if (!ok) { setErr(data.error || 'Ошибка'); return; }
     onOpened();
@@ -860,10 +859,10 @@ function ShiftClosed({ role, kassaToken, onOpened }: { role: string; kassaToken:
         <div style={{ fontSize: 40, marginBottom: 12 }}>🔒</div>
         <h2 style={{ margin: '0 0 8px', fontSize: 20 }}>Смена закрыта</h2>
         <p style={{ color: 'var(--text-2)', fontSize: 14, margin: '0 0 20px' }}>Откройте смену, чтобы начать работу с кассой</p>
-        {role === 'admin' && (
-          <div style={{ marginBottom: 14, textAlign: 'left' }}>
-            <label style={S.label}>Остаток на открытие (₸)</label>
-            <input style={S.inp} type="number" min="0" placeholder="По умолчанию — с прошлой смены" value={openingCash} onChange={e => setOpeningCash(e.target.value)} />
+        {lastClosed && (
+          <div style={{ marginBottom: 16, padding: '10px 14px', background: 'var(--surface-2)', borderRadius: 10, fontSize: 13, color: 'var(--text-2)', textAlign: 'left' }}>
+            Остаток на начало: <strong style={{ color: 'var(--text)' }}>{lastClosed.counted_cash.toLocaleString('ru-RU')} ₸</strong>
+            {` — с закрытия смены №${lastClosed.number} от ${new Date(lastClosed.closed_at).toLocaleDateString('ru-RU')}`}
           </div>
         )}
         {err && <div style={{ ...S.err, marginBottom: 12 }}>{err}</div>}
@@ -882,6 +881,7 @@ type Screen = 'loading' | 'closed' | 'open' | 'sale' | 'done';
 export default function KassaPage() {
   const [screen, setScreen] = useState<Screen>('loading');
   const [shift, setShift] = useState<Shift | null>(null);
+  const [lastClosed, setLastClosed] = useState<LastClosed | null>(null);
   const [role, setRole] = useState('manager');
   const [displayName, setDisplayName] = useState('');
   const [payMethods, setPayMethods] = useState<PM[]>([]);
@@ -906,6 +906,7 @@ export default function KassaPage() {
     if (shiftRes.data && shiftRes.data.id) {
       setShift(shiftRes.data); setScreen('open');
     } else {
+      setLastClosed(shiftRes.data?.last_closed ?? null);
       setShift(null); setScreen('closed');
     }
   }
@@ -941,7 +942,7 @@ export default function KassaPage() {
   );
 
   if (screen === 'closed') return (
-    <ShiftClosed role={role} kassaToken={kassaToken} onOpened={() => loadState(kassaToken)} />
+    <ShiftClosed kassaToken={kassaToken} lastClosed={lastClosed} onOpened={() => loadState(kassaToken)} />
   );
 
   if (screen === 'sale' && shift) return (

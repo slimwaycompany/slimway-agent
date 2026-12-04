@@ -20,6 +20,7 @@
   var funnelCreated       = false;
   var cashierCreated      = false;
   var bpCreated           = false;
+  var skladCreated        = false;
   var chatsCreated        = false;
   var settingsCreated     = false;
   var bpNewCount          = 0;
@@ -64,13 +65,13 @@
 
   function hidePanes() {
     var ids = ['manager-pane', 'agent-pane', 'kviz-pane', 'measure-pane', 'reports-pane',
-               'schedule-pane', 'clients-pane', 'funnel-pane', 'chats-pane', 'cashier-pane', 'bp-pane', 'settings-pane'];
+               'schedule-pane', 'clients-pane', 'funnel-pane', 'chats-pane', 'cashier-pane', 'bp-pane', 'sklad-pane', 'settings-pane'];
     for (var i = 0; i < ids.length; i++) {
       var p = $(ids[i]);
       if (p) p.classList.add('hidden');
     }
     var tabs = ['tab-btn-manager', 'tab-btn-agent', 'tab-btn-kviz', 'tab-btn-measure', 'tab-btn-reports',
-                'tab-btn-schedule', 'tab-btn-clients', 'tab-btn-funnel', 'tab-btn-chats', 'tab-btn-cashier', 'tab-btn-bp', 'tab-btn-settings'];
+                'tab-btn-schedule', 'tab-btn-clients', 'tab-btn-funnel', 'tab-btn-chats', 'tab-btn-cashier', 'tab-btn-bp', 'tab-btn-sklad', 'tab-btn-settings'];
     for (var j = 0; j < tabs.length; j++) {
       var b = $(tabs[j]);
       if (b) b.classList.remove('active');
@@ -98,6 +99,7 @@
     chats:    '/kviz/crm/chats',
     cashier:  '/kviz/crm/cashier',
     bp:       '/kviz/crm/bp',
+    sklad:    '/kviz/crm/sklad',
     settings: '/kviz/crm/settings',
   };
   var TAB_FRAME = {
@@ -112,12 +114,13 @@
     chats:    'chats-iframe',
     cashier:  'cashier-iframe',
     bp:       'bp-iframe',
+    sklad:    'sklad-iframe',
     settings: 'settings-iframe',
   };
   // tab name → catalog block key (cashier → kassa)
   var TAB_BLOCK = {
     manager:'manager', agent:'agent', schedule:'schedule', clients:'clients',
-    funnel:'funnel', chats:'chats', cashier:'kassa', bp:'bp', kviz:'kviz', measure:'measure',
+    funnel:'funnel', chats:'chats', cashier:'kassa', bp:'bp', sklad:'sklad', kviz:'kviz', measure:'measure',
     reports:'reports', settings:'settings',
   };
   function canTab(name) {
@@ -248,11 +251,24 @@
       var bptb = $('tab-btn-bp');
       if (bptb) bptb.classList.add('active');
       if (!bpCreated) {
-        var bpRightId = $('side-bp-to-kviz') ? 'side-bp-to-kviz' : ($('side-bp-to-measure') ? 'side-bp-to-measure' : null);
+        var bpRightId = $('side-bp-to-sklad') ? 'side-bp-to-sklad' : ($('side-bp-to-kviz') ? 'side-bp-to-kviz' : ($('side-bp-to-measure') ? 'side-bp-to-measure' : null));
         lazyIframe('bp-pane', 'bp-iframe', '/kviz/crm/bp', bpRightId);
         bpCreated = true;
       }
       history.replaceState(null, '', '#bp');
+
+    } else if (name === 'sklad') {
+      var skp = $('sklad-pane');
+      if (!skp) return;
+      skp.classList.remove('hidden');
+      var sktb = $('tab-btn-sklad');
+      if (sktb) sktb.classList.add('active');
+      if (!skladCreated) {
+        var skRightId = $('side-sklad-to-kviz') ? 'side-sklad-to-kviz' : ($('side-sklad-to-measure') ? 'side-sklad-to-measure' : null);
+        lazyIframe('sklad-pane', 'sklad-iframe', '/kviz/crm/sklad', skRightId);
+        skladCreated = true;
+      }
+      history.replaceState(null, '', '#sklad');
 
     } else if (name === 'kviz') {
       var kp = $('kviz-pane');
@@ -330,6 +346,7 @@
   if ($('choice-chats'))  $('choice-chats').onclick  = function () { showTab('chats'); };
   $('choice-cashier').onclick  = function () { showTab('cashier'); };
   if ($('choice-bp'))      $('choice-bp').onclick      = function () { showTab('bp'); };
+  if ($('choice-sklad'))   $('choice-sklad').onclick   = function () { showTab('sklad'); };
   if ($('choice-reports'))  $('choice-reports').onclick  = function () { showTab('reports'); };
   if ($('choice-settings')) $('choice-settings').onclick = function () { showTab('settings'); };
 
@@ -344,6 +361,7 @@
   if ($('tab-btn-chats'))  $('tab-btn-chats').onclick  = function () { showTab('chats'); };
   $('tab-btn-cashier').onclick  = function () { showTab('cashier'); };
   if ($('tab-btn-bp'))      $('tab-btn-bp').onclick      = function () { showTab('bp'); };
+  if ($('tab-btn-sklad'))   $('tab-btn-sklad').onclick   = function () { showTab('sklad'); };
   if ($('tab-btn-reports'))  $('tab-btn-reports').onclick  = function () { showTab('reports'); };
   if ($('tab-btn-settings')) $('tab-btn-settings').onclick = function () { showTab('settings'); };
 
@@ -381,20 +399,32 @@
   if ($('side-cash-to-kviz'))    $('side-cash-to-kviz').onclick    = function () { showTab('kviz'); };
   if ($('side-cash-to-measure')) $('side-cash-to-measure').onclick = function () { showTab('measure'); };
 
-  // bp-pane: left=Касса, right=Квалификация или Замеры
+  // bp-pane: left=Касса, right=Склад или Квалификация или Замеры
   if ($('side-bp-to-cashier')) $('side-bp-to-cashier').onclick = function () { showTab('cashier'); };
+  if ($('side-bp-to-sklad'))   $('side-bp-to-sklad').onclick   = function () { showTab('sklad'); };
   if ($('side-bp-to-kviz'))    $('side-bp-to-kviz').onclick    = function () { showTab('kviz'); };
   if ($('side-bp-to-measure')) $('side-bp-to-measure').onclick = function () { showTab('measure'); };
 
-  // kviz-pane: left=Бизнес-процессы (или Касса), right=Замеры
+  // sklad-pane: left=Бизнес-процессы или Касса, right=Квалификация или Замеры
+  if ($('side-sklad-to-bp'))      $('side-sklad-to-bp').onclick      = function () { showTab('bp'); };
+  if ($('side-sklad-to-cashier')) $('side-sklad-to-cashier').onclick = function () { showTab('cashier'); };
+  if ($('side-sklad-to-kviz'))    $('side-sklad-to-kviz').onclick    = function () { showTab('kviz'); };
+  if ($('side-sklad-to-measure')) $('side-sklad-to-measure').onclick = function () { showTab('measure'); };
+
+  // cashier right to sklad
+  if ($('side-cash-to-sklad')) $('side-cash-to-sklad').onclick = function () { showTab('sklad'); };
+
+  // kviz-pane: left=Склад или Бизнес-процессы (или Касса), right=Замеры
+  if ($('side-kviz-to-sklad'))   $('side-kviz-to-sklad').onclick   = function () { showTab('sklad'); };
   if ($('side-kviz-to-bp'))      $('side-kviz-to-bp').onclick      = function () { showTab('bp'); };
   if ($('side-kviz-to-cashier')) $('side-kviz-to-cashier').onclick = function () { showTab('cashier'); };
   if ($('side-to-measure'))      $('side-to-measure').onclick      = function () { showTab('measure'); };
 
-  // measure-pane: left=Квалификация / Бизнес-процессы / Касса, right=Отчёты
-  if ($('side-to-kviz2'))        $('side-to-kviz2').onclick        = function () { showTab('kviz'); };
-  if ($('side-meas-to-bp'))      $('side-meas-to-bp').onclick      = function () { showTab('bp'); };
-  if ($('side-meas-to-cashier')) $('side-meas-to-cashier').onclick = function () { showTab('cashier'); };
+  // measure-pane: left=Квалификация / Склад / Бизнес-процессы / Касса, right=Отчёты
+  if ($('side-to-kviz2'))          $('side-to-kviz2').onclick          = function () { showTab('kviz'); };
+  if ($('side-meas-to-sklad'))     $('side-meas-to-sklad').onclick     = function () { showTab('sklad'); };
+  if ($('side-meas-to-bp'))        $('side-meas-to-bp').onclick        = function () { showTab('bp'); };
+  if ($('side-meas-to-cashier'))   $('side-meas-to-cashier').onclick   = function () { showTab('cashier'); };
   if ($('side-to-reports')) $('side-to-reports').onclick = function () { showTab('reports'); };
 
   // reports-pane: left=Замеры, right=Настройки (admin only)
@@ -412,15 +442,16 @@
     'side-fn-to-clients': 'clients', 'side-fn-to-chats': 'chats', 'side-fn-to-cashier': 'cashier',
     'side-chats-to-funnel': 'funnel', 'side-chats-to-cashier': 'cashier',
     'side-cash-to-chats': 'chats', 'side-cash-to-funnel': 'funnel',
-    'side-cash-to-bp': 'bp', 'side-cash-to-kviz': 'kviz', 'side-cash-to-measure': 'measure',
-    'side-bp-to-cashier': 'cashier', 'side-bp-to-kviz': 'kviz', 'side-bp-to-measure': 'measure',
-    'side-kviz-to-bp': 'bp', 'side-kviz-to-cashier': 'cashier', 'side-to-measure': 'measure',
-    'side-to-kviz2': 'kviz', 'side-meas-to-bp': 'bp', 'side-meas-to-cashier': 'cashier', 'side-to-reports': 'reports',
+    'side-cash-to-bp': 'bp', 'side-cash-to-sklad': 'sklad', 'side-cash-to-kviz': 'kviz', 'side-cash-to-measure': 'measure',
+    'side-bp-to-cashier': 'cashier', 'side-bp-to-sklad': 'sklad', 'side-bp-to-kviz': 'kviz', 'side-bp-to-measure': 'measure',
+    'side-sklad-to-bp': 'bp', 'side-sklad-to-cashier': 'cashier', 'side-sklad-to-kviz': 'kviz', 'side-sklad-to-measure': 'measure',
+    'side-kviz-to-sklad': 'sklad', 'side-kviz-to-bp': 'bp', 'side-kviz-to-cashier': 'cashier', 'side-to-measure': 'measure',
+    'side-to-kviz2': 'kviz', 'side-meas-to-sklad': 'sklad', 'side-meas-to-bp': 'bp', 'side-meas-to-cashier': 'cashier', 'side-to-reports': 'reports',
     'side-to-measure2': 'measure', 'side-to-settings': 'settings',
     'side-set-to-reports': 'reports',
   };
   function applyPermissions() {
-    var tabNames2 = ['manager','agent','schedule','clients','funnel','chats','cashier','bp','kviz','measure','reports'];
+    var tabNames2 = ['manager','agent','schedule','clients','funnel','chats','cashier','bp','sklad','kviz','measure','reports'];
     for (var ti = 0; ti < tabNames2.length; ti++) {
       var tn = tabNames2[ti];
       if (!canTab(tn)) {
@@ -457,7 +488,7 @@
   window.addEventListener('hashchange', function () {
     if (currentTab === null) return;
     var h = location.hash.slice(1);
-    var valid = ['manager','agent','kviz','measure','reports','schedule','clients','funnel','chats','cashier','bp','settings'];
+    var valid = ['manager','agent','kviz','measure','reports','schedule','clients','funnel','chats','cashier','bp','sklad','settings'];
     for (var i = 0; i < valid.length; i++) {
       if (h === valid[i] && currentTab !== valid[i] && canTab(valid[i])) { showTab(valid[i]); return; }
     }
@@ -679,7 +710,7 @@
   var TAB_LABEL = {
     manager: 'Менеджер', agent: 'Агент', schedule: 'Расписание',
     clients: 'Клиенты', funnel: 'Воронка', chats: 'Чаты', cashier: 'Касса',
-    bp: 'Бизнес-процессы', kviz: 'Квалификация', measure: 'Замеры', reports: 'Отчёты', settings: 'Настройки',
+    bp: 'Бизнес-процессы', sklad: 'Склад', kviz: 'Квалификация', measure: 'Замеры', reports: 'Отчёты', settings: 'Настройки',
   };
   var _S = 'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"';
   var TAB_ICON = {
@@ -695,6 +726,7 @@
     reports:  '<svg ' + _S + '><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>',
     settings: '<svg ' + _S + '><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>',
     chats:    '<svg ' + _S + '><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+    sklad:    '<svg ' + _S + '><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 2 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" x2="12" y1="22" y2="12"/></svg>',
   };
 
   // ── Drawer ──────────────────────────────────────────────────────────────────
@@ -716,7 +748,7 @@
   // Build drawer from existing tab buttons
   function buildDrawer() {
     if (!drawerItems) return;
-    var tabNames = ['manager','agent','schedule','clients','funnel','chats','cashier','bp','kviz','measure','reports','settings'];
+    var tabNames = ['manager','agent','schedule','clients','funnel','chats','cashier','bp','sklad','kviz','measure','reports','settings'];
     for (var i = 0; i < tabNames.length; i++) {
       var n = tabNames[i];
       if (!$(n + '-pane')) continue;

@@ -16,9 +16,10 @@
 
 | № | Модуль | Задача | ТЗ | Статус |
 |---|--------|--------|----|--------|
+| 126 | crm-kassa, crm-schedule, infra, logins, protect | Перед переездом: открытие смены без ввода суммы; плашка пробного; вкладка «Склад» (5 заглушек); сейф администратора (бывш. 122: сессии, массовая смена паролей, обслуживание, АЗ5, ПЗ1, 2FA) | `docs/tasks/126-kassa-trial-sklad-vault.md` | 🔧 в работе (Claude Code, 04.12.2026) |
 | 125 | crm-kassa, infra, manager, crm-core, crm-leads, crm-schedule | Хвосты 120–122: возвраты fix, редактор KB, клик вкладка, одна кнопка смены, пауза основного, заморозка клиента, строка нестандартного времени, метки слева | `docs/tasks/125-common-tails-120-122.md` | ✅ готово (04e0b2f) |
 | 124 | crm-schedule, crm-leads, infra | Срочно: ПКМ «Карточка клиента» снова открывает КК, «Заявка в воронке» → openClientLead, переходы через оболочку (open-funnel/open-reports) | ТЗ в чате | ✅ готово |
-| 122 | protect | Сейф администратора: AZ5, PZ1, 2FA | `docs/tasks/122-protect-admin-vault-az5-pz1-2fa.md` | ⏳ ждёт |
+| 122 | protect | Сейф администратора: AZ5, PZ1, 2FA | `docs/tasks/122-protect-admin-vault-az5-pz1-2fa.md` | ➡️ поглощено ТЗ 126 |
 | 120.5 | crm-schedule, crm-leads, reports | Карточка: 4 строки CSS grid, сетка эмодзи fixed 20px, ПКМ «Карточка клиента» → воронка, «Отчёт диетолога» → отчёт | `docs/tasks/120-5-card-rows-funnel-diet-report.md` | ✅ готово |
 | 120.4 | crm-schedule, ui | Карточка: без светофора, статус цветом ФИО, строки пакет+авто+теги, glass, метки при любом статусе | `docs/tasks/120-4-card-no-traffic-light.md` | ✅ готово |
 | 120.3 | crm-schedule, crm-core, ui | Виды расписания: ширина блоков, правила цветов сеансов, подсказка плашки, убрать счётчик | `docs/tasks/120-3-views-blocks-color-logic.md` | ✅ готово (f1379cc) |

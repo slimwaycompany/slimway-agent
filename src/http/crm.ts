@@ -2065,7 +2065,13 @@ export function buildCrmRouter(): Router {
       const { data, error } = await supabase.from('crm_cash_shifts')
         .select('*').eq('branch_id', BRANCH_ID).eq('status', 'open').maybeSingle();
       if (error) { res.status(500).json({ error: error.message }); return; }
-      res.json(data ?? null);
+      if (data) { res.json(data); return; }
+      // No open shift — return last closed shift info for reference on "shift closed" screen
+      const { data: last } = await supabase.from('crm_cash_shifts')
+        .select('counted_cash,number,closed_at')
+        .eq('branch_id', BRANCH_ID).eq('status', 'closed')
+        .order('closed_at', { ascending: false }).limit(1).maybeSingle();
+      res.json({ last_closed: last ?? null });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -3302,7 +3308,7 @@ export function buildCrmRouter(): Router {
       const body = req.body as { stages?: unknown[] };
       if (!Array.isArray(body.stages)) { res.status(400).json({ error: 'stages должны быть массивом' }); return; }
       const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-      const VALID_RULE_TYPES = new Set(['last','extra','session_no','left_count','left_pct','used_pct','else']);
+      const VALID_RULE_TYPES = new Set(['last','extra','session_no','left_count','left_pct','used_pct','else','trial']);
       for (const s of body.stages as Record<string,unknown>[]) {
         if (typeof s.key !== 'string' || !s.key.trim()) { res.status(400).json({ error: 'key обязателен' }); return; }
         if (typeof s.name !== 'string' || !s.name.trim()) { res.status(400).json({ error: 'Название обязательно' }); return; }
@@ -3620,7 +3626,7 @@ export function buildCrmRouter(): Router {
       const [clientsRes, plansRes, itemsRes, labelsRes, tagLinksRes, bookingTagLinksRes,
              clientPlansRes, attendedRes, progressSettingRes] = await Promise.all([
         clientIdsForDay.length ? supabase.from('crm_clients').select('id,full_name,phone,main_client_plan_id').in('id', clientIdsForDay) : Promise.resolve({ data: [] }),
-        bookingIds.length ? supabase.from('crm_plans').select('id,name').in('id', [...new Set((bookingsRaw||[]).map((b:Record<string,unknown>) => b.plan_id as string).filter(Boolean))]) : Promise.resolve({ data: [] }),
+        bookingIds.length ? supabase.from('crm_plans').select('id,name,is_free_booking').in('id', [...new Set((bookingsRaw||[]).map((b:Record<string,unknown>) => b.plan_id as string).filter(Boolean))]) : Promise.resolve({ data: [] }),
         planItemIdsForDay.length ? supabase.from('crm_client_plan_items').select('id,sessions_left,sessions_total').in('id', planItemIdsForDay) : Promise.resolve({ data: [] }),
         bookingIds.length ? supabase.from('crm_booking_label_links').select('booking_id,label_id,crm_booking_labels(id,name,color,sort,short_name)').in('booking_id', bookingIds) : Promise.resolve({ data: [] }),
         clientIdsForDay.length ? supabase.from('crm_client_tag_links').select('client_id,tag_id').in('client_id', clientIdsForDay) : Promise.resolve({ data: [] }),
@@ -3633,6 +3639,7 @@ export function buildCrmRouter(): Router {
       const clientMap        = new Map((clientsRes.data||[]).map((c:Record<string,unknown>) => [c.id, c]));
       const clientMainPlanMap = new Map((clientsRes.data||[]).map((c:Record<string,unknown>) => [c.id as string, c.main_client_plan_id as string | null]));
       const planMap          = new Map((plansRes.data||[]).map((p:Record<string,unknown>) => [p.id, p]));
+      const planFreeMap      = new Map((plansRes.data||[]).map((p:Record<string,unknown>) => [p.id as string, Boolean(p.is_free_booking)]));
       const itemMap          = new Map((itemsRes.data||[]).map((i:Record<string,unknown>) => [i.id, i]));
       const clientPlanMap    = new Map((clientPlansRes.data||[]).map((cp:Record<string,unknown>) => [cp.id as string, cp]));
 
@@ -3723,7 +3730,14 @@ export function buildCrmRouter(): Router {
         const planExtraUntil = (cp?.extra_until as string | null) ?? null;
         let sessionNo: number | null = null;
         let stageResult = null;
-        if (sessTotal > 0 && itemId) {
+        // Trial: free-booking plan + active trial stage → show trial badge (no session_no)
+        const isFreeBooking = b.plan_id ? (planFreeMap.get(b.plan_id as string) ?? false) : false;
+        const trialStage = isFreeBooking && progressStages
+          ? progressStages.find(s => s.rule?.type === 'trial' && s.enabled !== false) ?? null
+          : null;
+        if (trialStage) {
+          stageResult = { key: trialStage.key, name: trialStage.name, bg: trialStage.bg, sat: trialStage.sat };
+        } else if (sessTotal > 0 && itemId) {
           const attended = attendedByItem.get(itemId) ?? [];
           const attendedInCrm = attended.length;
           const preCrmOffset  = Math.max(0, sessTotal - sessLeft - attendedInCrm);

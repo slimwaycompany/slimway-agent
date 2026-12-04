@@ -111,6 +111,7 @@ const ICONS: Record<string, string> = {
   reports:  `<svg ${_S}><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>`,
   settings: `<svg ${_S}><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>`,
   chats:    `<svg ${_S}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`,
+  warehouse: `<svg ${_S}><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 2 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" x2="12" y1="22" y2="12"/></svg>`,
 };
 
 // ── Shell page HTML ──────────────────────────────────────────────────────────
@@ -328,6 +329,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
       <!--CHATS_TAB_BTN-->
       <button class="tab-btn" id="tab-btn-cashier">${ICONS.cashier} Касса</button>
       <!--BP_TAB_BTN-->
+      <!--SKLAD_TAB_BTN-->
       <!--KVIZ_TAB_BTN-->
       <button class="tab-btn" id="tab-btn-measure">${ICONS.measure} Замеры</button>
       <!--REPORTS_TAB_BTN-->
@@ -393,6 +395,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
       <!--BP_CASH_RIGHT_BTN-->
     </div>
     <!--BP_PANE-->
+    <!--SKLAD_PANE-->
     <!--KVIZ_PANE-->
     <div class="pane hidden" id="measure-pane">
       <!--KVIZ_MEAS_LEFT_BTN-->
@@ -455,6 +458,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
         <span class="choice-label">Касса</span>
       </button>
       <!--BP_CHOICE_BTN-->
+      <!--SKLAD_CHOICE_BTN-->
       <!--KVIZ_CHOICE_BTN-->
       <button class="choice-btn" id="choice-measure">
         <span class="choice-icon">${ICONS.measure}</span>
@@ -540,26 +544,51 @@ export function mountShellRoutes(app: Application): void {
     const settingsCh     = `<button class="choice-btn" id="choice-settings"><span class="choice-icon">${ICONS.settings}</span><span class="choice-label">Настройки</span></button>`;
     const permsScript    = `<script>window.SW_PERMS=${swPerms};</script>`;
     const hasBp = isAdmin || can(session, 'bp.refunds', 'view') || can(session, 'bp.refunds_approve', 'view');
+    const hasSklad = isAdmin || can(session, 'sklad.main', 'view');
     const bpTabBtn    = hasBp ? `<button class="tab-btn" id="tab-btn-bp">${ICONS.bp} Бизнес-процессы<span class="tbadge" id="badge-tab-bp">0</span></button>` : '';
     const bpCashRight = hasBp
       ? `<button class="side-btn" id="side-cash-to-bp"><span class="sbadge" id="badge-side-bp">0</span><span class="side-text">Бизнес-процессы</span></button>`
+      : (hasSklad
+          ? `<button class="side-btn" id="side-cash-to-sklad"><span class="side-text">Склад</span></button>`
+          : (KVIZ_TAB_VISIBLE
+              ? `<button class="side-btn" id="side-cash-to-kviz"><span class="sbadge" id="badge-side-kviz">0</span><span class="side-text">Квалификация</span></button>`
+              : `<button class="side-btn" id="side-cash-to-measure"><span class="side-text">Замеры</span></button>`));
+    // BP pane right: → Склад (if hasSklad), else KVIZ/Measure
+    const bpRightBtn = hasSklad
+      ? `<button class="side-btn" id="side-bp-to-sklad"><span class="side-text">Склад</span></button>`
       : (KVIZ_TAB_VISIBLE
-          ? `<button class="side-btn" id="side-cash-to-kviz"><span class="sbadge" id="badge-side-kviz">0</span><span class="side-text">Квалификация</span></button>`
-          : `<button class="side-btn" id="side-cash-to-measure"><span class="side-text">Замеры</span></button>`);
+          ? `<button class="side-btn" id="side-bp-to-kviz"><span class="side-text">Квалификация</span></button>`
+          : `<button class="side-btn" id="side-bp-to-measure"><span class="side-text">Замеры</span></button>`);
     const bpPane = hasBp
-      ? `<div class="pane hidden" id="bp-pane"><button class="side-btn left" id="side-bp-to-cashier"><span class="side-text">Касса</span></button>${KVIZ_TAB_VISIBLE ? `<button class="side-btn" id="side-bp-to-kviz"><span class="side-text">Квалификация</span></button>` : `<button class="side-btn" id="side-bp-to-measure"><span class="side-text">Замеры</span></button>`}</div>`
+      ? `<div class="pane hidden" id="bp-pane"><button class="side-btn left" id="side-bp-to-cashier"><span class="side-text">Касса</span></button>${bpRightBtn}</div>`
       : '';
     const bpChoiceBtn = hasBp
       ? `<button class="choice-btn" id="choice-bp"><span class="cbadge" id="badge-choice-bp">0</span><span class="choice-icon">${ICONS.bp}</span><span class="choice-label">Бизнес-процессы</span></button>`
       : '';
 
+    // Sklad pane: left=BP or Cashier, right=KVIZ or Measure
+    const skladLeftBtn = hasBp
+      ? `<button class="side-btn left" id="side-sklad-to-bp"><span class="side-text">Бизнес-процессы</span></button>`
+      : `<button class="side-btn left" id="side-sklad-to-cashier"><span class="side-text">Касса</span></button>`;
+    const skladRightBtn = KVIZ_TAB_VISIBLE
+      ? `<button class="side-btn" id="side-sklad-to-kviz"><span class="side-text">Квалификация</span></button>`
+      : `<button class="side-btn" id="side-sklad-to-measure"><span class="side-text">Замеры</span></button>`;
+    const skladTabBtn    = hasSklad ? `<button class="tab-btn" id="tab-btn-sklad">${ICONS.warehouse} Склад</button>` : '';
+    const skladPane      = hasSklad ? `<div class="pane hidden" id="sklad-pane">${skladLeftBtn}${skladRightBtn}</div>` : '';
+    const skladChoiceBtn = hasSklad ? `<button class="choice-btn" id="choice-sklad"><span class="choice-icon">${ICONS.warehouse}</span><span class="choice-label">Склад</span></button>` : '';
+
+    // KVIZ pane left: → Склад (if hasSklad), else BP or Cashier
+    const kvizLeftId   = hasSklad ? 'side-kviz-to-sklad' : (hasBp ? 'side-kviz-to-bp' : 'side-kviz-to-cashier');
+    const kvizLeftText = hasSklad ? 'Склад' : (hasBp ? 'Бизнес-процессы' : 'Касса');
     const kvizTabBtn     = KVIZ_TAB_VISIBLE ? `<button class="tab-btn" id="tab-btn-kviz">${ICONS.kviz} <span id="kviz-tab-text">Квалификация</span><span class="tbadge" id="badge-tab-kviz">0</span></button>` : '';
-    const kvizPane       = KVIZ_TAB_VISIBLE ? `<div class="pane hidden" id="kviz-pane"><button class="side-btn left" id="${hasBp ? 'side-kviz-to-bp' : 'side-kviz-to-cashier'}"><span class="side-text">${hasBp ? 'Бизнес-процессы' : 'Касса'}</span></button><button class="side-btn" id="side-to-measure"><span class="side-text">Замеры</span></button></div>` : '';
+    const kvizPane       = KVIZ_TAB_VISIBLE ? `<div class="pane hidden" id="kviz-pane"><button class="side-btn left" id="${kvizLeftId}"><span class="side-text">${kvizLeftText}</span></button><button class="side-btn" id="side-to-measure"><span class="side-text">Замеры</span></button></div>` : '';
     const kvizMeasLeft   = KVIZ_TAB_VISIBLE
       ? `<button class="side-btn left" id="side-to-kviz2"><span class="side-text">Квалификация</span></button>`
-      : (hasBp
-          ? `<button class="side-btn left" id="side-meas-to-bp"><span class="side-text">Бизнес-процессы</span></button>`
-          : `<button class="side-btn left" id="side-meas-to-cashier"><span class="side-text">Касса</span></button>`);
+      : (hasSklad
+          ? `<button class="side-btn left" id="side-meas-to-sklad"><span class="side-text">Склад</span></button>`
+          : (hasBp
+              ? `<button class="side-btn left" id="side-meas-to-bp"><span class="side-text">Бизнес-процессы</span></button>`
+              : `<button class="side-btn left" id="side-meas-to-cashier"><span class="side-text">Касса</span></button>`));
     const kvizChoiceBtn  = KVIZ_TAB_VISIBLE ? `<button class="choice-btn" id="choice-kviz"><span class="cbadge" id="badge-choice-kviz">0</span><span class="choice-icon">${ICONS.kviz}</span><span class="choice-label">Квалификация</span></button>` : '';
 
     const hasChats    = isAdmin || can(session, 'chats.main', 'view');
@@ -593,6 +622,9 @@ export function mountShellRoutes(app: Application): void {
       .replace('<!--BP_CASH_RIGHT_BTN-->', bpCashRight)
       .replace('<!--BP_PANE-->',           bpPane)
       .replace('<!--BP_CHOICE_BTN-->',     bpChoiceBtn)
+      .replace('<!--SKLAD_TAB_BTN-->',     skladTabBtn)
+      .replace('<!--SKLAD_PANE-->',        skladPane)
+      .replace('<!--SKLAD_CHOICE_BTN-->',  skladChoiceBtn)
       .replace('<!--KVIZ_TAB_BTN-->',      kvizTabBtn)
       .replace('<!--KVIZ_PANE-->',         kvizPane)
       .replace('<!--KVIZ_MEAS_LEFT_BTN-->', kvizMeasLeft)

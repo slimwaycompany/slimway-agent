@@ -25,10 +25,8 @@ export const STAGE_DEFAULTS = {
 };
 
 // New key-based stage system (used by schedule/day)
-export type StageKey = 'last' | 'extra' | 'ending' | 'start' | 'middle' | 'active';
-
 export interface StageRule {
-  type: 'last' | 'extra' | 'session_no' | 'left_count' | 'left_pct' | 'used_pct' | 'else';
+  type: 'last' | 'extra' | 'session_no' | 'left_count' | 'left_pct' | 'used_pct' | 'else' | 'trial';
   from: number | null;
   to: number | null;
 }
@@ -51,13 +49,16 @@ export interface StageResult {
   sat: string;
 }
 
+export type StageKey = 'last' | 'extra' | 'ending' | 'start' | 'middle' | 'active' | 'trial';
+
 export const STAGE_DEFAULTS_BY_KEY: Record<StageKey, { name: string; bg: string; sat: string }> = {
-  last:   { name: 'Последний сеанс',  bg: '#FEE2E2', sat: '#DC2626' },
-  extra:  { name: 'Доп. период',      bg: '#EDE9FE', sat: '#7C3AED' },
-  ending: { name: 'Заканчивается',    bg: '#FFEDD5', sat: '#EA580C' },
-  start:  { name: 'Начало',           bg: '#DBEAFE', sat: '#1D4ED8' },
-  middle: { name: 'В процессе',       bg: '#FEF3C7', sat: '#D97706' },
-  active: { name: 'Активен',          bg: '#DCFCE7', sat: '#16A34A' },
+  last:   { name: 'Последний сеанс',   bg: '#FEE2E2', sat: '#DC2626' },
+  extra:  { name: 'Доп. период',       bg: '#EDE9FE', sat: '#7C3AED' },
+  ending: { name: 'Заканчивается',     bg: '#FFEDD5', sat: '#EA580C' },
+  start:  { name: 'Начало',            bg: '#DBEAFE', sat: '#1D4ED8' },
+  middle: { name: 'В процессе',        bg: '#FEF3C7', sat: '#D97706' },
+  active: { name: 'Активен',           bg: '#DCFCE7', sat: '#16A34A' },
+  trial:  { name: 'Пробное занятие',   bg: '#F3E8FF', sat: '#263CD9' },
 };
 
 /** Human-readable description of a stage's matching rule (for tooltip). */
@@ -75,6 +76,7 @@ export function stageRuleDesc(key: string, stages?: StageConfig[] | null): strin
       case 'left_pct':   return `Осталось % ${rng(from, to)}`.trim();
       case 'used_pct':   return `Использовано % ${rng(from, to)}`.trim();
       case 'else':       return 'Всё остальное';
+      case 'trial':      return 'Пробное занятие';
     }
   }
   // Legacy threshold fallback
