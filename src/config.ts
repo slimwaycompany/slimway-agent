@@ -39,6 +39,17 @@ const envSchema = z.object({
   ONLINEPBX_API_KEY:        z.string().optional(),
   FITBASE_OPS_SINCE: z.string().default('2026-01-01'),
   KASSA_MASTER_PASSWORD_HASH: z.string().optional(), // bcrypt hash; not set = master password disabled
+  // ── Vault / security ──────────────────────────────────────────────────────
+  ADMIN_VAULT_PASSWORD_HASH: z.string().optional(), // bcrypt hash; not set = vault disabled
+  VAULT_PATH: z.string().optional(),               // secret live-link path ≥24 chars; not set = no live link
+  MASS_RESET_PASSWORD: z.string().optional(),      // plaintext; not set = mass reset disabled
+  RENDER_API_KEY: z.string().optional(),
+  RENDER_SERVICE_ID: z.string().optional(),
+  TOTP_ENC_KEY: z.string().optional(),             // 32 bytes hex for AES-256-GCM
+  SYS_MAINTENANCE: z.string().transform(v => v === '1').default('0'),
+  SYS_AZ5: z.string().transform(v => v === '1').default('0'),
+  SYS_PZ1: z.string().transform(v => v === '1').default('0'),
+  AZ5_DRY: z.string().transform(v => v === '1').default('0'),
   WATCH_RULES:                    z.string().default('NEW_LEAD,NEW_LEAD_NO_TASK,UNCONFIRMED_3H,NO_SHOW_UNCONFIRMED,NO_SHOW_NO_MARK,NO_SHOW_MARKED,CONTRACT_ENDING,CONTRACT_ENDED,AGENT_TASK,MANAGER_TASK_MISSED,SHIFT_LATE,SHIFT_NOT_CLOSED'),
   WATCH_NO_SHOW_EXCLUDE_TRAININGS: z.string().default('Аренда'),
   WATCH_EXCLUDE_CLIENT_IDS:        z.string().default('294'),

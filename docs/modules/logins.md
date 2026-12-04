@@ -16,7 +16,7 @@
 - `kviz/client/src/pages/crm/StaffPage.tsx` — 2 вкладки: Сотрудники | Должности; `PermTree` (3-сегментный switcher Нет/Просмотр/Изменение); `PositionDetail`; custom_permissions toggle
 
 ## Таблицы
-- `app_users` — добавлены: `position_id` (FK→app_positions), `custom_permissions` bool, `branch_id` uuid, `all_branches` bool, `ui_theme text not null default 'light' check (ui_theme in ('light','dark'))`; **+ `is_dietitian bool not null default false` (task 116.1)**
+- `app_users` — добавлены: `position_id` (FK→app_positions), `custom_permissions` bool, `branch_id` uuid, `all_branches` bool, `ui_theme text not null default 'light' check (ui_theme in ('light','dark'))`; **+ `is_dietitian bool not null default false` (task 116.1)**; **+ `totp_secret_enc text, totp_enabled bool not null default false, totp_enabled_at timestamptz` (task 126)**
 - `app_user_permissions` — user_id, perm_key (формат `block.row`), level (`view`/`edit`), see_all
 - `app_positions` — id, code (unique nullable), name (unique), description, sort, is_archived
 - `app_position_permissions` — (position_id, perm_key) PK, level, see_all, updated_at
@@ -48,6 +48,25 @@
 - **Пerm-ключи формата `block.row` (task 56):** `manager.tasks`, `clients.phone`, `kassa.sale` и т.д. Для новой вкладки/отчёта/действия — ОБЯЗАТЕЛЬНО добавить в `PERM_CATALOG` (src/core/permissions.ts) и в пресеты нужных должностей. Серверные проверки: `const session = await getSessionWithPerms(req); if (!requirePerm(req, res, 'block.row', 'edit', session)) return;` (тип `session` автоматически сужается до `ExtendedSession` после проверки).
 
 ## Сделано
+### 04.12.2026 · task 126 · Трекинг сессий (sid в токене); 2FA (TOTP otplib)
+
+**Трекинг сессий (ч.6):**
+- **`src/http/shell.ts`** (`/login`): при успешном входе создаёт строку `app_sessions` (ip, user_agent) → кладёт `sid` (uuid сессии) в JWT-токен. Старые токены без `sid` продолжают работать.
+- **`src/http/auth.ts`** (`getSessionWithPerms`): если `base.sid` присутствует — проверяет `revoked_at` у `app_sessions` → 401 если отозвана; раз в минуту обновляет `last_seen_at` (fire-and-forget).
+- **`/kviz/api/logout`**: помечает текущую сессию `revoked_at = now()`.
+- **`src/http/auth.ts`** (`TokenPayload`): добавлен `sid?: string` (опциональный для совместимости со старыми токенами).
+
+**2FA (ч.11):**
+- **`src/http/shell.ts`**:
+  - `GET /kviz/api/me/totp/status` → `{ totp_enabled, totp_enabled_at, has_key }`.
+  - `GET /kviz/api/me/totp/setup` → зашифрованный секрет (AES-256-GCM, ключ = `TOTP_ENC_KEY`) + QR URI (otpauth://); секрет временно в состоянии; нет `TOTP_ENC_KEY` → `has_key: false`.
+  - `POST /kviz/api/me/totp/enable` — проверяет код, сохраняет `totp_secret_enc` и `totp_enabled=true`.
+  - `POST /kviz/api/me/totp/disable` — проверяет текущий код, очищает `totp_secret_enc`, `totp_enabled=false`.
+  - Шаг 2FA при входе: если `totp_enabled=true` — возвращает `{ step:'totp', tmp_token }` (HMAC 5 мин), затем `POST /login/totp` → выдаёт финальный cookie.
+- **`otplib` v13.6.0**: `generateSecret()`, `generateURI({label, issuer, secret, strategy:'totp'})`, `verifySync({token, secret, strategy:'totp', epochTolerance:30})` → `{ valid: boolean }`.
+- **`qrcode`**: генерация base64 PNG QR-кода из URI.
+- **`kviz/client/src/pages/crm/SettingsPage.tsx`**: раздел «Безопасность» в группе «Моё» — `SecuritySection` (статус 2FA, QR при настройке, отключение).
+
 ### 02.12.2026 · task 121 · Новые права: bp, reports.refunds, kb.edit
 
 **`src/core/permissions.ts`**: новый блок `bp` (Бизнес-процессы) с двумя строками: `bp.refunds` (Возвраты: создать заявку) и `bp.refunds_approve` (Согласование возвратов). `kassa.refunds` — проведение возврата в Кассе (ранее только admin, теперь право). `reports.refunds` добавлено в блок `reports`. `kb.edit` добавлено в блок `settings`. Все новые права добавлены в пресеты `branch_manager`, `company_manager`, `trainer_coach`.
@@ -117,8 +136,6 @@
 - `kassa.bonus` — ключ в PERM_CATALOG есть, но оплата бонусами в checkout не реализована (бонусы — только balance-ops). Когда появится — добавить `requirePerm(kassa.bonus)` в `/kviz/api/crm/checkout`.
 
 ## Следующее
-- **02.12.2026 — тред «Фиксы: метки, отметки, аварийное меню» (обсуждаем, ТЗ не собирать до «собирай»; план ТЗ 120–125, вопросы Сергею заданы 02.12).**
-  - Лог сессий, ручное отключение сессии, массовый разлогин/смена паролей с восстановлением, сброс 2FA админом — см. protect.md (02.12).
 - Переназначить существующих сотрудников (Вера, Назерке, Ангелина) на должность «Администратор зала» (hall_admin) через UI должностей.
 - Проверить, что для hall_admin права propagate корректно (position_presets засеяны при деплое).
 - Пересечения: `fin_staff` (Финансы → сотрудники для зарплаты), «Сопоставление FB» и `staff_name_map` в Контроле — потом связать с `app_users`.

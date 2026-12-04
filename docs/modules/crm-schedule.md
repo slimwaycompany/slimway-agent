@@ -24,6 +24,14 @@
 - RPC: `crm_booking_create`, `crm_booking_set_status`, `crm_booking_cancel`, `crm_booking_move`, `crm_day_hours(p_date)` → (is_open, open_time, close_time)
 
 ## Сделано
+### 04.12.2026 · 3f83e32 · task 126 ч2 · Плашка пробного занятия
+
+**`src/core/planStage.ts`**: добавлен тип правила `'trial'` в `VALID_RULE_TYPES`; логика: бронь с `is_free_booking=true` и план «Пробное занятие» при включённом правиле 'trial' получает его `bg`/`sat`/`name`; `session_no=null`.
+
+**`src/http/crm.ts`** (`schedule/day`): бронь с `is_free_booking=true` получает `stage_key/stage_bg/stage_sat` из правила 'trial'.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`** (`ProgressStagesSection`): строка «Пробное занятие» (тип 'trial') в настройках плашек — значения по умолчанию (пастельный фиолетовый / акцент `#263CD9`), сохраняется вместе с остальными.
+
 ### 03.12.2026 · task 125 · Метки влево; allMarks; высота строки по расстоянию
 
 **`kviz/client/src/pages/crm/SchedulePage.tsx`**:

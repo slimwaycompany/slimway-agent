@@ -38,6 +38,17 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 04.12.2026 · task 126 · Режимы сервера: обслуживание, АЗ5 (Supabase заглушка), ПЗ1 (маска данных)
+
+**`src/http/vault.ts`** (см. protect.md): содержит `buildMaintenanceMiddleware()` и `buildPz1Middleware()`.
+
+- **Обслуживание (ч.8):** `buildMaintenanceMiddleware()` — если флаг активен, возвращает 503 для всех запросов, кроме: `/health`, `/run/*`, `/kviz/api/vault/*`, живая ссылка `GET /<VAULT_PATH>`, `/login`, `/logout`. Флаг переживает рестарт через Render env `SYS_MAINTENANCE=1` → читается в `src/config.ts`.
+- **АЗ5 (ч.9):** `src/db/supabase.ts` переработан — тип `SupabaseClient<any>` (вместо `ReturnType<typeof createClient>` → `never`); при `SYS_AZ5=1` при старте база недоступна с первого запроса; `activateAz5()` — in-memory; `restoreSupabase(url, key)` — восстанавливает живой клиент; `SB_VAULT` — зашифрованные учётные данные Supabase (AES-256-GCM через vault.ts).
+- **ПЗ1 (ч.10):** `buildPz1Middleware()` — если `_pz1Active=true`: write-методы (POST/PUT/PATCH/DELETE) → 423 «ПЗ1: запись заблокирована»; GET — `res.json` перехватывается, PII-поля (`phone`, `name`, `display_name`, `full_name`, `first_name`, `last_name`, `email`, `iin`, `birth_date`) маскируются детерминировано (SHA-256 → псевдозначение).
+- **`src/index.ts`**: `mountVaultRoutes(app)` после `/health`; `app.use(buildMaintenanceMiddleware())` и `app.use(buildPz1Middleware())` после `express.json()`.
+
+**Правило:** режимы обслуживания/АЗ5/ПЗ1 не ломают `/health` и cron `/run/*` — в режимах они отвечают `200 { skipped: 'maintenance'|'az5' }` и ничего не делают.
+
 ### 03.12.2026 · 04e0b2f · task 125 · Повторный клик по вкладке → домой; одна кнопка смены; редактор KB
 
 **`public/shell-app.js`** — повторный клик по активной вкладке: теперь отправляет `postMessage({type:'sw-nav-home'})` в iframe вместо перезагрузки (`App.tsx` перехватывает и инкрементирует `homeNonce` → `<Routes key={homeNonce}>` возвращает начальный роут).
@@ -132,14 +143,6 @@
 - **48 ошибок `tsc --noEmit`** в несвязанных модулях (выявлено хотфикс 89b-1, 24.11.2026): `App.tsx`, `kviz/client/src/components/tv/` (ImageBox, TvBackground, TvScreen, TvScreenEditor, tvScreenLayout.ts), `src/pages/ResultsPage.tsx`, `SummaryPage.tsx`, `src/pages/crm/FunnelPage.tsx`, `StagePopup.tsx`, `src/pages/manager/ManagerPage.tsx`, `src/pages/crm/ClientPage.tsx` (если есть), `src/pages/measure/NewMeasurePage.tsx`, `src/pages/reports/ReportsPage.tsx`, `src/utils/inbody.ts`, `parseLookinBodyCSV.ts`. Не добавлять `tsc --noEmit` в `npm run build` — слишком много, в чужих модулях. Чинить по одному при работе с соответствующим модулем.
 
 ## Следующее
-- **02.12.2026 — тред «Фиксы: метки, отметки, аварийное меню» (обсуждаем, ТЗ не собирать до «собирай»; план ТЗ 120–125, вопросы Сергею заданы 02.12).**
-  - **П.1 (ТЗ 120):** клик по названию вкладки → возврат в «меню вкладки» (уточняется: начальный экран вкладки или общее меню выбора).
-  - **П.3 (ТЗ 120):** меню после входа на компьютере идёт в одну линию → сетка 4 в ширину, остальное в высоту; телефон пока как есть; планшет проверить.
-  - **Кнопка «База знаний»** — сверху справа рядом с кружком учётки (подробно — ui.md 02.12).
-  - **Серые/белые экраны после внедрений:** в каждое ТЗ — ErrorBoundary на вкладку, защита от undefined, проверка консоли F12.
-  - **Ответы Сергея 02.12:**
-    - П.1 — на ВСЕХ вкладках клик по названию активной вкладки возвращает на НАЧАЛЬНЫЙ экран этой вкладки (не в общее меню выбора). Сейчас работает не везде — найти и починить.
-    - П.3 — планшет: 3 колонки, компьютер 4, телефон как есть.
 - Планшет 768–1024: гамбургер или вкладки сверху — не решено.
 - Нижняя панель быстрого доступа (4 вкладки + «Ещё») — не реализована.
 - Свайп между вкладками — не реализован.

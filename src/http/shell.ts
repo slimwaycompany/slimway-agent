@@ -1,10 +1,12 @@
 ﻿import fs   from 'fs';
 import path  from 'path';
+import crypto from 'crypto';
 import express, { Application } from 'express';
 import { supabase } from '../db/supabase';
 import { makeToken, getSession, getSessionWithPerms, can, COOKIE_NAME, COOKIE_MAX_S, checkLoginRate, writeLoginLog } from './auth';
 import { PERM_CATALOG } from '../core/permissions';
 import { KVIZ_TAB_VISIBLE } from '../core/featureFlags';
+import { encryptTotp, decryptTotp } from './vault';
 
 const SHELL_APP_JS = fs.readFileSync(
   path.join(__dirname, '../../public/shell-app.js'),
@@ -65,21 +67,30 @@ input:focus{border-color:var(--brand)}
   <div class="logo">SW</div>
   <h1>SlimWay</h1>
   <p class="sub">Помощник администратора</p>
-  <input type="text" id="login" placeholder="Логин" autocomplete="username" autocapitalize="none" spellcheck="false">
-  <input type="password" id="pw" placeholder="Пароль" autocomplete="current-password">
+  <div id="login-step">
+    <input type="text" id="login" placeholder="Логин" autocomplete="username" autocapitalize="none" spellcheck="false">
+    <input type="password" id="pw" placeholder="Пароль" autocomplete="current-password">
+  </div>
+  <div id="totp-step" style="display:none">
+    <p style="font-size:14px;color:var(--text-2);margin-bottom:16px;text-align:center">Введите код из Google Authenticator</p>
+    <input type="text" id="totp-code" placeholder="000000" autocomplete="one-time-code" inputmode="numeric" maxlength="6" style="letter-spacing:4px;text-align:center">
+  </div>
   <button class="btn" id="btn">Войти</button>
   <div class="err" id="err"></div>
 </div>
 <script>
 var login=document.getElementById('login'),pw=document.getElementById('pw'),btn=document.getElementById('btn'),err=document.getElementById('err');
+var totpStep=document.getElementById('totp-step'),loginStep=document.getElementById('login-step'),totpCode=document.getElementById('totp-code');
+var totpToken='';
+function redirect(){var rt=new URLSearchParams(location.search).get('returnTo');location.href=(rt&&rt.startsWith('/')&&!rt.startsWith('//'))?rt:'/';}
 function doLogin(){
   err.textContent='';btn.disabled=true;
   fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login:login.value.trim(),password:pw.value})})
     .then(function(r){return r.json().then(function(d){return{ok:r.ok,status:r.status,d:d}});})
     .then(function(v){
       if(v.ok){
-        var rt=new URLSearchParams(location.search).get('returnTo');
-        location.href=(rt&&rt.startsWith('/')&&!rt.startsWith('//'))?rt:'/';
+        if(v.d.needs_2fa){totpToken=v.d.totp_token;loginStep.style.display='none';totpStep.style.display='block';btn.textContent='Подтвердить';btn.onclick=doTotp;btn.disabled=false;totpCode.focus();return;}
+        redirect();
       }else{
         err.textContent=v.status===429?'Слишком много попыток, попробуйте через '+(v.d&&v.d.wait_min||'?')+' мин':'Неверный логин или пароль';
         btn.disabled=false;pw.value='';pw.focus();
@@ -87,9 +98,20 @@ function doLogin(){
     })
     .catch(function(){err.textContent='Нет связи с сервером';btn.disabled=false;});
 }
+function doTotp(){
+  err.textContent='';btn.disabled=true;
+  fetch('/api/login/2fa',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({totp_token:totpToken,code:totpCode.value.trim()})})
+    .then(function(r){return r.json().then(function(d){return{ok:r.ok,status:r.status,d:d}});})
+    .then(function(v){
+      if(v.ok){redirect();}
+      else{err.textContent=v.status===429?'Слишком много попыток':'Неверный код';btn.disabled=false;totpCode.value='';totpCode.focus();}
+    })
+    .catch(function(){err.textContent='Нет связи с сервером';btn.disabled=false;});
+}
 btn.addEventListener('click',doLogin);
 pw.addEventListener('keydown',function(e){if(e.key==='Enter')doLogin();});
 login.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();pw.focus();}});
+totpCode.addEventListener('keydown',function(e){if(e.key==='Enter')doTotp();});
 login.focus();
 </script>
 </body>
@@ -493,6 +515,47 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
 </body>
 </html>`;
 
+// ── 2FA pending tokens (in-memory, 5 min TTL) ────────────────────────────────
+
+interface TotpPendingEntry {
+  exp: number; userId: string; login: string; displayName: string;
+  role: string; authVersion: number; secretEnc: string; ip: string; ua: string;
+}
+const totpPending = new Map<string, TotpPendingEntry>();
+
+// Helper: create app_sessions row + makeToken + set cookie
+async function _finishLogin(
+  res: express.Response,
+  userId: string,
+  user: Record<string, unknown>,
+  ip: string,
+  ua: string,
+): Promise<void> {
+  await writeLoginLog(userId, String(user.login), true, null, ip, ua);
+  await supabase.from('app_users').update({ last_login_at: new Date().toISOString() }).eq('id', userId);
+
+  let sid: string | undefined;
+  try {
+    const { data: sess } = await supabase.from('app_sessions')
+      .insert({ user_id: userId, ip, user_agent: ua })
+      .select('id').single();
+    sid = (sess as Record<string, unknown>)?.id as string | undefined;
+  } catch {}
+
+  const token = makeToken({
+    id:           userId,
+    login:        String(user.login),
+    display_name: String(user.display_name),
+    role:         String(user.role),
+    v:            Number(user.auth_version ?? 1),
+    ...(sid ? { sid } : {}),
+  });
+  res.setHeader('Set-Cookie',
+    `${COOKIE_NAME}=${token}; HttpOnly; Secure; SameSite=Lax; Max-Age=${COOKIE_MAX_S}; Path=/`,
+  );
+  res.json({ ok: true, display_name: String(user.display_name) });
+}
+
 // ── Routes ───────────────────────────────────────────────────────────────────
 
 export function mountShellRoutes(app: Application): void {
@@ -669,37 +732,180 @@ export function mountShellRoutes(app: Application): void {
         res.status(401).json({ error: 'Invalid credentials' }); return;
       }
       const userId = String(user.id);
-      // Check if user is active
       const { data: profile } = await supabase
         .from('app_users')
-        .select('is_active, fired_at')
+        .select('is_active, fired_at, totp_enabled, totp_secret_enc')
         .eq('id', userId)
         .maybeSingle();
       if (!profile?.is_active || profile?.fired_at) {
         await writeLoginLog(userId, login, false, 'account inactive', ip, ua);
         res.status(401).json({ error: 'Invalid credentials' }); return;
       }
-      await writeLoginLog(userId, login, true, null, ip, ua);
-      await supabase.from('app_users').update({ last_login_at: new Date().toISOString() }).eq('id', userId);
-      const token = makeToken({
-        id:           userId,
-        login:        String(user.login),
-        display_name: String(user.display_name),
-        role:         String(user.role),
-        v:            Number(user.auth_version ?? 1),
-      });
-      res.setHeader('Set-Cookie',
-        `${COOKIE_NAME}=${token}; HttpOnly; Secure; SameSite=Lax; Max-Age=${COOKIE_MAX_S}; Path=/`,
-      );
-      res.json({ ok: true, display_name: String(user.display_name) });
+
+      // 2FA check
+      if (profile?.totp_enabled && profile?.totp_secret_enc) {
+        const pendingToken = crypto.randomBytes(16).toString('hex');
+        totpPending.set(pendingToken, {
+          exp: Date.now() + 5 * 60 * 1000,
+          userId, login: String(user.login), displayName: String(user.display_name),
+          role: String(user.role), authVersion: Number(user.auth_version ?? 1),
+          secretEnc: String(profile.totp_secret_enc), ip, ua,
+        });
+        await writeLoginLog(userId, login, true, null, ip, ua);
+        res.json({ needs_2fa: true, totp_token: pendingToken });
+        return;
+      }
+
+      await _finishLogin(res, userId, user, ip, ua);
     } catch (e) {
       await writeLoginLog(null, login, false, String(e), ip, ua);
       res.status(500).json({ error: String(e) });
     }
   });
 
+  // POST /api/login/2fa — second step when totp_enabled
+  app.post('/api/login/2fa', async (req, res) => {
+    const { totp_token, code } = req.body as Record<string, unknown>;
+    const pending = totpPending.get(String(totp_token || ''));
+    if (!pending || Date.now() > pending.exp) {
+      totpPending.delete(String(totp_token || ''));
+      res.status(401).json({ error: 'Код устарел, войдите снова' }); return;
+    }
+    const rate = await checkLoginRate(pending.login, pending.ip);
+    if (!rate.ok) { res.status(429).json({ error: 'Too many attempts', wait_min: rate.waitMin }); return; }
+
+    const secret = decryptTotp(pending.secretEnc);
+    if (!secret) { res.status(500).json({ error: 'Ошибка конфигурации 2FA' }); return; }
+
+    // Dynamic import so server starts even if otplib is not yet installed
+    let isValid = false;
+    try {
+      const otplib = await import('otplib');
+      const result = otplib.verifySync({ token: String(code || ''), secret, strategy: 'totp', epochTolerance: 30 });
+      isValid = (result as { valid?: boolean })?.valid === true;
+    } catch {
+      res.status(500).json({ error: 'otplib не установлен — выполните npm install otplib' }); return;
+    }
+
+    if (!isValid) {
+      await writeLoginLog(pending.userId, pending.login, false, '2fa_wrong_code', pending.ip, pending.ua);
+      res.status(401).json({ error: 'Неверный код' }); return;
+    }
+    totpPending.delete(String(totp_token));
+    await _finishLogin(res, pending.userId, {
+      login: pending.login, display_name: pending.displayName,
+      role: pending.role, auth_version: pending.authVersion,
+    }, pending.ip, pending.ua);
+  });
+
+  // ── TOTP setup (personal, all users) ─────────────────────────────────────
+
+  // GET /kviz/api/me/totp/setup — generate QR (not saved yet)
+  app.get('/kviz/api/me/totp/setup', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const { env: cfgEnv } = await import('../config');
+    if (!cfgEnv.TOTP_ENC_KEY) { res.status(503).json({ error: 'TOTP_ENC_KEY не задан — 2FA недоступна' }); return; }
+    try {
+      const otplib = await import('otplib');
+      const secret = otplib.generateSecret();
+      const otpauthUrl = otplib.generateURI({ label: session.login, issuer: 'SlimWay', secret, strategy: 'totp' });
+      const QRCode = await import('qrcode');
+      const qrDataUrl = await QRCode.default.toDataURL(otpauthUrl);
+      res.json({ secret, qrDataUrl, otpauthUrl });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // POST /kviz/api/me/totp/enable — verify code and save secret
+  app.post('/kviz/api/me/totp/enable', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const { secret, code } = req.body as Record<string, unknown>;
+    if (!secret || !code) { res.status(400).json({ error: 'secret и code обязательны' }); return; }
+    try {
+      const otplib = await import('otplib');
+      const result = otplib.verifySync({ token: String(code), secret: String(secret), strategy: 'totp', epochTolerance: 30 });
+      if (!(result as { valid?: boolean })?.valid) {
+        res.status(400).json({ error: 'Неверный код — проверьте время на устройстве' }); return;
+      }
+      const secretEnc = encryptTotp(String(secret));
+      await supabase.from('app_users').update({ totp_secret_enc: secretEnc, totp_enabled: true, totp_enabled_at: new Date().toISOString() }).eq('id', session.id);
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // POST /kviz/api/me/totp/disable — verify current code and clear
+  app.post('/kviz/api/me/totp/disable', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const { code } = req.body as Record<string, unknown>;
+    if (!code) { res.status(400).json({ error: 'code обязателен' }); return; }
+    const { data: u } = await supabase.from('app_users').select('totp_secret_enc,totp_enabled').eq('id', session.id).maybeSingle();
+    if (!u?.totp_enabled || !u?.totp_secret_enc) { res.status(400).json({ error: '2FA не включена' }); return; }
+    const secret = decryptTotp(String(u.totp_secret_enc));
+    if (!secret) { res.status(500).json({ error: 'Ошибка расшифровки секрета' }); return; }
+    try {
+      const otplib = await import('otplib');
+      const result = otplib.verifySync({ token: String(code), secret, strategy: 'totp', epochTolerance: 30 });
+      if (!(result as { valid?: boolean })?.valid) {
+        res.status(400).json({ error: 'Неверный код' }); return;
+      }
+    } catch (e) { res.status(500).json({ error: String(e) }); return; }
+    await supabase.from('app_users').update({ totp_secret_enc: null, totp_enabled: false, totp_enabled_at: null }).eq('id', session.id);
+    res.json({ ok: true });
+  });
+
+  // GET /kviz/api/me/totp/status — is 2FA enabled for current user
+  app.get('/kviz/api/me/totp/status', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const { data: u } = await supabase.from('app_users').select('totp_enabled,totp_enabled_at').eq('id', session.id).maybeSingle();
+    res.json({ totp_enabled: Boolean(u?.totp_enabled), totp_enabled_at: u?.totp_enabled_at ?? null, has_key: Boolean((await import('../config')).env.TOTP_ENC_KEY) });
+  });
+
+  // Admin 2FA reset for any user (staff settings)
+  app.post('/kviz/api/staff/:id/2fa/reset', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session || session.role !== 'admin') { res.status(403).json({ error: 'Только для администратора' }); return; }
+    const { id } = req.params;
+    await supabase.from('app_users').update({ totp_secret_enc: null, totp_enabled: false, totp_enabled_at: null }).eq('id', id);
+    await supabase.from('app_sessions').update({ revoked_at: new Date().toISOString(), revoked_by: session.login, revoke_reason: '2fa_reset' }).eq('user_id', id).is('revoked_at', null);
+    const { data: u } = await supabase.from('app_users').select('auth_version').eq('id', id).maybeSingle();
+    if (u) await supabase.from('app_users').update({ auth_version: ((u.auth_version as number) || 1) + 1 }).eq('id', id);
+    const { invalidateUserCache } = await import('./auth');
+    invalidateUserCache(id);
+    res.json({ ok: true });
+  });
+
   // POST /api/logout
-  app.post('/api/logout', (_req, res) => {
+  app.post('/api/logout', async (req, res) => {
+    const base = getSession(req);
+    if (base?.sid) {
+      try {
+        await supabase.from('app_sessions')
+          .update({ revoked_at: new Date().toISOString(), revoked_by: base.login, revoke_reason: 'logout' })
+          .eq('id', base.sid);
+      } catch {}
+    }
+    res.setHeader('Set-Cookie', [
+      `${COOKIE_NAME}=; HttpOnly; Secure; SameSite=Lax; Max-Age=0; Path=/`,
+      `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Max-Age=0; Path=/`,
+      `${COOKIE_NAME}=; HttpOnly; Secure; SameSite=Lax; Max-Age=0; Path=/window`,
+      `${COOKIE_NAME}=; HttpOnly; Secure; SameSite=Lax; Max-Age=0; Path=/kviz`,
+    ]);
+    res.json({ ok: true });
+  });
+
+  // POST /kviz/api/logout — React app logout (same cookie clearing + session revoke)
+  app.post('/kviz/api/logout', async (req, res) => {
+    const base = getSession(req);
+    if (base?.sid) {
+      try {
+        await supabase.from('app_sessions')
+          .update({ revoked_at: new Date().toISOString(), revoked_by: base.login, revoke_reason: 'logout' })
+          .eq('id', base.sid);
+      } catch {}
+    }
     res.setHeader('Set-Cookie', [
       `${COOKIE_NAME}=; HttpOnly; Secure; SameSite=Lax; Max-Age=0; Path=/`,
       `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Max-Age=0; Path=/`,

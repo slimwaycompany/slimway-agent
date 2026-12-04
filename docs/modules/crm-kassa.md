@@ -23,6 +23,12 @@
 - Функции: `crm_checkout(jsonb)`, `crm_refund(jsonb)` — одна транзакция; `crm_shift_expected_cash(uuid)`. Execute только у сервера.
 
 ## Сделано
+### 04.12.2026 · 3f83e32 · task 126 ч1 · Открытие смены без ввода суммы
+
+**`src/http/crm.ts`** (`GET /kviz/api/crm/shifts/current`): при отсутствии открытой смены теперь возвращает `{ shift: null, last_closed: { number, closed_at, counted_cash } | null }` — данные последней закрытой смены для справочного показа.
+
+**`kviz/client/src/pages/crm/KassaPage.tsx`** (`ShiftClosed`): убрано поле «Остаток на открытие (₸)». Показывается справочная строка «Остаток с закрытия смены №… от …: N ₸» (если есть закрытые смены). Кнопка «Открыть смену» не передаёт `opening_cash` — сервер сам берёт `counted_cash` последней закрытой смены филиала.
+
 ### 03.12.2026 · 04e0b2f · task 125 · Фикс POST /refund-requests (500 «позиция не найдена»)
 
 **`src/http/crm.ts`** (`POST /kviz/api/crm/refund-requests`): `crm_sale_items` не имеет колонок `client_id` и `client_plan_id` — их убрали. `client_id` теперь берётся из `crm_sales` по `sale_id`; `client_plan_id` — из `crm_client_plans` по `sale_id + plan_id`. `paid_amount = item.total`. Правка имён колонок: `created_name` → `created_by_name`, `decided_name` → `decided_by_name`, `decided_comment` → `decision_comment`.

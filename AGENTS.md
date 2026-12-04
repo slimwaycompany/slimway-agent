@@ -81,6 +81,8 @@
 ### Секреты
 - Никаких паролей, токенов и ключей в коде и коммитах. Всё через env (Render → Environment), локально — `.env` (в `.gitignore`).
 - Основные env: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `FITBASE_TOKEN`, `FITBASE_CLUB`, `CRON_SECRET`, `SMTP_USER`, `SMTP_PASS`, `ALERT_EMAIL`, `WATCH_RULES`, `TRIAL_AGENT_DRY_RUN`, `BUDGET_DRY_RUN`, `INACTIVE_DRY_RUN`, `SHIFTS_SHEET_WEBHOOK_URL`, `SHIFTS_SHEET_SECRET`, `RESULTS_DISPLAY_KEY`, `WAZZUP_API_KEY`, `WAZZUP_WEBHOOK_SECRET`, `PUBLIC_BASE_URL`.
+- Сейф (ТЗ 126): `ADMIN_VAULT_PASSWORD_HASH`, `VAULT_PATH`, `MASS_RESET_PASSWORD`, `RENDER_API_KEY`, `RENDER_SERVICE_ID`, `TOTP_ENC_KEY`, `SYS_MAINTENANCE`, `SYS_AZ5`, `SYS_PZ1`.
+- **Режимы сейфа (обслуживание / АЗ5 / ПЗ1) НЕ ломают `/health` и cron `/run/*`**: в этих режимах они отвечают `200 { skipped: 'maintenance'|'az5' }` и ничего не делают.
 
 ### Интерфейс
 - Язык интерфейса — русский. Деньги — `₸`, пробелы между тысячами.

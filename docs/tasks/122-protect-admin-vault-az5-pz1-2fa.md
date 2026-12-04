@@ -2,6 +2,8 @@
 
 ТЗ 122 — Сейф администратора: сессии, массовый разлогин и смена паролей с восстановлением, режим обслуживания, АЗ5, ПЗ1 (маска), 2FA (Google Authenticator)
 
+Делать ПОСЛЕ ТЗ 126 (цвета ФИО/плашек и плашка пробного, бывшие части 8.1–8.2, перенесены туда).
+
 Прочитай: CLAUDE.md, docs/STATE.md, docs/modules/protect.md, logins.md, infra.md (записи 02.12.2026 и «Ответы Сергея 02.12»). Посмотри `src/http/auth.ts` (токен с `v` = auth_version, кэш сессии 30 с), `src/http/shell.ts` (`/login`, `app_check_login`), `src/http/staff.ts` (`app_set_password`), `src/db/supabase.ts`.
 
 SQL уже выполнен (в конце ТЗ). Проверь реальную колонку с хэшем пароля в `app_users` (её читает `app_check_login`) — снимок паролей пишет и восстанавливает именно её.

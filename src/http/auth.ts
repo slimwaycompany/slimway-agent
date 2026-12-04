@@ -13,6 +13,7 @@ export interface TokenPayload {
   display_name: string;
   role: string;
   v: number; // auth_version — tokens without v are invalid
+  sid?: string; // app_sessions id — optional, old tokens without sid still work
 }
 
 export interface PermEntry { level: 'view' | 'edit'; see_all: boolean }
@@ -68,12 +69,23 @@ export function getSession(req: express.Request): TokenPayload | null {
 interface CacheEntry { session: ExtendedSession; exp: number }
 const permCache = new Map<string, CacheEntry>();
 
+// Track last last_seen_at update per session (once per 60s)
+const lastSeenUpdates = new Map<string, number>();
+
 export async function getSessionWithPerms(req: express.Request): Promise<ExtendedSession | null> {
   const base = getSession(req);
   if (!base) return null;
 
   const cached = permCache.get(base.id);
   if (cached && Date.now() < cached.exp && cached.session.v === base.v) {
+    // Even with cache hit, still update last_seen_at for active sessions
+    if (base.sid) {
+      const last = lastSeenUpdates.get(base.sid) ?? 0;
+      if (Date.now() - last > 60_000) {
+        lastSeenUpdates.set(base.sid, Date.now());
+        void Promise.resolve(supabase.from('app_sessions').update({ last_seen_at: new Date().toISOString() }).eq('id', base.sid)).catch(() => {});
+      }
+    }
     return cached.session;
   }
 
@@ -84,6 +96,19 @@ export async function getSessionWithPerms(req: express.Request): Promise<Extende
     .maybeSingle();
 
   if (!user || !user.is_active || user.fired_at || user.auth_version !== base.v) return null;
+
+  // Check session revocation (sid present = new login with session tracking)
+  if (base.sid) {
+    const { data: sess } = await supabase
+      .from('app_sessions').select('revoked_at').eq('id', base.sid).maybeSingle();
+    if (sess?.revoked_at) return null;
+    // Update last_seen_at once per 60s
+    const last = lastSeenUpdates.get(base.sid) ?? 0;
+    if (Date.now() - last > 60_000) {
+      lastSeenUpdates.set(base.sid, Date.now());
+      void Promise.resolve(supabase.from('app_sessions').update({ last_seen_at: new Date().toISOString() }).eq('id', base.sid)).catch(() => {});
+    }
+  }
 
   let perms: Record<string, PermEntry> = {};
   if (base.role !== 'admin') {

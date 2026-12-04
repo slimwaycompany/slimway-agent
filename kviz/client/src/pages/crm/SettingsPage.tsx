@@ -25,7 +25,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   Palette, Cpu, CalendarDays, Monitor, Ticket, Sparkles, Tag, Package, Truck,
   CreditCard, Banknote, Filter, Megaphone, XCircle, Hash, CheckSquare,
-  MessageSquare, Users, CalendarCheck, BarChart2, Layers, Laptop, Link, Phone, Activity, User, Building2, Lock, RefreshCw,
+  MessageSquare, Users, CalendarCheck, BarChart2, Layers, Laptop, Link, Phone, Activity, User, Building2, Lock, RefreshCw, Shield,
 } from 'lucide-react';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -41,7 +41,7 @@ interface PromoCode { id: string; code: string; discount_type: string; discount_
 interface PaymentMethod { id: string; name: string; kind: string; is_system: boolean; is_active: boolean; sort: number }
 interface AdSource { id: string; name: string; requires_referrer: boolean; is_active: boolean; sort: number }
 
-type Section = 'profile' | 'appearance' | 'staff' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'lost-reasons' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator';
+type Section = 'profile' | 'appearance' | 'staff' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'lost-reasons' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -4894,10 +4894,433 @@ function AggregatorSection() {
   );
 }
 
+// ── Vault Section ─────────────────────────────────────────────────────────────
+
+interface VaultStatus { maintenance: boolean; az5: boolean; pz1: boolean; has_render_api: boolean; has_mass_reset: boolean }
+interface VaultSessionRow { id: string; created_at: string; last_seen_at: string; ip: string | null; app_users: { login: string; display_name: string | null } }
+interface PasswordSnapshotRow { id: string; created_at: string; created_by: string; count: number; restored_at: string | null }
+
+function VaultSection() {
+  const { display_name: actorName } = useContext(PermContext);
+  const [token, setToken] = useState('');
+  const [pw, setPw]       = useState('');
+  const [authErr, setAuthErr] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+  const [tab, setTab] = useState<'status' | 'sessions' | 'actions'>('status');
+  const [status, setStatus] = useState<VaultStatus | null>(null);
+  const [statusMsg, setStatusMsg] = useState('');
+  const [sessions, setSessions] = useState<VaultSessionRow[]>([]);
+  const [sessLoaded, setSessLoaded] = useState(false);
+  const [snapshots, setSnapshots] = useState<PasswordSnapshotRow[]>([]);
+  const [snapsLoaded, setSnapsLoaded] = useState(false);
+  const [actionMsg, setActionMsg] = useState('');
+  const [actionBusy, setActionBusy] = useState(false);
+  const [massConfirm, setMassConfirm] = useState('');
+  const [showAz5Enable, setShowAz5Enable] = useState(false);
+  const [az5Word, setAz5Word]   = useState('');
+  const [az5Pw, setAz5Pw]       = useState('');
+  const [showAz5Restore, setShowAz5Restore] = useState(false);
+  const [az5RestorePw, setAz5RestorePw] = useState('');
+
+  function vapi(method: string, path: string, body?: unknown) {
+    return fetch('/kviz/api/vault/' + path, {
+      method, credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'x-vault-token': token },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    }).then(async r => { const d = await r.json().catch(() => ({})); return { ok: r.ok, data: d }; });
+  }
+
+  async function doAuth() {
+    setAuthBusy(true); setAuthErr('');
+    try {
+      const r = await fetch('/kviz/api/vault/auth', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw }) });
+      const d = await r.json();
+      if (!r.ok) { setAuthErr(d.error || 'Ошибка'); return; }
+      setToken(d.token); setPw('');
+    } catch { setAuthErr('Нет связи'); } finally { setAuthBusy(false); }
+  }
+
+  async function loadStatus() {
+    const r = await vapi('GET', 'status');
+    if (r.ok) setStatus(r.data);
+    else if (r.data?.error?.includes('авторизация')) setToken('');
+  }
+
+  async function loadSessions() {
+    setSessLoaded(false);
+    const r = await vapi('GET', 'sessions');
+    if (r.ok) setSessions(r.data || []);
+    setSessLoaded(true);
+  }
+
+  async function loadSnapshots() {
+    setSnapsLoaded(false);
+    const r = await vapi('GET', 'password-snapshots');
+    if (r.ok) setSnapshots(r.data || []);
+    setSnapsLoaded(true);
+  }
+
+  useEffect(() => { if (token) loadStatus(); }, [token]); // eslint-disable-line
+  useEffect(() => { if (token && tab === 'sessions') loadSessions(); }, [token, tab]); // eslint-disable-line
+  useEffect(() => { if (token && tab === 'actions') loadSnapshots(); }, [token, tab]); // eslint-disable-line
+
+  async function toggleMode(mode: 'maintenance' | 'pz1', enable: boolean) {
+    setStatusMsg('');
+    const r = await vapi('POST', `${mode}/${enable ? 'enable' : 'disable'}`);
+    if (r.ok) loadStatus(); else setStatusMsg(r.data?.error || 'Ошибка');
+  }
+
+  async function doAz5Enable() {
+    if (az5Word !== 'АЗ5') { setStatusMsg('Введите «АЗ5»'); return; }
+    if (!az5Pw) { setStatusMsg('Введите пароль сейфа'); return; }
+    setActionBusy(true); setStatusMsg('');
+    const r = await vapi('POST', 'az5/enable', { confirm_word: 'АЗ5', vault_password: az5Pw });
+    setActionBusy(false);
+    if (r.ok) { setShowAz5Enable(false); setAz5Word(''); setAz5Pw(''); loadStatus(); }
+    else setStatusMsg(r.data?.error || 'Ошибка');
+  }
+
+  async function doAz5Restore() {
+    if (!az5RestorePw) return;
+    setActionBusy(true); setStatusMsg('');
+    const r = await fetch('/kviz/api/vault/az5/restore', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ vault_password: az5RestorePw }) });
+    const d = await r.json().catch(() => ({}));
+    setActionBusy(false);
+    if (r.ok) { setShowAz5Restore(false); setAz5RestorePw(''); loadStatus(); toast.success('База данных восстановлена'); }
+    else setStatusMsg(d.error || 'Ошибка');
+  }
+
+  async function revokeSession(id: string) {
+    const r = await vapi('DELETE', 'sessions/' + id);
+    if (r.ok) setSessions(s => s.filter(x => x.id !== id));
+    else toast.error(r.data?.error || 'Ошибка');
+  }
+
+  async function logoutAll() {
+    if (!await showConfirm('Разлогинить всех сотрудников?')) return;
+    setActionBusy(true); setActionMsg('');
+    const r = await vapi('POST', 'logout-all', { except_me: false });
+    setActionBusy(false);
+    setActionMsg(r.ok ? '✓ Выполнено' : (r.data?.error || 'Ошибка'));
+  }
+
+  async function massReset() {
+    if (massConfirm !== 'СМЕНИТЬ') { setActionMsg('Введите «СМЕНИТЬ»'); return; }
+    setActionBusy(true); setActionMsg('');
+    const r = await vapi('POST', 'mass-reset-passwords', { confirm: 'СМЕНИТЬ', except_me: false, actor_name: actorName });
+    setActionBusy(false);
+    if (r.ok) { setMassConfirm(''); setActionMsg(`✓ Пароли сброшены. Ошибок: ${(r.data?.errors as unknown[])?.length || 0}`); void loadSnapshots(); }
+    else setActionMsg(r.data?.error || 'Ошибка');
+  }
+
+  async function restoreSnapshot(id: string) {
+    if (!await showConfirm('Восстановить пароли из этого снимка?')) return;
+    setActionBusy(true); setActionMsg('');
+    const r = await vapi('POST', `password-snapshots/${id}/restore`, { actor_name: actorName });
+    setActionBusy(false);
+    setActionMsg(r.ok ? '✓ Пароли восстановлены' : (r.data?.error || 'Ошибка'));
+    if (r.ok) void loadSnapshots();
+  }
+
+  if (!token) {
+    return (
+      <div style={S.section}>
+        <div style={{ maxWidth: 360 }}>
+          <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 16 }}>Экстренный доступ</div>
+          <label style={S.label}>Пароль сейфа</label>
+          <input type="password" style={S.inp} value={pw} onChange={e => setPw(e.target.value)} onKeyDown={e => e.key === 'Enter' && void doAuth()} placeholder="••••••••" autoComplete="current-password" />
+          {authErr && <div style={{ color: 'var(--danger)', fontSize: 13, marginTop: 6 }}>{authErr}</div>}
+          <button style={{ ...S.addBtn, marginTop: 12 }} onClick={() => void doAuth()} disabled={authBusy || !pw}>{authBusy ? 'Проверка…' : 'Войти в сейф'}</button>
+          <div style={{ marginTop: 12, fontSize: 12, color: 'var(--text-3)' }}>Токен действителен 15 мин · 5 неверных попыток → блок 30 мин + email-уведомление</div>
+        </div>
+      </div>
+    );
+  }
+
+  const tabStyle = (t: string): React.CSSProperties => ({
+    padding: '7px 16px', border: '1px solid var(--border)', borderRadius: 8,
+    background: tab === t ? 'var(--primary)' : 'none',
+    color: tab === t ? 'var(--on-primary)' : 'var(--text-2)',
+    fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
+  });
+
+  return (
+    <div style={S.section}>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 20, flexWrap: 'wrap' as const, alignItems: 'center' }}>
+        <button style={tabStyle('status')}   onClick={() => setTab('status')}>Статус</button>
+        <button style={tabStyle('sessions')} onClick={() => setTab('sessions')}>Сессии</button>
+        <button style={tabStyle('actions')}  onClick={() => setTab('actions')}>Действия</button>
+        <button style={{ marginLeft: 'auto', ...S.editBtn }} onClick={() => setToken('')}>Выйти из сейфа</button>
+      </div>
+
+      {/* ── Статус ── */}
+      {tab === 'status' && (
+        <div>
+          {!status ? <div style={{ color: 'var(--text-3)', fontSize: 13 }}>Загрузка…</div> : (
+            <div style={S.list}>
+              {([
+                { key: 'maintenance', label: 'Обслуживание', onBtn: 'Запустить сервер',  offBtn: 'Остановить сервер' },
+                { key: 'pz1',         label: 'ПЗ1',           onBtn: 'Снять ПЗ1',        offBtn: 'Включить ПЗ1' },
+              ] as const).map(({ key, label, onBtn, offBtn }) => {
+                const val = status[key];
+                return (
+                  <div key={key} style={S.row}>
+                    <span style={{ fontWeight: 600 }}>{label}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <span style={{ padding: '2px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, background: val ? 'var(--danger-soft)' : 'var(--success-soft,#dcfce7)', color: val ? 'var(--danger)' : 'var(--success,#16a34a)' }}>{val ? 'ВКЛ' : 'ВЫКЛ'}</span>
+                      <button style={S.editBtn} onClick={() => void toggleMode(key, !val)}>{val ? onBtn : offBtn}</button>
+                    </div>
+                  </div>
+                );
+              })}
+              {/* AZ5 */}
+              <div style={S.row}>
+                <span style={{ fontWeight: 600 }}>АЗ5 (отключение базы)</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <span style={{ padding: '2px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, background: status.az5 ? 'var(--danger-soft)' : 'var(--success-soft,#dcfce7)', color: status.az5 ? 'var(--danger)' : 'var(--success,#16a34a)' }}>{status.az5 ? 'АКТИВЕН' : 'ВЫКЛ'}</span>
+                  {status.az5
+                    ? <button style={S.editBtn} onClick={() => { setShowAz5Restore(v => !v); setStatusMsg(''); }}>Восстановить</button>
+                    : <button style={{ ...S.editBtn, borderColor: 'var(--danger)', color: 'var(--danger)' }} onClick={() => { setShowAz5Enable(v => !v); setStatusMsg(''); }}>Активировать</button>}
+                </div>
+              </div>
+              {showAz5Enable && !status.az5 && (
+                <div style={{ padding: 16, borderTop: '1px solid var(--border)', background: 'var(--surface-2,#f8fafc)' }}>
+                  <div style={{ fontSize: 13, color: 'var(--danger)', fontWeight: 600, marginBottom: 8 }}>Опасно: отключает доступ к базе данных</div>
+                  <input type="text" style={{ ...S.inp, marginBottom: 8 }} value={az5Word} onChange={e => setAz5Word(e.target.value)} placeholder='Введите «АЗ5» для подтверждения' />
+                  <input type="password" style={S.inp} value={az5Pw} onChange={e => setAz5Pw(e.target.value)} placeholder="Пароль сейфа (для шифрования ключей)" />
+                  <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                    <button style={S.delBtn} onClick={() => void doAz5Enable()} disabled={actionBusy}>Активировать АЗ5</button>
+                    <button style={S.editBtn} onClick={() => { setShowAz5Enable(false); setAz5Word(''); setAz5Pw(''); setStatusMsg(''); }}>Отмена</button>
+                  </div>
+                </div>
+              )}
+              {showAz5Restore && status.az5 && (
+                <div style={{ padding: 16, borderTop: '1px solid var(--border)', background: 'var(--surface-2,#f8fafc)' }}>
+                  <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 8 }}>Введите пароль сейфа для расшифровки ключей базы данных</div>
+                  <input type="password" style={S.inp} value={az5RestorePw} onChange={e => setAz5RestorePw(e.target.value)} placeholder="Пароль сейфа" />
+                  <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                    <button style={S.addBtn} onClick={() => void doAz5Restore()} disabled={actionBusy}>Восстановить базу</button>
+                    <button style={S.editBtn} onClick={() => { setShowAz5Restore(false); setAz5RestorePw(''); setStatusMsg(''); }}>Отмена</button>
+                  </div>
+                </div>
+              )}
+              <div style={S.row}>
+                <span>Render API</span>
+                <span style={{ fontSize: 13, color: status.has_render_api ? 'var(--success,#16a34a)' : 'var(--warning,#d97706)' }}>{status.has_render_api ? '✓ настроен' : 'не настроен — флаги не переживут перезапуск'}</span>
+              </div>
+            </div>
+          )}
+          {statusMsg && <div style={{ marginTop: 10, color: 'var(--danger)', fontSize: 13 }}>{statusMsg}</div>}
+        </div>
+      )}
+
+      {/* ── Сессии ── */}
+      {tab === 'sessions' && (
+        <div>
+          {!sessLoaded
+            ? <div style={{ color: 'var(--text-3)', fontSize: 13 }}>Загрузка…</div>
+            : sessions.length === 0
+            ? <div style={{ ...S.empty }}>Нет активных сессий за 30 дней</div>
+            : (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <thead>
+                    <tr>{['Сотрудник','Вход','Последняя активность','IP',''].map(h => (
+                      <th key={h} style={{ textAlign: 'left', padding: '6px 10px', borderBottom: '2px solid var(--border)', color: 'var(--text-3)', fontWeight: 600, whiteSpace: 'nowrap' }}>{h}</th>
+                    ))}</tr>
+                  </thead>
+                  <tbody>
+                    {sessions.map(s => (
+                      <tr key={s.id}>
+                        <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--border)' }}>{s.app_users?.display_name || s.app_users?.login || '—'}</td>
+                        <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--border)', color: 'var(--text-2)', whiteSpace: 'nowrap' }}>{new Date(s.created_at).toLocaleDateString('ru-RU')}</td>
+                        <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--border)', color: 'var(--text-2)', whiteSpace: 'nowrap' }}>{new Date(s.last_seen_at).toLocaleString('ru-RU')}</td>
+                        <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--border)', color: 'var(--text-2)', fontSize: 12 }}>{s.ip || '—'}</td>
+                        <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--border)' }}>
+                          <button style={S.delBtn} onClick={() => void revokeSession(s.id)}>Завершить</button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          }
+        </div>
+      )}
+
+      {/* ── Действия ── */}
+      {tab === 'actions' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={S.list}>
+            <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--border)', fontWeight: 700 }}>Разлогинить всех</div>
+            <div style={{ padding: '10px 14px' }}>
+              <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 10 }}>Завершает все активные сессии. Сотрудникам придётся войти заново.</div>
+              <button style={{ ...S.editBtn, borderColor: 'var(--warning)', color: 'var(--warning)' }} onClick={() => void logoutAll()} disabled={actionBusy}>Разлогинить всех</button>
+            </div>
+          </div>
+
+          <div style={S.list}>
+            <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--border)', fontWeight: 700 }}>Сменить пароли всем</div>
+            <div style={{ padding: '10px 14px' }}>
+              {status?.has_mass_reset ? (
+                <>
+                  <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 10 }}>Устанавливает единый пароль из <code>MASS_RESET_PASSWORD</code>. Создаёт снимок хэшей для восстановления.</div>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' as const }}>
+                    <input type="text" style={{ ...S.inp, width: 220 }} value={massConfirm} onChange={e => setMassConfirm(e.target.value)} placeholder='Введите «СМЕНИТЬ»' />
+                    <button style={S.delBtn} onClick={() => void massReset()} disabled={actionBusy}>Сменить пароли</button>
+                  </div>
+                </>
+              ) : (
+                <div style={{ fontSize: 13, color: 'var(--text-3)' }}><code>MASS_RESET_PASSWORD</code> не задан — функция недоступна.</div>
+              )}
+            </div>
+          </div>
+
+          <div style={S.list}>
+            <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--border)', fontWeight: 700 }}>Снимки паролей</div>
+            {!snapsLoaded
+              ? <div style={S.empty}>Загрузка…</div>
+              : snapshots.length === 0
+              ? <div style={S.empty}>Снимков нет</div>
+              : snapshots.map(sn => (
+                <div key={sn.id} style={S.row}>
+                  <div>
+                    <span style={{ fontWeight: 600, fontSize: 13 }}>{new Date(sn.created_at).toLocaleString('ru-RU')}</span>
+                    <span style={{ marginLeft: 8, color: 'var(--text-2)', fontSize: 12 }}>{sn.created_by} · {sn.count} польз.</span>
+                    {sn.restored_at && <span style={{ marginLeft: 8, fontSize: 11, color: 'var(--success,#16a34a)' }}>восстановлено {new Date(sn.restored_at).toLocaleDateString('ru-RU')}</span>}
+                  </div>
+                  <button style={S.editBtn} onClick={() => void restoreSnapshot(sn.id)} disabled={actionBusy}>Восстановить</button>
+                </div>
+              ))
+            }
+          </div>
+
+          {actionMsg && <div style={{ color: actionMsg.startsWith('✓') ? 'var(--success,#16a34a)' : 'var(--danger)', fontSize: 13 }}>{actionMsg}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Security Section (2FA) ─────────────────────────────────────────────────────
+
+interface TotpStatus { totp_enabled: boolean; totp_enabled_at: string | null; has_key: boolean }
+
+function SecuritySection() {
+  const [status, setStatus] = useState<TotpStatus | null>(null);
+  const [setupData, setSetupData] = useState<{ secret: string; qrDataUrl: string } | null>(null);
+  const [setupCode, setSetupCode] = useState('');
+  const [disableCode, setDisableCode] = useState('');
+  const [showDisable, setShowDisable] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  async function loadStatus() {
+    const r = await api('GET', '/kviz/api/me/totp/status');
+    if (r.ok) setStatus(r.data as TotpStatus);
+  }
+  useEffect(() => { void loadStatus(); }, []); // eslint-disable-line
+
+  async function loadSetup() {
+    setBusy(true); setMsg('');
+    const r = await api('GET', '/kviz/api/me/totp/setup');
+    setBusy(false);
+    if (r.ok) setSetupData(r.data as { secret: string; qrDataUrl: string });
+    else setMsg((r.data as { error?: string })?.error || 'Ошибка');
+  }
+
+  async function doEnable() {
+    if (!setupData || setupCode.length < 6) return;
+    setBusy(true); setMsg('');
+    const r = await api('POST', '/kviz/api/me/totp/enable', { secret: setupData.secret, code: setupCode });
+    setBusy(false);
+    if (r.ok) { setSetupData(null); setSetupCode(''); toast.success('2FA включена'); void loadStatus(); }
+    else setMsg((r.data as { error?: string })?.error || 'Неверный код');
+  }
+
+  async function doDisable() {
+    if (!disableCode) return;
+    setBusy(true); setMsg('');
+    const r = await api('POST', '/kviz/api/me/totp/disable', { code: disableCode });
+    setBusy(false);
+    if (r.ok) { setDisableCode(''); setShowDisable(false); toast.success('2FA выключена'); void loadStatus(); }
+    else setMsg((r.data as { error?: string })?.error || 'Неверный код');
+  }
+
+  if (!status) return <div style={{ padding: 24, color: 'var(--text-3)', fontSize: 13 }}>Загрузка…</div>;
+
+  return (
+    <div style={S.section}>
+      <div style={{ maxWidth: 480 }}>
+        <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>Двухфакторная аутентификация (2FA)</div>
+        <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 20 }}>Google Authenticator или любое TOTP-приложение</div>
+
+        {!status.has_key ? (
+          <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: 16, color: 'var(--text-3)', fontSize: 13 }}>
+            2FA недоступна — <code>TOTP_ENC_KEY</code> не задан в Render Environment.
+          </div>
+        ) : status.totp_enabled ? (
+          <div>
+            <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span style={{ padding: '3px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, background: 'var(--success-soft,#dcfce7)', color: 'var(--success,#16a34a)' }}>Включена</span>
+                {status.totp_enabled_at && <span style={{ fontSize: 13, color: 'var(--text-2)' }}>с {new Date(status.totp_enabled_at).toLocaleDateString('ru-RU')}</span>}
+              </div>
+              {!showDisable && (
+                <button style={{ ...S.editBtn, marginTop: 12, borderColor: 'var(--danger)', color: 'var(--danger)' }} onClick={() => { setShowDisable(true); setMsg(''); }}>Выключить 2FA</button>
+              )}
+              {showDisable && (
+                <div style={{ marginTop: 12 }}>
+                  <label style={S.label}>Код из приложения</label>
+                  <input type="text" style={{ ...S.inp, width: 160, letterSpacing: 4, textAlign: 'center' as const }} value={disableCode} onChange={e => setDisableCode(e.target.value.replace(/\D/g,'').slice(0,6))} onKeyDown={e => e.key === 'Enter' && void doDisable()} placeholder="000000" inputMode="numeric" maxLength={6} />
+                  <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                    <button style={S.delBtn} onClick={() => void doDisable()} disabled={busy || !disableCode}>{busy ? '…' : 'Подтвердить'}</button>
+                    <button style={S.editBtn} onClick={() => { setShowDisable(false); setDisableCode(''); setMsg(''); }}>Отмена</button>
+                  </div>
+                </div>
+              )}
+            </div>
+            {msg && <div style={{ color: 'var(--danger)', fontSize: 13, marginTop: 8 }}>{msg}</div>}
+          </div>
+        ) : (
+          <div>
+            <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: 16, marginBottom: 12 }}>
+              <span style={{ padding: '3px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, background: 'var(--surface-2,#f1f5f9)', color: 'var(--text-3)' }}>Выключена</span>
+              {!setupData && (
+                <div style={{ marginTop: 12 }}>
+                  <button style={S.addBtn} onClick={() => void loadSetup()} disabled={busy}>{busy ? 'Загрузка…' : 'Настроить 2FA'}</button>
+                </div>
+              )}
+            </div>
+            {setupData && (
+              <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: 16, marginBottom: 12 }}>
+                <div style={{ fontWeight: 700, marginBottom: 12 }}>Настройка 2FA</div>
+                <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 12 }}>1. Отсканируйте QR-код в приложении (Google Authenticator, Authy и т. п.)</div>
+                <img src={setupData.qrDataUrl} alt="QR" style={{ width: 160, height: 160, display: 'block', marginBottom: 12, borderRadius: 8 }} />
+                <div style={{ fontSize: 12, color: 'var(--text-3)', fontFamily: 'monospace', marginBottom: 16, wordBreak: 'break-all' as const }}>{setupData.secret}</div>
+                <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 8 }}>2. Введите код из приложения для активации</div>
+                <input type="text" style={{ ...S.inp, width: 160, letterSpacing: 4, textAlign: 'center' as const }} value={setupCode} onChange={e => setSetupCode(e.target.value.replace(/\D/g,'').slice(0,6))} onKeyDown={e => e.key === 'Enter' && void doEnable()} placeholder="000000" inputMode="numeric" maxLength={6} />
+                <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                  <button style={S.addBtn} onClick={() => void doEnable()} disabled={busy || setupCode.length < 6}>{busy ? '…' : 'Активировать'}</button>
+                  <button style={S.editBtn} onClick={() => { setSetupData(null); setSetupCode(''); setMsg(''); }}>Отмена</button>
+                </div>
+              </div>
+            )}
+            {msg && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{msg}</div>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 const NAV_GROUPS_DEF: NavGroupDef[] = [
   { id: 'mine',   label: 'Моё',           sections: [
-    { id: 'profile',    label: 'Профиль',              Icon: User },
-    { id: 'appearance', label: 'Оформление',           Icon: Palette },
+    { id: 'profile',    label: 'Профиль',      Icon: User },
+    { id: 'appearance', label: 'Оформление',   Icon: Palette },
+    { id: 'security',   label: 'Безопасность', Icon: Shield },
+    { id: 'vault',      label: 'Сейф',         Icon: Lock, permKey: 'settings.vault' },
   ]},
   { id: 'studio', label: 'Студия',        sections: [
     { id: 'branch',   label: 'Филиал',                 Icon: Building2,    permKey: 'settings.branch' },
@@ -4960,6 +5383,9 @@ const SYNONYMS: [string, string][] = [
   ['метки',       'client-tags'],  ['ярлыки',    'client-tags'],
   ['теги клиентов', 'client-tags'],
   ['автоматизация', 'automation'], ['правила', 'automation'],
+  ['сейф',          'vault'],      ['экстренный', 'vault'],
+  ['безопасность',  'security'],   ['2fa',        'security'],
+  ['totp',          'security'],   ['аутентификация', 'security'],
 ];
 
 // All sections flat (for label lookup)
@@ -5496,6 +5922,8 @@ export default function SettingsPage() {
         {section === 'automation'       && <AutomationSettings />}
         {section === 'fb-sync'          && <FbSyncSettings />}
         {section === 'aggregator'       && <AggregatorSection />}
+        {section === 'vault'            && <VaultSection />}
+        {section === 'security'         && <SecuritySection />}
       </div>
     </div>
   );
