@@ -66,6 +66,24 @@ function topicFromPath(p: string): string | null {
 function buildRouter(): Router {
   const router = Router();
 
+  // Server-Timing: measure every /kviz/api/* response; skip SSE streams
+  router.use('/kviz/api', (req, res, next) => {
+    if (req.path === '/live') { next(); return; }
+    const t0 = Date.now();
+    const origEnd = res.end.bind(res) as typeof res.end;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (res as any).end = (...args: Parameters<typeof origEnd>) => {
+      const ms = Date.now() - t0;
+      if (!res.headersSent) res.setHeader('Server-Timing', `total;dur=${ms}`);
+      if (ms > 500) {
+        const len = res.getHeader('content-length') ?? '';
+        console.log(`[slow] ${req.method} ${req.path} ${ms}ms${len ? ` ${len}b` : ''}`);
+      }
+      return origEnd(...args);
+    };
+    next();
+  });
+
   // Public TV screen and key protected aggregate API. No client identifiers or names leave this route.
   router.get('/api/results/summary', async (req, res) => {
     const expected = process.env.RESULTS_DISPLAY_KEY;

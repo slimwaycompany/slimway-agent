@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import path from 'path';
 import express from 'express';
+import compression from 'compression';
 import { env, isDry }    from './config';
 import { isInWorkWindow, isInWatchWindow } from './core/window';
 import { acquireLock, releaseLock } from './core/lock';
@@ -720,6 +721,13 @@ app.use(express.json());
 // System mode middlewares (after body parsing, after vault API mounts)
 app.use(buildMaintenanceMiddleware());
 app.use(buildPz1Middleware());
+// Gzip for /kviz/api/* and static assets; exclude SSE streams (liveBus, chats live)
+app.use(compression({
+  filter: (req, res) => {
+    if (req.path === '/kviz/api/live') return false;
+    return compression.filter(req, res);
+  },
+}));
 // Serve PWA manifest, icons and other public root assets
 app.use(express.static(path.join(__dirname, '../public'), { index: false, maxAge: '1d' }));
 mountShellRoutes(app);

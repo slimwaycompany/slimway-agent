@@ -11,6 +11,7 @@ import { answerRowsToAnswers, computeResult, CONTRAINDICATIONS, HINTS, type Answ
 import { evalShowIf, type ShowIfCond } from '../core/checklistRules';
 import { emitLive } from '../core/liveBus';
 import type { Request, Response } from 'express';
+import { cacheGet, cacheSet, cacheInvalidate } from '../lib/refCache';
 
 async function writeAudit(entity_type: string, entity_id: string, action: string, actor: string, details?: Record<string, unknown>) {
   try { await supabase.from('crm_audit_log').insert({ entity_type, entity_id, action, actor, details: details ?? {} }); } catch {}
@@ -56,6 +57,12 @@ async function runSyncBg(): Promise<void> {
 
 export function buildCrmLeadsRouter(): Router {
   const r = Router();
+
+  // Invalidate funnels cache on any funnel/stage mutation
+  r.use(/\/kviz\/api\/crm\/(funnels|funnel-stages)/, (req, _res, next) => {
+    if (req.method !== 'GET') cacheInvalidate('funnels');
+    next();
+  });
 
   // ── Sync ─────────────────────────────────────────────────────────────────────
 
@@ -154,6 +161,8 @@ export function buildCrmLeadsRouter(): Router {
   r.get('/kviz/api/crm/funnels', async (req, res) => {
     if (!requireAuth(req, res)) return;
     try {
+      const cached = cacheGet<unknown[]>('funnels');
+      if (cached) { res.json(cached); return; }
       const [{ data: funnels, error }, { data: stages }, { data: leadRows }] = await Promise.all([
         supabase.from('crm_funnels').select('*').eq('branch_id', BRANCH_ID).order('sort').order('name'),
         supabase.from('crm_funnel_stages').select('*').eq('branch_id', BRANCH_ID).order('sort').order('name'),
@@ -182,10 +191,12 @@ export function buildCrmLeadsRouter(): Router {
       }
 
       // system stages (funnel_id IS NULL: inbox/success/fail) are included in every active funnel
-      res.json((funnels || []).map(f => ({
+      const result = (funnels || []).map(f => ({
         ...f,
         stages: [...systemStages, ...(stagesByFunnel.get((f as Record<string, unknown>).id as string) ?? [])],
-      })));
+      }));
+      cacheSet('funnels', result);
+      res.json(result);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -1068,10 +1079,12 @@ export function buildCrmLeadsRouter(): Router {
   r.get('/kviz/api/crm/lead-tags', async (req, res) => {
     if (!requireAuth(req, res)) return;
     try {
+      const cached = cacheGet<unknown[]>('lead-tags');
+      if (cached) { res.json(cached); return; }
       const { data, error } = await supabase.from('crm_lead_tags')
         .select('*').eq('branch_id', BRANCH_ID).order('sort').order('name');
       if (error) { res.status(500).json({ error: error.message }); return; }
-      res.json(data || []);
+      cacheSet('lead-tags', data || []); res.json(data || []);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -1085,7 +1098,7 @@ export function buildCrmLeadsRouter(): Router {
         color: (b.color as string | null) ?? null, is_system: false, is_active: true, sort: Number(b.sort ?? 0),
       }).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
-      res.json(data);
+      cacheInvalidate('lead-tags'); res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -1101,7 +1114,7 @@ export function buildCrmLeadsRouter(): Router {
       const { data, error } = await supabase.from('crm_lead_tags')
         .update(upd).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
-      res.json(data);
+      cacheInvalidate('lead-tags'); res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -1112,7 +1125,7 @@ export function buildCrmLeadsRouter(): Router {
       if (tag?.is_system) { res.status(409).json({ error: `Системный тег «${tag.name}» нельзя удалять` }); return; }
       const { error } = await supabase.from('crm_lead_tags').delete().eq('id', req.params.id).eq('branch_id', BRANCH_ID);
       if (error) { res.status(500).json({ error: error.message }); return; }
-      res.json({ ok: true });
+      cacheInvalidate('lead-tags'); res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -1173,10 +1186,12 @@ export function buildCrmLeadsRouter(): Router {
   r.get('/kviz/api/crm/lost-reasons', async (req, res) => {
     if (!requireAuth(req, res)) return;
     try {
+      const cached = cacheGet<unknown[]>('lost-reasons');
+      if (cached) { res.json(cached); return; }
       const { data, error } = await supabase.from('crm_lead_lost_reasons')
         .select('*').eq('branch_id', BRANCH_ID).order('sort').order('name');
       if (error) { res.status(500).json({ error: error.message }); return; }
-      res.json(data || []);
+      cacheSet('lost-reasons', data || []); res.json(data || []);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -1189,7 +1204,7 @@ export function buildCrmLeadsRouter(): Router {
         branch_id: BRANCH_ID, name: String(b.name).trim(), is_active: true, sort: Number(b.sort ?? 0),
       }).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
-      res.json(data);
+      cacheInvalidate('lost-reasons'); res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -1204,7 +1219,7 @@ export function buildCrmLeadsRouter(): Router {
       const { data, error } = await supabase.from('crm_lead_lost_reasons')
         .update(upd).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
-      res.json(data);
+      cacheInvalidate('lost-reasons'); res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -1214,7 +1229,7 @@ export function buildCrmLeadsRouter(): Router {
       const { error } = await supabase.from('crm_lead_lost_reasons')
         .delete().eq('id', req.params.id).eq('branch_id', BRANCH_ID);
       if (error) { res.status(500).json({ error: error.message }); return; }
-      res.json({ ok: true });
+      cacheInvalidate('lost-reasons'); res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -1356,10 +1371,12 @@ export function buildCrmLeadsRouter(): Router {
   r.get('/kviz/api/crm/app-users', async (req, res) => {
     if (!requireAuth(req, res)) return;
     try {
+      const cached = cacheGet<unknown[]>('app-users');
+      if (cached) { res.json(cached); return; }
       const { data, error } = await supabase.from('app_users')
         .select('id,display_name,role').order('display_name');
       if (error) { res.status(500).json({ error: error.message }); return; }
-      res.json(data || []);
+      cacheSet('app-users', data || []); res.json(data || []);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

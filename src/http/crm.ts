@@ -10,6 +10,8 @@ import type { ClientExtraData } from '../core/clientAutoLabels';
 import { runAutomation } from '../core/automation/engine';
 import { calcStageBySessionNo, stageRuleDesc } from '../core/planStage';
 import type { StageConfig } from '../core/planStage';
+import { emitLive } from '../core/liveBus';
+import { cacheGet, cacheSet, cacheInvalidate } from '../lib/refCache';
 
 const BRANCH_ID         = '00000000-0000-0000-0000-000000000001';
 const GENERIC_CRM_ERROR = 'Ошибка кассы, сообщите администратору';
@@ -691,9 +693,11 @@ export function buildCrmRouter(): Router {
   r.get('/kviz/api/crm/device-types', async (req, res) => {
     if (!requireAuth(req, res)) return;
     try {
+      const cached = cacheGet<unknown[]>('device-types');
+      if (cached) { res.json(cached); return; }
       const { data, error } = await supabase.from('crm_device_types').select('*').order('sort');
       if (error) { res.status(500).json({ error: error.message }); return; }
-      res.json(data);
+      cacheSet('device-types', data || []); res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -705,6 +709,7 @@ export function buildCrmRouter(): Router {
       const { data, error } = await supabase.from('crm_device_types')
         .insert({ code: b.code, name: b.name, sort: n0(b.sort) }).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
+      cacheInvalidate('device-types');
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -724,6 +729,7 @@ export function buildCrmRouter(): Router {
       const { data, error } = await supabase.from('crm_device_types')
         .update(upd).eq('code', req.params.code).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
+      cacheInvalidate('device-types');
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -740,6 +746,7 @@ export function buildCrmRouter(): Router {
       const { error } = await supabase.from('crm_device_types').delete().eq('code', req.params.code);
       if (error) { res.status(500).json({ error: error.message }); return; }
       await writeAudit('device_type', req.params.code, 'delete', session.display_name);
+      cacheInvalidate('device-types');
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -1357,9 +1364,11 @@ export function buildCrmRouter(): Router {
   r.get('/kviz/api/crm/payment-methods', async (req, res) => {
     if (!requireAuth(req, res)) return;
     try {
+      const cached = cacheGet<unknown[]>('payment-methods');
+      if (cached) { res.json(cached); return; }
       const { data, error } = await supabase.from('crm_payment_methods').select('*').order('sort');
       if (error) { res.status(500).json({ error: error.message }); return; }
-      res.json(data);
+      cacheSet('payment-methods', data || []); res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -1376,6 +1385,7 @@ export function buildCrmRouter(): Router {
       }).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       await writeAudit('payment_method', data.id, 'create', session.display_name);
+      cacheInvalidate('payment-methods');
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -1405,6 +1415,7 @@ export function buildCrmRouter(): Router {
       const { data, error } = await supabase.from('crm_payment_methods').update(upd).eq('id', req.params.id).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       await writeAudit('payment_method', req.params.id, 'update', session.display_name);
+      cacheInvalidate('payment-methods');
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -1419,6 +1430,7 @@ export function buildCrmRouter(): Router {
       const { error } = await supabase.from('crm_payment_methods').delete().eq('id', req.params.id);
       if (error) { res.status(500).json({ error: error.message }); return; }
       await writeAudit('payment_method', req.params.id, 'delete', session.display_name);
+      cacheInvalidate('payment-methods');
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -1427,9 +1439,11 @@ export function buildCrmRouter(): Router {
   r.get('/kviz/api/crm/ad-sources', async (req, res) => {
     if (!requireAuth(req, res)) return;
     try {
+      const cached = cacheGet<unknown[]>('ad-sources');
+      if (cached) { res.json(cached); return; }
       const { data, error } = await supabase.from('crm_ad_sources').select('*').order('sort');
       if (error) { res.status(500).json({ error: error.message }); return; }
-      res.json(data);
+      cacheSet('ad-sources', data || []); res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -1444,7 +1458,7 @@ export function buildCrmRouter(): Router {
       }).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       await writeAudit('ad_source', data.id, 'create', session.display_name);
-      res.json(data);
+      cacheInvalidate('ad-sources'); res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -1458,7 +1472,7 @@ export function buildCrmRouter(): Router {
       const { data, error } = await supabase.from('crm_ad_sources').update(upd).eq('id', req.params.id).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       await writeAudit('ad_source', req.params.id, 'update', session.display_name);
-      res.json(data);
+      cacheInvalidate('ad-sources'); res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -1469,7 +1483,7 @@ export function buildCrmRouter(): Router {
       const { error } = await supabase.from('crm_ad_sources').delete().eq('id', req.params.id);
       if (error) { res.status(500).json({ error: error.message }); return; }
       await writeAudit('ad_source', req.params.id, 'delete', session.display_name);
-      res.json({ ok: true });
+      cacheInvalidate('ad-sources'); res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -3337,9 +3351,12 @@ export function buildCrmRouter(): Router {
     const session = await getSessionWithPerms(req);
     if (!requirePerm(req, res, 'settings.client-tags', 'view', session)) return;
     try {
+      const cached = cacheGet<unknown>('name-colors');
+      if (cached !== null) { res.json(cached); return; }
       const { data } = await supabase.from('crm_settings').select('value')
         .eq('branch_id', BRANCH_ID).eq('key', 'schedule.name_colors').maybeSingle();
-      res.json((data as Record<string,unknown> | null)?.value ?? null);
+      const val = (data as Record<string,unknown> | null)?.value ?? null;
+      cacheSet('name-colors', val); res.json(val);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -3355,6 +3372,7 @@ export function buildCrmRouter(): Router {
       const actor = session!.display_name;
       await supabase.from('crm_settings').upsert({ branch_id: BRANCH_ID, key: 'schedule.name_colors', value: b }, { onConflict: 'branch_id,key' });
       await supabase.from('crm_audit_log').insert({ branch_id: BRANCH_ID, table_name: 'crm_settings', record_id: 'schedule.name_colors', action: 'update', actor, new_values: b });
+      cacheInvalidate('name-colors');
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -3364,9 +3382,11 @@ export function buildCrmRouter(): Router {
   r.get('/kviz/api/crm/booking-labels', async (req, res) => {
     if (!requireAuth(req, res)) return;
     try {
+      const cached = cacheGet<unknown[]>('booking-labels');
+      if (cached) { res.json(cached); return; }
       const { data, error } = await supabase.from('crm_booking_labels').select('*').order('sort').order('id');
       if (error) { res.status(500).json({ error: error.message }); return; }
-      res.json(data);
+      cacheSet('booking-labels', data || []); res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -3384,6 +3404,7 @@ export function buildCrmRouter(): Router {
         .insert({ name: b.name, color: b.color, sort: n0(b.sort), short_name: shortName, is_active: true, is_system: false })
         .select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
+      cacheInvalidate('booking-labels');
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -3411,6 +3432,7 @@ export function buildCrmRouter(): Router {
       if (lbl.is_system && b.code !== undefined) { res.status(400).json({ error: 'Код системной этикетки нельзя менять' }); return; }
       const { data, error } = await supabase.from('crm_booking_labels').update(upd).eq('id', req.params.id).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
+      cacheInvalidate('booking-labels');
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -3426,11 +3448,13 @@ export function buildCrmRouter(): Router {
       if (count && count > 0) {
         const { error } = await supabase.from('crm_booking_labels').update({ is_active: false }).eq('id', req.params.id);
         if (error) { res.status(500).json({ error: error.message }); return; }
+        cacheInvalidate('booking-labels');
         res.json({ ok: true, archived: true });
         return;
       }
       const { error } = await supabase.from('crm_booking_labels').delete().eq('id', req.params.id);
       if (error) { res.status(500).json({ error: error.message }); return; }
+      cacheInvalidate('booking-labels');
       res.json({ ok: true, archived: false });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -4351,6 +4375,7 @@ export function buildCrmRouter(): Router {
         return;
       }
       await writeAudit('booking', (data as Record<string,unknown>)?.group_id as string, 'create', session.display_name);
+      emitLive({ topic: 'schedule', date: String(b.date ?? '') });
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -4368,12 +4393,12 @@ export function buildCrmRouter(): Router {
       for (const id of (ids ?? [req.params.id])) {
         await writeAudit('booking', id, `status:${b.status}`, session.display_name);
       }
-      if (['attended','no_show'].includes(b.status as string)) {
-        supabase.from('crm_bookings').select('client_id').eq('id', req.params.id).maybeSingle().then(r => {
-          const cid = (r.data as Record<string,unknown> | null)?.client_id as string | null;
-          if (cid) runAutomation({ clientIds: [cid] }).catch(console.error);
-        }, () => {});
-      }
+      supabase.from('crm_bookings').select('client_id, starts_at').eq('id', req.params.id).maybeSingle().then(r => {
+        const row = r.data as Record<string,unknown> | null;
+        const cid = row?.client_id as string | null;
+        if (cid && ['attended','no_show'].includes(b.status as string)) runAutomation({ clientIds: [cid] }).catch(console.error);
+        emitLive({ topic: 'schedule', date: String(row?.starts_at ?? '').slice(0, 10) });
+      }, () => {});
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -4387,6 +4412,8 @@ export function buildCrmRouter(): Router {
       const { data, error } = await supabase.rpc('crm_booking_cancel', { p: { booking_id: req.params.id, reason: b.reason, by: session.display_name, force_early: forceEarly } });
       if (error) { res.status(409).json({ error: translateScheduleRpcError(error.message) }); return; }
       await writeAudit('booking', req.params.id, 'cancel', session.display_name);
+      supabase.from('crm_bookings').select('starts_at').eq('id', req.params.id).maybeSingle()
+        .then(r => emitLive({ topic: 'schedule', date: String((r.data as Record<string,unknown>|null)?.starts_at ?? '').slice(0, 10) }), () => {});
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -4397,10 +4424,11 @@ export function buildCrmRouter(): Router {
     try {
       const b = req.body as Record<string, unknown>;
       const todayUTC5 = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Yekaterinburg' }).format(new Date());
+      let origDate = todayUTC5;
       if (b.date || b.time) {
         const destDate = String(b.date ?? '');
         const { data: origBk } = await supabase.from('crm_bookings').select('starts_at').eq('id', req.params.id).single();
-        const origDate = origBk ? String((origBk as Record<string,unknown>).starts_at).slice(0, 10) : todayUTC5;
+        origDate = origBk ? String((origBk as Record<string,unknown>).starts_at).slice(0, 10) : todayUTC5;
         const needsFuture = (destDate && destDate !== todayUTC5) || origDate !== todayUTC5;
         if (needsFuture && !can(session, 'schedule.reschedule_future', 'edit')) {
           res.status(403).json({ error: 'Перенести на другой день может управляющий. Можно перенести только на сегодня' });
@@ -4429,6 +4457,9 @@ export function buildCrmRouter(): Router {
         res.status(409).json({ error: translateScheduleRpcError(error.message) }); return;
       }
       await writeAudit('booking', req.params.id, 'move', session.display_name);
+      emitLive({ topic: 'schedule', date: origDate });
+      const newDate = String(b.date ?? origDate);
+      if (newDate !== origDate) emitLive({ topic: 'schedule', date: newDate });
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -4442,8 +4473,9 @@ export function buildCrmRouter(): Router {
       if (b.note    !== undefined) upd.note    = b.note;
       if (b.trainer !== undefined) upd.trainer = b.trainer;
       if (!Object.keys(upd).length) { res.status(400).json({ error: 'Нечего обновлять' }); return; }
-      const { data, error } = await supabase.from('crm_bookings').update(upd).eq('id', req.params.id).select().single();
+      const { data, error } = await supabase.from('crm_bookings').update(upd).eq('id', req.params.id).select('id, starts_at').single();
       if (error) { res.status(500).json({ error: error.message }); return; }
+      emitLive({ topic: 'schedule', date: String((data as Record<string,unknown>).starts_at ?? '').slice(0, 10) });
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -4455,8 +4487,9 @@ export function buildCrmRouter(): Router {
       const { tag_ids } = req.body as { tag_ids: string[] };
       if (!Array.isArray(tag_ids)) { res.status(400).json({ error: 'tag_ids должен быть массивом' }); return; }
       // Apply to all non-cancelled bookings in the same group
-      const { data: bk } = await supabase.from('crm_bookings').select('group_id').eq('id', req.params.id).single();
+      const { data: bk } = await supabase.from('crm_bookings').select('group_id, starts_at').eq('id', req.params.id).single();
       const groupId = (bk as Record<string,unknown> | null)?.group_id as string | null;
+      const bkDate  = String((bk as Record<string,unknown> | null)?.starts_at ?? '').slice(0, 10);
       let bookingIds = [req.params.id];
       if (groupId) {
         const { data: grp } = await supabase.from('crm_bookings')
@@ -4472,6 +4505,7 @@ export function buildCrmRouter(): Router {
         );
         await supabase.from('crm_booking_tag_links').insert(rows);
       }
+      emitLive({ topic: 'schedule', date: bkDate });
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
