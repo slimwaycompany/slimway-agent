@@ -66,6 +66,20 @@ export const PERM_CATALOG: PermBlock[] = [
     ],
   },
   {
+    key: 'feed', label: 'Лента', icon: '📰',
+    rows: [
+      { key: 'feed.main',     label: 'Лента',     kind: 'row' },
+      { key: 'feed.moderate', label: 'Модерация', kind: 'action', parent: 'feed.main' },
+    ],
+  },
+  {
+    key: 'ideas', label: 'Идеи', icon: '💡',
+    rows: [
+      { key: 'ideas.main',   label: 'Идеи',             kind: 'row' },
+      { key: 'ideas.manage', label: 'Управление идеями', kind: 'action', parent: 'ideas.main' },
+    ],
+  },
+  {
     key: 'kassa', label: 'Касса', icon: '💰',
     rows: [
       { key: 'kassa.sale',      label: 'Продажи',             kind: 'row' },
@@ -182,6 +196,8 @@ export const TAB_BLOCK: Record<string, string> = {
   reports:  'reports',
   settings: 'settings',
   sklad:    'sklad',
+  feed:     'feed',
+  ideas:    'ideas',
 };
 
 export type PresetPerm = { perm_key: string; level: 'view' | 'edit'; see_all: boolean };
@@ -200,12 +216,15 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     v('agent.window'),
     v('reports.tasks'), v('reports.shifts'), v('reports.measures'), v('reports.inbody'), v('reports.studio'),
     e('chats.main'),
+    e('feed.main'), e('ideas.main'),
   ],
   trainer: [
     e('manager.tasks'), e('manager.shift'),
+    e('feed.main'), e('ideas.main'),
   ],
   cleaner: [
     e('manager.tasks'), e('manager.shift'),
+    e('feed.main'), e('ideas.main'),
   ],
   accountant: [
     e('manager.tasks'), e('manager.shift'), e('settings.finance'), e('settings.payments'),
@@ -213,12 +232,14 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     v('reports.sales'), v('reports.renewals'), v('reports.payroll'), v('reports.tbu'),
     v('reports.shifts', true),
     v('settings.suppliers'), v('settings.products'),
+    e('feed.main'), e('ideas.main'),
   ],
   qa: [
     e('manager.tasks'), e('manager.shift'), e('reports.control', true),
     v('reports.tasks', true), v('reports.shifts', true), v('funnel.leads', true), v('kviz.history', true),
     v('clients.list'), e('clients.phone'),
     v('settings.scriptolog'), v('settings.control'),
+    e('feed.main'), e('ideas.main'),
   ],
   okk: [
     e('manager.tasks'), e('manager.shift'),
@@ -226,6 +247,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     v('reports.shifts', true), v('reports.tasks', true),
     e('control.review'),
     v('settings.control_schedule'),
+    e('feed.main'), e('ideas.main'),
   ],
   dietitian: [
     e('reports.dietitian'),
@@ -233,6 +255,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     v('schedule.main'), v('schedule.book'), v('schedule.attend'),
     v('clients.list'), v('clients.phone'), v('clients.plans'),
     e('chats.main'),
+    e('feed.main'), e('ideas.main'),
   ],
   branch_manager: [
     e('manager.tasks', true), e('manager.shift'), e('manager.cash_closing'), e('manager.templates'),
@@ -254,6 +277,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('settings.client_tags'), e('settings.kassa_passwords'), e('settings.tv'),
     e('reports.dietitian', true), v('reports.dietitian_work'), e('clients.dietitian'),
     e('chats.main'),
+    e('feed.main'), e('feed.moderate'), e('ideas.main'), e('ideas.manage'),
   ],
   company_manager: [
     v('manager.tasks', true), v('manager.shift'), v('manager.cash_closing'), v('manager.templates'),
@@ -278,5 +302,6 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('settings.automation'), e('settings.fb_sync'), e('settings.aggregator'),
     e('reports.dietitian', true), v('reports.dietitian_work'), e('clients.dietitian'),
     e('chats.main'),
+    e('feed.main'), e('feed.moderate'), e('ideas.main'), e('ideas.manage'),
   ],
 };

@@ -134,6 +134,9 @@ const ICONS: Record<string, string> = {
   settings: `<svg ${_S}><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>`,
   chats:    `<svg ${_S}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`,
   warehouse: `<svg ${_S}><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 2 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" x2="12" y1="22" y2="12"/></svg>`,
+  feed:      `<svg ${_S}><path d="M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8 9h8"/><path d="M8 13h8"/><path d="M8 17h4"/></svg>`,
+  ideas:     `<svg ${_S}><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>`,
+  bell:      `<svg ${_S}><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>`,
 };
 
 // ── Shell page HTML ──────────────────────────────────────────────────────────
@@ -343,6 +346,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
     <button id="ham-btn" aria-label="Меню">☰<span class="ham-dot" id="ham-dot"></span></button>
     <span id="tab-label"></span>
     <div class="tabs">
+      <!--FEED_TAB_BTN-->
       <button class="tab-btn" id="tab-btn-manager">${ICONS.manager} Менеджер<span class="tbadge" id="badge-tab-manager">0</span></button>
       <button class="tab-btn active" id="tab-btn-agent">${ICONS.agent} Агент<span class="tbadge" id="badge-tab-agent">0</span></button>
       <button class="tab-btn" id="tab-btn-schedule">${ICONS.schedule} Расписание</button>
@@ -359,6 +363,14 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
       <!--SETTINGS_TAB_BTN-->
     </div>
     <button id="kb-btn" aria-label="База знаний" title="База знаний" style="width:34px;height:34px;border-radius:8px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text-2);flex-shrink:0;transition:background .15s,color .15s" onmouseover="this.style.background='rgba(2,189,182,0.1)';this.style.color='var(--text)'" onmouseout="this.style.background='none';this.style.color='var(--text-2)'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></button>
+    <!--IDEAS_BTN-->
+    <div id="bell-wrap" class="ua-wrap">
+      <button id="bell-btn" aria-label="Уведомления" title="Уведомления" style="width:34px;height:34px;border-radius:8px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text-2);flex-shrink:0;position:relative;transition:background .15s,color .15s" onmouseover="this.style.background='rgba(2,189,182,0.1)';this.style.color='var(--text)'" onmouseout="this.style.background='none';this.style.color='var(--text-2)'">${ICONS.bell}<span id="bell-badge" style="display:none;position:absolute;top:-3px;right:-3px;min-width:16px;height:16px;border-radius:8px;background:var(--red);color:#fff;font-size:10px;font-weight:700;align-items:center;justify-content:center;padding:0 3px">0</span></button>
+      <div id="bell-panel" style="display:none;position:absolute;right:0;top:calc(100% + 6px);width:min(360px,calc(100vw - 16px));background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:0 6px 24px rgba(2,49,100,.14);z-index:300;overflow:hidden">
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border)"><span style="font-size:14px;font-weight:700;color:var(--text)">Уведомления</span><button id="bell-read-all" style="background:none;border:none;font-size:12px;color:var(--brand);cursor:pointer;font-family:inherit;font-weight:600">Всё прочитано</button></div>
+        <div id="bell-list" style="max-height:420px;overflow-y:auto;padding:4px 0"></div>
+      </div>
+    </div>
     <div class="ua-wrap" id="ua-wrap">
       <button class="ua-btn" id="ua-btn" aria-label="Меню пользователя"><!--INITIAL--></button>
       <div class="ua-menu" id="ua-menu">
@@ -372,7 +384,9 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
     </div>
   </div>
   <div id="panes">
+    <!--FEED_PANE-->
     <div class="pane hidden" id="manager-pane">
+      <!--FEED_MAN_LEFT_BTN-->
       <button class="side-btn" id="side-to-agent">
         <span class="sbadge" id="badge-side-agent">0</span>
         <span class="side-text">Агент</span>
@@ -426,6 +440,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
     <!--REPORTS_PANE-->
     <!--METRICS_PANE-->
     <!--SETTINGS_PANE-->
+    <!--IDEAS_PANE-->
   </div>
 </div>
 
@@ -452,6 +467,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
     <p class="choice-sub">Выберите раздел</p>
     <p class="choice-greeting" id="choice-greeting">Выберите раздел</p>
     <div class="choice-btns">
+      <!--FEED_CHOICE_BTN-->
       <button class="choice-btn" id="choice-manager">
         <span class="cbadge" id="badge-choice-manager">0</span>
         <span class="choice-icon">${ICONS.manager}</span>
@@ -606,6 +622,16 @@ export function mountShellRoutes(app: Application): void {
     const settingsPane   = '<div class="pane hidden" id="settings-pane"><button class="side-btn left" id="side-set-to-reports"><span class="side-text">Отчёты</span></button></div>';
     const settingsCh     = `<button class="choice-btn" id="choice-settings"><span class="choice-icon">${ICONS.settings}</span><span class="choice-label">Настройки</span></button>`;
     const permsScript    = `<script>window.SW_PERMS=${swPerms};</script>`;
+    const hasFeed  = isAdmin || can(session, 'feed.main', 'view');
+    const hasIdeas = isAdmin || can(session, 'ideas.main', 'view');
+
+    const feedTabBtn    = hasFeed ? `<button class="tab-btn" id="tab-btn-feed">${ICONS.feed} Лента</button>` : '';
+    const feedPane      = hasFeed ? `<div class="pane hidden" id="feed-pane"><button class="side-btn" id="side-feed-to-manager"><span class="side-text">Менеджер</span></button></div>` : '';
+    const feedChoiceBtn = hasFeed ? `<button class="choice-btn" id="choice-feed"><span class="choice-icon">${ICONS.feed}</span><span class="choice-label">Лента</span></button>` : '';
+    const feedManLeftBtn = hasFeed ? `<button class="side-btn left" id="side-man-to-feed"><span class="side-text">Лента</span></button>` : '';
+    const ideasBtn  = hasIdeas ? `<button id="ideas-btn" aria-label="Идеи" title="Идеи" style="width:34px;height:34px;border-radius:8px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text-2);flex-shrink:0;transition:background .15s,color .15s" onmouseover="this.style.background='rgba(2,189,182,0.1)';this.style.color='var(--text)'" onmouseout="this.style.background='none';this.style.color='var(--text-2)'">${ICONS.ideas}</button>` : '';
+    const ideasPane = hasIdeas ? `<div class="pane hidden" id="ideas-pane"></div>` : '';
+
     const hasBp = isAdmin || can(session, 'bp.refunds', 'view') || can(session, 'bp.refunds_approve', 'view');
     const hasSklad = isAdmin || can(session, 'sklad.main', 'view');
     const bpTabBtn    = hasBp ? `<button class="tab-btn" id="tab-btn-bp">${ICONS.bp} Бизнес-процессы<span class="tbadge" id="badge-tab-bp">0</span></button>` : '';
@@ -678,6 +704,12 @@ export function mountShellRoutes(app: Application): void {
       .replace('<!--REPORTS_SIDE_FROM_MEASURE-->', '<button class="side-btn" id="side-to-reports"><span class="side-text">Отчёты</span></button>')
       .replace('<!--REPORTS_PANE-->', reportsPane)
       .replace('<!--REPORTS_CHOICE_BTN-->', `<button class="choice-btn" id="choice-reports"><span class="choice-icon">${ICONS.reports}</span><span class="choice-label">Отчёты</span></button>`)
+      .replace('<!--FEED_TAB_BTN-->',       feedTabBtn)
+      .replace('<!--FEED_PANE-->',          feedPane)
+      .replace('<!--FEED_MAN_LEFT_BTN-->', feedManLeftBtn)
+      .replace('<!--FEED_CHOICE_BTN-->',   feedChoiceBtn)
+      .replace('<!--IDEAS_BTN-->',          ideasBtn)
+      .replace('<!--IDEAS_PANE-->',         ideasPane)
       .replace('<!--METRICS_TAB_BTN-->', '')
       .replace('<!--METRICS_PANE-->', '')
       .replace('<!--METRICS_CHOICE_BTN-->', '')

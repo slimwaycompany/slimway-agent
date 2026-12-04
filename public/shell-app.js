@@ -23,7 +23,10 @@
   var skladCreated        = false;
   var chatsCreated        = false;
   var settingsCreated     = false;
+  var feedCreated         = false;
+  var ideasCreated        = false;
   var bpNewCount          = 0;
+  var bellUnreadCount     = 0;
 
   // ── Badge helpers ───────────────────────────────────────────────────────────
   function setBadge(id, n) {
@@ -64,13 +67,13 @@
   }
 
   function hidePanes() {
-    var ids = ['manager-pane', 'agent-pane', 'kviz-pane', 'measure-pane', 'reports-pane',
-               'schedule-pane', 'clients-pane', 'funnel-pane', 'chats-pane', 'cashier-pane', 'bp-pane', 'sklad-pane', 'settings-pane'];
+    var ids = ['feed-pane', 'manager-pane', 'agent-pane', 'kviz-pane', 'measure-pane', 'reports-pane',
+               'schedule-pane', 'clients-pane', 'funnel-pane', 'chats-pane', 'cashier-pane', 'bp-pane', 'sklad-pane', 'settings-pane', 'ideas-pane'];
     for (var i = 0; i < ids.length; i++) {
       var p = $(ids[i]);
       if (p) p.classList.add('hidden');
     }
-    var tabs = ['tab-btn-manager', 'tab-btn-agent', 'tab-btn-kviz', 'tab-btn-measure', 'tab-btn-reports',
+    var tabs = ['tab-btn-feed', 'tab-btn-manager', 'tab-btn-agent', 'tab-btn-kviz', 'tab-btn-measure', 'tab-btn-reports',
                 'tab-btn-schedule', 'tab-btn-clients', 'tab-btn-funnel', 'tab-btn-chats', 'tab-btn-cashier', 'tab-btn-bp', 'tab-btn-sklad', 'tab-btn-settings'];
     for (var j = 0; j < tabs.length; j++) {
       var b = $(tabs[j]);
@@ -88,6 +91,8 @@
 
   // ── Tab switching ───────────────────────────────────────────────────────────
   var TAB_HOME = {
+    feed:     '/kviz/crm/feed',
+    ideas:    '/kviz/crm/ideas',
     manager:  '/kviz/manager',
     agent:    '/window',
     kviz:     '/kviz/',
@@ -103,6 +108,8 @@
     settings: '/kviz/crm/settings',
   };
   var TAB_FRAME = {
+    feed:     'feed-iframe',
+    ideas:    'ideas-iframe',
     manager:  'manager-iframe',
     agent:    'agent-iframe',
     kviz:     'kviz-iframe',
@@ -119,6 +126,7 @@
   };
   // tab name → catalog block key (cashier → kassa)
   var TAB_BLOCK = {
+    feed:'feed', ideas:'ideas',
     manager:'manager', agent:'agent', schedule:'schedule', clients:'clients',
     funnel:'funnel', chats:'chats', cashier:'kassa', bp:'bp', sklad:'sklad', kviz:'kviz', measure:'measure',
     reports:'reports', settings:'settings',
@@ -170,9 +178,32 @@
     saveTab(name);
     setTimeout(function() { scrollTabIntoView(name); }, 50);
 
-    if (name === 'manager') {
+    if (name === 'feed') {
+      var fdp = $('feed-pane');
+      if (!fdp) return;
+      fdp.classList.remove('hidden');
+      var fdtb = $('tab-btn-feed');
+      if (fdtb) fdtb.classList.add('active');
+      if (!feedCreated) {
+        lazyIframe('feed-pane', 'feed-iframe', '/kviz/crm/feed', 'side-feed-to-manager');
+        feedCreated = true;
+      }
+      history.replaceState(null, '', '#feed');
+
+    } else if (name === 'ideas') {
+      var idp = $('ideas-pane');
+      if (!idp) return;
+      idp.classList.remove('hidden');
+      if (!ideasCreated) {
+        lazyIframe('ideas-pane', 'ideas-iframe', '/kviz/crm/ideas', null);
+        ideasCreated = true;
+      }
+      history.replaceState(null, '', '#ideas');
+
+    } else if (name === 'manager') {
       $('manager-pane').classList.remove('hidden');
-      $('tab-btn-manager').classList.add('active');
+      var mgtb = $('tab-btn-manager');
+      if (mgtb) mgtb.classList.add('active');
       if (!managerCreated) {
         // Insert iframe before the right side button "Агент"
         lazyIframe('manager-pane', 'manager-iframe', '/kviz/manager', 'side-to-agent');
@@ -336,6 +367,7 @@
   }
 
   // ── Choice buttons ──────────────────────────────────────────────────────────
+  if ($('choice-feed'))    $('choice-feed').onclick    = function () { showTab('feed'); };
   $('choice-manager').onclick  = function () { showTab('manager'); };
   $('choice-agent').onclick    = function () { showTab('agent'); };
   if ($('choice-kviz'))   $('choice-kviz').onclick   = function () { showTab('kviz'); };
@@ -351,6 +383,7 @@
   if ($('choice-settings')) $('choice-settings').onclick = function () { showTab('settings'); };
 
   // ── Tab buttons ─────────────────────────────────────────────────────────────
+  if ($('tab-btn-feed'))   $('tab-btn-feed').onclick   = function () { showTab('feed'); };
   $('tab-btn-manager').onclick  = function () { showTab('manager'); };
   $('tab-btn-agent').onclick    = function () { showTab('agent'); };
   if ($('tab-btn-kviz'))   $('tab-btn-kviz').onclick   = function () { showTab('kviz'); };
@@ -366,9 +399,13 @@
   if ($('tab-btn-settings')) $('tab-btn-settings').onclick = function () { showTab('settings'); };
 
   // ── Side buttons ─────────────────────────────────────────────────────────────
-  // Order: Manager(1)→Agent(2)→Schedule(3)→Clients(4)→Funnel(5)→Cashier(6)→Kviz(7)→Measure(8)→Reports(9)→Settings(10)
+  // Order: Feed(0)→Manager(1)→Agent(2)→Schedule(3)→Clients(4)→Funnel(5)→Cashier(6)→Kviz(7)→Measure(8)→Reports(9)→Settings(10)
 
-  // manager-pane: no left, right=Агент
+  // feed-pane: no left, right=Менеджер
+  if ($('side-feed-to-manager')) $('side-feed-to-manager').onclick = function () { showTab('manager'); };
+
+  // manager-pane: left=Лента (if exists), right=Агент
+  if ($('side-man-to-feed')) $('side-man-to-feed').onclick = function () { showTab('feed'); };
   $('side-to-agent').onclick = function () { showTab('agent'); };
 
   // agent-pane: left=Менеджер, right=Расписание
@@ -436,6 +473,7 @@
 
   // ── Permission filtering (SW_PERMS) ─────────────────────────────────────────
   var SIDE_TARGETS = {
+    'side-feed-to-manager': 'manager', 'side-man-to-feed': 'feed',
     'side-to-agent': 'agent', 'side-to-manager': 'manager', 'side-to-schedule': 'schedule',
     'side-sched-to-agent': 'agent', 'side-sched-to-clients': 'clients',
     'side-cl-to-schedule': 'schedule', 'side-cl-to-funnel': 'funnel',
@@ -451,7 +489,7 @@
     'side-set-to-reports': 'reports',
   };
   function applyPermissions() {
-    var tabNames2 = ['manager','agent','schedule','clients','funnel','chats','cashier','bp','sklad','kviz','measure','reports'];
+    var tabNames2 = ['feed','manager','agent','schedule','clients','funnel','chats','cashier','bp','sklad','kviz','measure','reports','ideas'];
     for (var ti = 0; ti < tabNames2.length; ti++) {
       var tn = tabNames2[ti];
       if (!canTab(tn)) {
@@ -488,7 +526,7 @@
   window.addEventListener('hashchange', function () {
     if (currentTab === null) return;
     var h = location.hash.slice(1);
-    var valid = ['manager','agent','kviz','measure','reports','schedule','clients','funnel','chats','cashier','bp','sklad','settings'];
+    var valid = ['feed','manager','agent','kviz','measure','reports','schedule','clients','funnel','chats','cashier','bp','sklad','settings','ideas'];
     for (var i = 0; i < valid.length; i++) {
       if (h === valid[i] && currentTab !== valid[i] && canTab(valid[i])) { showTab(valid[i]); return; }
     }
@@ -708,12 +746,15 @@
 
   // ── Tab names map (for tab label) ──────────────────────────────────────────
   var TAB_LABEL = {
+    feed: 'Лента', ideas: 'Идеи',
     manager: 'Менеджер', agent: 'Агент', schedule: 'Расписание',
     clients: 'Клиенты', funnel: 'Воронка', chats: 'Чаты', cashier: 'Касса',
     bp: 'Бизнес-процессы', sklad: 'Склад', kviz: 'Квалификация', measure: 'Замеры', reports: 'Отчёты', settings: 'Настройки',
   };
   var _S = 'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"';
   var TAB_ICON = {
+    feed:    '<svg ' + _S + '><path d="M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8 9h8"/><path d="M8 13h8"/><path d="M8 17h4"/></svg>',
+    ideas:   '<svg ' + _S + '><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>',
     manager:  '<svg ' + _S + '><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg>',
     agent:    '<svg ' + _S + '><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
     schedule: '<svg ' + _S + '><rect width="18" height="18" x="3" y="4" rx="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg>',
@@ -748,7 +789,7 @@
   // Build drawer from existing tab buttons
   function buildDrawer() {
     if (!drawerItems) return;
-    var tabNames = ['manager','agent','schedule','clients','funnel','chats','cashier','bp','sklad','kviz','measure','reports','settings'];
+    var tabNames = ['feed','manager','agent','schedule','clients','funnel','chats','cashier','bp','sklad','kviz','measure','reports','settings','ideas'];
     for (var i = 0; i < tabNames.length; i++) {
       var n = tabNames[i];
       if (!$(n + '-pane')) continue;
@@ -828,7 +869,7 @@
     setDB('bp', (currentTab === 'bp') ? 0 : bpNewCount);
     // Ham dot: show if any badge
     var hamDot = $('ham-dot');
-    if (hamDot) hamDot.style.display = (agentNew + managerNew + kvizDraftCount + chatsUnreadCount + bpNewCount > 0) ? 'block' : 'none';
+    if (hamDot) hamDot.style.display = (agentNew + managerNew + kvizDraftCount + chatsUnreadCount + bpNewCount + bellUnreadCount > 0) ? 'block' : 'none';
   }
 
   // ── Mobile user avatar button ───────────────────────────────────────────────
@@ -902,7 +943,7 @@
   try {
     var inSession = sessionStorage.getItem('sw-session');
     var lastTab   = localStorage.getItem('sw-last-tab');
-    var valid     = ['manager', 'agent', 'kviz', 'measure', 'reports', 'schedule', 'clients', 'funnel', 'chats', 'cashier', 'bp', 'settings'];
+    var valid     = ['feed', 'manager', 'agent', 'kviz', 'measure', 'reports', 'schedule', 'clients', 'funnel', 'chats', 'cashier', 'bp', 'settings', 'ideas'];
     if (inSession && lastTab && valid.indexOf(lastTab) >= 0) {
       if (canTab(lastTab)) {
         showTab(lastTab);
@@ -1180,4 +1221,150 @@
       }
     };
   }
+
+  // ── Идеи — кнопка ─────────────────────────────────────────────────────────────
+  var ideasBtn2 = $('ideas-btn');
+  if (ideasBtn2) {
+    ideasBtn2.addEventListener('click', function (e) {
+      e.stopPropagation();
+      showTab('ideas');
+    });
+  }
+
+  // ── Колокольчик — уведомления ─────────────────────────────────────────────────
+  var bellBtn    = $('bell-btn');
+  var bellPanel  = $('bell-panel');
+  var bellBadge  = $('bell-badge');
+  var bellList   = $('bell-list');
+  var bellReadAll = $('bell-read-all');
+
+  function setBellBadge(n) {
+    bellUnreadCount = n;
+    if (!bellBadge) return;
+    if (n > 0) { bellBadge.textContent = String(n > 99 ? '99+' : n); bellBadge.style.display = 'inline-flex'; }
+    else bellBadge.style.display = 'none';
+    updateDrawerBadges();
+  }
+
+  function fetchBellCount() {
+    fetch('/kviz/api/notifications/unread-count', { credentials: 'include' })
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .then(function (d) { setBellBadge(typeof d.count === 'number' ? d.count : 0); })
+      .catch(function () {});
+  }
+
+  function renderNotification(n) {
+    var el = document.createElement('div');
+    el.style.cssText = 'padding:10px 16px;cursor:pointer;transition:background .12s;border-bottom:1px solid var(--border)';
+    if (!n.read_at) el.style.background = 'rgba(2,189,182,0.06)';
+    el.onmouseenter = function () { el.style.background = 'rgba(2,189,182,0.1)'; };
+    el.onmouseleave = function () { el.style.background = n.read_at ? '' : 'rgba(2,189,182,0.06)'; };
+    var title = document.createElement('div');
+    title.style.cssText = 'font-size:13px;font-weight:' + (n.read_at ? '500' : '700') + ';color:var(--text);line-height:1.4';
+    title.textContent = n.title || '';
+    el.appendChild(title);
+    if (n.body) {
+      var body = document.createElement('div');
+      body.style.cssText = 'font-size:12px;color:var(--text-2);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+      body.textContent = n.body;
+      el.appendChild(body);
+    }
+    var ts = document.createElement('div');
+    ts.style.cssText = 'font-size:11px;color:var(--text-2);margin-top:3px';
+    if (n.created_at) {
+      var d = new Date(n.created_at);
+      ts.textContent = d.toLocaleDateString('ru', { day: 'numeric', month: 'short' }) + ' ' + d.toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' });
+    }
+    el.appendChild(ts);
+    el.onclick = function () {
+      if (!n.read_at) {
+        fetch('/kviz/api/notifications/' + n.id + '/read', { method: 'POST', credentials: 'include' }).catch(function () {});
+        n.read_at = new Date().toISOString();
+        el.style.background = '';
+        title.style.fontWeight = '500';
+        setBellBadge(Math.max(0, bellUnreadCount - 1));
+      }
+      if (n.link) {
+        var h = n.link.replace(/^#/, '');
+        if (h && ['feed','manager','agent','schedule','clients','funnel','chats','cashier','bp','sklad','measure','reports','settings','ideas'].indexOf(h.split('/')[0]) >= 0) {
+          showTab(h.split('/')[0]);
+        }
+      }
+      closeBellPanel();
+    };
+    return el;
+  }
+
+  function loadBellNotifications() {
+    if (!bellList) return;
+    bellList.innerHTML = '<div style="padding:16px;text-align:center;color:var(--text-2);font-size:13px">Загрузка…</div>';
+    fetch('/kviz/api/notifications?limit=50', { credentials: 'include' })
+      .then(function (r) { return r.ok ? r.json() : []; })
+      .then(function (data) {
+        bellList.innerHTML = '';
+        if (!data.length) {
+          bellList.innerHTML = '<div style="padding:16px;text-align:center;color:var(--text-2);font-size:13px">Нет уведомлений</div>';
+          return;
+        }
+        for (var i = 0; i < data.length; i++) bellList.appendChild(renderNotification(data[i]));
+      })
+      .catch(function () { if (bellList) bellList.innerHTML = '<div style="padding:16px;color:var(--red);font-size:13px">Ошибка загрузки</div>'; });
+  }
+
+  var bellOpen = false;
+  function openBellPanel() {
+    if (!bellPanel) return;
+    bellPanel.style.display = 'block';
+    bellOpen = true;
+    loadBellNotifications();
+  }
+  function closeBellPanel() {
+    if (!bellPanel) return;
+    bellPanel.style.display = 'none';
+    bellOpen = false;
+  }
+
+  if (bellBtn && bellPanel) {
+    bellBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (bellOpen) closeBellPanel();
+      else openBellPanel();
+    });
+    bellPanel.addEventListener('click', function (e) { e.stopPropagation(); });
+    document.addEventListener('click', function () { if (bellOpen) closeBellPanel(); });
+    window.addEventListener('blur', function () { if (bellOpen) closeBellPanel(); });
+  }
+
+  if (bellReadAll) {
+    bellReadAll.addEventListener('click', function () {
+      fetch('/kviz/api/notifications/read-all', { method: 'POST', credentials: 'include' })
+        .then(function (r) { return r.ok ? r.json() : {}; })
+        .then(function () { setBellBadge(0); loadBellNotifications(); })
+        .catch(function () {});
+    });
+  }
+
+  fetchBellCount();
+  setInterval(fetchBellCount, 60000);
+
+  // Reload bell count on SSE notify event
+  (function () {
+    var origConnect = connect;
+    // Patch SSE handler to also watch for 'notify' topic
+    var origESAdded = false;
+    var checkNotifyInterval = setInterval(function () {
+      var esObj = window._bellEsRef;
+      if (esObj && !origESAdded) {
+        origESAdded = true;
+        clearInterval(checkNotifyInterval);
+      }
+    }, 500);
+  }());
+
+  // Listen for live events forwarded from SSE relay (also catches 'notify')
+  window.addEventListener('message', function (e) {
+    if (!e.data || e.data.type !== 'live') return;
+    if (e.data.topic === 'notify') fetchBellCount();
+  });
+
 })();

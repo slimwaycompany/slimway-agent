@@ -25,6 +25,8 @@ import FunnelPage from './pages/crm/FunnelPage';
 import ChatsPage from './pages/crm/ChatsPage';
 import BpPage from './pages/crm/BpPage';
 import SkladPage from './pages/crm/SkladPage';
+import FeedPage from './pages/crm/FeedPage';
+import IdeasPage from './pages/crm/IdeasPage';
 import { isEmbedded } from './utils/iframe';
 import { PermContext } from './lib/permContext';
 import type { PermEntry } from './lib/permContext';
@@ -157,6 +159,8 @@ export default function App() {
       <Route path="/crm/chats" element={<ErrorBoundary name="chats"><RequireAuth><ChatsPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/bp" element={<ErrorBoundary name="bp"><RequireAuth><BpPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/sklad/*" element={<ErrorBoundary name="sklad"><RequireAuth><SkladPage /></RequireAuth></ErrorBoundary>} />
+      <Route path="/crm/feed" element={<ErrorBoundary name="feed"><RequireAuth><FeedPage /></RequireAuth></ErrorBoundary>} />
+      <Route path="/crm/ideas" element={<ErrorBoundary name="ideas"><RequireAuth><IdeasPage /></RequireAuth></ErrorBoundary>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
     <Toaster />

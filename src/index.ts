@@ -50,6 +50,7 @@ import { seedKb } from './http/kb';
 import { isFitbaseDisabled } from './core/featureFlags';
 import { mirrorFitbaseOpsToCrm } from './jobs/fitbaseSalesMirror';
 import { mountVaultRoutes, buildMaintenanceMiddleware, buildPz1Middleware } from './http/vault';
+import { mountFeedRoutes, runFeedAuto } from './http/feed';
 
 const PROCESS_STARTED_AT = new Date().toISOString();
 
@@ -560,6 +561,17 @@ async function handlePbxSync(req: express.Request, res: express.Response): Promi
 app.get('/run/pbx-sync',  handlePbxSync);
 app.post('/run/pbx-sync', handlePbxSync);
 
+// feed-auto: birthday/anniversary auto-posts, once per day at 08:00 UTC+5
+async function handleFeedAuto(req: express.Request, res: express.Response): Promise<void> {
+  if (!checkSecret(req)) { res.status(401).json({ error: 'Unauthorized' }); return; }
+  try {
+    const result = await runFeedAuto();
+    res.json({ ok: true, ...result });
+  } catch (e) { res.status(500).json({ error: String(e) }); }
+}
+app.get('/run/feed-auto',  handleFeedAuto);
+app.post('/run/feed-auto', handleFeedAuto);
+
 // fitbase-history-import — start full or nightly history import
 async function handleFitbaseHistoryImport(req: express.Request, res: express.Response): Promise<void> {
   if (!checkSecret(req)) { res.status(401).json({ error: 'Unauthorized' }); return; }
@@ -734,6 +746,7 @@ mountShellRoutes(app);
 mountStaffRoutes(app);
 mountScriptologRoutes(app);
 mountKvizRoutes(app);
+mountFeedRoutes(app);
 mountWindowRoutes(app);
 mountTelegramRoute(app);
 app.use(buildCheckinRouter());
@@ -843,4 +856,5 @@ if (_kmph && !/^\$2[aby]\$\d{2}\$.{53}$/.test(_kmph)) {
 seedOkkPosition().then(() => seedPositionPresets()).catch(() => {/* already logged inside */});
 seedDefaultVersions().catch((e: Error) => console.error('[startup] seedDefaultVersions:', e.message));
 seedKb().catch((e: Error) => console.error('[startup] seedKb:', e.message));
+runFeedAuto().catch((e: Error) => console.error('[startup] runFeedAuto:', e.message));
 app.listen(env.PORT, () => console.log(`[server] port ${env.PORT}`));

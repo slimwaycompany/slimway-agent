@@ -12,6 +12,7 @@ import { calcStageBySessionNo, stageRuleDesc } from '../core/planStage';
 import type { StageConfig } from '../core/planStage';
 import { emitLive } from '../core/liveBus';
 import { cacheGet, cacheSet, cacheInvalidate } from '../lib/refCache';
+import { notify } from '../lib/notify';
 
 const BRANCH_ID         = '00000000-0000-0000-0000-000000000001';
 const GENERIC_CRM_ERROR = 'Ошибка кассы, сообщите администратору';
@@ -5632,6 +5633,16 @@ export function buildCrmRouter(): Router {
       }).select().single();
       if (rqErr) { console.error('[refund-request create]', rqErr); res.status(500).json({ error: 'Ошибка создания заявки на возврат' }); return; }
       await writeAudit('crm_refund_requests', String((rq as any).id), 'create', session.display_name);
+      // notify approvers (admins + users with bp.refunds_approve)
+      const { data: directPerms } = await supabase.from('app_user_permissions').select('user_id').eq('perm_key', 'bp.refunds_approve');
+      const { data: admins } = await supabase.from('app_users').select('id').eq('role', 'admin').eq('is_active', true).is('fired_at', null);
+      const approverIds = Array.from(new Set([
+        ...(directPerms || []).map((r: any) => r.user_id as string),
+        ...(admins || []).map((r: any) => r.id as string),
+      ])).filter(id => id !== session.id);
+      if (approverIds.length) {
+        await notify(approverIds, { kind: 'refund_new', title: 'Новая заявка на возврат', body: `Создал: ${session.display_name}`, link: '#bp', entity_type: 'refund_request', entity_id: String((rq as any).id) });
+      }
       res.json(rq);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -5659,6 +5670,11 @@ export function buildCrmRouter(): Router {
         await supabase.from('crm_refund_requests').update({ status: 'cancelled', decided_at: new Date().toISOString(), decided_by_name: session.display_name }).eq('id', req.params.id);
       } else { res.status(400).json({ error: 'Недопустимый статус' }); return; }
       await writeAudit('crm_refund_requests', req.params.id, newStatus, session.display_name);
+      // notify creator about decision (approved/rejected)
+      if ((newStatus === 'approved' || newStatus === 'rejected') && (rq as any).created_by && (rq as any).created_by !== session.id) {
+        const statusMsg = newStatus === 'approved' ? 'Заявка на возврат одобрена' : 'Заявка на возврат отклонена';
+        await notify([String((rq as any).created_by)], { kind: 'refund_decided', title: statusMsg, body: b.comment ? String(b.comment).slice(0, 80) : undefined, link: '#bp', entity_type: 'refund_request', entity_id: req.params.id });
+      }
       const { data: updated } = await supabase.from('crm_refund_requests').select('*').eq('id', req.params.id).single();
       res.json(updated);
     } catch (e) { res.status(500).json({ error: String(e) }); }
