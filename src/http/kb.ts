@@ -30,57 +30,87 @@ function parseFrontmatter(content: string): { fm: KbFrontmatter; body: string } 
   return { fm, body };
 }
 
-export async function seedKb(): Promise<void> {
-  if (!fs.existsSync(KB_DIR)) return;
-  const sectionDirs = fs.readdirSync(KB_DIR)
-    .filter(d => /^\d+-/.test(d) && fs.statSync(path.join(KB_DIR, d)).isDirectory())
-    .sort();
+async function seedSection(secPath: string, tab: string): Promise<void> {
+  const secReadme = path.join(secPath, '_section.md');
+  const secDir = path.basename(secPath);
+  let secTitle = secDir.replace(/^\d+-/, '').replace(/-/g, ' ');
+  let secSeedKey = secDir;
+  let secSort = parseInt(secDir) || 0;
 
-  for (const secDir of sectionDirs) {
-    const secPath = path.join(KB_DIR, secDir);
-    const secReadme = path.join(secPath, '_section.md');
-    let secTitle = secDir.replace(/^\d+-/, '').replace(/-/g, ' ');
-    let secSeedKey = secDir;
-    let secSort = parseInt(secDir) || 0;
+  if (fs.existsSync(secReadme)) {
+    const { fm } = parseFrontmatter(fs.readFileSync(secReadme, 'utf8'));
+    if (fm.title) secTitle = fm.title;
+    if (fm.seed_key) secSeedKey = fm.seed_key;
+    if (fm.sort !== undefined) secSort = fm.sort;
+  }
 
-    if (fs.existsSync(secReadme)) {
-      const { fm } = parseFrontmatter(fs.readFileSync(secReadme, 'utf8'));
-      if (fm.title) secTitle = fm.title;
-      if (fm.seed_key) secSeedKey = fm.seed_key;
-      if (fm.sort !== undefined) secSort = fm.sort;
-    }
-
-    const { data: existing } = await supabase.from('kb_sections').select('id,edited_by_admin').eq('seed_key', secSeedKey).maybeSingle();
-    let sectionId: string;
-    if (!existing) {
-      const { data: ins } = await supabase.from('kb_sections').insert({ title: secTitle, sort: secSort, seed_key: secSeedKey }).select('id').single();
-      sectionId = (ins as any).id;
-    } else {
-      sectionId = (existing as any).id;
-      if (!(existing as any).edited_by_admin) {
-        await supabase.from('kb_sections').update({ title: secTitle, sort: secSort }).eq('id', sectionId);
-      }
-    }
-
-    const articleFiles = fs.readdirSync(secPath)
-      .filter(f => f.endsWith('.md') && f !== '_section.md' && /^\d+-/.test(f))
-      .sort();
-
-    for (const artFile of articleFiles) {
-      const content = fs.readFileSync(path.join(secPath, artFile), 'utf8');
-      const { fm, body } = parseFrontmatter(content);
-      const artTitle = fm.title || artFile.replace(/^\d+-/, '').replace(/\.md$/, '').replace(/-/g, ' ');
-      const artSeedKey = fm.seed_key || `${secSeedKey}/${artFile.replace(/\.md$/, '')}`;
-      const artSort = fm.sort ?? (parseInt(artFile) || 0);
-
-      const { data: existingArt } = await supabase.from('kb_articles').select('id,edited_by_admin').eq('seed_key', artSeedKey).maybeSingle();
-      if (!existingArt) {
-        await supabase.from('kb_articles').insert({ section_id: sectionId, title: artTitle, body, sort: artSort, seed_key: artSeedKey });
-      } else if (!(existingArt as any).edited_by_admin) {
-        await supabase.from('kb_articles').update({ title: artTitle, body, sort: artSort }).eq('id', (existingArt as any).id);
-      }
+  const { data: existing } = await supabase.from('kb_sections').select('id,edited_by_admin').eq('seed_key', secSeedKey).maybeSingle();
+  let sectionId: string;
+  if (!existing) {
+    const { data: ins } = await supabase.from('kb_sections').insert({ title: secTitle, sort: secSort, seed_key: secSeedKey, tab }).select('id').single();
+    sectionId = (ins as any).id;
+  } else {
+    sectionId = (existing as any).id;
+    if (!(existing as any).edited_by_admin) {
+      await supabase.from('kb_sections').update({ title: secTitle, sort: secSort, tab }).eq('id', sectionId);
     }
   }
+
+  const articleFiles = fs.readdirSync(secPath)
+    .filter(f => f.endsWith('.md') && f !== '_section.md' && /^\d+-/.test(f))
+    .sort();
+
+  for (const artFile of articleFiles) {
+    const content = fs.readFileSync(path.join(secPath, artFile), 'utf8');
+    const { fm, body } = parseFrontmatter(content);
+    const artTitle = fm.title || artFile.replace(/^\d+-/, '').replace(/\.md$/, '').replace(/-/g, ' ');
+    const artSeedKey = fm.seed_key || `${secSeedKey}/${artFile.replace(/\.md$/, '')}`;
+    const artSort = fm.sort ?? (parseInt(artFile) || 0);
+    const artKind = fm.kind || 'article';
+
+    // Check for quiz sidecar
+    const quizPath = path.join(secPath, artFile.replace(/\.md$/, '.quiz.json'));
+    let quizData: unknown = undefined;
+    if (fs.existsSync(quizPath)) {
+      try { quizData = JSON.parse(fs.readFileSync(quizPath, 'utf8')); } catch {}
+    }
+
+    const { data: existingArt } = await supabase.from('kb_articles').select('id,edited_by_admin').eq('seed_key', artSeedKey).maybeSingle();
+    if (!existingArt) {
+      const ins: Record<string, unknown> = { section_id: sectionId, title: artTitle, body, sort: artSort, seed_key: artSeedKey, kind: artKind };
+      if (quizData !== undefined) {
+        // Write quiz only if column exists; ignore error if not
+        try { ins.quiz = quizData; } catch {}
+      }
+      await supabase.from('kb_articles').insert(ins);
+    } else if (!(existingArt as any).edited_by_admin) {
+      const upd: Record<string, unknown> = { title: artTitle, body, sort: artSort, kind: artKind };
+      if (quizData !== undefined) {
+        try { upd.quiz = quizData; } catch {}
+      }
+      await supabase.from('kb_articles').update(upd).eq('id', (existingArt as any).id);
+    }
+  }
+}
+
+export async function seedKb(): Promise<void> {
+  if (!fs.existsSync(KB_DIR)) return;
+
+  // New structure: kb/<tab>/NN-section/
+  const tabDirs = fs.readdirSync(KB_DIR)
+    .filter(d => !d.startsWith('.') && fs.statSync(path.join(KB_DIR, d)).isDirectory())
+    .sort();
+
+  for (const tabDir of tabDirs) {
+    const tabPath = path.join(KB_DIR, tabDir);
+    const sectionDirs = fs.readdirSync(tabPath)
+      .filter(d => /^\d+-/.test(d) && fs.statSync(path.join(tabPath, d)).isDirectory())
+      .sort();
+    for (const secDir of sectionDirs) {
+      await seedSection(path.join(tabPath, secDir), tabDir);
+    }
+  }
+
   console.log('[kb] seed complete');
 }
 
