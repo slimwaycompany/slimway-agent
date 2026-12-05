@@ -6,12 +6,53 @@ import { env } from '../config';
 import { supabase, activateAz5, restoreSupabase } from '../db/supabase';
 import { invalidateUserCache } from './auth';
 
-// ── System mode flags (read from env at startup; then managed in-memory + Render API) ──
+// ── System mode flags — source of truth is app_system_flags table ───────────
+// Safe defaults: start with everything off; DB poll fills actual state within seconds.
 
-let _maintenance = env.SYS_MAINTENANCE;
-let _az5 = env.SYS_AZ5;
-let _pz1 = env.SYS_PZ1;
+let _maintenance = false;
+let _az5 = env.SYS_AZ5;         // AZ5 stays on env — it cuts DB access, can't use DB
+let _pz1 = false;
 let _pz1Salt = crypto.randomBytes(16).toString('hex');
+let _flagsLastRead: Date | null = null;
+
+// Detect stale env vars (SYS_MAINTENANCE / SYS_PZ1 are now in DB; warn once at startup)
+const _staleEnvs: string[] = [];
+if (process.env.SYS_MAINTENANCE !== undefined) {
+  _staleEnvs.push('SYS_MAINTENANCE');
+  console.warn('[vault-flags] Устаревшая переменная SYS_MAINTENANCE — удалите на Render, флаг теперь в базе');
+}
+if (process.env.SYS_PZ1 !== undefined) {
+  _staleEnvs.push('SYS_PZ1');
+  console.warn('[vault-flags] Устаревшая переменная SYS_PZ1 — удалите на Render, флаг теперь в базе');
+}
+
+async function loadFlagsFromDb(): Promise<void> {
+  try {
+    const { data, error } = await supabase
+      .from('app_system_flags')
+      .select('key,enabled');
+    if (error) throw error;
+    for (const row of (data || []) as Array<{ key: string; enabled: boolean }>) {
+      if (row.key === 'maintenance') _maintenance = row.enabled;
+      if (row.key === 'pz1') {
+        const wasActive = _pz1;
+        _pz1 = row.enabled;
+        // fresh mask salt each time PZ1 activates
+        if (!wasActive && row.enabled) _pz1Salt = crypto.randomBytes(16).toString('hex');
+      }
+    }
+    _flagsLastRead = new Date();
+  } catch (e) {
+    console.warn('[vault-flags] Ошибка чтения флагов из базы, используется последнее известное состояние:', e);
+  }
+}
+
+async function setFlagInDb(key: 'maintenance' | 'pz1', enabled: boolean, actor = 'vault'): Promise<string | null> {
+  const { error } = await supabase.from('app_system_flags')
+    .update({ enabled, changed_by: actor, changed_at: new Date().toISOString() })
+    .eq('key', key);
+  return error ? error.message : null;
+}
 
 export function isMaintenance(): boolean { return _maintenance; }
 export function isAz5Mode(): boolean { return _az5; }
@@ -365,7 +406,9 @@ function loadStatus(){
       '<div class="row"><span>Обслуживание</span><span class="badge '+(s.maintenance?'badge-on':'badge-off')+'">'+(s.maintenance?'ВКЛ':'ВЫКЛ')+'</span></div>'+
       '<div class="row"><span>АЗ5</span><span class="badge '+(s.az5?'badge-on':'badge-off')+'">'+(s.az5?'АКТИВЕН':'ВЫКЛ')+'</span></div>'+
       '<div class="row"><span>ПЗ1</span><span class="badge '+(s.pz1?'badge-on':'badge-off')+'">'+(s.pz1?'ВКЛ':'ВЫКЛ')+'</span></div>'+
-      '<div class="row"><span>Render API</span><span class="badge '+(s.has_render_api?'badge-on':'badge-off')+'">'+(s.has_render_api?'настроен':'не настроен — флаги не переживут перезапуск')+'</span></div>'+
+      '<div class="row"><span>Render API (АЗ5)</span><span class="badge '+(s.has_render_api?'badge-on':'badge-off')+'">'+(s.has_render_api?'настроен':'не настроен')+'</span></div>'+
+      (s.flags_last_read?'<div class="row"><span>Флаги из базы</span><span style="font-size:12px;color:#9095a0">'+new Date(s.flags_last_read).toLocaleTimeString('ru-RU')+'</span></div>':'')+
+      (s.stale_envs&&s.stale_envs.length?'<div style="margin-top:8px;padding:8px;background:rgba(251,211,141,.1);border-radius:8px;font-size:12px;color:#fbd38d">⚠️ Удалите на Render: '+s.stale_envs.join(', ')+'</div>':'')+
       '<div style="margin-top:16px;display:flex;flex-wrap:wrap;gap:8px">'+
       '<button class="btn btn-sm '+(s.maintenance?'btn-danger':'btn-warn')+'" onclick="toggleMode(\'maintenance\','+(s.maintenance?'false':'true')+')">'+(s.maintenance?'Запустить сервер':'Остановить сервер')+'</button>'+
       (s.az5?'<button class="btn btn-sm" onclick="showAz5Restore()">Восстановить АЗ5</button>':'<button class="btn btn-sm btn-danger" onclick="showAz5Enable()">АЗ5</button>')+
@@ -384,15 +427,23 @@ function showAz5Enable(){
   var c=prompt('Введите АЗ5 для подтверждения');if(c!=='АЗ5')return;
   var pw=prompt('Введите пароль сейфа (для шифрования ключей базы)');if(!pw)return;
   api('POST','az5/enable',{confirm_word:'АЗ5',vault_password:pw}).then(function(v){
-    if(v.ok){loadStatus();}else{document.getElementById('msg').textContent=v.d.error||'Ошибка';}
+    if(v.ok){
+      var m=document.getElementById('msg');
+      if(v.d.warning){m.className='err';m.textContent=v.d.warning;}else{m.className='ok';m.textContent='АЗ5 активирован';}
+      loadStatus();
+    }else{document.getElementById('msg').textContent=v.d.error||'Ошибка';}
   });
 }
 function showAz5Restore(){document.getElementById('az5-restore-block').style.display='block';}
 function doAz5Restore(){
   var pw=document.getElementById('az5-vault-pw').value;
   api('POST','az5/restore',{vault_password:pw}).then(function(v){
-    if(v.ok){document.getElementById('msg').className='ok';document.getElementById('msg').textContent='Связь восстановлена';loadStatus();}
-    else{document.getElementById('msg').className='err';document.getElementById('msg').textContent=v.d.error||'Ошибка';}
+    var m=document.getElementById('msg');
+    if(v.ok){
+      m.className=v.d.warning?'err':'ok';
+      m.textContent=v.d.warning||'Связь восстановлена';
+      loadStatus();
+    }else{m.className='err';m.textContent=v.d.error||'Ошибка';}
   });
 }
 function loadSessions(){
@@ -436,6 +487,10 @@ export function mountVaultRoutes(app: Application): void {
       try { await fn(req, res); }
       catch (e) { console.error('[vault]', e); if (!res.headersSent) res.status(500).json({ error: 'Ошибка сервера сейфа' }); }
     };
+
+  // Load flags from DB at startup and poll every 10 s so all replicas stay in sync
+  loadFlagsFromDb().catch(() => {});
+  setInterval(() => loadFlagsFromDb().catch(() => {}), 10_000);
 
   // Live link vault page — works always, including maintenance and AZ5
   if (env.VAULT_PATH) {
@@ -486,6 +541,9 @@ export function mountVaultRoutes(app: Application): void {
       has_render_api: Boolean(env.RENDER_API_KEY && env.RENDER_SERVICE_ID),
       has_mass_reset: Boolean(env.MASS_RESET_PASSWORD),
       has_totp: Boolean(env.TOTP_ENC_KEY),
+      flags_source: 'db',
+      flags_last_read: _flagsLastRead?.toISOString() ?? null,
+      stale_envs: _staleEnvs,
     });
   });
 
@@ -622,18 +680,22 @@ export function mountVaultRoutes(app: Application): void {
 
   app.post('/kviz/api/vault/maintenance/enable', wrap(async (req, res) => {
     if (!requireVaultToken(req, res)) return;
-    _maintenance = true;
-    const persisted = await renderSetEnv('SYS_MAINTENANCE', '1');
-    await vaultLog('maintenance_enable', { persisted });
-    res.json({ ok: true, persisted });
+    const dbErr = await setFlagInDb('maintenance', true);
+    if (dbErr) { res.status(500).json({ error: 'Не удалось включить режим обслуживания: ' + dbErr }); return; }
+    _maintenance = true;                // apply immediately in this process
+    await loadFlagsFromDb();            // confirm actual DB state
+    await vaultLog('maintenance_enable', {});
+    res.json({ ok: true, maintenance: _maintenance });
   }));
 
   app.post('/kviz/api/vault/maintenance/disable', wrap(async (req, res) => {
     if (!requireVaultToken(req, res)) return;
+    const dbErr = await setFlagInDb('maintenance', false);
+    if (dbErr) { res.status(500).json({ error: 'Не удалось выключить режим обслуживания: ' + dbErr }); return; }
     _maintenance = false;
-    const persisted = await renderDeleteEnv('SYS_MAINTENANCE');
-    await vaultLog('maintenance_disable', { persisted });
-    res.json({ ok: true, persisted });
+    await loadFlagsFromDb();
+    await vaultLog('maintenance_disable', {});
+    res.json({ ok: true, maintenance: _maintenance });
   }));
 
   // ── AZ5 ───────────────────────────────────────────────────────────────────
@@ -650,16 +712,21 @@ export function mountVaultRoutes(app: Application): void {
       res.status(401).json({ error: 'Неверный пароль сейфа' }); return;
     }
     const dry = env.AZ5_DRY;
+    const renderWarnings: string[] = [];
     if (!dry && env.RENDER_API_KEY && env.RENDER_SERVICE_ID) {
       const sbVault = encryptSbVault(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, vault_password);
-      await renderSetEnv('SB_VAULT', sbVault);
-      await renderSetEnv('SUPABASE_URL', 'https://az5.invalid');
-      await renderSetEnv('SUPABASE_SERVICE_ROLE_KEY', 'az5-placeholder');
-      await renderSetEnv('SYS_AZ5', '1');
+      if (!await renderSetEnv('SB_VAULT', sbVault)) renderWarnings.push('SB_VAULT');
+      if (!await renderSetEnv('SUPABASE_URL', 'https://az5.invalid')) renderWarnings.push('SUPABASE_URL');
+      if (!await renderSetEnv('SUPABASE_SERVICE_ROLE_KEY', 'az5-placeholder')) renderWarnings.push('SUPABASE_SERVICE_ROLE_KEY');
+      if (!await renderSetEnv('SYS_AZ5', '1')) renderWarnings.push('SYS_AZ5');
     }
     activateAz5(); _az5 = true;
-    await vaultLog('az5_enable', { dry });
-    res.json({ ok: true, dry });
+    await vaultLog('az5_enable', { dry, render_warnings: renderWarnings });
+    if (renderWarnings.length) {
+      res.json({ ok: true, dry, warning: `Render не принял изменение переменных: ${renderWarnings.join(', ')} — поправьте вручную в Render → Environment` });
+    } else {
+      res.json({ ok: true, dry });
+    }
   }));
 
   // AZ5 restore — no vault token required (DB may be down); verifies vault password directly
@@ -680,33 +747,42 @@ export function mountVaultRoutes(app: Application): void {
     if (!creds) { res.status(400).json({ error: 'Не удалось расшифровать SB_VAULT — возможно неверный пароль' }); return; }
     restoreSupabase(creds.url, creds.key);
     _az5 = false;
+    const renderWarnings: string[] = [];
     if (env.RENDER_API_KEY && env.RENDER_SERVICE_ID) {
-      await renderSetEnv('SUPABASE_URL', creds.url);
-      await renderSetEnv('SUPABASE_SERVICE_ROLE_KEY', creds.key);
-      await renderDeleteEnv('SB_VAULT');
-      await renderDeleteEnv('SYS_AZ5');
+      if (!await renderSetEnv('SUPABASE_URL', creds.url)) renderWarnings.push('SUPABASE_URL');
+      if (!await renderSetEnv('SUPABASE_SERVICE_ROLE_KEY', creds.key)) renderWarnings.push('SUPABASE_SERVICE_ROLE_KEY');
+      if (!await renderDeleteEnv('SB_VAULT')) renderWarnings.push('SB_VAULT');
+      if (!await renderDeleteEnv('SYS_AZ5')) renderWarnings.push('SYS_AZ5');
     }
-    await vaultLog('az5_restore', {});
-    res.json({ ok: true });
+    await vaultLog('az5_restore', { render_warnings: renderWarnings });
+    if (renderWarnings.length) {
+      res.json({ ok: true, warning: `Render не принял изменение переменных: ${renderWarnings.join(', ')} — поправьте вручную в Render → Environment` });
+    } else {
+      res.json({ ok: true });
+    }
   }));
 
   // ── PZ1 ───────────────────────────────────────────────────────────────────
 
   app.post('/kviz/api/vault/pz1/enable', wrap(async (req, res) => {
     if (!requireVaultToken(req, res)) return;
+    const dbErr = await setFlagInDb('pz1', true);
+    if (dbErr) { res.status(500).json({ error: 'Не удалось включить ПЗ1: ' + dbErr }); return; }
     _pz1 = true;
     _pz1Salt = crypto.randomBytes(16).toString('hex');
-    const persisted = await renderSetEnv('SYS_PZ1', '1');
-    await vaultLog('pz1_enable', { persisted });
-    res.json({ ok: true, persisted });
+    await loadFlagsFromDb();
+    await vaultLog('pz1_enable', {});
+    res.json({ ok: true, pz1: _pz1 });
   }));
 
   app.post('/kviz/api/vault/pz1/disable', wrap(async (req, res) => {
     if (!requireVaultToken(req, res)) return;
+    const dbErr = await setFlagInDb('pz1', false);
+    if (dbErr) { res.status(500).json({ error: 'Не удалось выключить ПЗ1: ' + dbErr }); return; }
     _pz1 = false;
-    const persisted = await renderDeleteEnv('SYS_PZ1');
-    await vaultLog('pz1_disable', { persisted });
-    res.json({ ok: true, persisted });
+    await loadFlagsFromDb();
+    await vaultLog('pz1_disable', {});
+    res.json({ ok: true, pz1: _pz1 });
   }));
 
   // ── 2FA admin reset ───────────────────────────────────────────────────────
