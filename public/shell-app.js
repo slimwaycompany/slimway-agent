@@ -966,6 +966,34 @@
   var kbContent   = $('kb-content');
   var kbAddSecBtn = $('kb-add-sec-btn');
   var kbCanEdit   = !!(window.SW_PERMS && window.SW_PERMS['kb.edit'] && window.SW_PERMS['kb.edit'].level === 'edit');
+  var kbTabsBar   = $('kb-tabs-bar');
+  var kbNavSel    = $('kb-nav-select');
+
+  var KB_TABS = [
+    { id: 'crm',       label: 'СРМ' },
+    { id: 'equipment', label: 'Оборудование' },
+    { id: 'scripts',   label: 'Скрипты' },
+    { id: 'learning',  label: 'Обучение' },
+    { id: 'sop',       label: 'Регламенты' }
+  ];
+  var KB_KIND_ICONS = {
+    article:  '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
+    lesson:   '<path d="M22 10v6"/><path d="M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c0 0 3 3 6 3s6-3 6-3v-5"/>',
+    practice: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+    script:   '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+    doc:      '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 18 15 15"/>'
+  };
+  var KB_KIND_LABELS = { article: 'Статья', lesson: 'Урок', practice: 'Практика с наставником', script: 'Скрипт', doc: 'Документ' };
+
+  function kbKindSvg(kind, size) {
+    var paths = KB_KIND_ICONS[kind] || KB_KIND_ICONS.article;
+    var s = size || 14;
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="' + s + '" height="' + s + '" style="flex-shrink:0;vertical-align:middle">' + paths + '</svg>';
+  }
+
+  var kbAllSections = [];
+  var kbActiveTab = 'crm';
+  try { kbActiveTab = localStorage.getItem('kbTab') || 'crm'; } catch(e) {}
 
   if (kbCanEdit && kbAddSecBtn) kbAddSecBtn.style.display = '';
 
@@ -1015,7 +1043,7 @@
   if (kbAddSecBtn) {
     kbAddSecBtn.onclick = function() {
       kbMiniModal('Новый раздел', 'Название раздела', function(title) {
-        fetch('/kviz/api/kb/sections', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: title }) })
+        fetch('/kviz/api/kb/sections', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: title, tab: kbActiveTab }) })
           .then(function(r) { return r.json(); }).then(function(d) {
             if (d.error) { window.ui && window.ui.toast({ type: 'error', text: d.error }); return; }
             kbPopup.dataset.loaded = '';
@@ -1029,18 +1057,35 @@
     kbContent.innerHTML = '';
     var wrap = document.createElement('div');
     wrap.style.cssText = 'display:flex;flex-direction:column;gap:12px';
-    var lbl1 = document.createElement('div');
-    lbl1.style.cssText = 'font-size:12px;font-weight:700;color:var(--text-2)';
-    lbl1.textContent = 'Заголовок';
+    var inpStyle = 'padding:9px 12px;border:1.5px solid var(--input-border,var(--border));border-radius:8px;font-size:14px;font-family:inherit;background:var(--input-bg);color:var(--text);outline:none';
+    function lbl(text) { var d = document.createElement('div'); d.style.cssText = 'font-size:12px;font-weight:700;color:var(--text-2)'; d.textContent = text; return d; }
     var titleInp = document.createElement('input');
     titleInp.value = a.title || '';
-    titleInp.style.cssText = 'padding:9px 12px;border:1.5px solid var(--input-border,var(--border));border-radius:8px;font-size:14px;font-family:inherit;background:var(--input-bg);color:var(--text);outline:none';
-    var lbl2 = document.createElement('div');
-    lbl2.style.cssText = 'font-size:12px;font-weight:700;color:var(--text-2)';
-    lbl2.textContent = 'Текст (Markdown)';
+    titleInp.style.cssText = inpStyle;
+    var kindSel = document.createElement('select');
+    kindSel.style.cssText = inpStyle;
+    [['article','Статья'],['lesson','Урок'],['practice','Практика с наставником'],['script','Скрипт'],['doc','Документ']].forEach(function(pair) {
+      var opt = document.createElement('option');
+      opt.value = pair[0]; opt.textContent = pair[1];
+      if ((a.kind || 'article') === pair[0]) opt.selected = true;
+      kindSel.appendChild(opt);
+    });
+    var secSel = document.createElement('select');
+    secSel.style.cssText = inpStyle;
+    kbAllSections.forEach(function(s) {
+      var tabLabel = '';
+      KB_TABS.forEach(function(t) { if (t.id === s.tab) tabLabel = t.label; });
+      var grp = document.createElement('optgroup');
+      grp.label = tabLabel;
+      var opt = document.createElement('option');
+      opt.value = String(s.id); opt.textContent = s.title;
+      if (String(s.id) === String(a.section_id)) opt.selected = true;
+      grp.appendChild(opt);
+      secSel.appendChild(grp);
+    });
     var bodyInp = document.createElement('textarea');
     bodyInp.value = a.body || '';
-    bodyInp.rows = 20;
+    bodyInp.rows = 18;
     bodyInp.style.cssText = 'padding:9px 12px;border:1.5px solid var(--input-border,var(--border));border-radius:8px;font-size:13px;font-family:monospace;background:var(--input-bg);color:var(--text);outline:none;resize:vertical;width:100%;box-sizing:border-box';
     var btns = document.createElement('div');
     btns.style.cssText = 'display:flex;gap:8px';
@@ -1052,7 +1097,8 @@
     cancelBtn.style.cssText = 'padding:9px 16px;background:none;border:1px solid var(--border);border-radius:8px;font-size:14px;cursor:pointer;font-family:inherit;color:var(--text-2)';
     saveBtn.onclick = function() {
       saveBtn.disabled = true; saveBtn.textContent = '…';
-      fetch('/kviz/api/kb/articles/' + a.id, { method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: titleInp.value.trim(), body: bodyInp.value }) })
+      fetch('/kviz/api/kb/articles/' + a.id, { method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: titleInp.value.trim(), body: bodyInp.value, kind: kindSel.value, section_id: secSel.value }) })
         .then(function(r) { return r.json(); }).then(function(d) {
           if (d.ok) {
             kbPopup.dataset.loaded = '';
@@ -1067,8 +1113,10 @@
     cancelBtn.onclick = function() { loadKbArticle(a.id); };
     btns.appendChild(saveBtn);
     btns.appendChild(cancelBtn);
-    wrap.appendChild(lbl1); wrap.appendChild(titleInp);
-    wrap.appendChild(lbl2); wrap.appendChild(bodyInp);
+    wrap.appendChild(lbl('Заголовок')); wrap.appendChild(titleInp);
+    wrap.appendChild(lbl('Тип статьи')); wrap.appendChild(kindSel);
+    wrap.appendChild(lbl('Раздел')); wrap.appendChild(secSel);
+    wrap.appendChild(lbl('Текст (Markdown)')); wrap.appendChild(bodyInp);
     wrap.appendChild(btns);
     kbContent.appendChild(wrap);
     titleInp.focus();
@@ -1115,10 +1163,17 @@
         kbContent.innerHTML = '';
         var header = document.createElement('div');
         header.style.cssText = 'display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px';
+        var titleWrap = document.createElement('div');
+        titleWrap.style.cssText = 'flex:1;min-width:0';
         var titleEl = document.createElement('h2');
-        titleEl.style.cssText = 'font-size:20px;font-weight:700;margin:0;flex:1';
+        titleEl.style.cssText = 'font-size:20px;font-weight:700;margin:0';
         titleEl.textContent = a.title || '';
-        header.appendChild(titleEl);
+        var kindBadge = document.createElement('div');
+        kindBadge.style.cssText = 'display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--text-2);margin-top:5px';
+        kindBadge.innerHTML = kbKindSvg(a.kind, 13) + ' ' + (KB_KIND_LABELS[a.kind] || 'Статья');
+        titleWrap.appendChild(titleEl);
+        titleWrap.appendChild(kindBadge);
+        header.appendChild(titleWrap);
         if (kbCanEdit) {
           var actions = document.createElement('div');
           actions.style.cssText = 'display:flex;gap:6px;flex-shrink:0;padding-top:4px';
@@ -1148,77 +1203,165 @@
       .catch(function () { kbContent.innerHTML = '<p style="color:var(--red)">Ошибка загрузки</p>'; });
   }
 
+  function kbRenderTabs() {
+    if (!kbTabsBar) return;
+    kbTabsBar.innerHTML = '';
+    KB_TABS.forEach(function(t) {
+      var btn = document.createElement('button');
+      btn.textContent = t.label;
+      var active = t.id === kbActiveTab;
+      btn.style.cssText = 'padding:9px 16px;border:none;border-bottom:2px solid ' + (active ? 'var(--primary)' : 'transparent') + ';background:none;cursor:pointer;font-size:14px;font-weight:' + (active ? '700' : '500') + ';font-family:inherit;color:' + (active ? 'var(--primary)' : 'var(--text-2)') + ';flex-shrink:0;white-space:nowrap;transition:color .15s';
+      btn.onclick = function() { kbSwitchTab(t.id); };
+      kbTabsBar.appendChild(btn);
+    });
+  }
+
+  function kbRenderNav() {
+    if (!kbNav) return;
+    kbNav.innerHTML = '';
+    var filtered = kbAllSections.filter(function(s) { return (s.tab || 'crm') === kbActiveTab; });
+    if (kbNavSel) {
+      kbNavSel.innerHTML = '<option value="">Выберите статью…</option>';
+      filtered.forEach(function(s) {
+        var grp = document.createElement('optgroup');
+        grp.label = s.title;
+        (s.articles || []).forEach(function(a) {
+          var opt = document.createElement('option');
+          opt.value = String(a.id);
+          opt.textContent = a.title;
+          grp.appendChild(opt);
+        });
+        kbNavSel.appendChild(grp);
+      });
+    }
+    filtered.forEach(function(s) {
+      var sec = document.createElement('div');
+      sec.style.cssText = 'padding:0 8px 4px';
+      var secHead = document.createElement('div');
+      secHead.style.cssText = 'display:flex;align-items:center;gap:4px;padding:8px 12px 4px';
+      var secTitle = document.createElement('div');
+      secTitle.style.cssText = 'flex:1;font-size:11px;font-weight:700;color:var(--text-2);letter-spacing:.05em;text-transform:uppercase';
+      secTitle.textContent = s.title;
+      secHead.appendChild(secTitle);
+      if (kbCanEdit) {
+        var archSecBtn = document.createElement('button');
+        archSecBtn.title = 'Архивировать раздел';
+        archSecBtn.textContent = '✕';
+        archSecBtn.style.cssText = 'background:none;border:none;cursor:pointer;font-size:11px;color:var(--text-2);padding:0 2px;line-height:1';
+        archSecBtn.onclick = (function(sId, sTitle) { return function() { kbArchiveItem('section', sId, sTitle); }; })(s.id, s.title);
+        secHead.appendChild(archSecBtn);
+      }
+      sec.appendChild(secHead);
+      (s.articles || []).forEach(function(a) {
+        var btn = document.createElement('button');
+        btn.setAttribute('data-id', String(a.id));
+        btn.style.cssText = 'width:100%;text-align:left;padding:7px 12px;border:none;background:none;cursor:pointer;font-size:14px;font-family:inherit;border-radius:8px;color:var(--text);transition:background .12s;display:flex;align-items:center;gap:6px';
+        var iconSpan = document.createElement('span');
+        iconSpan.innerHTML = kbKindSvg(a.kind, 13);
+        iconSpan.style.cssText = 'color:var(--text-2);display:flex;align-items:center;flex-shrink:0';
+        var titleSpan = document.createElement('span');
+        titleSpan.textContent = a.title;
+        btn.appendChild(iconSpan); btn.appendChild(titleSpan);
+        btn.onmouseenter = function() { if (!btn.style.background) btn.style.background = 'rgba(2,189,182,0.08)'; };
+        btn.onmouseleave = function() { if (btn.style.background === 'rgba(2,189,182,0.08)') btn.style.background = ''; };
+        btn.onclick = function() { loadKbArticle(a.id); };
+        sec.appendChild(btn);
+      });
+      if (kbCanEdit) {
+        var addArtBtn = document.createElement('button');
+        addArtBtn.textContent = '+ Статья';
+        addArtBtn.style.cssText = 'width:100%;text-align:left;padding:5px 12px;border:none;background:none;cursor:pointer;font-size:12px;font-family:inherit;border-radius:6px;color:var(--primary)';
+        addArtBtn.onclick = (function(sId) { return function() {
+          kbMiniModal('Новая статья', 'Заголовок статьи', function(title) {
+            fetch('/kviz/api/kb/articles', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ section_id: sId, title: title, body: '' }) })
+              .then(function(r) { return r.json(); }).then(function(d) {
+                if (d.error) { window.ui && window.ui.toast({ type: 'error', text: d.error }); return; }
+                kbPopup.dataset.loaded = '';
+                loadKbSections();
+                if (d.id) setTimeout(function() { loadKbArticle(d.id); }, 300);
+              });
+          });
+        }; })(s.id);
+        sec.appendChild(addArtBtn);
+      }
+      kbNav.appendChild(sec);
+    });
+  }
+
+  function kbSwitchTab(id) {
+    kbActiveTab = id;
+    try { localStorage.setItem('kbTab', id); } catch(e) {}
+    kbRenderTabs();
+    kbRenderNav();
+    if (kbContent) kbContent.innerHTML = '<p style="color:var(--text-2)">Выберите тему слева</p>';
+  }
+
   function loadKbSections() {
     if (!kbNav) return;
     kbNav.innerHTML = '<p style="padding:16px;color:var(--text-2);font-size:13px">Загрузка…</p>';
     fetch('/kviz/api/kb', { credentials: 'include' })
-      .then(function (r) { return r.ok ? r.json() : []; })
-      .then(function (sections) {
-        kbNav.innerHTML = '';
-        sections.forEach(function (s) {
-          var sec = document.createElement('div');
-          sec.style.cssText = 'padding:0 8px 4px';
-          var secHead = document.createElement('div');
-          secHead.style.cssText = 'display:flex;align-items:center;gap:4px;padding:8px 12px 4px';
-          var secTitle = document.createElement('div');
-          secTitle.style.cssText = 'flex:1;font-size:11px;font-weight:700;color:var(--text-2);letter-spacing:.05em;text-transform:uppercase';
-          secTitle.textContent = s.title;
-          secHead.appendChild(secTitle);
-          if (kbCanEdit) {
-            var archSecBtn = document.createElement('button');
-            archSecBtn.title = 'Архивировать раздел';
-            archSecBtn.textContent = '✕';
-            archSecBtn.style.cssText = 'background:none;border:none;cursor:pointer;font-size:11px;color:var(--text-2);padding:0 2px;line-height:1';
-            archSecBtn.onclick = (function(sId, sTitle) { return function() { kbArchiveItem('section', sId, sTitle); }; })(s.id, s.title);
-            secHead.appendChild(archSecBtn);
-          }
-          sec.appendChild(secHead);
-          (s.articles || []).forEach(function (a) {
-            var btn = document.createElement('button');
-            btn.setAttribute('data-id', String(a.id));
-            btn.style.cssText = 'width:100%;text-align:left;padding:7px 12px;border:none;background:none;cursor:pointer;font-size:14px;font-family:inherit;border-radius:8px;color:var(--text);transition:background .12s';
-            btn.textContent = a.title;
-            btn.onmouseenter = function () { if (!btn.style.background) btn.style.background = 'rgba(2,189,182,0.08)'; };
-            btn.onmouseleave = function () { if (btn.style.background === 'rgba(2,189,182,0.08)') btn.style.background = ''; };
-            btn.onclick = function () { loadKbArticle(a.id); };
-            sec.appendChild(btn);
-          });
-          if (kbCanEdit) {
-            var addArtBtn = document.createElement('button');
-            addArtBtn.textContent = '+ Статья';
-            addArtBtn.style.cssText = 'width:100%;text-align:left;padding:5px 12px;border:none;background:none;cursor:pointer;font-size:12px;font-family:inherit;border-radius:6px;color:var(--primary)';
-            addArtBtn.onclick = (function(sId) { return function() {
-              kbMiniModal('Новая статья', 'Заголовок статьи', function(title) {
-                fetch('/kviz/api/kb/articles', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ section_id: sId, title: title, body: '' }) })
-                  .then(function(r) { return r.json(); }).then(function(d) {
-                    if (d.error) { window.ui && window.ui.toast({ type: 'error', text: d.error }); return; }
-                    kbPopup.dataset.loaded = '';
-                    loadKbSections();
-                    if (d.id) setTimeout(function() { loadKbArticle(d.id); }, 300);
-                  });
-              });
-            }; })(s.id);
-            sec.appendChild(addArtBtn);
-          }
-          kbNav.appendChild(sec);
-        });
+      .then(function(r) { return r.ok ? r.json() : []; })
+      .then(function(sections) {
+        kbAllSections = sections;
+        kbRenderTabs();
+        kbRenderNav();
         kbPopup.dataset.loaded = '1';
-        // load first article automatically
-        if (sections.length && sections[0].articles && sections[0].articles.length) {
-          loadKbArticle(sections[0].articles[0].id);
+        // auto-load first article of active tab
+        var filtered = kbAllSections.filter(function(s) { return (s.tab || 'crm') === kbActiveTab; });
+        if (filtered.length && filtered[0].articles && filtered[0].articles.length) {
+          loadKbArticle(filtered[0].articles[0].id);
         }
       })
-      .catch(function () { kbNav.innerHTML = '<p style="padding:16px;color:var(--red);font-size:13px">Ошибка загрузки</p>'; });
+      .catch(function() { kbNav.innerHTML = '<p style="padding:16px;color:var(--red);font-size:13px">Ошибка загрузки</p>'; });
+  }
+
+  if (kbNavSel) {
+    kbNavSel.onchange = function() {
+      var id = kbNavSel.value;
+      if (id) loadKbArticle(Number(id));
+    };
   }
 
   if (kbSearch) {
-    kbSearch.oninput = function () {
+    kbSearch.oninput = function() {
       var q = kbSearch.value.trim().toLowerCase();
+      if (!q) { kbRenderNav(); return; }
       if (!kbNav) return;
-      var btns = kbNav.querySelectorAll('button[data-id]');
-      for (var i = 0; i < btns.length; i++) {
-        btns[i].style.display = (!q || btns[i].textContent.toLowerCase().indexOf(q) !== -1) ? '' : 'none';
+      kbNav.innerHTML = '';
+      var results = [];
+      kbAllSections.forEach(function(s) {
+        var tabLabel = '';
+        KB_TABS.forEach(function(t) { if (t.id === s.tab) tabLabel = t.label; });
+        (s.articles || []).forEach(function(a) {
+          if (a.title.toLowerCase().indexOf(q) !== -1) {
+            results.push({ a: a, sTitle: s.title, tabLabel: tabLabel, tabId: s.tab || 'crm' });
+          }
+        });
+      });
+      if (!results.length) {
+        kbNav.innerHTML = '<p style="padding:16px;color:var(--text-2);font-size:13px">Не найдено</p>';
+        return;
       }
+      results.forEach(function(r) {
+        var btn = document.createElement('button');
+        btn.setAttribute('data-id', String(r.a.id));
+        btn.style.cssText = 'width:100%;text-align:left;padding:7px 12px 5px;border:none;background:none;cursor:pointer;font-size:14px;font-family:inherit;border-radius:8px;color:var(--text);transition:background .12s';
+        var nameEl = document.createElement('div');
+        nameEl.textContent = r.a.title;
+        var tagEl = document.createElement('div');
+        tagEl.style.cssText = 'font-size:11px;color:var(--text-2);margin-top:2px';
+        tagEl.textContent = r.tabLabel + ' · ' + r.sTitle;
+        btn.appendChild(nameEl); btn.appendChild(tagEl);
+        btn.onmouseenter = function() { if (!btn.style.background) btn.style.background = 'rgba(2,189,182,0.08)'; };
+        btn.onmouseleave = function() { if (btn.style.background === 'rgba(2,189,182,0.08)') btn.style.background = ''; };
+        btn.onclick = function() {
+          kbSearch.value = '';
+          if (r.tabId !== kbActiveTab) kbSwitchTab(r.tabId);
+          else kbRenderNav();
+          loadKbArticle(r.a.id);
+        };
+        kbNav.appendChild(btn);
+      });
     };
   }
 

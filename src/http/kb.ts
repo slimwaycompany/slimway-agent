@@ -6,7 +6,7 @@ import { getSessionWithPerms, can } from './auth';
 
 const KB_DIR = path.resolve(process.cwd(), 'kb');
 
-interface KbFrontmatter { seed_key?: string; title?: string; section?: string; sort?: number }
+interface KbFrontmatter { seed_key?: string; title?: string; section?: string; sort?: number; kind?: string; tab?: string }
 
 function parseFrontmatter(content: string): { fm: KbFrontmatter; body: string } {
   if (!content.startsWith('---')) return { fm: {}, body: content };
@@ -89,10 +89,10 @@ export function buildKbRouter(): Router {
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     try {
       const { data: sections } = await supabase.from('kb_sections')
-        .select('id,title,sort').eq('is_archived', false).order('sort');
+        .select('id,title,sort,tab').eq('is_archived', false).order('sort');
       if (!sections?.length) { res.json([]); return; }
       const { data: articles } = await supabase.from('kb_articles')
-        .select('id,section_id,title,sort').eq('is_archived', false).order('sort');
+        .select('id,section_id,title,sort,kind,attachments').eq('is_archived', false).order('sort');
       const artBySec = new Map<string, unknown[]>();
       for (const a of articles ?? []) {
         const sid = String((a as any).section_id);
@@ -120,8 +120,11 @@ export function buildKbRouter(): Router {
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     if (!can(session, 'kb.edit', 'edit') && session.role !== 'admin') { res.status(403).json({ error: 'Нет права редактирования базы знаний' }); return; }
     try {
-      const { title, body } = req.body as Record<string, string>;
-      const { error } = await supabase.from('kb_articles').update({ title, body, edited_by_admin: true, updated_by_name: session.display_name, updated_at: new Date().toISOString() }).eq('id', req.params.id);
+      const { title, body, kind, section_id } = req.body as Record<string, string>;
+      const upd: Record<string, unknown> = { title, body, edited_by_admin: true, updated_by_name: session.display_name, updated_at: new Date().toISOString() };
+      if (kind) upd.kind = kind;
+      if (section_id) upd.section_id = section_id;
+      const { error } = await supabase.from('kb_articles').update(upd).eq('id', req.params.id);
       if (error) { res.status(500).json({ error: 'Ошибка сохранения' }); return; }
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -162,11 +165,11 @@ export function buildKbRouter(): Router {
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     if (!can(session, 'kb.edit', 'edit') && session.role !== 'admin') { res.status(403).json({ error: 'Нет права' }); return; }
     try {
-      const { title } = req.body as Record<string, string>;
+      const { title, tab = 'crm' } = req.body as Record<string, string>;
       if (!title?.trim()) { res.status(400).json({ error: 'title обязателен' }); return; }
       const { data: maxRow } = await supabase.from('kb_sections').select('sort').order('sort', { ascending: false }).limit(1).maybeSingle();
       const sort = maxRow ? Number((maxRow as any).sort ?? 0) + 10 : 10;
-      const { data, error } = await supabase.from('kb_sections').insert({ title: title.trim(), sort, is_archived: false, edited_by_admin: true }).select().single();
+      const { data, error } = await supabase.from('kb_sections').insert({ title: title.trim(), sort, is_archived: false, edited_by_admin: true, tab }).select().single();
       if (error) { res.status(500).json({ error: 'Ошибка создания раздела' }); return; }
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }

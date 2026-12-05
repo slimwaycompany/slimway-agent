@@ -327,6 +327,14 @@ iframe.frame{flex:1;border:none;min-width:0;height:100%;display:block}
 @media(min-width:1024px){
   .choice-btn{width:100%;height:100px}
 }
+/* KB popup responsive */
+#kb-tabs-bar{overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none}
+#kb-tabs-bar::-webkit-scrollbar{display:none}
+#kb-mobile-nav{display:none}
+@media(max-width:640px){
+  #kb-nav{display:none!important}
+  #kb-mobile-nav{display:block!important}
+}
 /* Theme toggle */
 .ua-theme{display:flex;gap:4px;margin:8px 0}
 .ua-theme-btn{flex:1;padding:6px 4px;border-radius:6px;border:1.5px solid var(--border);
@@ -521,9 +529,15 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
     <button id="kb-add-sec-btn" style="display:none;padding:5px 10px;background:none;border:1px solid var(--border);border-radius:7px;font-size:12px;cursor:pointer;color:var(--text);font-family:inherit;white-space:nowrap">+ Раздел</button>
     <button id="kb-close" style="width:36px;height:36px;border-radius:8px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text-2);font-size:20px" aria-label="Закрыть">✕</button>
   </div>
+  <div id="kb-tabs-bar" style="display:flex;flex-shrink:0;border-bottom:1px solid var(--border);padding:0 8px"></div>
   <div style="flex:1;display:flex;overflow:hidden">
     <div id="kb-nav" style="width:260px;flex-shrink:0;overflow-y:auto;border-right:1px solid var(--border);padding:8px 0"></div>
-    <div id="kb-content" style="flex:1;overflow-y:auto;padding:24px;max-width:800px;line-height:1.7;color:var(--text)"><p style="color:var(--text-2)">Выберите тему слева</p></div>
+    <div style="flex:1;display:flex;flex-direction:column;overflow:hidden;min-width:0">
+      <div id="kb-mobile-nav" style="padding:8px 12px;border-bottom:1px solid var(--border);flex-shrink:0">
+        <select id="kb-nav-select" style="width:100%;padding:8px 12px;border:1.5px solid var(--border);border-radius:8px;font-size:16px;font-family:inherit;background:var(--input-bg);color:var(--text);outline:none"></select>
+      </div>
+      <div id="kb-content" style="flex:1;overflow-y:auto;padding:24px;max-width:800px;line-height:1.7;color:var(--text)"><p style="color:var(--text-2)">Выберите тему слева</p></div>
+    </div>
   </div>
 </div>
 
