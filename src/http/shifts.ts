@@ -4,6 +4,7 @@ import { getSession, requireAdmin } from './auth';
 import { env } from '../config';
 import { postToControlSheet } from '../jobs/controlSheetSync';
 import { getTrustedDevice, uploadPhoto, getPhotoUrl, getTodaySchedule, getArriveBeforeMinutes } from './checkin';
+import { createCheckinCard, updateCheckinCard } from './bp';
 
 const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
 
@@ -379,6 +380,7 @@ export function buildShiftsRouter(): Router {
         await supabase.from('staff_shifts').update({ sheet_synced_start: true }).eq('id', shift.id);
       } catch { /* retry later */ }
 
+      createCheckinCard(String(shift.id), String(session.id), session.display_name, today).catch(e => console.warn('[bp] createCheckinCard:', (e as Error).message));
       res.json({ ...shift, sheet_synced_start: sheetOk });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -414,6 +416,7 @@ export function buildShiftsRouter(): Router {
         await supabase.from('staff_shifts').update({ sheet_synced_end: true }).eq('id', shift.id);
       } catch { /* retry later */ }
 
+      updateCheckinCard(String(shift.id), now, false).catch(e => console.warn('[bp] updateCheckinCard:', (e as Error).message));
       res.json({ ...updated, sheet_synced_end: sheetOk });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });

@@ -6,6 +6,7 @@ import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, ReferenceArea, Cell, LabelList } from 'recharts';
 import OccupancySection from './OccupancySection';
+import { BP_PROCESS_MAP, BP_STAGE_LABELS, type BpProcess, type BpStage } from '../crm/bp/BpConfig';
 import { parseLookinBodyCSV } from '../../utils/parseLookinBodyCSV';
 import { closingDocHtml } from '../../lib/closingDocHtml';
 
@@ -34,7 +35,7 @@ interface SalesData {
   ops: SalesOp[];
 }
 
-type Section = 'shifts' | 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'kassa-closings' | 'trial-peak' | 'dietitian' | 'dietitian_work' | 'refunds';
+type Section = 'shifts' | 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'kassa-closings' | 'trial-peak' | 'dietitian' | 'dietitian_work' | 'refunds' | 'bp-checkin' | 'bp-z-report' | 'bp-shift-accept' | 'bp-expense' | 'bp-client-statement';
 
 interface TbuPeriod {
   label: string; from: string; to: string;
@@ -131,6 +132,17 @@ const REPORT_COLUMNS: { title: string; adminOnly: boolean; items: { id: Section;
       { id: 'day-rhythm',    label: 'Дневной такт',       desc: 'Судьба лидов периода',                    adminOnly: true },
       { id: 'daily-metrics', label: 'Метрики по дням',    desc: 'Воронка и продажи по дням месяца',         adminOnly: true },
       { id: 'trial-peak',    label: 'Пик пробных',        desc: 'Когда больше всего пробных записано и пришло', adminOnly: true },
+    ],
+  },
+  {
+    title: 'Бизнес-процессы', adminOnly: false,
+    items: [
+      { id: 'bp-checkin',          label: 'Отметки на смене',     desc: 'Смены, опоздания, ранний уход, стадии',   adminOnly: false },
+      { id: 'bp-z-report',         label: 'Закрытия смен (Z)',    desc: 'Суммы, расхождения, доработки',           adminOnly: false },
+      { id: 'bp-shift-accept',     label: 'Приёмы смены',         desc: 'Купюрник, пересчёт, разница',             adminOnly: false },
+      { id: 'bp-expense',          label: 'ЗРС — расходы',        desc: 'Суммы заявок, одобренные, закрывашки',    adminOnly: false },
+      { id: 'bp-client-statement', label: 'Заявления клиентов',   desc: 'От кого, статус, кто разобрал',           adminOnly: false },
+      { id: 'refunds',             label: 'Возвраты',             desc: 'Выполненные и отклонённые заявки',         adminOnly: false },
     ],
   },
 ];
@@ -249,6 +261,11 @@ export default function ReportsPage() {
       {section === 'dietitian'       && <DietitianSection />}
       {section === 'dietitian_work'  && <DietitianWorkSection />}
       {section === 'refunds'         && <RefundsSection />}
+      {section === 'bp-checkin'          && <BpReportSection process="checkin" />}
+      {section === 'bp-z-report'         && <BpReportSection process="z_report" />}
+      {section === 'bp-shift-accept'     && <BpReportSection process="shift_accept" />}
+      {section === 'bp-expense'          && <BpReportSection process="expense" />}
+      {section === 'bp-client-statement' && <BpReportSection process="client_statement" />}
     </div>
   );
 }
@@ -5106,6 +5123,143 @@ function RefundsSection() {
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+// ── BP Reports section ─────────────────────────────────────────────────────────
+
+type BpCard = Record<string, unknown>;
+
+function fmtBpDate(d: unknown): string {
+  if (!d) return '—';
+  return String(d);
+}
+function fmtBpMoney(n: unknown): string {
+  if (n === null || n === undefined || n === '') return '—';
+  return Number(n).toLocaleString('ru') + ' ₸';
+}
+function fmtBpDT(iso: unknown): string {
+  if (!iso) return '—';
+  const d = new Date(new Date(String(iso)).getTime() + 5 * 3600_000);
+  return `${String(d.getUTCDate()).padStart(2,'0')}.${String(d.getUTCMonth()+1).padStart(2,'0')}.${d.getUTCFullYear()} ${String(d.getUTCHours()).padStart(2,'0')}:${String(d.getUTCMinutes()).padStart(2,'0')}`;
+}
+
+function BpReportSection({ process }: { process: BpProcess }) {
+  const navigate = useNavigate();
+  const cfg = BP_PROCESS_MAP.get(process)!;
+  const [from, setFrom] = useState(monthStart);
+  const [to, setTo]     = useState(today);
+  const [stage, setStage] = useState('');
+  const [onlyDisc, setOnlyDisc] = useState(false);
+  const [rows, setRows] = useState<BpCard[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({ from, to });
+      if (stage) params.set('stage', stage);
+      if (onlyDisc) params.set('discrepancy', 'true');
+      const r = await fetch(`/kviz/api/bp/reports/${process}?${params}`, { credentials: 'include' });
+      setRows(r.ok ? await r.json() : []);
+    } catch {} finally { setLoading(false); }
+  }, [process, from, to, stage, onlyDisc]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  function openCard(id: string) {
+    navigate(`/crm/bp/${process}?card=${id}`);
+  }
+
+  function exportXlsx() {
+    const ws = XLSX.utils.json_to_sheet(rows.map(r => ({
+      '№': r.no, 'Дата': fmtBpDate(r.card_date), 'Сотрудник': r.subject_name, 'Автор': r.author_name,
+      'Стадия': BP_STAGE_LABELS[String(r.stage) as BpStage] ?? r.stage,
+      'Сумма': r.amount ?? '', 'Название': r.title ?? '', 'Расхождение': r.has_discrepancy ? 'да' : '',
+      'Решение': r.decided_name ?? '', 'Комментарий решения': r.decision_comment ?? '',
+    })));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, cfg.label.slice(0, 31));
+    XLSX.writeFile(wb, `${process}_report.xlsx`);
+  }
+
+  const hasDisc = ['z_report','shift_accept'].includes(process);
+
+  return (
+    <div style={{ padding: '0 16px 32px' }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16, alignItems: 'center' }}>
+        <input type="date" value={from} onChange={e => setFrom(e.target.value)} style={cs.dateInp} />
+        <span style={{ color: 'var(--text-2)' }}>—</span>
+        <input type="date" value={to} onChange={e => setTo(e.target.value)} style={cs.dateInp} />
+        <select value={stage} onChange={e => setStage(e.target.value)}
+          style={{ ...cs.dateInp, minWidth: 160 }}>
+          <option value="">Все стадии</option>
+          {cfg.stages.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}
+        </select>
+        {hasDisc && (
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+            <input type="checkbox" checked={onlyDisc} onChange={e => setOnlyDisc(e.target.checked)} />
+            Только с расхождением
+          </label>
+        )}
+        <button onClick={exportXlsx} style={{ ...cs.navBtn, marginLeft: 'auto', fontSize: 12 }}>↓ Excel</button>
+      </div>
+
+      {loading && <div style={{ color: 'var(--text-2)', fontSize: 14 }}>Загрузка…</div>}
+      {!loading && rows.length === 0 && <div style={{ color: 'var(--text-3)', fontSize: 14 }}>Нет данных за период</div>}
+
+      {!loading && rows.length > 0 && (
+        <div style={{ overflowX: 'auto' }}>
+          <table style={cs.table}>
+            <thead>
+              <tr>
+                <th style={cs.th}>№</th>
+                <th style={cs.th}>Дата</th>
+                <th style={cs.th}>Сотрудник</th>
+                {process === 'expense' && <th style={cs.th}>Название</th>}
+                {(process === 'z_report' || process === 'shift_accept') && <th style={cs.th}>По отчёту</th>}
+                {process === 'expense' && <th style={cs.th}>Сумма</th>}
+                {hasDisc && <th style={cs.th}>Расхождение</th>}
+                <th style={cs.th}>Стадия</th>
+                <th style={cs.th}>Решение принял</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <tr key={String(r.id)} style={{ ...cs.tr, background: i % 2 ? 'var(--surface-2)' : 'var(--surface)', cursor: 'pointer' }}
+                  onClick={() => openCard(String(r.id))}>
+                  <td style={cs.td}>#{String(r.no)}</td>
+                  <td style={cs.td}>{fmtBpDate(r.card_date)}</td>
+                  <td style={{ ...cs.td, textAlign: 'left' }}>{String(r.subject_name ?? r.author_name ?? '—')}</td>
+                  {process === 'expense' && <td style={{ ...cs.td, textAlign: 'left' }}>{String(r.title ?? '—')}</td>}
+                  {(process === 'z_report' || process === 'shift_accept') && <td style={cs.td}>{fmtBpMoney(r.amount)}</td>}
+                  {process === 'expense' && <td style={cs.td}>{fmtBpMoney(r.amount)}</td>}
+                  {hasDisc && <td style={cs.td}>{r.has_discrepancy ? <span style={{ color: 'var(--danger)', fontWeight: 700 }}>Да</span> : '—'}</td>}
+                  <td style={cs.td}>
+                    <span style={{ padding: '2px 7px', borderRadius: 4, background: 'var(--surface-2)', fontSize: 12, fontWeight: 600 }}>
+                      {BP_STAGE_LABELS[String(r.stage) as BpStage] ?? String(r.stage)}
+                    </span>
+                  </td>
+                  <td style={{ ...cs.td, fontSize: 12 }}>{String(r.decided_name ?? '—')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Totals for expense */}
+      {process === 'expense' && rows.length > 0 && (
+        <div style={{ marginTop: 12, fontSize: 13, color: 'var(--text-2)', display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+          <span>Всего заявок: <b style={{ color: 'var(--text)' }}>{rows.length}</b></span>
+          <span>Одобрено: <b style={{ color: 'var(--text)' }}>{fmtBpMoney(rows.filter(r => ['approved','wait_docs','review','clarify','success'].includes(String(r.stage))).reduce((s, r) => s + Number(r.amount ?? 0), 0))}</b></span>
+          <span>В «Успехе»: <b style={{ color: 'var(--text)' }}>{fmtBpMoney(rows.filter(r => r.stage === 'success').reduce((s, r) => s + Number(r.amount ?? 0), 0))}</b></span>
+        </div>
+      )}
+
+      {/* Show update time */}
+      <div style={{ marginTop: 12, fontSize: 11, color: 'var(--text-3)' }}>{fmtBpDT(new Date().toISOString())}</div>
     </div>
   );
 }

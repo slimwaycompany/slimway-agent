@@ -1,0 +1,567 @@
+import { Router } from 'express';
+import multer from 'multer';
+import { randomUUID } from 'crypto';
+import { supabase } from '../db/supabase';
+import { getSessionWithPerms, can } from './auth';
+import { emitLive } from '../core/liveBus';
+import { notify } from '../lib/notify';
+import { BP_PROCESS_MAP, type BpProcess, type BpStage } from '../core/bpProcesses';
+
+const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+
+type Row = Record<string, unknown>;
+
+function yekToday() {
+  const d = new Date(Date.now() + 5 * 3600_000);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth()+1)}-${p(d.getUTCDate())}`;
+}
+
+function tableCheck(err: unknown): boolean {
+  const msg = String((err as Row).message ?? (err as Row).code ?? err);
+  return msg.includes('relation "public.bp_cards" does not exist') || msg.includes('42P01');
+}
+
+async function signFiles(files: Row[]): Promise<Row[]> {
+  if (!files.length) return files;
+  return Promise.all(files.map(async f => {
+    if (!f.path) return f;
+    const { data } = await supabase.storage.from('bp-files').createSignedUrl(String(f.path), 600);
+    return { ...f, url: data?.signedUrl ?? '' };
+  }));
+}
+
+// Collect user IDs with a specific perm key (edit level) for a branch
+async function usersWithPerm(permKey: string): Promise<string[]> {
+  const { data } = await supabase.from('app_user_permissions')
+    .select('user_id').eq('perm_key', permKey).eq('level', 'edit');
+  if (!data?.length) return [];
+  const ids = (data as Row[]).map(r => String(r.user_id));
+  // Also get users whose position_id has this perm
+  return ids;
+}
+
+export function buildBpRouter(): Router {
+  const r = Router();
+
+  // ── Helpers / meta ──────────────────────────────────────────────────────────
+
+  // GET /kviz/api/bp/users — users of this branch for pickers
+  r.get('/kviz/api/bp/users', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      const { data } = await supabase.from('app_users')
+        .select('id,display_name,role').eq('is_active', true).order('display_name');
+      res.json(data ?? []);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // GET /kviz/api/bp/shifts/closed-last — last closed cash shift (for Z-report)
+  r.get('/kviz/api/bp/shifts/closed-last', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      const { data } = await supabase.from('crm_cash_shifts')
+        .select('id,number,closing_no,closed_at,expected_cash,counted_cash,closing_doc')
+        .eq('branch_id', BRANCH_ID).eq('status', 'closed')
+        .order('closed_at', { ascending: false }).limit(7);
+      res.json(data ?? []);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // GET /kviz/api/bp/badges — pending cards per process for badge
+  r.get('/kviz/api/bp/badges', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      // Count cards where user is approver and card is in a stage needing approval
+      const processes = ['checkin', 'z_report', 'shift_accept', 'expense', 'client_statement'];
+      const result: Record<string, number> = {};
+      for (const proc of processes) {
+        const cfg = BP_PROCESS_MAP.get(proc as BpProcess);
+        if (!cfg) continue;
+        if (!can(session, cfg.approvePerm, 'edit') && session.role !== 'admin') continue;
+        // Stages that have outgoing approver transitions
+        const approverStages = Object.entries(cfg.transitions)
+          .filter(([, txs]) => (txs ?? []).some(t => t.who === 'approver'))
+          .map(([s]) => s);
+        if (!approverStages.length) continue;
+        const { count } = await supabase.from('bp_cards')
+          .select('id', { count: 'exact', head: true })
+          .eq('process', proc).eq('branch_id', BRANCH_ID)
+          .in('stage', approverStages).eq('is_deleted', false);
+        result[proc] = count ?? 0;
+      }
+      res.json(result);
+    } catch (e) { res.json({}); }
+  });
+
+  // ── Cards list ───────────────────────────────────────────────────────────────
+
+  r.get('/kviz/api/bp/:process/cards', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const proc = req.params.process as BpProcess;
+    const cfg = BP_PROCESS_MAP.get(proc);
+    if (!cfg) { res.status(404).json({ error: 'Процесс не найден' }); return; }
+    if (!can(session, cfg.basePerm, 'view') && !can(session, cfg.approvePerm, 'view') && session.role !== 'admin') {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    try {
+      let q = supabase.from('bp_cards').select('*')
+        .eq('process', proc).eq('branch_id', BRANCH_ID).eq('is_deleted', false)
+        .order('card_date', { ascending: false }).order('created_at', { ascending: false });
+      if (req.query.from)       q = q.gte('card_date', String(req.query.from));
+      if (req.query.to)         q = q.lte('card_date', String(req.query.to));
+      if (req.query.subject)    q = q.ilike('subject_name', `%${req.query.subject}%`);
+      if (req.query.author)     q = q.ilike('author_name', `%${req.query.author}%`);
+      if (req.query.stage)      q = q.eq('stage', String(req.query.stage));
+      const { data, error } = await q.limit(500);
+      if (error) {
+        if (tableCheck(error)) { res.status(503).json({ error: 'Не выполнен SQL-131' }); return; }
+        res.status(500).json({ error: error.message }); return;
+      }
+      // Sign file URLs
+      const cards = await Promise.all((data ?? []).map(async (card: Row) => ({
+        ...card,
+        files: await signFiles((card.files as Row[]) ?? []),
+      })));
+      res.json(cards);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Single card ──────────────────────────────────────────────────────────────
+
+  r.get('/kviz/api/bp/cards/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      const { data: card, error } = await supabase.from('bp_cards').select('*').eq('id', req.params.id).single();
+      if (error || !card) { res.status(404).json({ error: 'Карточка не найдена' }); return; }
+      const cfg = BP_PROCESS_MAP.get((card as Row).process as BpProcess);
+      if (!cfg) { res.status(400).json({ error: 'Неизвестный процесс' }); return; }
+      if (!can(session, cfg.basePerm, 'view') && !can(session, cfg.approvePerm, 'view') && session.role !== 'admin') {
+        res.status(403).json({ error: 'Нет прав' }); return;
+      }
+      const { data: events } = await supabase.from('bp_card_events')
+        .select('*').eq('card_id', req.params.id).order('created_at');
+      const signedCard = { ...card, files: await signFiles((card as Row).files as Row[] ?? []) };
+      res.json({ card: signedCard, events: events ?? [] });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Create card ──────────────────────────────────────────────────────────────
+
+  r.post('/kviz/api/bp/cards', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const b = req.body as Row;
+    const proc = String(b.process ?? '') as BpProcess;
+    const cfg = BP_PROCESS_MAP.get(proc);
+    if (!cfg) { res.status(400).json({ error: 'Неизвестный процесс' }); return; }
+    if (!can(session, cfg.basePerm, 'edit') && session.role !== 'admin') {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    try {
+      const today = yekToday();
+      const insert: Row = {
+        process:         proc,
+        stage:           'new',
+        branch_id:       BRANCH_ID,
+        author_user_id:  session.id,
+        author_name:     session.display_name,
+        subject_user_id: b.subject_user_id ?? session.id,
+        subject_name:    b.subject_name ?? session.display_name,
+        manager_user_id: b.manager_user_id ?? null,
+        client_id:       b.client_id ?? null,
+        staff_shift_id:  b.staff_shift_id ?? null,
+        cash_shift_id:   b.cash_shift_id ?? null,
+        card_date:       b.card_date ?? today,
+        amount:          b.amount ?? null,
+        title:           b.title ?? null,
+        data:            b.data ?? {},
+        files:           b.files ?? [],
+        has_discrepancy: b.has_discrepancy ?? false,
+      };
+
+      // Check uniqueness for z_report (one card per cash_shift)
+      if (proc === 'z_report' && insert.cash_shift_id) {
+        const { data: existing } = await supabase.from('bp_cards')
+          .select('id,no').eq('process', 'z_report').eq('cash_shift_id', insert.cash_shift_id as string).eq('is_deleted', false).maybeSingle();
+        if (existing) {
+          res.status(409).json({ error: `Карточка Z-отчёта для этой смены уже есть (№${(existing as Row).no})`, existing_id: (existing as Row).id });
+          return;
+        }
+      }
+
+      const { data: card, error } = await supabase.from('bp_cards').insert(insert).select().single();
+      if (error) {
+        if (tableCheck(error)) { res.status(503).json({ error: 'Не выполнен SQL-131' }); return; }
+        res.status(500).json({ error: error.message }); return;
+      }
+
+      await supabase.from('bp_card_events').insert({
+        card_id: (card as Row).id, kind: 'created',
+        user_id: session.id, user_name: session.display_name,
+      });
+
+      supabase.from('crm_audit_log').insert({
+        entity_type: 'bp_card', entity_id: String((card as Row).id),
+        action: 'create', by_name: session.display_name, data: insert,
+      });
+
+      // Notify approvers
+      try {
+        const approvers = await usersWithPerm(cfg.approvePerm);
+        if (approvers.length) {
+          await notify(approvers, {
+            kind: 'bp_new',
+            title: `Новая карточка: ${cfg.label}`,
+            body: String(insert.title ?? insert.subject_name ?? ''),
+            link: `/kviz/crm/bp/${proc}?card=${(card as Row).id}`,
+            entity_type: 'bp_card', entity_id: String((card as Row).id),
+          });
+        }
+      } catch { /* non-fatal */ }
+
+      emitLive({ topic: 'bp.changed', id: String((card as Row).id) });
+      res.json(card);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Update card fields ───────────────────────────────────────────────────────
+
+  r.patch('/kviz/api/bp/cards/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      const { data: card, error: ce } = await supabase.from('bp_cards').select('*').eq('id', req.params.id).single();
+      if (ce || !card) { res.status(404).json({ error: 'Карточка не найдена' }); return; }
+      const cfg = BP_PROCESS_MAP.get((card as Row).process as BpProcess)!;
+      const isAuthor = (card as Row).author_user_id === session.id || (card as Row).subject_user_id === session.id;
+      const isApprover = can(session, cfg.approvePerm, 'edit') || session.role === 'admin';
+      if (!isAuthor && !isApprover) { res.status(403).json({ error: 'Нет прав' }); return; }
+
+      const b = req.body as Row;
+      const allowed: Row = {};
+      const editableStages = ['new', 'rework', 'wait_docs', 'clarify'];
+      const canEdit = editableStages.includes(String((card as Row).stage)) && isAuthor;
+      if (!canEdit && !isApprover) { res.status(403).json({ error: 'Редактирование недоступно на этой стадии' }); return; }
+
+      const diff: Row = {};
+      const editFields = ['data', 'title', 'amount', 'has_discrepancy', 'subject_user_id', 'subject_name', 'manager_user_id', 'cash_shift_id'];
+      for (const f of editFields) {
+        if (b[f] !== undefined && JSON.stringify(b[f]) !== JSON.stringify((card as Row)[f])) {
+          diff[f] = { from: (card as Row)[f], to: b[f] };
+          allowed[f] = b[f];
+        }
+      }
+      if (!Object.keys(allowed).length) { res.json(card); return; }
+
+      allowed.updated_at = new Date().toISOString();
+      await supabase.from('bp_cards').update(allowed).eq('id', req.params.id);
+
+      await supabase.from('bp_card_events').insert({
+        card_id: req.params.id, kind: 'edited',
+        user_id: session.id, user_name: session.display_name, diff,
+      });
+
+      emitLive({ topic: 'bp.changed', id: req.params.id });
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Move stage ───────────────────────────────────────────────────────────────
+
+  r.post('/kviz/api/bp/cards/:id/move', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      const { data: card, error: ce } = await supabase.from('bp_cards').select('*').eq('id', req.params.id).single();
+      if (ce || !card) { res.status(404).json({ error: 'Карточка не найдена' }); return; }
+      const cfg = BP_PROCESS_MAP.get((card as Row).process as BpProcess)!;
+
+      const b = req.body as { to_stage: BpStage; comment?: string };
+      const toStage = b.to_stage;
+      const fromStage = String((card as Row).stage) as BpStage;
+      const transitions = cfg.transitions[fromStage] ?? [];
+      const tx = transitions.find(t => t.to === toStage);
+      if (!tx) {
+        res.status(400).json({ error: `Переход ${fromStage}→${toStage} недопустим` }); return;
+      }
+
+      const isApprover = (can(session, cfg.approvePerm, 'edit') || session.role === 'admin');
+      const isAuthorSubject = (card as Row).author_user_id === session.id || (card as Row).subject_user_id === session.id;
+
+      if (tx.who === 'approver' && !isApprover) {
+        res.status(403).json({ error: 'Только проверяющий' }); return;
+      }
+      if (tx.who === 'author' && !isAuthorSubject) {
+        res.status(403).json({ error: 'Только автор или исполнитель' }); return;
+      }
+      // Cannot approve own card (unless admin)
+      if (tx.who === 'approver' && isAuthorSubject && session.role !== 'admin') {
+        res.status(403).json({ error: 'Нельзя проверять свою заявку' }); return;
+      }
+      if (tx.requireComment && !b.comment?.trim()) {
+        res.status(400).json({ error: 'Необходим комментарий' }); return;
+      }
+      if (tx.requireFile) {
+        const files = (card as Row).files as Row[] ?? [];
+        // Must have files uploaded after last approval
+        const { data: evts } = await supabase.from('bp_card_events')
+          .select('kind,created_at').eq('card_id', req.params.id)
+          .in('kind', ['moved']).order('created_at', { ascending: false }).limit(10);
+        const lastApprovedAt = (evts as Row[] ?? []).find(e => {
+          const toS = (e as Row).to_stage as string;
+          return toS === 'approved' || toS === 'clarify';
+        })?.created_at as string | undefined;
+        const hasNewFile = lastApprovedAt
+          ? files.some(f => new Date(String(f.uploaded_at)).getTime() > new Date(lastApprovedAt).getTime())
+          : files.length > 0;
+        if (!hasNewFile) { res.status(400).json({ error: 'Необходим хотя бы один прикреплённый документ' }); return; }
+      }
+
+      const now = new Date().toISOString();
+      const updateFields: Row = {
+        stage: toStage, stage_changed_at: now, updated_at: now,
+      };
+      if (toStage === 'success' || toStage === 'rejected' || toStage === 'approved') {
+        updateFields.decided_by = session.id;
+        updateFields.decided_name = session.display_name;
+        updateFields.decided_at = now;
+        if (b.comment) updateFields.decision_comment = b.comment;
+      }
+      await supabase.from('bp_cards').update(updateFields).eq('id', req.params.id);
+
+      await supabase.from('bp_card_events').insert({
+        card_id: req.params.id, kind: 'moved',
+        from_stage: fromStage, to_stage: toStage,
+        text: b.comment ?? null,
+        user_id: session.id, user_name: session.display_name,
+      });
+
+      supabase.from('crm_audit_log').insert({
+        entity_type: 'bp_card', entity_id: req.params.id,
+        action: `move_${fromStage}_${toStage}`, by_name: session.display_name,
+      });
+
+      // Notify author/subject of stage change
+      try {
+        const notifyIds: string[] = [];
+        if ((card as Row).author_user_id && (card as Row).author_user_id !== session.id)
+          notifyIds.push(String((card as Row).author_user_id));
+        if ((card as Row).subject_user_id && (card as Row).subject_user_id !== session.id
+          && (card as Row).subject_user_id !== (card as Row).author_user_id)
+          notifyIds.push(String((card as Row).subject_user_id));
+        if (notifyIds.length) {
+          await notify(notifyIds, {
+            kind: 'bp_stage',
+            title: `${cfg.label}: стадия изменена`,
+            body: `${BP_STAGE_LABELS_MAP[fromStage]} → ${BP_STAGE_LABELS_MAP[toStage]}${b.comment ? ': ' + b.comment : ''}`,
+            link: `/kviz/crm/bp/${(card as Row).process}?card=${req.params.id}`,
+            entity_type: 'bp_card', entity_id: req.params.id,
+          });
+        }
+      } catch { /* non-fatal */ }
+
+      emitLive({ topic: 'bp.changed', id: req.params.id });
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Add comment ──────────────────────────────────────────────────────────────
+
+  r.post('/kviz/api/bp/cards/:id/comment', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      const { data: card, error: ce } = await supabase.from('bp_cards').select('process,author_user_id,subject_user_id').eq('id', req.params.id).single();
+      if (ce || !card) { res.status(404).json({ error: 'Карточка не найдена' }); return; }
+      const cfg = BP_PROCESS_MAP.get((card as Row).process as BpProcess)!;
+      const hasAccess = can(session, cfg.basePerm, 'view') || can(session, cfg.approvePerm, 'view') || session.role === 'admin';
+      if (!hasAccess) { res.status(403).json({ error: 'Нет прав' }); return; }
+
+      const text = String((req.body as Row).text ?? '').trim();
+      if (!text) { res.status(400).json({ error: 'Комментарий не может быть пустым' }); return; }
+
+      await supabase.from('bp_card_events').insert({
+        card_id: req.params.id, kind: 'comment',
+        text, user_id: session.id, user_name: session.display_name,
+      });
+      await supabase.from('bp_cards').update({ updated_at: new Date().toISOString() }).eq('id', req.params.id);
+
+      // Notify other side
+      try {
+        const isApprover = can(session, cfg.approvePerm, 'edit') || session.role === 'admin';
+        const otherIds: string[] = [];
+        if (isApprover) {
+          if ((card as Row).author_user_id) otherIds.push(String((card as Row).author_user_id));
+          if ((card as Row).subject_user_id && (card as Row).subject_user_id !== (card as Row).author_user_id)
+            otherIds.push(String((card as Row).subject_user_id));
+        } else {
+          const approvers = await usersWithPerm(cfg.approvePerm);
+          otherIds.push(...approvers);
+        }
+        const toNotify = otherIds.filter(id => id !== session.id);
+        if (toNotify.length) {
+          await notify(toNotify, {
+            kind: 'bp_comment',
+            title: `${cfg.label}: новый комментарий`,
+            body: text.slice(0, 100),
+            link: `/kviz/crm/bp/${(card as Row).process}?card=${req.params.id}`,
+            entity_type: 'bp_card', entity_id: req.params.id,
+          });
+        }
+      } catch { /* non-fatal */ }
+
+      emitLive({ topic: 'bp.changed', id: req.params.id });
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── File upload ──────────────────────────────────────────────────────────────
+
+  r.post('/kviz/api/bp/cards/:id/files', upload.single('file'), async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!req.file) { res.status(400).json({ error: 'Файл не прикреплён' }); return; }
+    try {
+      const { data: card, error: ce } = await supabase.from('bp_cards').select('*').eq('id', req.params.id).single();
+      if (ce || !card) { res.status(404).json({ error: 'Карточка не найдена' }); return; }
+      const cfg = BP_PROCESS_MAP.get((card as Row).process as BpProcess)!;
+      const isAuthor = (card as Row).author_user_id === session.id || (card as Row).subject_user_id === session.id;
+      const isApprover = can(session, cfg.approvePerm, 'edit') || session.role === 'admin';
+      if (!isAuthor && !isApprover) { res.status(403).json({ error: 'Нет прав' }); return; }
+
+      const { originalname, mimetype, buffer } = req.file;
+      const ext = originalname.split('.').pop()?.toLowerCase() || 'bin';
+      const allowed = ['jpg','jpeg','png','webp','heic','pdf'];
+      if (!allowed.includes(ext)) { res.status(400).json({ error: 'Поддерживаются jpg/png/webp/heic/pdf' }); return; }
+      const path = `${(card as Row).process}/${req.params.id}/${randomUUID()}.${ext}`;
+
+      const { error: uploadErr } = await supabase.storage.from('bp-files').upload(path, buffer, { contentType: mimetype });
+      if (uploadErr) {
+        const msg = uploadErr.message.includes('bucket') || uploadErr.message.includes('not found')
+          ? 'Создайте bucket bp-files в Supabase Storage (private)'
+          : uploadErr.message;
+        res.status(500).json({ error: msg }); return;
+      }
+
+      const fileEntry: Row = {
+        path, name: originalname, type: mimetype, size: buffer.length,
+        uploaded_by: session.display_name, uploaded_at: new Date().toISOString(),
+      };
+      const files = [...((card as Row).files as Row[] ?? []), fileEntry];
+      await supabase.from('bp_cards').update({ files, updated_at: new Date().toISOString() }).eq('id', req.params.id);
+
+      await supabase.from('bp_card_events').insert({
+        card_id: req.params.id, kind: 'file_added',
+        text: originalname, user_id: session.id, user_name: session.display_name,
+      });
+
+      const { data: su } = await supabase.storage.from('bp-files').createSignedUrl(path, 600);
+      emitLive({ topic: 'bp.changed', id: req.params.id });
+      res.json({ ...fileEntry, url: su?.signedUrl ?? '' });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── File delete ──────────────────────────────────────────────────────────────
+
+  r.delete('/kviz/api/bp/cards/:id/files/:idx', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      const { data: card, error: ce } = await supabase.from('bp_cards').select('*').eq('id', req.params.id).single();
+      if (ce || !card) { res.status(404).json({ error: 'Карточка не найдена' }); return; }
+      const cfg = BP_PROCESS_MAP.get((card as Row).process as BpProcess)!;
+      const isAuthor = (card as Row).author_user_id === session.id || (card as Row).subject_user_id === session.id;
+      const isApprover = can(session, cfg.approvePerm, 'edit') || session.role === 'admin';
+      const editableStages: BpStage[] = ['new', 'rework', 'wait_docs', 'clarify'];
+      if (!editableStages.includes((card as Row).stage as BpStage) && !isApprover) {
+        res.status(403).json({ error: 'Нельзя удалять файлы на этой стадии' }); return;
+      }
+      if (!isAuthor && !isApprover) { res.status(403).json({ error: 'Нет прав' }); return; }
+
+      const idx = Number(req.params.idx);
+      const files = [...((card as Row).files as Row[] ?? [])];
+      if (idx < 0 || idx >= files.length) { res.status(404).json({ error: 'Файл не найден' }); return; }
+      const removed = files.splice(idx, 1)[0];
+
+      await supabase.storage.from('bp-files').remove([String(removed.path)]).catch(() => {});
+      await supabase.from('bp_cards').update({ files, updated_at: new Date().toISOString() }).eq('id', req.params.id);
+      await supabase.from('bp_card_events').insert({
+        card_id: req.params.id, kind: 'file_removed',
+        text: String(removed.name), user_id: session.id, user_name: session.display_name,
+      });
+
+      emitLive({ topic: 'bp.changed', id: req.params.id });
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Reports ──────────────────────────────────────────────────────────────────
+
+  r.get('/kviz/api/bp/reports/:process', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const proc = req.params.process as BpProcess;
+    const reportPerm = `reports.bp_${proc}`;
+    if (!can(session, reportPerm, 'view') && session.role !== 'admin') {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    try {
+      let q = supabase.from('bp_cards').select('*,bp_card_events(kind,from_stage,to_stage,text,user_name,created_at)')
+        .eq('process', proc).eq('branch_id', BRANCH_ID)
+        .order('card_date', { ascending: false }).order('created_at', { ascending: false });
+      if (req.query.from)    q = q.gte('card_date', String(req.query.from));
+      if (req.query.to)      q = q.lte('card_date', String(req.query.to));
+      if (req.query.subject) q = q.ilike('subject_name', `%${req.query.subject}%`);
+      if (req.query.stage)   q = q.eq('stage', String(req.query.stage));
+      if (req.query.discrepancy === 'true') q = q.eq('has_discrepancy', true);
+      const { data, error } = await q.limit(500);
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      res.json(data ?? []);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  return r;
+}
+
+// Map for notification text (avoid importing full bpProcesses to keep this file leaner)
+const BP_STAGE_LABELS_MAP: Record<string, string> = {
+  new: 'Новые', review: 'На проверке', rework: 'На доработке', success: 'Успех',
+  considering: 'На рассмотрении', approved: 'Одобрено', wait_docs: 'Ждёт закрывашку',
+  clarify: 'Выяснение', in_work: 'В работе', rejected: 'Отказ',
+};
+
+// Called from shifts.ts after shift start to auto-create checkin card
+export async function createCheckinCard(shiftId: string, userId: string, userName: string, shiftDate: string): Promise<void> {
+  try {
+    const { error } = await supabase.from('bp_cards').insert({
+      process: 'checkin', stage: 'new', branch_id: BRANCH_ID,
+      author_user_id: userId, author_name: userName,
+      subject_user_id: userId, subject_name: userName,
+      staff_shift_id: shiftId, card_date: shiftDate,
+      data: {}, files: [],
+    });
+    if (error) console.warn('[bp] createCheckinCard failed:', error.message);
+  } catch (e) { console.warn('[bp] createCheckinCard error:', e); }
+}
+
+// Called from shifts.ts after shift end to update checkin card data
+export async function updateCheckinCard(shiftId: string, endedAt: string, autoClose: boolean, leftEarlyMinutes?: number): Promise<void> {
+  try {
+    const { data: card } = await supabase.from('bp_cards').select('id,data').eq('process', 'checkin').eq('staff_shift_id', shiftId).maybeSingle();
+    if (!card) return;
+    const data = { ...((card as Row).data as Row ?? {}), ended_at: endedAt, auto_closed: autoClose, left_early_minutes: leftEarlyMinutes ?? null };
+    await supabase.from('bp_cards').update({ data, updated_at: new Date().toISOString() }).eq('id', (card as Row).id);
+    await supabase.from('bp_card_events').insert({
+      card_id: (card as Row).id, kind: 'edited',
+      diff: { ended_at: { from: null, to: endedAt }, auto_closed: { from: null, to: autoClose } },
+      user_name: 'Система',
+    });
+  } catch (e) { console.warn('[bp] updateCheckinCard error:', e); }
+}

@@ -366,81 +366,23 @@ export default function ManagerPage() {
         </div>
       </div>
 
-      {/* Shift block */}
-      {shiftData !== null && (
-        <div style={s.shiftBlock}>
-          {shiftData.my_shift?.status === 'open' ? (
-            <>
-              <div style={s.shiftActive}>
-                На смене с {fmtHHMM(shiftData.my_shift.started_at)} · {fmtDuration(shiftData.my_shift.started_at)}
-              </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {checkinStatus?.trusted && !(checkinStatus.hide_on_mobile && window.innerWidth <= 640) && (
-                <button style={s.btnCheckinOut} onClick={() => openCheckinModal('out')}>Отметиться</button>
-              )}
-              {!confirmEnd ? (
-                <button style={s.btnEndShift} onClick={() => setConfirmEnd(true)}>Закончить смену</button>
-              ) : (
-                <div>
-                  <input
-                    style={s.shiftInput}
-                    placeholder="Комментарий к закрытию (необязательно)"
-                    value={commentEnd}
-                    onChange={e => setCommentEnd(e.target.value)}
-                  />
-                  <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                    <button style={s.btnEndConfirm} disabled={shiftBusy} onClick={endShift}>
-                      {shiftBusy ? '...' : 'Подтвердить'}
-                    </button>
-                    <button style={s.btnCancelEnd} onClick={() => { setConfirmEnd(false); setCommentEnd(''); }}>
-                      Отмена
-                    </button>
-                  </div>
-                </div>
-              )}
-              {shiftErr && <div style={s.shiftErr}>{shiftErr}</div>}
-              </div>
-            </>
-          ) : (
-            <>
-              <div style={s.shiftInactive}>Вы не на смене</div>
-              <div style={s.shiftForm}>
-                {shiftUsers.length > 0 && (
-                  <select style={s.shiftSelect} value={replacing} onChange={e => setReplacing(e.target.value)}>
-                    <option value="">Замена (необязательно)</option>
-                    {shiftUsers.map(u => <option key={u.id} value={u.display_name}>{u.display_name}</option>)}
-                  </select>
-                )}
-                <input
-                  style={s.shiftInput}
-                  placeholder="Комментарий (необязательно)"
-                  value={commentStart}
-                  onChange={e => setCommentStart(e.target.value)}
-                />
-                <button style={s.btnStartShift} disabled={shiftBusy} onClick={startShift}>
-                  {shiftBusy ? '...' : 'Начать смену'}
-                </button>
-              </div>
-              {shiftErr && <div style={s.shiftErr}>{shiftErr}</div>}
-            </>
-          )}
-          {shiftData.on_shift.length > 0 && (
-            <div style={s.onShift}>
-              Сейчас на смене: {shiftData.on_shift.map(ws => `${ws.name} (с ${fmtHHMM(ws.started_at)})`).join(', ')}
-            </div>
-          )}
-        </div>
-      )}
+      {/* Shift: переехало в Бизнес-процессы */}
+      <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)', background: 'var(--surface)' }}>
+        <a href="/kviz/crm/bp/checkin"
+          style={{ color: 'var(--primary)', fontSize: 13, fontWeight: 600, textDecoration: 'none' }}>
+          Отметка на смене → Бизнес-процессы
+        </a>
+      </div>
 
-      {/* Check-in modal */}
-      {checkinOpen && (
-        <div style={s.ciOverlay} onClick={closeCheckinModal}>
-          <div style={s.ciModal} onClick={e => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-              <div style={{ fontSize: 16, fontWeight: 700 }}>{checkinForShiftStart ? '📸 Начать смену' : checkinOpen === 'in' ? '📸 Пришла на смену' : '👋 Ушла со смены'}</div>
-              <button style={s.iconBtn} onClick={closeCheckinModal}>✕</button>
+      {/* REMOVED: Check-in modal (moved to BP checkin board) */}
+      {false && (
+        <div onClick={undefined}>
+          <div onClick={undefined}>
+            <div>
+              <div></div>
+              <button></button>
             </div>
-            {checkinOk ? (
+            {false ? (
               <div style={{ textAlign: 'center', color: 'var(--success)', fontSize: 15, fontWeight: 700, padding: '20px 0' }}>✓ Отметка принята</div>
             ) : checkinOpen === 'out' ? (
               /* Departure: no camera, just confirm */

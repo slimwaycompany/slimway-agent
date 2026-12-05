@@ -21,6 +21,7 @@ import { buildTvRouter } from './tv';
 import { addLeadNote } from './fitbase';
 import { buildChatsRouter } from './chats';
 import { buildKbRouter } from './kb';
+import { buildBpRouter } from './bp';
 
 const CLIENT_DIST = path.resolve(process.cwd(), 'kviz', 'client', 'dist');
 
@@ -59,6 +60,7 @@ function topicFromPath(p: string): string | null {
   if (/\/crm\/kassa/.test(p) || /\/crm\/shifts/.test(p) || /\/crm\/checkout/.test(p) || /\/crm\/refund/.test(p)) return 'kassa';
   if (/\/crm\/plans/.test(p) || /\/crm\/plan-items/.test(p) || /\/crm\/promo-codes/.test(p) || /\/crm\/products/.test(p) || /\/crm\/payment-methods/.test(p)) return 'plans';
   if (/\/measure\//.test(p) || /\/inbody\//.test(p)) return 'measure';
+  if (/\/crm\/bp/.test(p)) return 'bp.changed';
   if (/\/crm\//.test(p)) return 'settings';
   return null;
 }
@@ -452,6 +454,7 @@ export function mountKvizRoutes(app: Application): void {
     app.use(buildTvRouter());
     app.use(buildChatsRouter());
     app.use(buildKbRouter());
+    app.use(buildBpRouter());
   } catch (e) {
     console.warn('[kviz] failed to mount routes:', (e as Error).message);
   }

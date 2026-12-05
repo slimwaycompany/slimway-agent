@@ -22,3 +22,9 @@ screenshot-*.png
 .playwright-mcp/
 /*.txt
 ~$*
+
+# Исходники для БЗ/канбана и софтфон (большие файлы, пароль SIP) — не коммитить
+templates/phoner/
+templates/База знаний/
+templates/канбан/
+caller/

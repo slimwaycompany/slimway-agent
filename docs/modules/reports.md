@@ -32,6 +32,10 @@
 
 ## Сделано (верхние записи)
 
+### 05.12.2026 · task 131 · Колонка «Бизнес-процессы» в Отчётах
+
+**`kviz/client/src/pages/reports/ReportsPage.tsx`**: добавлена 5-я колонка «Бизнес-процессы» в `REPORT_COLUMNS`; новый компонент `BpReportSection` (~120 строк) — фильтры (период, стадия, расхождение), таблица (№, Дата, Сотрудник, специфичные поля по процессу, Стадия, Решение принял), клик строки → переход в `/crm/bp/{process}?card={id}`, XLSX-экспорт. Секции: `bp-checkin`, `bp-z-report`, `bp-shift-accept`, `bp-expense` (с суммарным футером), `bp-client-statement`. Права: `reports.bp_{process}` view/edit.
+
 ### 04.12.2026 · 736f568 · task 128 · 1-е число не выходной в isDayOff
 
 **`src/http/metrics.ts`** (`isDayOff`, ~773) — дефолт при отсутствии записи в `metrics_day_input` изменён с `date === from` (1-е число → выходной) на `false`. `plan-fact` эндпоинт не затронут (там `dayOffSet.has(d)` — правильно).

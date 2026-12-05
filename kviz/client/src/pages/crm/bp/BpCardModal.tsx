@@ -1,0 +1,266 @@
+import { useState, useEffect, useRef } from 'react';
+import { apiGet, apiPost } from '../../../api';
+import { usePerm, useRole } from '../../../lib/permContext';
+import { toast } from '../../../lib/toast';
+import { type BpProcessConfig, type BpStage, type BpTransition, BP_STAGE_LABELS, BP_STAGE_COLORS, formatMoney } from './BpConfig';
+
+type Card = Record<string, unknown>;
+type Evt  = Record<string, unknown>;
+
+function formatDT(iso: string) {
+  const d = new Date(new Date(iso).getTime() + 5 * 3600_000);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getUTCDate())}.${p(d.getUTCMonth()+1)}.${d.getUTCFullYear()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+}
+
+function EventRow({ evt }: { evt: Evt }) {
+  const kind = String(evt.kind ?? '');
+  const labels: Record<string, string> = {
+    created: 'Создана', moved: 'Стадия изменена', edited: 'Отредактирована',
+    comment: 'Комментарий', file_added: 'Файл добавлен', file_removed: 'Файл удалён',
+  };
+  return (
+    <div style={{ display: 'flex', gap: 10, padding: '8px 0', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
+      <div style={{ color: 'var(--text-2)', minWidth: 120, fontSize: 12 }}>{String(evt.user_name ?? 'Система')}<br />{formatDT(String(evt.created_at))}</div>
+      <div>
+        <span style={{ fontWeight: 600, color: 'var(--text)' }}>{labels[kind] ?? kind}</span>
+        {kind === 'moved' && <span style={{ color: 'var(--text-2)' }}> {BP_STAGE_LABELS[String(evt.from_stage) as BpStage]} → {BP_STAGE_LABELS[String(evt.to_stage) as BpStage]}</span>}
+        {evt.text && kind !== 'comment' && <span style={{ color: 'var(--text-2)' }}> — {String(evt.text)}</span>}
+        {kind === 'comment' && <div style={{ marginTop: 2, color: 'var(--text)', whiteSpace: 'pre-wrap' }}>{String(evt.text)}</div>}
+      </div>
+    </div>
+  );
+}
+
+export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefresh }: {
+  cardId: string; initialCard: Card | null;
+  cfg: BpProcessConfig; onClose: () => void; onRefresh: () => void;
+}) {
+  const role = useRole();
+  const canApprove = usePerm(cfg.approvePerm, 'edit');
+  const [card, setCard] = useState<Card | null>(initialCard);
+  const [events, setEvents] = useState<Evt[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [comment, setComment] = useState('');
+  const [movingTo, setMovingTo] = useState<BpStage | null>(null);
+  const [sending, setSending] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  async function load() {
+    setLoading(true);
+    const data = await apiGet(`/api/bp/cards/${cardId}`);
+    if (data?.error) { toast.error(data.error); onClose(); return; }
+    setCard(data.card ?? null);
+    setEvents(data.events ?? []);
+    setLoading(false);
+  }
+
+  useEffect(() => { load(); }, [cardId]);
+
+  async function move(tx: BpTransition) {
+    if (tx.requireComment && !comment.trim()) { toast.error('Укажите комментарий'); return; }
+    setSending(true);
+    const r = await apiPost(`/api/bp/cards/${cardId}/move`, { to_stage: tx.to, comment: comment.trim() || undefined });
+    setSending(false);
+    if (r?.error) { toast.error(r.error); return; }
+    toast.success('Стадия обновлена');
+    setComment('');
+    setMovingTo(null);
+    await load(); onRefresh();
+  }
+
+  async function sendComment() {
+    if (!comment.trim()) return;
+    setSending(true);
+    const r = await apiPost(`/api/bp/cards/${cardId}/comment`, { text: comment.trim() });
+    setSending(false);
+    if (r?.error) { toast.error(r.error); return; }
+    setComment('');
+    await load(); onRefresh();
+  }
+
+  async function uploadFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const fd = new FormData(); fd.append('file', file);
+    setSending(true);
+    const r = await fetch(`/kviz/api/bp/cards/${cardId}/files`, { method: 'POST', credentials: 'include', body: fd }).then(x => x.json());
+    setSending(false);
+    if (r?.error) { toast.error(r.error); return; }
+    toast.success('Файл прикреплён');
+    await load(); onRefresh();
+    if (fileRef.current) fileRef.current.value = '';
+  }
+
+  async function deleteFile(idx: number) {
+    if (!confirm('Удалить файл?')) return;
+    const r = await fetch(`/kviz/api/bp/cards/${cardId}/files/${idx}`, { method: 'DELETE', credentials: 'include' }).then(x => x.json());
+    if (r?.error) { toast.error(r.error); return; }
+    await load(); onRefresh();
+  }
+
+  const stage = String(card?.stage ?? 'new') as BpStage;
+  const transitions = cfg.transitions[stage] ?? [];
+  const canEdit = ['new','rework','wait_docs','clarify'].includes(stage);
+  const isAuthorSubject = true; // server enforces, we just show buttons
+
+  // Transitions available to current user
+  const myTransitions = transitions.filter(tx => {
+    if (tx.who === 'approver') return canApprove || role === 'admin';
+    if (tx.who === 'author') return true; // server validates
+    return false;
+  });
+
+  const files = (card?.files as Record<string, unknown>[] ?? []);
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', zIndex: 1000, display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end' }}
+      onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div style={{ width: '100%', maxWidth: 520, height: '100%', background: 'var(--surface)', display: 'flex', flexDirection: 'column', boxShadow: '-4px 0 24px rgba(0,0,0,.2)', overflowY: 'auto' }}>
+        {/* Header */}
+        <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontWeight: 700, fontSize: 16, color: 'var(--text)' }}>
+              Карточка №{String(card?.no ?? '…')}
+            </div>
+            {card && (
+              <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ background: BP_STAGE_COLORS[stage] + '22', color: BP_STAGE_COLORS[stage], borderRadius: 6, padding: '2px 8px', fontSize: 12, fontWeight: 600 }}>
+                  {BP_STAGE_LABELS[stage]}
+                </span>
+                {card.has_discrepancy && (
+                  <span style={{ background: '#FEF3C7', color: '#92400E', borderRadius: 6, padding: '2px 8px', fontSize: 12, fontWeight: 600 }}>Расхождение</span>
+                )}
+              </div>
+            )}
+          </div>
+          <button onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', color: 'var(--text-2)', lineHeight: 1, padding: 4 }}>×</button>
+        </div>
+
+        {loading
+          ? <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-2)' }}>Загрузка…</div>
+          : (
+            <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
+              {/* Fields */}
+              <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 8, borderBottom: '1px solid var(--border)' }}>
+                <Field label="Процесс" value={cfg.label} />
+                <Field label="Автор" value={String(card?.author_name ?? '—')} />
+                {card?.subject_name !== card?.author_name && <Field label="Сотрудник" value={String(card?.subject_name ?? '—')} />}
+                <Field label="Дата" value={String(card?.card_date ?? '—')} />
+                {card?.amount ? <Field label="Сумма" value={formatMoney(Number(card.amount))} /> : null}
+                {card?.title ? <Field label="Название" value={String(card.title)} /> : null}
+                {card?.decision_comment && <Field label="Комментарий решения" value={String(card.decision_comment)} />}
+                {card?.decided_name && <Field label="Решение принял" value={String(card.decided_name)} />}
+                <BpDataFields process={cfg.key} data={card?.data as Record<string, unknown> ?? {}} />
+              </div>
+
+              {/* Files */}
+              <div style={{ padding: '12px 20px', borderBottom: '1px solid var(--border)' }}>
+                <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text)', marginBottom: 8 }}>Файлы ({files.length})</div>
+                {files.map((f, i) => (
+                  <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 0', fontSize: 13 }}>
+                    <a href={String(f.url ?? '#')} target="_blank" rel="noreferrer" style={{ color: 'var(--primary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {String(f.name ?? 'файл')}
+                    </a>
+                    {canEdit && <button onClick={() => deleteFile(i)} style={{ background: 'none', border: 'none', color: 'var(--text-3)', cursor: 'pointer', fontSize: 16 }}>×</button>}
+                  </div>
+                ))}
+                {canEdit && (
+                  <label style={{ display: 'inline-block', marginTop: 6, cursor: 'pointer', color: 'var(--primary)', fontSize: 13, fontWeight: 600 }}>
+                    + Прикрепить файл
+                    <input ref={fileRef} type="file" accept=".jpg,.jpeg,.png,.webp,.heic,.pdf" style={{ display: 'none' }} onChange={uploadFile} />
+                  </label>
+                )}
+              </div>
+
+              {/* Events */}
+              <div style={{ padding: '12px 20px', borderBottom: '1px solid var(--border)', flex: 1 }}>
+                <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text)', marginBottom: 8 }}>История</div>
+                {events.map((e, i) => <EventRow key={i} evt={e} />)}
+              </div>
+
+              {/* Comment + actions */}
+              {!cfg.terminalStages.includes(stage) && (
+                <div style={{ padding: '12px 20px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <textarea
+                    value={comment} onChange={e => setComment(e.target.value)}
+                    placeholder="Комментарий…"
+                    rows={3}
+                    style={{ width: '100%', border: '1px solid var(--border)', borderRadius: 8, padding: 10, fontSize: 14, resize: 'vertical', background: 'var(--surface)', color: 'var(--text)', fontFamily: 'inherit', boxSizing: 'border-box' }}
+                  />
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button onClick={sendComment} disabled={!comment.trim() || sending}
+                      style={{ background: 'var(--border)', border: 'none', borderRadius: 8, padding: '8px 14px', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: 'var(--text)', fontFamily: 'inherit' }}>
+                      Оставить комментарий
+                    </button>
+                    {myTransitions.map(tx => (
+                      <button key={tx.to} onClick={() => {
+                        if (tx.requireComment && !comment.trim()) { setMovingTo(tx.to); toast.info('Укажите комментарий выше'); return; }
+                        move(tx);
+                      }}
+                        disabled={sending}
+                        style={{
+                          background: BP_STAGE_COLORS[tx.to], color: '#fff', border: 'none',
+                          borderRadius: 8, padding: '8px 14px', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit',
+                        }}>
+                        → {BP_STAGE_LABELS[tx.to]}
+                        {tx.requireComment && ' *'}
+                      </button>
+                    ))}
+                  </div>
+                  {movingTo && <div style={{ fontSize: 12, color: 'var(--text-2)' }}>* Для перехода необходим комментарий</div>}
+                </div>
+              )}
+            </div>
+          )}
+      </div>
+      <style>{`
+        @media (max-width: 640px) {
+          .bp-card-panel { max-width: 100% !important; }
+        }
+      `}</style>
+    </div>
+  );
+}
+
+function Field({ label, value }: { label: string; value: string }) {
+  return (
+    <div style={{ display: 'flex', gap: 8, fontSize: 13 }}>
+      <span style={{ color: 'var(--text-2)', minWidth: 120 }}>{label}</span>
+      <span style={{ color: 'var(--text)', fontWeight: 500 }}>{value}</span>
+    </div>
+  );
+}
+
+function BpDataFields({ process, data }: { process: string; data: Record<string, unknown> }) {
+  if (!Object.keys(data).length) return null;
+  if (process === 'z_report' || process === 'shift_accept') {
+    return (
+      <>
+        {data.closing_no && <Field label="Номер закрытия" value={String(data.closing_no)} />}
+        {data.expected_cash !== undefined && <Field label="Ожидаемая сумма" value={formatMoney(Number(data.expected_cash))} />}
+        {data.counted_cash !== undefined && <Field label="Подсчитано" value={formatMoney(Number(data.counted_cash))} />}
+        {data.difference !== undefined && <Field label="Расхождение" value={formatMoney(Number(data.difference))} />}
+        {data.denomination_total !== undefined && <Field label="Итого купюрник" value={formatMoney(Number(data.denomination_total))} />}
+        {data.note && <Field label="Примечание" value={String(data.note)} />}
+      </>
+    );
+  }
+  if (process === 'expense') {
+    return (
+      <>
+        {data.purpose && <Field label="Назначение" value={String(data.purpose)} />}
+        {data.note && <Field label="Примечание" value={String(data.note)} />}
+      </>
+    );
+  }
+  if (process === 'client_statement') {
+    return (
+      <>
+        {data.statement_type && <Field label="Тип заявления" value={String(data.statement_type)} />}
+        {data.note && <Field label="Примечание" value={String(data.note)} />}
+      </>
+    );
+  }
+  return null;
+}

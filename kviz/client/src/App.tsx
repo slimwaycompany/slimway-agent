@@ -157,7 +157,7 @@ export default function App() {
       <Route path="/crm/funnel" element={<ErrorBoundary name="funnel"><RequireAuth><FunnelPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/cashier" element={<ErrorBoundary name="cashier"><RequireAuth><KassaPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/chats" element={<ErrorBoundary name="chats"><RequireAuth><ChatsPage /></RequireAuth></ErrorBoundary>} />
-      <Route path="/crm/bp" element={<ErrorBoundary name="bp"><RequireAuth><BpPage /></RequireAuth></ErrorBoundary>} />
+      <Route path="/crm/bp/*" element={<ErrorBoundary name="bp"><RequireAuth><BpPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/sklad/*" element={<ErrorBoundary name="sklad"><RequireAuth><SkladPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/feed" element={<ErrorBoundary name="feed"><RequireAuth><FeedPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/ideas" element={<ErrorBoundary name="ideas"><RequireAuth><IdeasPage /></RequireAuth></ErrorBoundary>} />

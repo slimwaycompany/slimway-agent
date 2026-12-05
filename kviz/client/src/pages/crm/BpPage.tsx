@@ -1,7 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
-import { usePerm } from '../../lib/permContext';
-import PageHeader from '../../components/ui/PageHeader';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { usePerm, useRole } from '../../lib/permContext';
 import { toast } from '../../lib/toast';
+import { ErrorBoundary } from '../../components/ui/ErrorBoundary';
+import { BP_PROCESSES, BP_PROCESS_MAP, type BpProcess } from './bp/BpConfig';
+import BpBoard from './bp/BpBoard';
+
+// ── Existing refunds code (unchanged) ───────────────────────────────────────
 
 type RqStatus = 'new' | 'approved' | 'rejected' | 'done' | 'cancelled';
 
@@ -30,9 +35,7 @@ interface SaleItem {
   has_pending_request: boolean;
 }
 
-function fmtMoney(n: number) {
-  return n.toLocaleString('ru-KZ') + ' ₸';
-}
+function fmtMoney(n: number) { return n.toLocaleString('ru-KZ') + ' ₸'; }
 function fmtDT(s: string) {
   return new Date(s).toLocaleString('ru-KZ', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
@@ -44,8 +47,6 @@ async function apiFetch(method: string, url: string, body?: unknown) {
   const data = await r.json().catch(() => ({}));
   return { ok: r.ok, data };
 }
-
-// ── CreateRequestModal ──────────────────────────────────────────────────────────
 
 function CreateRequestModal({ onDone, onClose }: { onDone: () => void; onClose: () => void }) {
   const [step, setStep] = useState<'sales' | 'items' | 'settings'>('sales');
@@ -122,7 +123,6 @@ function CreateRequestModal({ onDone, onClose }: { onDone: () => void; onClose: 
           <h3 style={{ fontSize: 16, fontWeight: 700 }}>Новая заявка на возврат</h3>
           <button onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 20, cursor: 'pointer', color: 'var(--text-2)' }}>✕</button>
         </div>
-
         {step === 'sales' && (
           <>
             <input style={{ ...S.inp, marginBottom: 10 }} placeholder="Поиск по имени клиента…" value={search} onChange={e => setSearch(e.target.value)} />
@@ -137,13 +137,12 @@ function CreateRequestModal({ onDone, onClose }: { onDone: () => void; onClose: 
             })}
           </>
         )}
-
         {step === 'items' && selSale && (
           <>
             <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 10 }}>Продажа #{selSale.number} — выберите позицию:</div>
             {saleItems.map(it => (
               <div key={it.id} onClick={() => !it.has_pending_request && pickItem(it)}
-                style={{ padding: '10px 12px', borderRadius: 8, border: `1px solid ${it.has_pending_request ? 'var(--border)' : 'var(--border)'}`, marginBottom: 6, cursor: it.has_pending_request ? 'default' : 'pointer', background: 'var(--surface-2)', opacity: it.has_pending_request ? 0.5 : 1 }}>
+                style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', marginBottom: 6, cursor: it.has_pending_request ? 'default' : 'pointer', background: 'var(--surface-2)', opacity: it.has_pending_request ? 0.5 : 1 }}>
                 <div style={{ fontWeight: 600, fontSize: 13 }}>{it.item_type}{it.plan_name ? ` · ${it.plan_name}` : ''} — {fmtMoney(it.total)}</div>
                 {it.sessions_total > 0 && <div style={{ fontSize: 12, color: 'var(--text-2)' }}>Занятий: {it.sessions_used} из {it.sessions_total}</div>}
                 {it.has_pending_request && <div style={{ fontSize: 12, color: 'var(--warning)' }}>Есть активная заявка</div>}
@@ -152,17 +151,12 @@ function CreateRequestModal({ onDone, onClose }: { onDone: () => void; onClose: 
             <button style={{ ...S.btn, background: 'none', border: '1px solid var(--border)', color: 'var(--text-2)', marginTop: 8 }} onClick={() => setStep('sales')}>← Назад</button>
           </>
         )}
-
         {step === 'settings' && selItem && (
           <>
-            <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 12 }}>
-              {selItem.item_type}{selItem.plan_name ? ` · ${selItem.plan_name}` : ''} · {fmtMoney(selItem.total)}
-            </div>
-
+            <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 12 }}>{selItem.item_type}{selItem.plan_name ? ` · ${selItem.plan_name}` : ''} · {fmtMoney(selItem.total)}</div>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, cursor: 'pointer', fontSize: 14 }}>
               <input type="checkbox" checked={fullRefund} onChange={e => recalc({ full: e.target.checked })} /> Полный возврат (без вычетов)
             </label>
-
             {!fullRefund && (
               <>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, cursor: 'pointer', fontSize: 14 }}>
@@ -170,8 +164,7 @@ function CreateRequestModal({ onDone, onClose }: { onDone: () => void; onClose: 
                 </label>
                 {feeOn && (
                   <div style={{ marginBottom: 10 }}>
-                    <input type="number" style={{ ...S.inp, width: 100 }} value={feePct} min={0} max={100}
-                      onChange={e => recalc({ feePct: Number(e.target.value) })} />
+                    <input type="number" style={{ ...S.inp, width: 100 }} value={feePct} min={0} max={100} onChange={e => recalc({ feePct: Number(e.target.value) })} />
                     <span style={{ marginLeft: 6, fontSize: 13, color: 'var(--text-2)' }}>% = {fmtMoney(calc.fee_amount)}</span>
                   </div>
                 )}
@@ -183,17 +176,14 @@ function CreateRequestModal({ onDone, onClose }: { onDone: () => void; onClose: 
                 )}
               </>
             )}
-
             <div style={{ background: 'var(--surface-2)', borderRadius: 8, padding: '10px 12px', marginBottom: 12, fontSize: 13 }}>
               <div>Оплачено: {fmtMoney(selItem.unit_price)}</div>
               {calc.fee_amount > 0 && <div style={{ color: 'var(--danger)' }}>− Комиссия: {fmtMoney(calc.fee_amount)}</div>}
               {calc.visits_amount > 0 && <div style={{ color: 'var(--danger)' }}>− Занятия: {fmtMoney(calc.visits_amount)}</div>}
               <div style={{ fontWeight: 700, marginTop: 4 }}>К возврату: {fmtMoney(calc.calc_amount)}</div>
             </div>
-
             <label style={{ fontSize: 13, fontWeight: 600, display: 'block', marginBottom: 4 }}>Причина *</label>
             <textarea style={{ ...S.inp, minHeight: 72, resize: 'vertical' as const }} value={reason} onChange={e => setReason(e.target.value)} />
-
             <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
               <button style={{ ...S.btn, background: 'none', border: '1px solid var(--border)', color: 'var(--text-2)' }} onClick={() => setStep('items')}>← Назад</button>
               <button style={{ ...S.btn, background: 'var(--primary)', color: '#fff', flex: 1 }} disabled={saving || !reason.trim()} onClick={submit}>
@@ -206,8 +196,6 @@ function CreateRequestModal({ onDone, onClose }: { onDone: () => void; onClose: 
     </div>
   );
 }
-
-// ── DecideModal ─────────────────────────────────────────────────────────────────
 
 function DecideModal({ rq, onDone, onClose }: { rq: RefundRequest; onDone: () => void; onClose: () => void }) {
   const [action, setAction] = useState<'approved' | 'rejected'>('approved');
@@ -238,24 +226,20 @@ function DecideModal({ rq, onDone, onClose }: { rq: RefundRequest; onDone: () =>
           <div>Причина: {rq.reason}</div>
           <div>Расчётная сумма: {fmtMoney(rq.calc_amount)}</div>
         </div>
-
         <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
           <button onClick={() => setAction('approved')} style={{ ...S.btn, flex: 1, background: action === 'approved' ? 'var(--success)' : 'var(--surface-2)', color: action === 'approved' ? '#fff' : 'var(--text)', border: '1px solid var(--border)' }}>Согласовать</button>
           <button onClick={() => setAction('rejected')} style={{ ...S.btn, flex: 1, background: action === 'rejected' ? 'var(--danger)' : 'var(--surface-2)', color: action === 'rejected' ? '#fff' : 'var(--text)', border: '1px solid var(--border)' }}>Отклонить</button>
         </div>
-
         {action === 'approved' && (
           <div style={{ marginBottom: 10 }}>
             <label style={{ fontSize: 13, fontWeight: 600 }}>Сумма к возврату</label>
             <input type="number" style={{ ...S.inp, marginTop: 4 }} value={amount} min={0} onChange={e => setAmount(e.target.value)} />
           </div>
         )}
-
         <div style={{ marginBottom: 12 }}>
           <label style={{ fontSize: 13, fontWeight: 600 }}>Комментарий</label>
           <input style={{ ...S.inp, marginTop: 4 }} value={comment} onChange={e => setComment(e.target.value)} />
         </div>
-
         <div style={{ display: 'flex', gap: 8 }}>
           <button style={{ ...S.btn, flex: 1, background: 'none', border: '1px solid var(--border)', color: 'var(--text-2)' }} onClick={onClose}>Отмена</button>
           <button style={{ ...S.btn, flex: 1, background: action === 'approved' ? 'var(--success)' : 'var(--danger)', color: '#fff' }} disabled={saving} onClick={submit}>
@@ -267,17 +251,14 @@ function DecideModal({ rq, onDone, onClose }: { rq: RefundRequest; onDone: () =>
   );
 }
 
-// ── BpPage ──────────────────────────────────────────────────────────────────────
-
 type TabKey = 'new' | 'approved_done' | 'rejected';
 const TAB_LABELS: Record<TabKey, string> = { new: 'Новые', approved_done: 'Выполненные', rejected: 'Отклонённые' };
 const STATUS_COLORS: Record<RqStatus, string> = { new: 'var(--warning)', approved: 'var(--success)', done: 'var(--brand)', rejected: 'var(--danger)', cancelled: 'var(--text-3)' };
 const STATUS_LABELS: Record<RqStatus, string> = { new: 'Новая', approved: 'Согласована', done: 'Выполнен', rejected: 'Отклонена', cancelled: 'Отменена' };
 
-export default function BpPage() {
+function RefundsSection() {
   const canCreate  = usePerm('bp.refunds', 'edit');
   const canApprove = usePerm('bp.refunds_approve', 'edit');
-
   const [tab, setTab] = useState<TabKey>('new');
   const [requests, setRequests] = useState<RefundRequest[]>([]);
   const [loading, setLoading] = useState(true);
@@ -306,65 +287,136 @@ export default function BpPage() {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--bg)' }}>
-      <PageHeader title="Бизнес-процессы" actions={canCreate ? (
-        <button onClick={() => setShowCreate(true)} style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: 'var(--primary)', color: '#fff', fontWeight: 600, cursor: 'pointer', fontSize: 14, fontFamily: 'inherit' }}>
-          + Заявка на возврат
-        </button>
-      ) : undefined} />
-
-      {/* Tabs */}
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <div style={{ display: 'flex', alignItems: 'center', padding: '12px 16px', borderBottom: '1px solid var(--border)', gap: 10 }}>
+        <span style={{ fontWeight: 700, fontSize: 15, color: 'var(--text)', flex: 1 }}>Возвраты</span>
+        {canCreate && (
+          <button onClick={() => setShowCreate(true)} style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: 'var(--primary)', color: '#fff', fontWeight: 600, cursor: 'pointer', fontSize: 13, fontFamily: 'inherit' }}>
+            + Заявка на возврат
+          </button>
+        )}
+      </div>
       <div style={{ display: 'flex', gap: 2, padding: '0 16px', borderBottom: '1px solid var(--border)', background: 'var(--surface)' }}>
         {(Object.keys(TAB_LABELS) as TabKey[]).map(k => (
-          <button key={k} onClick={() => setTab(k)} style={{ padding: '10px 16px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600, fontFamily: 'inherit', color: tab === k ? 'var(--primary)' : 'var(--text-2)', borderBottom: tab === k ? '2px solid var(--primary)' : '2px solid transparent', transition: 'color .15s' }}>
+          <button key={k} onClick={() => setTab(k)} style={{ padding: '10px 16px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600, fontFamily: 'inherit', color: tab === k ? 'var(--primary)' : 'var(--text-2)', borderBottom: tab === k ? '2px solid var(--primary)' : '2px solid transparent' }}>
             {TAB_LABELS[k]}
           </button>
         ))}
       </div>
-
-      {/* Content */}
-      <div style={{ flex: 1, overflowY: 'auto', padding: '16px' }}>
+      <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
         {loading && <div style={{ color: 'var(--text-2)', fontSize: 14 }}>Загрузка…</div>}
         {!loading && requests.length === 0 && <div style={{ color: 'var(--text-3)', fontSize: 14 }}>Заявок нет</div>}
         {requests.map(rq => (
           <div key={rq.id} style={S.card}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>
-                  Заявка #{rq.number} &nbsp;<span style={S.badge(rq.status)}>{STATUS_LABELS[rq.status]}</span>
-                </div>
-                <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 2 }}>
-                  {rq.crm_clients?.full_name ?? '—'}
-                  {rq.crm_sales && ` · Продажа #${rq.crm_sales.number}`}
-                </div>
-                <div style={{ fontSize: 12, color: 'var(--text-3)' }}>
-                  Оплачено: {fmtMoney(rq.paid_amount)} · К возврату: {fmtMoney(rq.calc_amount)}
-                  {rq.approved_amount !== null && rq.approved_amount !== rq.calc_amount && ` · Согласовано: ${fmtMoney(rq.approved_amount)}`}
-                </div>
-                <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>
-                  {rq.reason} · {fmtDT(rq.created_at)} · {rq.created_by_name}
-                </div>
-                {rq.decided_by_name && (
-                  <div style={{ fontSize: 12, color: 'var(--text-3)' }}>
-                    {rq.status === 'rejected' ? 'Отклонил' : 'Согласовал'}: {rq.decided_by_name}
-                    {rq.decision_comment && ` · ${rq.decision_comment}`}
-                  </div>
-                )}
+                <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>Заявка #{rq.number} &nbsp;<span style={S.badge(rq.status)}>{STATUS_LABELS[rq.status]}</span></div>
+                <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 2 }}>{rq.crm_clients?.full_name ?? '—'}{rq.crm_sales && ` · Продажа #${rq.crm_sales.number}`}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-3)' }}>Оплачено: {fmtMoney(rq.paid_amount)} · К возврату: {fmtMoney(rq.calc_amount)}{rq.approved_amount !== null && rq.approved_amount !== rq.calc_amount ? ` · Согласовано: ${fmtMoney(rq.approved_amount)}` : ''}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>{rq.reason} · {fmtDT(rq.created_at)} · {rq.created_by_name}</div>
+                {rq.decided_by_name && <div style={{ fontSize: 12, color: 'var(--text-3)' }}>{rq.status === 'rejected' ? 'Отклонил' : 'Согласовал'}: {rq.decided_by_name}{rq.decision_comment ? ` · ${rq.decision_comment}` : ''}</div>}
               </div>
-              <div style={{ display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
                 {rq.status === 'new' && canApprove && (
-                  <button onClick={() => setDecideRq(rq)} style={{ padding: '6px 14px', borderRadius: 7, border: 'none', background: 'var(--primary)', color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
-                    Рассмотреть
-                  </button>
+                  <button onClick={() => setDecideRq(rq)} style={{ padding: '6px 14px', borderRadius: 7, border: 'none', background: 'var(--primary)', color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>Рассмотреть</button>
                 )}
               </div>
             </div>
           </div>
         ))}
       </div>
-
       {showCreate && <CreateRequestModal onDone={() => { setShowCreate(false); load(); }} onClose={() => setShowCreate(false)} />}
       {decideRq && <DecideModal rq={decideRq} onDone={() => { setDecideRq(null); load(); }} onClose={() => setDecideRq(null)} />}
+    </div>
+  );
+}
+
+// ── Nav items ────────────────────────────────────────────────────────────────
+
+type NavItem = { key: string; label: string; path: string };
+
+const NAV_ITEMS: NavItem[] = [
+  ...BP_PROCESSES.map(p => ({ key: p.key, label: p.label, path: `/crm/bp/${p.key}` })),
+  { key: 'refunds', label: 'Возвраты', path: '/crm/bp/refunds' },
+];
+
+// ── Main page ────────────────────────────────────────────────────────────────
+
+export default function BpPage() {
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const role = useRole();
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  // Find active section from URL
+  const active = NAV_ITEMS.find(n => pathname.startsWith(n.path)) ?? null;
+
+  // On first load with no sub-path, pick the first visible nav item
+  useEffect(() => {
+    if (!pathname.endsWith('/bp') && !pathname.endsWith('/bp/')) return;
+    // navigate to first accessible item
+    const first = NAV_ITEMS[0];
+    if (first) navigate(first.path, { replace: true });
+  }, [pathname, navigate]);
+
+  const activeCfg = active && active.key !== 'refunds' ? BP_PROCESS_MAP.get(active.key as BpProcess) : null;
+
+  return (
+    <div style={{ display: 'flex', height: '100dvh', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--bg)', color: 'var(--text)' }}>
+      {/* Sidebar — desktop */}
+      <nav className="bp-sidebar" style={{ width: 220, flexShrink: 0, borderRight: '1px solid var(--border)', padding: '16px 0', display: 'flex', flexDirection: 'column', gap: 2, overflowY: 'auto' }}>
+        <div style={{ padding: '0 16px 10px', fontSize: 12, fontWeight: 700, color: 'var(--text-2)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Бизнес-процессы</div>
+        {NAV_ITEMS.map(n => (
+          <button key={n.key} onClick={() => navigate(n.path)}
+            style={{ background: active?.key === n.key ? 'var(--primary-soft)' : 'none', border: 'none', borderRadius: 8, padding: '9px 16px', textAlign: 'left', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: active?.key === n.key ? 'var(--primary)' : 'var(--text)', margin: '0 8px', fontFamily: 'inherit' }}>
+            {n.label}
+          </button>
+        ))}
+      </nav>
+
+      {/* Main area */}
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
+        {/* Mobile nav toggle */}
+        <div className="bp-mob-header" style={{ display: 'none', padding: '10px 16px', borderBottom: '1px solid var(--border)', alignItems: 'center', gap: 10 }}>
+          <button onClick={() => setMobileOpen(o => !o)} style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: 'var(--text)', fontFamily: 'inherit' }}>
+            {active?.label ?? 'Выберите раздел'} ▾
+          </button>
+        </div>
+
+        {/* Mobile dropdown */}
+        {mobileOpen && (
+          <div style={{ position: 'absolute', top: 52, left: 0, right: 0, zIndex: 100, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, margin: '0 12px', padding: '6px 0', boxShadow: 'var(--shadow)' }}>
+            {NAV_ITEMS.map(n => (
+              <button key={n.key} onClick={() => { navigate(n.path); setMobileOpen(false); }}
+                style={{ width: '100%', background: active?.key === n.key ? 'var(--primary-soft)' : 'none', border: 'none', padding: '10px 16px', textAlign: 'left', fontSize: 14, fontWeight: 600, cursor: 'pointer', color: active?.key === n.key ? 'var(--primary)' : 'var(--text)', fontFamily: 'inherit' }}>
+                {n.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Content */}
+        <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+          {active?.key === 'refunds' && <ErrorBoundary name="bp-refunds"><RefundsSection /></ErrorBoundary>}
+          {activeCfg && (
+            <ErrorBoundary name={`bp-${activeCfg.key}`}>
+              <BpBoard key={activeCfg.key} cfg={activeCfg} />
+            </ErrorBoundary>
+          )}
+          {!active && (
+            <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-2)', fontSize: 14 }}>
+              Выберите раздел слева
+            </div>
+          )}
+        </div>
+      </div>
+
+      <style>{`
+        @media (max-width: 640px) {
+          .bp-sidebar { display: none !important; }
+          .bp-mob-header { display: flex !important; }
+        }
+      `}</style>
     </div>
   );
 }
