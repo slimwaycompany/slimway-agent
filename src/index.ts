@@ -742,6 +742,8 @@ app.use(compression({
 }));
 // Serve PWA manifest, icons and other public root assets
 app.use(express.static(path.join(__dirname, '../public'), { index: false, maxAge: '1d' }));
+// KB images served without auth (public static assets in public/kb-img/)
+app.use('/kb-img', express.static(path.join(__dirname, '../public/kb-img'), { maxAge: '7d' }));
 mountShellRoutes(app);
 mountStaffRoutes(app);
 mountScriptologRoutes(app);

@@ -1139,10 +1139,142 @@
     });
   }
 
+  // ── KB fullscreen image viewer ────────────────────────────────────────────────
+  var kbViewerImages = [];
+  var kbViewerIdx = 0;
+  var kbViewerEl = null;
+  var kbViewerKeyFn = null;
+
+  function kbOpenViewer(images, startIdx) {
+    kbViewerImages = images;
+    kbViewerIdx = startIdx || 0;
+    if (!kbViewerEl) {
+      kbViewerEl = document.createElement('div');
+      kbViewerEl.style.cssText = 'position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,0.92);display:flex;align-items:center;justify-content:center;cursor:zoom-out';
+      kbViewerEl.addEventListener('click', function(e) { if (e.target === kbViewerEl) kbCloseViewer(); });
+      var prevBtn = document.createElement('button');
+      prevBtn.id = 'kbv-prev';
+      prevBtn.innerHTML = '&#8249;';
+      prevBtn.style.cssText = 'position:absolute;left:12px;background:rgba(255,255,255,0.15);border:none;border-radius:50%;width:48px;height:48px;font-size:30px;color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;z-index:2;line-height:1';
+      prevBtn.onclick = function(e) { e.stopPropagation(); kbViewerPrev(); };
+      var nextBtn = document.createElement('button');
+      nextBtn.id = 'kbv-next';
+      nextBtn.innerHTML = '&#8250;';
+      nextBtn.style.cssText = 'position:absolute;right:12px;background:rgba(255,255,255,0.15);border:none;border-radius:50%;width:48px;height:48px;font-size:30px;color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;z-index:2;line-height:1';
+      nextBtn.onclick = function(e) { e.stopPropagation(); kbViewerNext(); };
+      var closeBtn = document.createElement('button');
+      closeBtn.innerHTML = '&#x2715;';
+      closeBtn.style.cssText = 'position:absolute;top:14px;right:14px;background:rgba(255,255,255,0.18);border:none;border-radius:50%;width:40px;height:40px;font-size:18px;color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;z-index:2';
+      closeBtn.onclick = kbCloseViewer;
+      var img = document.createElement('img');
+      img.id = 'kbv-img';
+      img.style.cssText = 'max-width:92vw;max-height:88vh;object-fit:contain;border-radius:4px;user-select:none;cursor:default';
+      img.onclick = function(e) { e.stopPropagation(); };
+      var counter = document.createElement('div');
+      counter.id = 'kbv-counter';
+      counter.style.cssText = 'position:absolute;bottom:18px;left:50%;transform:translateX(-50%);color:rgba(255,255,255,0.55);font-size:13px;font-family:inherit';
+      kbViewerEl.appendChild(prevBtn); kbViewerEl.appendChild(nextBtn);
+      kbViewerEl.appendChild(closeBtn); kbViewerEl.appendChild(img); kbViewerEl.appendChild(counter);
+      document.body.appendChild(kbViewerEl);
+    }
+    kbViewerKeyFn = function(e) {
+      if (e.key === 'Escape') kbCloseViewer();
+      if (e.key === 'ArrowLeft') kbViewerPrev();
+      if (e.key === 'ArrowRight') kbViewerNext();
+    };
+    document.addEventListener('keydown', kbViewerKeyFn);
+    kbViewerRefresh();
+    kbViewerEl.style.display = 'flex';
+  }
+
+  function kbCloseViewer() {
+    if (kbViewerEl) kbViewerEl.style.display = 'none';
+    if (kbViewerKeyFn) { document.removeEventListener('keydown', kbViewerKeyFn); kbViewerKeyFn = null; }
+  }
+
+  function kbViewerRefresh() {
+    var img = document.getElementById('kbv-img');
+    var counter = document.getElementById('kbv-counter');
+    var prev = document.getElementById('kbv-prev');
+    var next = document.getElementById('kbv-next');
+    if (img) img.src = kbViewerImages[kbViewerIdx] || '';
+    if (counter) counter.textContent = kbViewerImages.length > 1 ? (kbViewerIdx + 1) + ' / ' + kbViewerImages.length : '';
+    var multi = kbViewerImages.length > 1;
+    if (prev) prev.style.display = multi ? 'flex' : 'none';
+    if (next) next.style.display = multi ? 'flex' : 'none';
+  }
+
+  function kbViewerPrev() { kbViewerIdx = (kbViewerIdx + kbViewerImages.length - 1) % kbViewerImages.length; kbViewerRefresh(); }
+  function kbViewerNext() { kbViewerIdx = (kbViewerIdx + 1) % kbViewerImages.length; kbViewerRefresh(); }
+
+  function kbShowPdfModal(url, name) {
+    var ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,0.75);display:flex;flex-direction:column;align-items:stretch';
+    var bar = document.createElement('div');
+    bar.style.cssText = 'height:48px;flex-shrink:0;display:flex;align-items:center;gap:10px;padding:0 16px;background:var(--surface);border-bottom:1px solid var(--border)';
+    var title = document.createElement('div');
+    title.style.cssText = 'flex:1;font-size:14px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+    title.textContent = name || 'PDF';
+    var closeBtn = document.createElement('button');
+    closeBtn.textContent = '✕';
+    closeBtn.style.cssText = 'width:36px;height:36px;border-radius:8px;background:none;border:none;cursor:pointer;font-size:18px;color:var(--text-2);display:flex;align-items:center;justify-content:center';
+    closeBtn.onclick = function() { document.body.removeChild(ov); };
+    bar.appendChild(title); bar.appendChild(closeBtn);
+    var frame = document.createElement('iframe');
+    frame.src = url;
+    frame.style.cssText = 'flex:1;border:none;background:#fff';
+    ov.appendChild(bar); ov.appendChild(frame);
+    document.body.appendChild(ov);
+    ov.addEventListener('keydown', function(e) { if (e.key === 'Escape') document.body.removeChild(ov); });
+  }
+
+  // ── mdToHtml — Markdown + safe HTML to HTML ───────────────────────────────────
   function mdToHtml(md) {
     if (!md) return '';
-    return md
-      .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    var ph = {}, pi = 0;
+    function placeholder(html) { var k = '\x00P' + (pi++) + '\x00'; ph[k] = html; return k; }
+
+    // Extract gallery blocks
+    md = md.replace(/```gallery\n([\s\S]*?)```/g, function(_, urls) {
+      var list = urls.trim().split('\n').map(function(u) { return u.trim(); }).filter(Boolean);
+      if (!list.length) return '';
+      var html = '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;margin:12px 0">';
+      list.forEach(function(url, i) {
+        html += '<img src="' + url + '" alt="" style="width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:8px;cursor:zoom-in;display:block" data-kb-img="' + i + '" data-kb-src="' + url + '">';
+      });
+      html += '</div>';
+      return placeholder(html);
+    });
+
+    // Extract and sanitize HTML tables
+    md = md.replace(/<table[\s\S]*?<\/table>/gi, function(match) {
+      var safe = match.replace(/<(\/?)(\w+)([^>]*)>/g, function(_, sl, tag, attrs) {
+        var t = tag.toLowerCase();
+        if (!['table','thead','tbody','tfoot','tr','th','td'].includes(t)) return '';
+        var a = '';
+        var cm = attrs.match(/colspan=["']?(\d+)/i); if (cm) a += ' colspan="' + cm[1] + '"';
+        var rm = attrs.match(/rowspan=["']?(\d+)/i); if (rm) a += ' rowspan="' + rm[1] + '"';
+        if (t === 'table') a += ' style="width:100%;border-collapse:collapse;font-size:13px"';
+        if (t === 'th') a += ' style="text-align:left;padding:7px 10px;background:var(--surface);border:1px solid var(--border);font-weight:700"';
+        if (t === 'td') a += ' style="padding:7px 10px;border:1px solid var(--border);vertical-align:top"';
+        return '<' + (sl || '') + t + a + '>';
+      });
+      return placeholder('<div style="overflow-x:auto;margin:12px 0;-webkit-overflow-scrolling:touch">' + safe + '</div>');
+    });
+
+    // Extract markdown images before escaping
+    md = md.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, function(_, alt, url) {
+      return placeholder('<img src="' + url + '" alt="' + alt.replace(/"/g,'&quot;') + '" style="width:100%;border-radius:8px;margin:8px 0;cursor:zoom-in;display:block" data-kb-img="inline" data-kb-src="' + url + '">');
+    });
+
+    // Escape the remaining text (not placeholders)
+    var parts = md.split(/(\x00P\d+\x00)/);
+    md = parts.map(function(p) {
+      return /^\x00P\d+\x00$/.test(p) ? p : p.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    }).join('');
+
+    // Markdown formatting
+    md = md
       .replace(/^### (.+)$/gm,'<h3 style="margin:16px 0 6px;font-size:15px;font-weight:700">$1</h3>')
       .replace(/^## (.+)$/gm,'<h2 style="margin:20px 0 8px;font-size:17px;font-weight:700">$1</h2>')
       .replace(/^# (.+)$/gm,'<h1 style="margin:20px 0 8px;font-size:19px;font-weight:700">$1</h1>')
@@ -1151,6 +1283,21 @@
       .replace(/^- (.+)$/gm,'<li style="margin:3px 0 3px 20px;list-style:disc">$1</li>')
       .replace(/^(\d+)\. (.+)$/gm,'<li style="margin:3px 0 3px 20px;list-style:decimal">$2</li>')
       .replace(/\n\n/g,'<br><br>').replace(/\n/g,'<br>');
+
+    // Restore placeholders
+    md = md.replace(/\x00P\d+\x00/g, function(k) { return ph[k] || ''; });
+    return md;
+  }
+
+  function kbAttachImages(container) {
+    var imgs = container.querySelectorAll('img[data-kb-src]');
+    var allSrcs = [];
+    for (var i = 0; i < imgs.length; i++) allSrcs.push(imgs[i].getAttribute('data-kb-src'));
+    for (var j = 0; j < imgs.length; j++) {
+      (function(img, idx) {
+        img.onclick = function() { kbOpenViewer(allSrcs, idx); };
+      })(imgs[j], j);
+    }
   }
 
   function loadKbArticle(id) {
@@ -1191,7 +1338,109 @@
         kbContent.appendChild(header);
         var body = document.createElement('div');
         body.innerHTML = mdToHtml(a.body);
+        kbAttachImages(body);
         kbContent.appendChild(body);
+        // Attachments block
+        var atts = a.attachments || [];
+        if (atts.length) {
+          var attBlock = document.createElement('div');
+          attBlock.style.cssText = 'margin-top:24px;padding-top:16px;border-top:1px solid var(--border)';
+          var attTitle = document.createElement('div');
+          attTitle.style.cssText = 'font-size:12px;font-weight:700;color:var(--text-2);letter-spacing:.05em;text-transform:uppercase;margin-bottom:10px';
+          attTitle.textContent = 'Файлы';
+          attBlock.appendChild(attTitle);
+          atts.forEach(function(att, idx) {
+            var row = document.createElement('div');
+            row.style.cssText = 'display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border)';
+            var nameEl = document.createElement('div');
+            nameEl.style.cssText = 'flex:1;min-width:0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+            nameEl.textContent = att.name;
+            var sizeEl = document.createElement('div');
+            sizeEl.style.cssText = 'font-size:12px;color:var(--text-2);flex-shrink:0';
+            sizeEl.textContent = att.size ? (att.size > 1048576 ? (att.size/1048576).toFixed(1) + ' МБ' : Math.round(att.size/1024) + ' КБ') : '';
+            var dlBtn = document.createElement('a');
+            dlBtn.href = att.url;
+            dlBtn.download = att.name;
+            dlBtn.textContent = 'Скачать';
+            dlBtn.style.cssText = 'padding:4px 10px;background:none;border:1px solid var(--border);border-radius:6px;font-size:12px;color:var(--text);text-decoration:none;flex-shrink:0;cursor:pointer';
+            row.appendChild(nameEl); row.appendChild(sizeEl); row.appendChild(dlBtn);
+            if (att.mime === 'application/pdf' || (att.name && att.name.endsWith('.pdf'))) {
+              var viewBtn = document.createElement('button');
+              viewBtn.textContent = 'Открыть';
+              viewBtn.style.cssText = 'padding:4px 10px;background:var(--primary);color:#fff;border:none;border-radius:6px;font-size:12px;cursor:pointer;font-family:inherit;flex-shrink:0';
+              viewBtn.onclick = function() { kbShowPdfModal(att.url, att.name); };
+              row.appendChild(viewBtn);
+            }
+            if (kbCanEdit) {
+              var delBtn = document.createElement('button');
+              delBtn.textContent = '✕';
+              delBtn.style.cssText = 'background:none;border:none;cursor:pointer;color:var(--text-2);font-size:14px;flex-shrink:0;padding:0 4px';
+              delBtn.title = 'Удалить файл';
+              delBtn.onclick = (function(artId, i) { return function() {
+                window.ui.confirm('Удалить файл «' + att.name + '»?').then(function(ok) {
+                  if (!ok) return;
+                  fetch('/kviz/api/kb/articles/' + artId + '/files/' + i, { method: 'DELETE', credentials: 'include' })
+                    .then(function(r) { return r.json(); }).then(function(d) {
+                      if (!d.ok) { window.ui && window.ui.toast({ type: 'error', text: d.error || 'Ошибка' }); return; }
+                      loadKbArticle(artId);
+                    });
+                });
+              }; })(a.id, idx);
+              row.appendChild(delBtn);
+            }
+            attBlock.appendChild(row);
+          });
+          if (kbCanEdit) {
+            var addFileRow = document.createElement('div');
+            addFileRow.style.cssText = 'padding-top:10px';
+            var fileInp = document.createElement('input');
+            fileInp.type = 'file';
+            fileInp.accept = '.pdf,.docx,.xlsx,.png,.jpg,.webp';
+            fileInp.style.cssText = 'display:none';
+            var addFileBtn = document.createElement('button');
+            addFileBtn.textContent = '+ Файл';
+            addFileBtn.style.cssText = 'padding:5px 12px;background:none;border:1px solid var(--border);border-radius:6px;font-size:12px;cursor:pointer;color:var(--primary);font-family:inherit';
+            addFileBtn.onclick = function() { fileInp.click(); };
+            fileInp.onchange = function() {
+              if (!fileInp.files || !fileInp.files[0]) return;
+              var fd = new FormData();
+              fd.append('file', fileInp.files[0]);
+              addFileBtn.disabled = true; addFileBtn.textContent = 'Загрузка…';
+              fetch('/kviz/api/kb/articles/' + a.id + '/files', { method: 'POST', credentials: 'include', body: fd })
+                .then(function(r) { return r.json(); }).then(function(d) {
+                  if (d.error) { window.ui && window.ui.toast({ type: 'error', text: d.error }); addFileBtn.disabled = false; addFileBtn.textContent = '+ Файл'; return; }
+                  loadKbArticle(a.id);
+                }).catch(function() { addFileBtn.disabled = false; addFileBtn.textContent = '+ Файл'; });
+            };
+            addFileRow.appendChild(fileInp); addFileRow.appendChild(addFileBtn);
+            attBlock.appendChild(addFileRow);
+          }
+          kbContent.appendChild(attBlock);
+        } else if (kbCanEdit) {
+          var addFileRow2 = document.createElement('div');
+          addFileRow2.style.cssText = 'margin-top:16px;padding-top:12px;border-top:1px solid var(--border)';
+          var fileInp2 = document.createElement('input');
+          fileInp2.type = 'file';
+          fileInp2.accept = '.pdf,.docx,.xlsx,.png,.jpg,.webp';
+          fileInp2.style.cssText = 'display:none';
+          var addFileBtn2 = document.createElement('button');
+          addFileBtn2.textContent = '+ Файл';
+          addFileBtn2.style.cssText = 'padding:5px 12px;background:none;border:1px solid var(--border);border-radius:6px;font-size:12px;cursor:pointer;color:var(--primary);font-family:inherit';
+          addFileBtn2.onclick = function() { fileInp2.click(); };
+          fileInp2.onchange = function() {
+            if (!fileInp2.files || !fileInp2.files[0]) return;
+            var fd = new FormData();
+            fd.append('file', fileInp2.files[0]);
+            addFileBtn2.disabled = true; addFileBtn2.textContent = 'Загрузка…';
+            fetch('/kviz/api/kb/articles/' + a.id + '/files', { method: 'POST', credentials: 'include', body: fd })
+              .then(function(r) { return r.json(); }).then(function(d) {
+                if (d.error) { window.ui && window.ui.toast({ type: 'error', text: d.error }); addFileBtn2.disabled = false; addFileBtn2.textContent = '+ Файл'; return; }
+                loadKbArticle(a.id);
+              }).catch(function() { addFileBtn2.disabled = false; addFileBtn2.textContent = '+ Файл'; });
+          };
+          addFileRow2.appendChild(fileInp2); addFileRow2.appendChild(addFileBtn2);
+          kbContent.appendChild(addFileRow2);
+        }
         // highlight active nav item
         if (kbNav) {
           var btns = kbNav.querySelectorAll('button[data-id]');

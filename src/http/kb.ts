@@ -1,8 +1,12 @@
 import fs from 'fs';
 import path from 'path';
+import { randomUUID } from 'crypto';
 import { Router } from 'express';
+import multer from 'multer';
 import { supabase } from '../db/supabase';
 import { getSessionWithPerms, can } from './auth';
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 
 const KB_DIR = path.resolve(process.cwd(), 'kb');
 
@@ -184,6 +188,55 @@ export function buildKbRouter(): Router {
       const { is_archived } = req.body as Record<string, unknown>;
       const { error } = await supabase.from('kb_sections').update({ is_archived: Boolean(is_archived), edited_by_admin: true }).eq('id', req.params.id);
       if (error) { res.status(500).json({ error: 'Ошибка' }); return; }
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // POST /kviz/api/kb/articles/:id/files — upload to Storage bucket kb
+  r.post('/kviz/api/kb/articles/:id/files', upload.single('file'), async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'kb.edit', 'edit') && session.role !== 'admin') { res.status(403).json({ error: 'Нет права' }); return; }
+    if (!req.file) { res.status(400).json({ error: 'Файл не прикреплён' }); return; }
+    try {
+      const { data: art } = await supabase.from('kb_articles').select('attachments').eq('id', req.params.id).single();
+      if (!art) { res.status(404).json({ error: 'Статья не найдена' }); return; }
+      const { originalname, mimetype, buffer } = req.file;
+      const ext = (originalname.split('.').pop() || 'bin').toLowerCase();
+      const allowed = ['pdf', 'docx', 'xlsx', 'png', 'jpg', 'jpeg', 'webp'];
+      if (!allowed.includes(ext)) { res.status(400).json({ error: 'Поддерживаются pdf/docx/xlsx/png/jpg/webp' }); return; }
+      const storagePath = `articles/${req.params.id}/${randomUUID()}.${ext}`;
+      const { error: upErr } = await supabase.storage.from('kb').upload(storagePath, buffer, { contentType: mimetype });
+      if (upErr) {
+        const msg = upErr.message.includes('bucket') || upErr.message.includes('not found')
+          ? 'Создайте bucket kb в Supabase Storage (public)' : upErr.message;
+        res.status(500).json({ error: msg }); return;
+      }
+      const { data: pub } = supabase.storage.from('kb').getPublicUrl(storagePath);
+      const entry = { name: originalname, url: pub.publicUrl, size: buffer.length, mime: mimetype };
+      const attachments = [...((art as any).attachments ?? []), entry];
+      await supabase.from('kb_articles').update({ attachments, edited_by_admin: true, updated_by_name: session.display_name, updated_at: new Date().toISOString() }).eq('id', req.params.id);
+      res.json(entry);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // DELETE /kviz/api/kb/articles/:id/files/:idx — remove attachment by index
+  r.delete('/kviz/api/kb/articles/:id/files/:idx', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'kb.edit', 'edit') && session.role !== 'admin') { res.status(403).json({ error: 'Нет права' }); return; }
+    try {
+      const { data: art } = await supabase.from('kb_articles').select('attachments').eq('id', req.params.id).single();
+      if (!art) { res.status(404).json({ error: 'Статья не найдена' }); return; }
+      const idx = Number(req.params.idx);
+      const attachments: any[] = [...((art as any).attachments ?? [])];
+      if (idx < 0 || idx >= attachments.length) { res.status(400).json({ error: 'Индекс не найден' }); return; }
+      const removed = attachments.splice(idx, 1)[0];
+      // Extract Storage path from URL
+      const url: string = removed.url || '';
+      const storagePathMatch = url.match(/\/storage\/v1\/object\/public\/kb\/(.+)$/);
+      if (storagePathMatch) await supabase.storage.from('kb').remove([storagePathMatch[1]]);
+      await supabase.from('kb_articles').update({ attachments, edited_by_admin: true, updated_by_name: session.display_name, updated_at: new Date().toISOString() }).eq('id', req.params.id);
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
