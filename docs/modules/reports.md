@@ -32,6 +32,10 @@
 
 ## Сделано (верхние записи)
 
+### 08.12.2026 · task 133.1 · Кнопка «Сменить кассира» в отчёте по продажам
+
+Отчёт «Продажи» (`SalesSection` в `ReportsPage.tsx`): у строки продажи кнопка ✎ рядом с кассиром → `Modal` со списком сотрудников. Сервер (`src/http/cash.ts`, только admin): `GET /kviz/api/reports/cashier-options` — имена Fitbase из `fin_staff.fitbase_name` (`getStaffMap`); `PATCH /kviz/api/reports/sales/:id/cashier` — проверяет имя по этому списку, меняет `crm_sales.cashier` и, если продажа из Fitbase, `fitbase_operations.cashier` + `cashier_manual=true` по `raw->>order_id`; пишет `crm_audit_log` (`action=cashier_change`). Отчёты «По кассирам», ЗП, план-факт подхватывают правку сразу.
+
 ### 08.12.2026 · task 133 · Ручная правка кассира не затирается синком
 
 Продажа order 1041 (50 550 ₸) проведена кассиром под чужой учёткой — в Fitbase имени фактического кассира в операции нет (`created_by_user`/`initiator` = владелец учётки, `manager` = другой сотрудник), поэтому код не мог знать правильного кассира. Добавлен флаг `fitbase_operations.cashier_manual` (SQL): `runFitbaseOps` (`src/jobs/fitbaseOps.ts`) перед upsert подставляет кассира из базы для строк с флагом, иначе синк перекачки последних 2 дней вернул бы старое имя. Правка данных — SQL в `fitbase_operations` и `crm_sales`. Если колонки ещё нет — синк пишет warning и работает как раньше.
@@ -54,7 +58,7 @@
 - Отчёт по замерам и по InBody ведут на одну страницу результатов клиента внутри «Отчётов» (фигура слева).
 - Боковая панель — слева (переехала с правой стороны).
 
-- **Кассира можно исправить вручную:** `update fitbase_operations set cashier=..., cashier_manual=true` (+ `crm_sales.cashier` по `fitbase_order_id`) — синк такую строку не перезапишет. Нужно, когда кассир провёл продажу под чужой учёткой. **Кассир из формы продажи Fitbase (колонка «Кассир» в «Движении денежных средств») в API v2 не отдаётся** — `/till-order-steps` даёт только `created_by_user`/`initiator` (учётка) и `manager`; `expand=` и другие эндпоинты (till/orders/shifts) — 404/пусто (проверено 08.12.2026). 07.12 расходились order 1041 и 1048. Идея на потом: кнопка «сменить кассира» у продажи в отчёте.
+- **Кассира можно исправить вручную:** `update fitbase_operations set cashier=..., cashier_manual=true` (+ `crm_sales.cashier` по `fitbase_order_id`) — синк такую строку не перезапишет. Нужно, когда кассир провёл продажу под чужой учёткой. **Кассир из формы продажи Fitbase (колонка «Кассир» в «Движении денежных средств») в API v2 не отдаётся** — `/till-order-steps` даёт только `created_by_user`/`initiator` (учётка) и `manager`; `expand=` и другие эндпоинты (till/orders/shifts) — 404/пусто (проверено 08.12.2026). 07.12 расходились order 1041 и 1048. Править вручную — кнопкой ✎ в отчёте «Продажи» (task 133.1). Сотрудника нет в списке → добавить его в `fin_staff` с `fitbase_name`.
 - **План-факт (срез) — строки по продавцу = кассир Fitbase (created_by_user), возврат — у продавца исходной продажи.** Ключ для плана = `fitbase_operations.cashier`; `display_name` из `fin_staff.fitbase_name`; продажи без кассира — только в ОТДЕЛ.
 
 ### Структура `/lead` и `/finance-operation`

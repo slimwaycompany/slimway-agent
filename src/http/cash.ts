@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { supabase } from '../db/supabase';
 import { getSession, requireAdmin } from './auth';
 import { runFitbaseOps } from '../jobs/fitbaseOps';
+import { getStaffMap } from './fin';
 import { acquireLock, releaseLock } from '../core/lock';
 import path from 'path';
 import fs from 'fs';
@@ -227,6 +228,46 @@ export function buildCashRouter(): Router {
         ops: ops.sort((a, b) => a.pay_ts.localeCompare(b.pay_ts)),
       });
     } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // Кассиры для ручной правки: имена Fitbase из fin_staff (активные сотрудники)
+  r.get('/kviz/api/reports/cashier-options', async (req, res) => {
+    const session = getSession(req)!;
+    if (session.role !== 'admin') { res.status(403).json({ error: 'Только admin' }); return; }
+    const staff = await getStaffMap();
+    res.json({ names: [...staff.keys()].sort((a, b) => a.localeCompare(b, 'ru')) });
+  });
+
+  // Ручная смена кассира продажи (кассир провёл продажу под чужой учёткой Fitbase).
+  // fitbase_operations.cashier_manual=true — синк Fitbase эту правку не затрёт.
+  r.patch('/kviz/api/reports/sales/:id/cashier', async (req, res) => {
+    const session = getSession(req)!;
+    if (session.role !== 'admin') { res.status(403).json({ error: 'Только admin' }); return; }
+    const cashier = String(req.body?.cashier ?? '').trim();
+    const staff = await getStaffMap();
+    if (!staff.has(cashier)) { res.status(400).json({ error: 'Выберите кассира из списка сотрудников' }); return; }
+    try {
+      const { data: sale, error: sErr } = await supabase.from('crm_sales')
+        .select('id, cashier, fitbase_order_id').eq('id', req.params.id).maybeSingle();
+      if (sErr) throw new Error(sErr.message);
+      if (!sale) { res.status(404).json({ error: 'Продажа не найдена' }); return; }
+      const { error: uErr } = await supabase.from('crm_sales').update({ cashier }).eq('id', sale.id);
+      if (uErr) throw new Error(uErr.message);
+      if (sale.fitbase_order_id != null) {
+        const { error: oErr } = await supabase.from('fitbase_operations')
+          .update({ cashier, cashier_manual: true })
+          .eq('raw->>order_id', String(sale.fitbase_order_id)).eq('op_type', 'sale');
+        if (oErr) throw new Error(oErr.message);
+      }
+      await supabase.from('crm_audit_log').insert({
+        entity_type: 'crm_sale', entity_id: String(sale.id), action: 'cashier_change',
+        by_name: session.display_name, data: { from: sale.cashier, to: cashier, fitbase_order_id: sale.fitbase_order_id },
+      });
+      res.json({ ok: true, cashier });
+    } catch (e) {
+      console.error('[reports] cashier change:', e);
+      res.status(500).json({ error: 'Не удалось сменить кассира, попробуйте ещё раз' });
+    }
   });
 
   // GET occupancy report from fitbase_visits (admin only)

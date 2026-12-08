@@ -13,3 +13,7 @@
 - `runFitbaseOps` не перезаписывает `cashier` у строк с `cashier_manual = true` (синк перекачивает последние 2 дня).
 - Данные: `fitbase_operations.cashier` (отчёты, ЗП, менеджер) и `crm_sales.cashier` (отчёты кассы CRM) для order 1041.
 - Обнови docs/modules/reports.md, docs/STATE.md и docs/QUEUE.md по разделу 8 CLAUDE.md.
+
+## 133.1 — на будущее
+
+- Отчёт «Продажи»: у продажи кнопка «Сменить кассира» (только admin), выбор из сотрудников `fin_staff`; меняет `crm_sales` и `fitbase_operations` (+`cashier_manual`), запись в `crm_audit_log`.

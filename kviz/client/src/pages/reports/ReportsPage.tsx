@@ -24,7 +24,7 @@ interface TaskDone {
   manager_task_templates: { title: string; slot_time: string; category: string };
 }
 interface SalesOp {
-  id: number; pay_ts: string; amount: number; is_refund: boolean;
+  id: string; pay_ts: string; amount: number; is_refund: boolean;
   payment_type: string; item_type: string; cashier: string; manager: string; client: string; op_type: string;
 }
 interface SalesData {
@@ -611,6 +611,35 @@ function SalesSection() {
   const [filterPayMethod, setFilterPayMethod] = useState<Set<string>>(new Set());
   const [filterOpType, setFilterOpType]     = useState<Set<string>>(new Set());
 
+  // Ручная смена кассира (продажа под чужой учёткой Fitbase)
+  const [cshEdit, setCshEdit]   = useState<SalesOp | null>(null);
+  const [cshNames, setCshNames] = useState<string[]>([]);
+  const [cshPick, setCshPick]   = useState('');
+  const [cshSaving, setCshSaving] = useState(false);
+  async function openCshEdit(op: SalesOp) {
+    setCshEdit(op); setCshPick(op.cashier);
+    if (!cshNames.length) {
+      const r = await fetch('/kviz/api/reports/cashier-options', { credentials: 'include' });
+      if (r.ok) setCshNames(((await r.json()) as { names: string[] }).names);
+    }
+  }
+  async function saveCsh() {
+    if (!cshEdit || !cshPick) return;
+    setCshSaving(true);
+    try {
+      const r = await fetch(`/kviz/api/reports/sales/${cshEdit.id}/cashier`, {
+        method: 'PATCH', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cashier: cshPick }),
+      });
+      const j = await r.json().catch(() => ({})) as { error?: string };
+      if (!r.ok) { toast.error(j.error || 'Не удалось сменить кассира'); return; }
+      toast.success('Кассир изменён');
+      setCshEdit(null);
+      await load();
+    } catch { toast.error('Нет связи с сервером'); }
+    finally { setCshSaving(false); }
+  }
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -794,7 +823,15 @@ function SalesSection() {
                     <td style={{ padding: '5px 8px', color: op.is_refund ? 'var(--danger)' : 'var(--success)' }}>{op.is_refund ? 'Возврат' : 'Продажа'}</td>
                     <td style={{ padding: '5px 8px' }}>{op.client || '—'}</td>
                     <td style={{ padding: '5px 8px' }}>{op.manager}</td>
-                    <td style={{ padding: '5px 8px' }}>{op.cashier}</td>
+                    <td style={{ padding: '5px 8px' }}>
+                      {op.cashier}
+                      {!op.is_refund && (
+                        <button title="Сменить кассира" aria-label="Сменить кассира" onClick={() => openCshEdit(op)}
+                          style={{ marginLeft: 6, fontSize: 11, padding: '1px 6px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 6, cursor: 'pointer', color: 'var(--text-2)' }}>
+                          ✎
+                        </button>
+                      )}
+                    </td>
                     <td style={{ padding: '5px 8px' }}>{op.item_type}</td>
                     <td style={{ padding: '5px 8px', fontWeight: 600 }}>{op.is_refund ? '-' : ''}{fmt(op.amount)}</td>
                     <td style={{ padding: '5px 8px' }}>{op.payment_type}</td>
@@ -804,6 +841,26 @@ function SalesSection() {
             </table>
           </div>
         </>
+      )}
+      {cshEdit && (
+        <Modal title="Сменить кассира" onClose={() => setCshEdit(null)}
+          actions={<>
+            <button onClick={() => setCshEdit(null)} style={{ padding: '8px 14px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', color: 'var(--text)' }}>Отмена</button>
+            <button onClick={saveCsh} disabled={cshSaving || !cshPick || cshPick === cshEdit.cashier}
+              style={{ padding: '8px 14px', background: 'var(--primary)', color: 'var(--on-primary)', border: 'none', borderRadius: 8, cursor: 'pointer', opacity: cshSaving ? 0.6 : 1 }}>
+              {cshSaving ? 'Сохраняю…' : 'Сохранить'}
+            </button>
+          </>}>
+          <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 10 }}>
+            Продажа {fmt(cshEdit.amount)} ₸ · {new Date(cshEdit.pay_ts).toLocaleString('ru', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Yekaterinburg' })}.
+            Используйте, если продажу провели под чужой учёткой Fitbase. Синк Fitbase правку не затрёт.
+          </div>
+          <select value={cshPick} onChange={e => setCshPick(e.target.value)}
+            style={{ width: '100%', padding: '8px 10px', fontSize: 16, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)' }}>
+            {!cshNames.includes(cshEdit.cashier) && <option value={cshEdit.cashier}>{cshEdit.cashier}</option>}
+            {cshNames.map(n => <option key={n} value={n}>{n}</option>)}
+          </select>
+        </Modal>
       )}
     </div>
   );
