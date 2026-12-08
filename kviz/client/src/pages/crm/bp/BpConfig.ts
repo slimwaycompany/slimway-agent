@@ -51,7 +51,7 @@ export const BP_PROCESSES: BpProcessConfig[] = [
     ],
     transitions: {
       new:    [{ to: 'review', who: 'author' }],
-      review: [{ to: 'success', who: 'approver' }, { to: 'rework', who: 'approver', requireComment: true }],
+      review: [{ to: 'success', who: 'approver', requireResult: true }, { to: 'rework', who: 'approver', requireComment: true }],
       rework: [{ to: 'review', who: 'author' }],
     },
     terminalStages: ['success'], defaultPeriod: 'week',
@@ -66,7 +66,7 @@ export const BP_PROCESSES: BpProcessConfig[] = [
     ],
     transitions: {
       new:    [{ to: 'review', who: 'author' }],
-      review: [{ to: 'success', who: 'approver' }, { to: 'rework', who: 'approver', requireComment: true }],
+      review: [{ to: 'success', who: 'approver', requireResult: true }, { to: 'rework', who: 'approver', requireComment: true }],
       rework: [{ to: 'review', who: 'author' }],
     },
     terminalStages: ['success'], defaultPeriod: 'week',
