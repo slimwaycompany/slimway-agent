@@ -58,6 +58,17 @@ export function buildBpRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
+  // GET /kviz/api/bp/positions — active positions for role picker
+  r.get('/kviz/api/bp/positions', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      const { data } = await supabase.from('app_positions')
+        .select('id,code,name').eq('is_archived', false).order('sort').order('name');
+      res.json(data ?? []);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
   // GET /kviz/api/bp/shifts/closed-last — last closed cash shift (for Z-report)
   r.get('/kviz/api/bp/shifts/closed-last', async (req, res) => {
     const session = await getSessionWithPerms(req);
@@ -68,6 +79,45 @@ export function buildBpRouter(): Router {
         .eq('branch_id', BRANCH_ID).eq('status', 'closed')
         .order('closed_at', { ascending: false }).limit(7);
       res.json(data ?? []);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // GET /kviz/api/bp/shifts/:id/totals — cash_report + cashless_report for closed shift
+  r.get('/kviz/api/bp/shifts/:id/totals', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      const shiftId = req.params.id;
+      const { data: shift } = await supabase.from('crm_cash_shifts')
+        .select('expected_cash,status').eq('id', shiftId).maybeSingle();
+      if (!shift) { res.status(404).json({ error: 'Смена не найдена' }); return; }
+      const cash_report = Number((shift as Row).expected_cash ?? 0);
+
+      // Cashless: sum cashless sale payments - cashless refund payments for this shift
+      const { data: salesInShift } = await supabase.from('crm_sales').select('id').eq('shift_id', shiftId);
+      const saleIds = (salesInShift ?? []).map((s: Row) => s.id as string);
+      const { data: refundsInShift } = await supabase.from('crm_refunds').select('id').eq('shift_id', shiftId);
+      const refundIds = (refundsInShift ?? []).map((r: Row) => r.id as string);
+
+      const [spRes, rpRes] = await Promise.all([
+        saleIds.length
+          ? supabase.from('crm_sale_payments').select('amount,crm_payment_methods(kind)').in('sale_id', saleIds)
+          : Promise.resolve({ data: [] as Row[] }),
+        refundIds.length
+          ? supabase.from('crm_refund_payments').select('amount,crm_payment_methods(kind)').in('refund_id', refundIds)
+          : Promise.resolve({ data: [] as Row[] }),
+      ]);
+      let cashless_report = 0;
+      for (const p of (spRes.data ?? []) as Row[]) {
+        const kind = ((p.crm_payment_methods as Row | null)?.kind as string) ?? '';
+        if (kind === 'cashless') cashless_report += Number(p.amount);
+      }
+      for (const p of (rpRes.data ?? []) as Row[]) {
+        const kind = ((p.crm_payment_methods as Row | null)?.kind as string) ?? '';
+        if (kind === 'cashless') cashless_report -= Number(p.amount);
+      }
+
+      res.json({ cash_report, cashless_report: Math.max(0, cashless_report) });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -147,7 +197,20 @@ export function buildBpRouter(): Router {
       }
       const { data: events } = await supabase.from('bp_card_events')
         .select('*').eq('card_id', req.params.id).order('created_at');
-      const signedCard = { ...card, files: await signFiles((card as Row).files as Row[] ?? []) };
+      let signedCard: Row = { ...card, files: await signFiles((card as Row).files as Row[] ?? []) };
+      // Enrich checkin card with shift photo URL
+      if ((card as Row).process === 'checkin' && (card as Row).staff_shift_id) {
+        const { data: sh } = await supabase.from('staff_shifts')
+          .select('photo_in_path,started_at,ended_at,role').eq('id', (card as Row).staff_shift_id as string).maybeSingle();
+        if (sh) {
+          let photo_url: string | null = null;
+          if ((sh as Row).photo_in_path) {
+            const { data: su } = await supabase.storage.from('staff-photos').createSignedUrl(String((sh as Row).photo_in_path), 600);
+            photo_url = su?.signedUrl ?? null;
+          }
+          signedCard = { ...signedCard, shift_photo_url: photo_url, shift_started_at: (sh as Row).started_at, shift_ended_at: (sh as Row).ended_at, shift_role: (sh as Row).role };
+        }
+      }
       res.json({ card: signedCard, events: events ?? [] });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -450,9 +513,11 @@ export function buildBpRouter(): Router {
         res.status(500).json({ error: msg }); return;
       }
 
+      const kind = String(req.query.kind ?? '').trim() || undefined;
       const fileEntry: Row = {
         path, name: originalname, type: mimetype, size: buffer.length,
         uploaded_by: session.display_name, uploaded_at: new Date().toISOString(),
+        ...(kind ? { kind } : {}),
       };
       const files = [...((card as Row).files as Row[] ?? []), fileEntry];
       await supabase.from('bp_cards').update({ files, updated_at: new Date().toISOString() }).eq('id', req.params.id);

@@ -9,7 +9,7 @@
 
 ### Сервер
 - `src/core/bpProcesses.ts` — конфиг всех 5 процессов: стадии, переходы, права, дефолтные периоды, `DENOMINATIONS`
-- `src/http/bp.ts` — Express-роутер: `GET /kviz/api/bp/users`, `GET /kviz/api/bp/shifts/closed-last`, `GET /kviz/api/bp/badges`, `GET /kviz/api/bp/:process/cards`, `GET /kviz/api/bp/cards/:id`, `POST /kviz/api/bp/cards`, `PATCH /kviz/api/bp/cards/:id`, `POST /kviz/api/bp/cards/:id/move`, `POST /kviz/api/bp/cards/:id/comment`, `POST /kviz/api/bp/cards/:id/files`, `DELETE /kviz/api/bp/cards/:id/files/:idx`, `GET /kviz/api/bp/reports/:process`; экспортирует `createCheckinCard()` и `updateCheckinCard()` для `shifts.ts`
+- `src/http/bp.ts` — Express-роутер: `GET /kviz/api/bp/users`, `GET /kviz/api/bp/positions`, `GET /kviz/api/bp/shifts/closed-last`, `GET /kviz/api/bp/shifts/:id/totals`, `GET /kviz/api/bp/badges`, `GET /kviz/api/bp/:process/cards`, `GET /kviz/api/bp/cards/:id`, `POST /kviz/api/bp/cards`, `PATCH /kviz/api/bp/cards/:id`, `POST /kviz/api/bp/cards/:id/move`, `POST /kviz/api/bp/cards/:id/comment`, `POST /kviz/api/bp/cards/:id/files?kind=`, `DELETE /kviz/api/bp/cards/:id/files/:idx`, `GET /kviz/api/bp/reports/:process`; экспортирует `createCheckinCard()` и `updateCheckinCard()` для `shifts.ts`
 - `src/http/shifts.ts` — при `POST /shifts/start` вызывает `createCheckinCard()`, при `POST /shifts/end` вызывает `updateCheckinCard()`
 - `src/core/permissions.ts` — блок `bp.*`: bp.refunds, bp.checkin, bp.z_report, bp.shift_accept, bp.expense, bp.client_statement + `_approve` варианты; блок `reports.bp_*` для отчётов
 
@@ -56,6 +56,19 @@
 Процесс «Возвраты» (`bp.refunds`) управляется из того же `BpPage.tsx` в отдельном пункте навигации. API — в `src/http/crm.ts` (`/kviz/api/crm/refund-requests`). Это отдельный механизм (не через `bp_cards`), использует таблицы `crm_refund_requests`, `crm_refund_request_items`.
 
 ## Сделано
+
+### 08.12.2026 · task 131.1 · Хотфикс: фото отметки, новые формы Z-отчёта и приёма смены
+
+**Серверные изменения:**
+- `src/http/shifts.ts` + `src/http/checkin.ts` — снята жёсткая проверка роли `call_center`/`consultant`; теперь принимается любая строка; добавлен фоллбэк: если роль не в расписании — берётся из `app_positions` пользователя; `roleLabel` теперь передаёт имя должности как есть; в insert смены добавлен `position_id`
+- `src/http/bp.ts` — три новых эндпоинта: `GET /kviz/api/bp/positions` (активные должности), `GET /kviz/api/bp/shifts/:id/totals` (сумма наличных + безнала для закрытой смены); `POST .../files` принимает `?kind=...`; `GET /api/bp/cards/:id` для process=checkin обогащает карточку фото URL из `staff-photos` + `shift_started_at`, `shift_ended_at`, `shift_role`
+
+**Клиентские изменения:**
+- `CheckinShiftBar.tsx` — загружает должности из `/api/bp/positions`; роль сменена с `'call_center'|'consultant'|''` на `string`; пикер-кнопки заменены на `<select>` из реальных должностей
+- `BpCreateModal.tsx` — `ZReportForm` полностью переписана (13 полей: кто сдаёт, дата, смена, наличные по отчёту (авто), в кассе, по терминалу, расхождения, безнал аналогично, руководитель, 2 обязательных файла); `ShiftAcceptForm` переписана (кто принимает, дата, смена, купюрник, разница с подсветкой, комментарий при расхождении, Z-отчёт файл); `submitWithFiles()` создаёт карточку и загружает файлы через `?kind=`
+- `BpCardModal.tsx` — `BpDataFields` обновлён: checkin показывает фото/роль/время; z_report и shift_accept распознают новый (`cash_report`) и старый (`expected_cash`) форматы; старый формат — блок «Данные старого формата»; `deleteFile` заменён с `confirm()` на `showConfirm()`
+
+**SQL-131.1 (выполнен Сергеем):** снят check-constraint на `staff_shifts.role`, добавлена колонка `staff_shifts.position_id UUID`.
 
 ### 05.12.2026 · task 131 · Бизнес-процессы: checkin, Z-отчёт, приём смены, ЗРС, заявление + отчёты
 

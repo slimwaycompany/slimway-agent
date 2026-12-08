@@ -74,7 +74,7 @@ export async function getTrustedDevice(req: Request): Promise<Record<string, unk
 
 // Get today's schedule for a user (fact preferred over plan)
 export async function getTodaySchedule(userName: string): Promise<{
-  start: string | null; end: string | null; role: 'call_center' | 'consultant' | null
+  start: string | null; end: string | null; role: string | null
 } | null> {
   const today = yekToday();
   const { data } = await supabase
@@ -87,7 +87,7 @@ export async function getTodaySchedule(userName: string): Promise<{
   if (!data) return null;
   const start = (data.fact_start || data.plan_start) as string | null;
   const end   = (data.fact_end   || data.plan_end)   as string | null;
-  const role  = (data.role as 'call_center' | 'consultant' | null) ?? null;
+  const role  = (data.role as string | null) ?? null;
   return { start, end, role };
 }
 
@@ -286,14 +286,10 @@ export function buildCheckinRouter(): Router {
       const arriveBeforeMin = await getArriveBeforeMinutes();
 
       // Determine role
-      let role: 'call_center' | 'consultant' | null = schedule?.role ?? null;
-      if (!role && body.role) {
-        const r = String(body.role);
-        if (r === 'call_center' || r === 'consultant') role = r;
-      }
+      let role: string | null = schedule?.role ?? null;
+      if (!role && body.role) role = String(body.role).trim() || null;
       if (!role && type === 'in') {
-        // Role not in schedule and not provided — UI should require it
-        res.status(400).json({ error: 'Укажите роль (call center или консультант)', require_role: true }); return;
+        res.status(400).json({ error: 'Укажите должность для смены', require_role: true }); return;
       }
 
       // Calculate late/early minutes
@@ -389,7 +385,7 @@ export function buildCheckinRouter(): Router {
       // Reverse map: display_name → full name for Google
       const fullName = Object.entries(nameMap).find(([, v]) => v === s.display_name)?.[0] ?? s.display_name;
 
-      const roleLabel = role === 'call_center' ? 'КЦ' : role === 'consultant' ? 'КОНС' : '';
+      const roleLabel = role ?? '';
       const typeLabel = type === 'in' ? 'Приход' : 'Уход';
 
       try {

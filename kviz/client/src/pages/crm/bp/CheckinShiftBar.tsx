@@ -27,11 +27,12 @@ export default function CheckinShiftBar({ onRefresh }: { onRefresh: () => void }
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [, setTick] = useState(0);
+  const [positions, setPositions] = useState<{id:string; name:string}[]>([]);
 
   // Camera modal state
   const [modalOpen, setModalOpen] = useState(false);
   const [photo, setPhoto] = useState<string | null>(null);
-  const [role, setRole] = useState<'call_center' | 'consultant' | ''>('');
+  const [role, setRole] = useState('');
   const [requireRole, setRequireRole] = useState(false);
   const [cameraErr, setCameraErr] = useState('');
   const [cameraOk, setCameraOk] = useState(false);
@@ -52,6 +53,10 @@ export default function CheckinShiftBar({ onRefresh }: { onRefresh: () => void }
     fetch('/kviz/api/checkin/device-status', { credentials: 'include' })
       .then(r => r.ok ? r.json() : null)
       .then(d => setTrusted(d?.trusted ?? false))
+      .catch(() => {});
+    fetch('/kviz/api/bp/positions', { credentials: 'include' })
+      .then(r => r.ok ? r.json() : [])
+      .then((d: unknown) => setPositions(Array.isArray(d) ? d as typeof positions : []))
       .catch(() => {});
     const t = setInterval(() => { setTick(n => n + 1); }, 60_000);
     return () => clearInterval(t);
@@ -200,15 +205,11 @@ export default function CheckinShiftBar({ onRefresh }: { onRefresh: () => void }
                 <img src={photo} alt="" style={{ width: '100%', borderRadius: 8, display: 'block' }} />
                 {requireRole && (
                   <div style={{ marginTop: 12 }}>
-                    <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Укажите роль:</div>
-                    <div style={{ display: 'flex', gap: 8 }}>
-                      {(['call_center', 'consultant'] as const).map(r => (
-                        <button key={r} onClick={() => setRole(r)}
-                          style={{ flex: 1, padding: '8px', borderRadius: 8, border: `2px solid ${role === r ? 'var(--primary)' : 'var(--border)'}`, background: role === r ? 'var(--primary-soft)' : 'var(--surface)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, fontWeight: 600 }}>
-                          {r === 'call_center' ? 'Call Center' : 'Консультант'}
-                        </button>
-                      ))}
-                    </div>
+                    <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Укажите должность:</div>
+                    <select style={inp} value={role} onChange={e => setRole(e.target.value)}>
+                      <option value="">— выберите —</option>
+                      {positions.map(p => <option key={p.id} value={p.name}>{p.name}</option>)}
+                    </select>
                   </div>
                 )}
                 {cameraErr && <div style={{ color: 'var(--danger)', fontSize: 13, marginTop: 8 }}>{cameraErr}</div>}

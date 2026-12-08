@@ -289,7 +289,8 @@ export function buildShiftsRouter(): Router {
 
       // Extra checkin fields when photo is provided (trusted device start)
       let photoPath: string | null = null;
-      let role: 'call_center' | 'consultant' | null = null;
+      let role: string | null = null;
+      let positionId: string | null = null;
       let lateMinutes: number | null = null;
       let deviceId: string | null = null;
 
@@ -301,11 +302,20 @@ export function buildShiftsRouter(): Router {
         const schedule = await getTodaySchedule(session.display_name);
         const arriveBeforeMin = await getArriveBeforeMinutes();
         role = schedule?.role ?? null;
-        if (!role && b.role) {
-          const r2 = String(b.role);
-          if (r2 === 'call_center' || r2 === 'consultant') role = r2;
+        if (!role && b.role) role = String(b.role).trim() || null;
+        // Fallback: default position of the user
+        if (!role) {
+          const { data: uPos } = await supabase.from('app_users')
+            .select('app_positions(id,name)').eq('id', session.id).maybeSingle();
+          const pos = (uPos as Record<string,unknown> | null)?.app_positions as Record<string,unknown> | null;
+          if (pos?.name) { role = String(pos.name); positionId = String(pos.id); }
         }
-        if (!role) { res.status(400).json({ error: 'Укажите роль (call center или консультант)', require_role: true }); return; }
+        if (!role) { res.status(400).json({ error: 'Укажите должность для смены', require_role: true }); return; }
+        // Resolve position_id by name if not yet set
+        if (!positionId) {
+          const { data: pd } = await supabase.from('app_positions').select('id').eq('name', role).maybeSingle();
+          positionId = pd?.id ?? null;
+        }
         if (schedule?.start) {
           const dueAt = new Date(`${today}T${schedule.start}:00+05:00`).getTime() - arriveBeforeMin * 60_000;
           const arrivedAt = new Date(now).getTime();
@@ -322,7 +332,7 @@ export function buildShiftsRouter(): Router {
           status:     'open',
           replacing:  b.replacing || null,
           comment:    b.comment   || null,
-          ...(photoPath ? { photo_in_path: photoPath, role, device_id: deviceId, late_minutes: lateMinutes, ip: req.ip ?? null } : {}),
+          ...(photoPath ? { photo_in_path: photoPath, role, position_id: positionId, device_id: deviceId, late_minutes: lateMinutes, ip: req.ip ?? null } : {}),
           sheet_synced_start: false,
           sheet_synced_end:   false,
         })
@@ -361,7 +371,7 @@ export function buildShiftsRouter(): Router {
           const { data: nameMapCfg } = await supabase.from('control_settings').select('value').eq('branch_id', BRANCH_ID).eq('key', 'staff_name_map').maybeSingle();
           const nameMap = ((nameMapCfg as any)?.value ?? {}) as Record<string, string>;
           const fullName = Object.entries(nameMap).find(([, v]) => v === session.display_name)?.[0] ?? session.display_name;
-          const roleLabel = role === 'call_center' ? 'КЦ' : role === 'consultant' ? 'КОНС' : '';
+          const roleLabel = role ?? '';
           await postToControlSheet({ action: 'mark', date: yekDateDDMMYYYY(now), time: yekHHMM(now), branch: 'Казына', name: fullName, photo: photoUrl, type: 'Приход', role: roleLabel, shift_id: String(shift.id) });
         } catch (e) { console.warn('[shifts/start] checkin tracking failed:', (e as Error).message); }
       }

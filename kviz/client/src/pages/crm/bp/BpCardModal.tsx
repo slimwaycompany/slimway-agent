@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { apiGet, apiPost } from '../../../api';
 import { usePerm, useRole } from '../../../lib/permContext';
+import { showConfirm } from '../../../lib/confirm';
 import { toast } from '../../../lib/toast';
 import { type BpProcessConfig, type BpStage, type BpTransition, BP_STAGE_LABELS, BP_STAGE_COLORS, formatMoney } from './BpConfig';
 
@@ -93,7 +94,7 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
   }
 
   async function deleteFile(idx: number) {
-    if (!confirm('Удалить файл?')) return;
+    if (!await showConfirm('Удалить файл?')) return;
     const r = await fetch(`/kviz/api/bp/cards/${cardId}/files/${idx}`, { method: 'DELETE', credentials: 'include' }).then(x => x.json());
     if (r?.error) { toast.error(r.error); return; }
     await load(); onRefresh();
@@ -102,7 +103,6 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
   const stage = String(card?.stage ?? 'new') as BpStage;
   const transitions = cfg.transitions[stage] ?? [];
   const canEdit = ['new','rework','wait_docs','clarify'].includes(stage);
-  const isAuthorSubject = true; // server enforces, we just show buttons
 
   // Transitions available to current user
   const myTransitions = transitions.filter(tx => {
@@ -151,7 +151,7 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
                 {card?.title ? <Field label="Название" value={String(card.title)} /> : null}
                 {card?.decision_comment && <Field label="Комментарий решения" value={String(card.decision_comment)} />}
                 {card?.decided_name && <Field label="Решение принял" value={String(card.decided_name)} />}
-                <BpDataFields process={cfg.key} data={card?.data as Record<string, unknown> ?? {}} />
+                <BpDataFields process={cfg.key} data={card?.data as Record<string, unknown> ?? {}} card={card ?? {}} />
               </div>
 
               {/* Files */}
@@ -232,17 +232,74 @@ function Field({ label, value }: { label: string; value: string }) {
   );
 }
 
-function BpDataFields({ process, data }: { process: string; data: Record<string, unknown> }) {
-  if (!Object.keys(data).length) return null;
-  if (process === 'z_report' || process === 'shift_accept') {
+function BpDataFields({ process, data, card }: { process: string; data: Record<string, unknown>; card: Card }) {
+  if (process === 'checkin') {
+    const photoUrl = card.shift_photo_url as string | null;
+    const startedAt = card.shift_started_at as string | null;
+    const endedAt = card.shift_ended_at as string | null;
+    const photoRole = card.shift_role as string | null;
+    // Detect shifts started 04-05.12 without photo (data migration gap)
+    const isGapDate = startedAt && (startedAt.startsWith('2026-12-04') || startedAt.startsWith('2026-12-05'));
     return (
       <>
-        {data.closing_no && <Field label="Номер закрытия" value={String(data.closing_no)} />}
-        {data.expected_cash !== undefined && <Field label="Ожидаемая сумма" value={formatMoney(Number(data.expected_cash))} />}
-        {data.counted_cash !== undefined && <Field label="Подсчитано" value={formatMoney(Number(data.counted_cash))} />}
-        {data.difference !== undefined && <Field label="Расхождение" value={formatMoney(Number(data.difference))} />}
-        {data.denomination_total !== undefined && <Field label="Итого купюрник" value={formatMoney(Number(data.denomination_total))} />}
-        {data.note && <Field label="Примечание" value={String(data.note)} />}
+        {photoRole && <Field label="Должность" value={photoRole} />}
+        {startedAt && <Field label="Начало" value={formatDT(startedAt)} />}
+        {endedAt && <Field label="Конец" value={formatDT(endedAt)} />}
+        {data.left_early_minutes ? <Field label="Ушёл раньше" value={`${data.left_early_minutes} мин`} /> : null}
+        {data.auto_closed ? <Field label="Закрыта" value="Автоматически" /> : null}
+        {photoUrl
+          ? <div style={{ marginTop: 8 }}><img src={photoUrl} alt="Фото отметки" style={{ width: '100%', maxWidth: 280, borderRadius: 8 }} /></div>
+          : isGapDate
+            ? <div style={{ marginTop: 8, fontSize: 13, color: 'var(--text-2)', fontStyle: 'italic' }}>Фото не сохранено (сбой 04.12)</div>
+            : null}
+      </>
+    );
+  }
+  if (process === 'z_report') {
+    // New format has cash_report key; old format has expected_cash/counted_cash
+    const isNew = data.cash_report !== undefined;
+    if (!isNew) {
+      return (
+        <div style={{ padding: '10px 12px', background: 'var(--bg)', borderRadius: 8, fontSize: 13, color: 'var(--text-2)' }}>
+          Данные старого формата
+          {data.expected_cash !== undefined && <div>Ожидаемая сумма: {formatMoney(Number(data.expected_cash))}</div>}
+          {data.counted_cash !== undefined && <div>Подсчитано: {formatMoney(Number(data.counted_cash))}</div>}
+          {data.difference !== undefined && <div>Расхождение: {formatMoney(Number(data.difference))}</div>}
+          {data.note && <div>Примечание: {String(data.note)}</div>}
+        </div>
+      );
+    }
+    return (
+      <>
+        <Field label="Наличных по отчёту" value={formatMoney(Number(data.cash_report ?? 0))} />
+        {data.cash_in_kassa !== undefined && <Field label="Наличных в кассе" value={formatMoney(Number(data.cash_in_kassa))} />}
+        {data.cash_terminal !== undefined && <Field label="Наличных по терминалу" value={formatMoney(Number(data.cash_terminal))} />}
+        {data.cash_has_diff && <Field label="Расх. наличные" value="Да" />}
+        {data.cash_diff_reason && <Field label="Причина расх." value={String(data.cash_diff_reason)} />}
+        <Field label="Безнал по отчёту" value={formatMoney(Number(data.cashless_report ?? 0))} />
+        {data.cashless_terminal !== undefined && <Field label="Безнал по терминалу" value={formatMoney(Number(data.cashless_terminal))} />}
+        {data.cashless_has_diff && <Field label="Расх. безнал" value="Да" />}
+        {data.cashless_diff_reason && <Field label="Причина расх. безнал" value={String(data.cashless_diff_reason)} />}
+      </>
+    );
+  }
+  if (process === 'shift_accept') {
+    const isNew = data.cash_report !== undefined || data.counted !== undefined;
+    if (!isNew) {
+      return (
+        <div style={{ padding: '10px 12px', background: 'var(--bg)', borderRadius: 8, fontSize: 13, color: 'var(--text-2)' }}>
+          Данные старого формата
+          {data.denomination_total !== undefined && <div>Итого купюрник: {formatMoney(Number(data.denomination_total))}</div>}
+          {data.note && <div>Примечание: {String(data.note)}</div>}
+        </div>
+      );
+    }
+    return (
+      <>
+        {data.cash_report !== undefined && <Field label="По отчёту" value={formatMoney(Number(data.cash_report))} />}
+        {data.counted !== undefined && <Field label="Пересчитано" value={formatMoney(Number(data.counted))} />}
+        {data.diff !== undefined && <Field label="Разница" value={formatMoney(Number(data.diff))} />}
+        {data.comment && <Field label="Комментарий" value={String(data.comment)} />}
       </>
     );
   }
