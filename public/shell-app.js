@@ -1739,19 +1739,6 @@
   fetchBellCount();
   setInterval(fetchBellCount, 60000);
 
-  // Reload bell count on SSE notify event
-  (function () {
-    var origConnect = connect;
-    // Patch SSE handler to also watch for 'notify' topic
-    var origESAdded = false;
-    var checkNotifyInterval = setInterval(function () {
-      var esObj = window._bellEsRef;
-      if (esObj && !origESAdded) {
-        origESAdded = true;
-        clearInterval(checkNotifyInterval);
-      }
-    }, 500);
-  }());
 
   // Listen for live events forwarded from SSE relay (also catches 'notify')
   window.addEventListener('message', function (e) {
