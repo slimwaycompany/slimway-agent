@@ -19,6 +19,69 @@ async function writeAudit(entity: string, entityId: string, action: string, by: 
   try { await supabase.from('crm_audit_log').insert({ entity, entity_id: entityId, action, performed_by: by, branch_id: BRANCH_ID }); } catch { /* ignore */ }
 }
 
+// ── Схема SQL-135-A ↔ поля клиента ────────────────────────────────────────────
+// Документ: warehouse_from_id/warehouse_to_id (клиент: wh_from_id/wh_to_id/wh_id),
+// строка: purchase_price/retail_price (клиент: price_in/price_out/price_new),
+// остатки: sum(crm_product_supplies.remaining) по warehouse_id.
+async function whIdByCode(code: string): Promise<string | null> {
+  const { data } = await supabase.from('sklad_warehouses').select('id').eq('branch_id', BRANCH_ID).eq('code', code).maybeSingle();
+  return data ? String((data as Row).id) : null;
+}
+
+function docOut(d: Row, wh92: string | null, wh97: string | null): Row {
+  const kind = String(d.kind);
+  const whId = kind === 'receipt' || kind === 'surplus' ? wh92 : kind === 'writeoff' ? (d.warehouse_from_id ?? wh97) : null;
+  return {
+    ...d,
+    number: String(d.number ?? '').padStart(6, '0'),
+    wh_id: whId,
+    wh_from_id: kind === 'transfer' ? d.warehouse_from_id : undefined,
+    wh_to_id: kind === 'transfer' ? d.warehouse_to_id : undefined,
+  };
+}
+
+function lineOut(l: Row, kind: string): Row {
+  return {
+    ...l,
+    price_in: l.purchase_price ?? null,
+    price_out: kind === 'reprice' ? (l.old_retail_price ?? null) : (l.retail_price ?? null),
+    price_new: kind === 'reprice' ? (l.retail_price ?? null) : null,
+  };
+}
+
+async function docFieldsIn(kind: string, b: Row): Promise<Row> {
+  const f: Row = {};
+  if (b.doc_date !== undefined) f.doc_date = b.doc_date;
+  if (b.comment !== undefined) f.comment = b.comment;
+  if (b.supplier_id !== undefined) f.supplier_id = b.supplier_id || null;
+  if (kind === 'transfer') {
+    if (b.wh_from_id !== undefined) f.warehouse_from_id = b.wh_from_id || null;
+    if (b.wh_to_id !== undefined) f.warehouse_to_id = b.wh_to_id || null;
+  } else if (kind === 'writeoff') {
+    f.warehouse_from_id = await whIdByCode('0097');
+    const reason = b.reason !== undefined ? b.reason : b.comment;
+    if (reason !== undefined) f.reason = reason;
+  } else if (kind === 'receipt' || kind === 'surplus') {
+    f.warehouse_to_id = await whIdByCode('0092');
+  }
+  return f;
+}
+
+/** Остатки: product_id → warehouse_id → qty (по партиям). */
+export async function skladStockMap(whIds?: string[]): Promise<Map<string, Map<string, number>>> {
+  let q = supabase.from('crm_product_supplies').select('product_id,warehouse_id,remaining').gt('remaining', 0);
+  if (whIds?.length) q = q.in('warehouse_id', whIds);
+  const { data, error } = await q;
+  if (error) throw error;
+  const agg = new Map<string, Map<string, number>>();
+  for (const m of ((data as Row[]) ?? [])) {
+    const pid = String(m.product_id); const wid = String(m.warehouse_id);
+    if (!agg.has(pid)) agg.set(pid, new Map());
+    agg.get(pid)!.set(wid, (agg.get(pid)!.get(wid) ?? 0) + Number(m.remaining));
+  }
+  return agg;
+}
+
 export function buildSkladRouter(): Router {
   const r = Router();
 
@@ -63,17 +126,12 @@ export function buildSkladRouter(): Router {
       if (whCode) {
         whIds = (whs as Row[]).filter(w => w.code === whCode).map(w => String(w.id));
       }
-      let q = supabase.from('sklad_moves').select('product_id,wh_id,qty');
-      if (whIds?.length) q = q.in('wh_id', whIds);
-      const { data: moves, error: me } = await q;
-      if (me) { res.status(500).json({ error: me.message }); return; }
-
-      // aggregate: product_id + wh_code → qty
+      const stock = await skladStockMap(whIds);
       const agg = new Map<string, Map<string, number>>(); // product_id → wh_code → qty
-      for (const m of ((moves as Row[]) ?? [])) {
-        const pid = String(m.product_id); const code = whMap.get(String(m.wh_id)) ?? String(m.wh_id);
-        if (!agg.has(pid)) agg.set(pid, new Map());
-        agg.get(pid)!.set(code, (agg.get(pid)!.get(code) ?? 0) + Number(m.qty));
+      for (const [pid, byWh] of stock) {
+        const m = new Map<string, number>();
+        for (const [wid, qty] of byWh) m.set(whMap.get(wid) ?? wid, qty);
+        agg.set(pid, m);
       }
       const result: { product_id: string; wh_code: string; qty: number }[] = [];
       for (const [pid, byWh] of agg) for (const [code, qty] of byWh) result.push({ product_id: pid, wh_code: code, qty });
@@ -101,14 +159,19 @@ export function buildSkladRouter(): Router {
         .gte('doc_date', from).lte('doc_date', to).order('doc_date', { ascending: false }).order('number', { ascending: false });
       if (kind) query = query.eq('kind', kind);
       if (!showDeleted) query = query.neq('status', 'deleted');
-      if (q) query = query.or(`number.ilike.%${q}%,comment.ilike.%${q}%`);
+      if (q) {
+        const digits = q.replace(/\D/g, '');
+        if (digits && /^[^а-яa-z]*\d+$/i.test(q.replace(/^[А-ЯA-Z]{2}-/i, ''))) query = query.eq('number', Number(digits));
+        else query = query.or(`comment.ilike.%${q}%,reason.ilike.%${q}%`);
+      }
 
       const { data, error } = await query;
       if (error) {
         if (tableCheck(error)) { res.status(503).json({ error: 'Не выполнен SQL-135-A' }); return; }
         res.status(500).json({ error: error.message }); return;
       }
-      res.json(data || []);
+      const [wh92, wh97] = await Promise.all([whIdByCode('0092'), whIdByCode('0097')]);
+      res.json(((data as Row[]) || []).map(d => docOut(d, wh92, wh97)));
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -125,7 +188,9 @@ export function buildSkladRouter(): Router {
       ]);
       if (docRes.error) { res.status(docRes.error.code === 'PGRST116' ? 404 : 500).json({ error: docRes.error.message }); return; }
       if (!docRes.data) { res.status(404).json({ error: 'Документ не найден' }); return; }
-      res.json({ ...docRes.data, lines: linesRes.data ?? [] });
+      const [wh92, wh97] = await Promise.all([whIdByCode('0092'), whIdByCode('0097')]);
+      const kindD = String((docRes.data as Row).kind);
+      res.json({ ...docOut(docRes.data as Row, wh92, wh97), lines: ((linesRes.data as Row[]) ?? []).map(l => lineOut(l, kindD)) });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -143,23 +208,32 @@ export function buildSkladRouter(): Router {
     if (!KIND_LABEL[kind]) { res.status(400).json({ error: 'Неверный тип документа' }); return; }
     try {
       const docDate = String(b.doc_date || new Date().toISOString().slice(0, 10));
-      const doc: Row = {
-        branch_id: BRANCH_ID, kind, doc_date: docDate, status: 'draft',
-        created_by: session.display_name, comment: b.comment ?? null,
-      };
-      if (b.wh_id) doc.wh_id = b.wh_id;
-      if (b.wh_from_id) doc.wh_from_id = b.wh_from_id;
-      if (b.wh_to_id) doc.wh_to_id = b.wh_to_id;
-      if (b.supplier_id) doc.supplier_id = b.supplier_id;
-
-      const { data: docData, error: docErr } = await supabase.from('sklad_docs').insert(doc).select().single();
-      if (docErr) {
-        if (tableCheck(docErr)) { res.status(503).json({ error: 'Не выполнен SQL-135-A' }); return; }
-        res.status(500).json({ error: docErr.message }); return;
+      const fields = await docFieldsIn(kind, b);
+      let docData: Row | null = null;
+      for (let attempt = 0; attempt < 5 && !docData; attempt++) {
+        const { data: last, error: lastErr } = await supabase.from('sklad_docs').select('number')
+          .eq('branch_id', BRANCH_ID).eq('kind', kind).order('number', { ascending: false }).limit(1).maybeSingle();
+        if (lastErr) {
+          if (tableCheck(lastErr)) { res.status(503).json({ error: 'Не выполнен SQL-135-A' }); return; }
+          res.status(500).json({ error: lastErr.message }); return;
+        }
+        const number = Number((last as Row | null)?.number ?? 0) + 1;
+        const { data: ins, error: docErr } = await supabase.from('sklad_docs').insert({
+          branch_id: BRANCH_ID, kind, number, doc_date: docDate, status: 'draft',
+          created_by: session.display_name, created_by_id: (session as unknown as Row).id ?? null,
+          ...fields,
+        }).select().single();
+        if (docErr) {
+          if (docErr.code === '23505') continue; // номер занят параллельно — повтор
+          res.status(500).json({ error: docErr.message }); return;
+        }
+        docData = ins as Row;
       }
-      await _saveLines(docData.id, (b.lines as Row[] | undefined) ?? []);
-      await writeAudit('sklad_doc', docData.id, 'create', session.display_name);
-      res.json(docData);
+      if (!docData) { res.status(500).json({ error: 'Не удалось присвоить номер, попробуйте ещё раз' }); return; }
+      await _saveLines(String(docData.id), kind, (b.lines as Row[] | undefined) ?? []);
+      await writeAudit('sklad_doc', String(docData.id), 'create', session.display_name);
+      const [wh92, wh97] = await Promise.all([whIdByCode('0092'), whIdByCode('0097')]);
+      res.json(docOut(docData, wh92, wh97));
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -176,11 +250,10 @@ export function buildSkladRouter(): Router {
       if ((existing as Row).status !== 'draft') { res.status(400).json({ error: 'Редактировать можно только черновик' }); return; }
 
       const b = req.body as Row;
-      const upd: Row = { updated_at: new Date().toISOString() };
-      for (const k of ['doc_date','comment','wh_id','wh_from_id','wh_to_id','supplier_id']) if (b[k] !== undefined) upd[k] = b[k];
+      const upd: Row = { updated_at: new Date().toISOString(), ...(await docFieldsIn(kind, b)) };
       const { data, error } = await supabase.from('sklad_docs').update(upd).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
-      if (b.lines !== undefined) await _saveLines(req.params.id, (b.lines as Row[]) ?? []);
+      if (b.lines !== undefined) await _saveLines(req.params.id, kind, (b.lines as Row[]) ?? []);
       await writeAudit('sklad_doc', req.params.id, 'update', session.display_name);
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -229,17 +302,19 @@ export function buildSkladRouter(): Router {
 
 // ── Line helpers ───────────────────────────────────────────────────────────────
 
-async function _saveLines(docId: string, lines: Row[]) {
-  await supabase.from('sklad_doc_lines').delete().eq('doc_id', docId);
-  if (!lines.length) return;
-  const rows = lines.map((l, i) => ({
+async function _saveLines(docId: string, kind: string, lines: Row[]) {
+  const num = (v: unknown) => (v === undefined || v === null || v === '' ? null : Number(v));
+  const { error: delErr } = await supabase.from('sklad_doc_lines').delete().eq('doc_id', docId);
+  if (delErr) throw delErr;
+  const rows = lines.filter(l => l.product_id).map((l, i) => ({
     doc_id: docId,
     product_id: l.product_id,
     sort: i * 10,
     qty: Number(l.qty ?? 0),
-    price_in: l.price_in !== undefined ? Number(l.price_in) : null,
-    price_out: l.price_out !== undefined ? Number(l.price_out) : null,
-    price_new: l.price_new !== undefined ? Number(l.price_new) : null,
+    purchase_price: kind === 'reprice' ? null : num(l.price_in),
+    retail_price: kind === 'reprice' ? num(l.price_new) : num(l.price_out),
   }));
-  await supabase.from('sklad_doc_lines').insert(rows);
+  if (!rows.length) return;
+  const { error } = await supabase.from('sklad_doc_lines').insert(rows);
+  if (error) throw error;
 }

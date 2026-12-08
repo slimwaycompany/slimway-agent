@@ -265,17 +265,17 @@ function DocForm({ docId, kind, warehouses, canPost, canDelete, onClose }: {
         </label>
         {kind === 'receipt' && (
           <label style={fldLabel}>Склад
-            <input value="0092 · Основной" disabled style={{ ...inp, width: 160 }} />
+            <input value={warehouses.find(w => w.code === '0092')?.label ?? '0092'} disabled style={{ ...inp, width: 220 }} />
           </label>
         )}
         {kind === 'surplus' && (
           <label style={fldLabel}>Склад
-            <input value="0092 · Основной" disabled style={{ ...inp, width: 160 }} />
+            <input value={warehouses.find(w => w.code === '0092')?.label ?? '0092'} disabled style={{ ...inp, width: 220 }} />
           </label>
         )}
         {kind === 'writeoff' && (<>
           <label style={fldLabel}>Склад
-            <input value="0097 · Списание" disabled style={{ ...inp, width: 160 }} />
+            <input value={warehouses.find(w => w.code === '0097')?.label ?? '0097'} disabled style={{ ...inp, width: 220 }} />
           </label>
           <label style={{ ...fldLabel, flex: 1, minWidth: 200 }}>Причина *
             <input value={doc.comment ?? ''} disabled={isReadOnly} placeholder="Причина списания" onChange={e => setDoc(d => ({ ...d, comment: e.target.value }))} style={{ ...inp, width: '100%' }} />

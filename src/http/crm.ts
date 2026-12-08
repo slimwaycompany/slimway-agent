@@ -13,6 +13,7 @@ import type { StageConfig } from '../core/planStage';
 import { emitLive } from '../core/liveBus';
 import { cacheGet, cacheSet, cacheInvalidate } from '../lib/refCache';
 import { notify } from '../lib/notify';
+import { skladStockMap } from './sklad';
 
 const BRANCH_ID         = '00000000-0000-0000-0000-000000000001';
 const GENERIC_CRM_ERROR = 'Ошибка кассы, сообщите администратору';
@@ -1171,16 +1172,16 @@ export function buildCrmRouter(): Router {
       const moveMap = new Map<string, Map<string, number>>(); // product_id → wh_code → qty
       let lockedSet = new Set<string>(); // product_ids that appear in posted docs
       try {
-        const [whRes, movesRes] = await Promise.all([
+        const [whRes, stock] = await Promise.all([
           supabase.from('sklad_warehouses').select('id,code,kind,name,sort').eq('branch_id', BRANCH_ID).order('sort'),
-          supabase.from('sklad_moves').select('product_id,wh_id,qty'),
+          skladStockMap(),
         ]);
         warehouses = (whRes.data as Row[] | null) ?? [];
         const whCodeMap = new Map((warehouses).map(w => [String(w.id), String(w.code)]));
-        for (const m of ((movesRes.data as Row[] | null) ?? [])) {
-          const pid = String(m.product_id); const code = whCodeMap.get(String(m.wh_id)) ?? String(m.wh_id);
-          if (!moveMap.has(pid)) moveMap.set(pid, new Map());
-          moveMap.get(pid)!.set(code, (moveMap.get(pid)!.get(code) ?? 0) + Number(m.qty));
+        for (const [pid, byWh] of stock) {
+          const m = new Map<string, number>();
+          for (const [wid, qty] of byWh) m.set(whCodeMap.get(wid) ?? wid, qty);
+          moveMap.set(pid, m);
         }
         // find product_ids in posted docs
         const { data: postedDocs } = await supabase.from('sklad_docs').select('id').eq('branch_id', BRANCH_ID).eq('status', 'posted');
