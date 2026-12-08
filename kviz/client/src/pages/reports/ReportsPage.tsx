@@ -5202,6 +5202,8 @@ function fmtBpDT(iso: unknown): string {
   return `${String(d.getUTCDate()).padStart(2,'0')}.${String(d.getUTCMonth()+1).padStart(2,'0')}.${d.getUTCFullYear()} ${String(d.getUTCHours()).padStart(2,'0')}:${String(d.getUTCMinutes()).padStart(2,'0')}`;
 }
 
+const PAY_KIND_LABEL: Record<string, string> = { cash: 'Наличные', cashless: 'Безнал', accountant: 'Бухгалтер' };
+
 function BpReportSection({ process }: { process: BpProcess }) {
   const navigate = useNavigate();
   const cfg = BP_PROCESS_MAP.get(process)!;
@@ -5209,8 +5211,12 @@ function BpReportSection({ process }: { process: BpProcess }) {
   const [to, setTo]     = useState(today);
   const [stage, setStage] = useState('');
   const [onlyDisc, setOnlyDisc] = useState(false);
+  const [fResult, setFResult] = useState('');
   const [rows, setRows] = useState<BpCard[]>([]);
   const [loading, setLoading] = useState(false);
+
+  const hasDisc = ['z_report','shift_accept'].includes(process);
+  const isExpense = process === 'expense';
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -5218,10 +5224,11 @@ function BpReportSection({ process }: { process: BpProcess }) {
       const params = new URLSearchParams({ from, to });
       if (stage) params.set('stage', stage);
       if (onlyDisc) params.set('discrepancy', 'true');
+      if (fResult) params.set('result', fResult);
       const r = await fetch(`/kviz/api/bp/reports/${process}?${params}`, { credentials: 'include' });
       setRows(r.ok ? await r.json() : []);
     } catch {} finally { setLoading(false); }
-  }, [process, from, to, stage, onlyDisc]);
+  }, [process, from, to, stage, onlyDisc, fResult]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -5230,18 +5237,31 @@ function BpReportSection({ process }: { process: BpProcess }) {
   }
 
   function exportXlsx() {
-    const ws = XLSX.utils.json_to_sheet(rows.map(r => ({
-      '№': r.no, 'Дата': fmtBpDate(r.card_date), 'Сотрудник': r.subject_name, 'Автор': r.author_name,
-      'Стадия': BP_STAGE_LABELS[String(r.stage) as BpStage] ?? r.stage,
-      'Сумма': r.amount ?? '', 'Название': r.title ?? '', 'Расхождение': r.has_discrepancy ? 'да' : '',
-      'Решение': r.decided_name ?? '', 'Комментарий решения': r.decision_comment ?? '',
-    })));
+    const ws = XLSX.utils.json_to_sheet(rows.map(r => {
+      const data = r.data as Record<string, unknown> ?? {};
+      const result = data.result as string | undefined;
+      const row: Record<string, unknown> = {
+        '№': r.no, 'Дата': fmtBpDate(r.card_date), 'Сотрудник': r.subject_name, 'Автор': r.author_name,
+        'Стадия': BP_STAGE_LABELS[String(r.stage) as BpStage] ?? r.stage,
+        'Сумма': r.amount ?? '', 'Название': r.title ?? '', 'Расхождение': r.has_discrepancy ? 'да' : '',
+        'Решение': r.decided_name ?? '', 'Комментарий решения': r.decision_comment ?? '',
+      };
+      if (hasDisc) row['Итог'] = result === 'even' ? 'Ровно' : result === 'uneven' ? 'Не ровно' : '—';
+      if (isExpense) {
+        row['Статья расходов'] = data.expense_item_name ?? '';
+        row['Вид оплаты'] = PAY_KIND_LABEL[String(data.pay_kind ?? '')] ?? '';
+      }
+      return row;
+    }));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, cfg.label.slice(0, 31));
     XLSX.writeFile(wb, `${process}_report.xlsx`);
   }
 
-  const hasDisc = ['z_report','shift_accept'].includes(process);
+  // Totals for z_report/shift_accept
+  const evenCount = hasDisc ? rows.filter(r => (r.data as Record<string, unknown>)?.result === 'even').length : 0;
+  const unevenCount = hasDisc ? rows.filter(r => (r.data as Record<string, unknown>)?.result === 'uneven').length : 0;
+  const unevenSum = hasDisc ? rows.filter(r => (r.data as Record<string, unknown>)?.result === 'uneven' && r.has_discrepancy).reduce((s, r) => s + Math.abs(Number(r.amount ?? 0)), 0) : 0;
 
   return (
     <div style={{ padding: '0 16px 32px' }}>
@@ -5249,17 +5269,21 @@ function BpReportSection({ process }: { process: BpProcess }) {
         <input type="date" value={from} onChange={e => setFrom(e.target.value)} style={cs.dateInp} />
         <span style={{ color: 'var(--text-2)' }}>—</span>
         <input type="date" value={to} onChange={e => setTo(e.target.value)} style={cs.dateInp} />
-        <select value={stage} onChange={e => setStage(e.target.value)}
-          style={{ ...cs.dateInp, minWidth: 160 }}>
+        <select value={stage} onChange={e => setStage(e.target.value)} style={{ ...cs.dateInp, minWidth: 160 }}>
           <option value="">Все стадии</option>
           {cfg.stages.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}
         </select>
-        {hasDisc && (
+        {hasDisc && (<>
           <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
             <input type="checkbox" checked={onlyDisc} onChange={e => setOnlyDisc(e.target.checked)} />
             Только с расхождением
           </label>
-        )}
+          <select value={fResult} onChange={e => setFResult(e.target.value)} style={cs.dateInp}>
+            <option value="">Все итоги</option>
+            <option value="even">Ровно</option>
+            <option value="uneven">Не ровно</option>
+          </select>
+        </>)}
         <button onClick={exportXlsx} style={{ ...cs.navBtn, marginLeft: 'auto', fontSize: 12 }}>↓ Excel</button>
       </div>
 
@@ -5274,40 +5298,63 @@ function BpReportSection({ process }: { process: BpProcess }) {
                 <th style={cs.th}>№</th>
                 <th style={cs.th}>Дата</th>
                 <th style={cs.th}>Сотрудник</th>
-                {process === 'expense' && <th style={cs.th}>Название</th>}
+                {isExpense && <th style={cs.th}>Название</th>}
                 {(process === 'z_report' || process === 'shift_accept') && <th style={cs.th}>По отчёту</th>}
-                {process === 'expense' && <th style={cs.th}>Сумма</th>}
+                {isExpense && <th style={cs.th}>Сумма</th>}
                 {hasDisc && <th style={cs.th}>Расхождение</th>}
+                {hasDisc && <th style={cs.th}>Итог</th>}
+                {isExpense && <th style={cs.th}>Статья</th>}
+                {isExpense && <th style={cs.th}>Вид оплаты</th>}
                 <th style={cs.th}>Стадия</th>
                 <th style={cs.th}>Решение принял</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((r, i) => (
-                <tr key={String(r.id)} style={{ ...cs.tr, background: i % 2 ? 'var(--surface-2)' : 'var(--surface)', cursor: 'pointer' }}
-                  onClick={() => openCard(String(r.id))}>
-                  <td style={cs.td}>#{String(r.no)}</td>
-                  <td style={cs.td}>{fmtBpDate(r.card_date)}</td>
-                  <td style={{ ...cs.td, textAlign: 'left' }}>{String(r.subject_name ?? r.author_name ?? '—')}</td>
-                  {process === 'expense' && <td style={{ ...cs.td, textAlign: 'left' }}>{String(r.title ?? '—')}</td>}
-                  {(process === 'z_report' || process === 'shift_accept') && <td style={cs.td}>{fmtBpMoney(r.amount)}</td>}
-                  {process === 'expense' && <td style={cs.td}>{fmtBpMoney(r.amount)}</td>}
-                  {hasDisc && <td style={cs.td}>{r.has_discrepancy ? <span style={{ color: 'var(--danger)', fontWeight: 700 }}>Да</span> : '—'}</td>}
-                  <td style={cs.td}>
-                    <span style={{ padding: '2px 7px', borderRadius: 4, background: 'var(--surface-2)', fontSize: 12, fontWeight: 600 }}>
-                      {BP_STAGE_LABELS[String(r.stage) as BpStage] ?? String(r.stage)}
-                    </span>
-                  </td>
-                  <td style={{ ...cs.td, fontSize: 12 }}>{String(r.decided_name ?? '—')}</td>
-                </tr>
-              ))}
+              {rows.map((r, i) => {
+                const data = r.data as Record<string, unknown> ?? {};
+                const result = data.result as string | undefined;
+                return (
+                  <tr key={String(r.id)} style={{ ...cs.tr, background: i % 2 ? 'var(--surface-2)' : 'var(--surface)', cursor: 'pointer' }}
+                    onClick={() => openCard(String(r.id))}>
+                    <td style={cs.td}>#{String(r.no)}</td>
+                    <td style={cs.td}>{fmtBpDate(r.card_date)}</td>
+                    <td style={{ ...cs.td, textAlign: 'left' }}>{String(r.subject_name ?? r.author_name ?? '—')}</td>
+                    {isExpense && <td style={{ ...cs.td, textAlign: 'left' }}>{String(r.title ?? '—')}</td>}
+                    {(process === 'z_report' || process === 'shift_accept') && <td style={cs.td}>{fmtBpMoney(r.amount)}</td>}
+                    {isExpense && <td style={cs.td}>{fmtBpMoney(r.amount)}</td>}
+                    {hasDisc && <td style={cs.td}>{r.has_discrepancy ? <span style={{ color: 'var(--danger)', fontWeight: 700 }}>Да</span> : '—'}</td>}
+                    {hasDisc && (
+                      <td style={cs.td}>
+                        {result === 'even' && <span style={{ background: '#D1FAE5', color: '#065F46', borderRadius: 4, fontSize: 11, padding: '1px 5px', fontWeight: 600 }}>Ровно</span>}
+                        {result === 'uneven' && <span style={{ background: '#FEE2E2', color: '#991B1B', borderRadius: 4, fontSize: 11, padding: '1px 5px', fontWeight: 600 }}>Не ровно</span>}
+                        {!result && '—'}
+                      </td>
+                    )}
+                    {isExpense && <td style={{ ...cs.td, fontSize: 12 }}>{String(data.expense_item_name ?? '—')}</td>}
+                    {isExpense && <td style={{ ...cs.td, fontSize: 12 }}>{PAY_KIND_LABEL[String(data.pay_kind ?? '')] ?? '—'}</td>}
+                    <td style={cs.td}>
+                      <span style={{ padding: '2px 7px', borderRadius: 4, background: 'var(--surface-2)', fontSize: 12, fontWeight: 600 }}>
+                        {BP_STAGE_LABELS[String(r.stage) as BpStage] ?? String(r.stage)}
+                      </span>
+                    </td>
+                    <td style={{ ...cs.td, fontSize: 12 }}>{String(r.decided_name ?? '—')}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       )}
 
-      {/* Totals for expense */}
-      {process === 'expense' && rows.length > 0 && (
+      {/* Totals */}
+      {hasDisc && rows.length > 0 && (
+        <div style={{ marginTop: 12, fontSize: 13, color: 'var(--text-2)', display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+          <span>Ровно: <b style={{ color: '#065F46' }}>{evenCount}</b></span>
+          <span>Не ровно: <b style={{ color: '#991B1B' }}>{unevenCount}</b></span>
+          {unevenSum > 0 && <span>Сумма расхождений по «не ровно»: <b style={{ color: '#991B1B' }}>{fmtBpMoney(unevenSum)}</b></span>}
+        </div>
+      )}
+      {isExpense && rows.length > 0 && (
         <div style={{ marginTop: 12, fontSize: 13, color: 'var(--text-2)', display: 'flex', gap: 16, flexWrap: 'wrap' }}>
           <span>Всего заявок: <b style={{ color: 'var(--text)' }}>{rows.length}</b></span>
           <span>Одобрено: <b style={{ color: 'var(--text)' }}>{fmtBpMoney(rows.filter(r => ['approved','wait_docs','review','clarify','success'].includes(String(r.stage))).reduce((s, r) => s + Number(r.amount ?? 0), 0))}</b></span>
@@ -5315,7 +5362,6 @@ function BpReportSection({ process }: { process: BpProcess }) {
         </div>
       )}
 
-      {/* Show update time */}
       <div style={{ marginTop: 12, fontSize: 11, color: 'var(--text-3)' }}>{fmtBpDT(new Date().toISOString())}</div>
     </div>
   );

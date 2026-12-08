@@ -330,24 +330,69 @@ function ShiftAcceptForm({ onSubmit, sending }: { onSubmit: SubmitFn; sending: b
 
 // ── Expense form ──────────────────────────────────────────────────────────────
 
+const PAY_KINDS = [{ key: 'cash', label: 'Наличные' }, { key: 'cashless', label: 'Безнал' }, { key: 'accountant', label: 'Бухгалтер' }];
+
 function ExpenseForm({ onSubmit, sending }: { onSubmit: SubmitFn; sending: boolean }) {
-  const [amount, setAmount] = useState('');
+  const { display_name } = useContext(PermContext);
+  const [users, setUsers] = useState<{ id: string; display_name: string }[]>([]);
+  const [expenseItems, setExpenseItems] = useState<{ id: string; name: string }[]>([]);
+  const [subjectId, setSubjectId] = useState('');
+  const [cardDate, setCardDate] = useState(yekToday());
   const [title, setTitle] = useState('');
-  const [purpose, setPurpose] = useState('');
+  const [expenseItemId, setExpenseItemId] = useState('');
+  const [payKind, setPayKind] = useState('');
+  const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
+
+  useEffect(() => {
+    apiGet('/api/bp/users').then(d => {
+      if (Array.isArray(d)) {
+        setUsers(d as { id: string; display_name: string }[]);
+        const me = (d as { id: string; display_name: string }[]).find(u => u.display_name === display_name);
+        if (me) setSubjectId(me.id);
+      }
+    });
+    apiGet('/api/bp/expense-items').then(d => { if (Array.isArray(d)) setExpenseItems(d as { id: string; name: string }[]); });
+  }, [display_name]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <FormField label="Название заявки *" required>
-        <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Коротко о расходе"
+      <FormField label="Кто заполняет">
+        <input readOnly value={display_name} style={{ ...inputStyle, background: 'var(--bg)', color: 'var(--text-2)' }} />
+      </FormField>
+      <FormField label="На кого *" required>
+        <select value={subjectId} onChange={e => setSubjectId(e.target.value)} style={inputStyle}>
+          <option value="">— выберите —</option>
+          {users.map(u => <option key={u.id} value={u.id}>{u.display_name}</option>)}
+        </select>
+      </FormField>
+      <FormField label="Дата *" required>
+        <input type="date" value={cardDate} onChange={e => setCardDate(e.target.value)} style={inputStyle} />
+      </FormField>
+      <FormField label="Цель (название заявки) *" required>
+        <input value={title} onChange={e => setTitle(e.target.value)} placeholder="На что расход"
           style={inputStyle} />
+      </FormField>
+      <FormField label="Статья расходов">
+        <select value={expenseItemId} onChange={e => setExpenseItemId(e.target.value)} style={inputStyle}>
+          <option value="">— не выбрано —</option>
+          {expenseItems.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
+        </select>
+      </FormField>
+      <FormField label="Вид оплаты *" required>
+        <div style={{ display: 'flex', gap: 8 }}>
+          {PAY_KINDS.map(pk => (
+            <button key={pk.key} type="button" onClick={() => setPayKind(pk.key)} style={{
+              flex: 1, padding: '8px 4px', fontSize: 13, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer', borderRadius: 8, border: '2px solid',
+              background: payKind === pk.key ? 'var(--primary)' : 'var(--surface)',
+              color: payKind === pk.key ? '#fff' : 'var(--text)',
+              borderColor: payKind === pk.key ? 'var(--primary)' : 'var(--border)',
+            }}>{pk.label}</button>
+          ))}
+        </div>
       </FormField>
       <FormField label="Сумма *" required>
         <input type="number" min={0} value={amount} onChange={e => setAmount(e.target.value)} placeholder="0"
-          style={inputStyle} />
-      </FormField>
-      <FormField label="Назначение">
-        <input value={purpose} onChange={e => setPurpose(e.target.value)} placeholder="На что потратить"
           style={inputStyle} />
       </FormField>
       <FormField label="Примечание">
@@ -355,12 +400,24 @@ function ExpenseForm({ onSubmit, sending }: { onSubmit: SubmitFn; sending: boole
           style={{ ...inputStyle, resize: 'vertical' }} />
       </FormField>
       <button onClick={() => {
-        if (!title.trim()) { toast.error('Укажите название'); return; }
+        if (!subjectId) { toast.error('Выберите, на кого заявка'); return; }
+        if (!title.trim()) { toast.error('Укажите цель'); return; }
+        if (!payKind) { toast.error('Выберите вид оплаты'); return; }
         if (!amount || Number(amount) <= 0) { toast.error('Укажите сумму'); return; }
+        const selectedItem = expenseItems.find(i => i.id === expenseItemId);
         onSubmit({
           process: 'expense', title: title.trim(),
+          card_date: cardDate,
+          subject_user_id: subjectId,
+          subject_name: users.find(u => u.id === subjectId)?.display_name ?? display_name,
           amount: Number(amount),
-          data: { purpose: purpose.trim() || null, note: note.trim() || null },
+          data: {
+            subject_name: users.find(u => u.id === subjectId)?.display_name ?? display_name,
+            expense_item_id: expenseItemId || null,
+            expense_item_name: selectedItem?.name ?? null,
+            pay_kind: payKind,
+            note: note.trim() || null,
+          },
         });
       }} disabled={sending}
         style={{ background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 20px', fontSize: 14, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>

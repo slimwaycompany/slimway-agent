@@ -25,7 +25,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   Palette, Cpu, CalendarDays, Monitor, Ticket, Sparkles, Tag, Package, Truck,
   CreditCard, Banknote, Filter, Megaphone, XCircle, Hash, CheckSquare,
-  MessageSquare, Users, CalendarCheck, BarChart2, Layers, Laptop, Link, Phone, Activity, User, Building2, Lock, RefreshCw, Shield,
+  MessageSquare, Users, CalendarCheck, BarChart2, Layers, Laptop, Link, Phone, Activity, User, Building2, Lock, RefreshCw, Shield, Receipt,
 } from 'lucide-react';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -35,13 +35,14 @@ interface Device { id: string; branch_id: string; type_code: string; number: str
 interface Plan { id: string; kind: string; name: string; description: string | null; price: number; is_promo: boolean; is_free_booking: boolean; validity_days: number | null; extra_days: number | null; freeze_days: number | null; guest_visits: number | null; auto_activate_days: number | null; max_deferred_start_days: number | null; is_active: boolean; is_system: boolean; sort: number; items?: PlanItem[]; allowed_weekdays?: number[] | null; time_from?: string | null; time_to?: string | null }
 interface PlanItem { id: string; plan_id: string; device_type_code: string | null; device_type_codes?: string[] | null; phase: string | null; sessions: number; is_unlimited?: boolean; daily_limit?: number | null; sort: number }
 interface Supplier { id: string; name: string; phone: string | null; link: string | null; notes: string | null; is_active: boolean }
-interface Product { id: string; name: string; barcode: string | null; is_active: boolean; stock: number; retail_price: number | null }
+interface Warehouse { id: string; code: string; kind: string; name: string; sort: number }
+interface Product { id: string; name: string; barcode: string | null; is_active: boolean; stock: number; retail_price: number | null; nomenclature: string | null; unit: string | null; purchase_price: number | null; stock_by_wh: Record<string, number>; prices_locked: boolean }
 interface Supply { id: string; product_id: string; supplier_id: string | null; quantity: number; remaining: number; purchase_price: number; retail_price: number | null; supplied_at: string; notes: string | null; created_by: string }
 interface PromoCode { id: string; code: string; discount_type: string; discount_value: number; max_uses: number | null; max_uses_per_client: number | null; uses_count: number; expires_at: string | null; applies_to_all: boolean; is_active: boolean }
 interface PaymentMethod { id: string; name: string; kind: string; is_system: boolean; is_active: boolean; sort: number }
 interface AdSource { id: string; name: string; requires_referrer: boolean; is_active: boolean; sort: number }
 
-type Section = 'profile' | 'appearance' | 'staff' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'lost-reasons' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security';
+type Section = 'profile' | 'appearance' | 'staff' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -777,86 +778,60 @@ function SuppliersSection() {
 
 // ── Products & Stock ───────────────────────────────────────────────────────────
 
+const UNITS = ['шт', 'уп', 'компл', 'г', 'кг', 'мл', 'л', 'м'] as const;
+
+function warehouseLabel(w: Warehouse, shortCode: string): string {
+  const prefix = shortCode ? `${shortCode}_` : '';
+  return `${prefix}${w.code} · ${w.name}`;
+}
+
 function ProductsSection() {
   const [products, setProducts] = useState<Product[]>([]);
-  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
-  const [editProd, setEditProd]   = useState<Product | null | 'new'>(null);
-  const [supplyFor, setSupplyFor] = useState<Product | null>(null);
-  const [supplies, setSupplies]   = useState<Supply[]>([]);
-  const [showSupplies, setShowSupplies] = useState<string | null>(null);
-  const [confirm, setConfirm]     = useState<{ message: string; action: () => void } | null>(null);
+  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const [shortCode, setShortCode] = useState('');
+  const [editProd, setEditProd] = useState<Product | null | 'new'>(null);
+  const [confirm, setConfirm] = useState<{ message: string; action: () => void } | null>(null);
   const [showArchived, setShowArchived] = useState(false);
-  // inline new supplier in supply modal
-  const [supplySupId, setSupplySupId] = useState('');
-  const [addingNewSup, setAddingNewSup] = useState(false);
-  const [newSupName, setNewSupName] = useState('');
-  const [newSupPhone, setNewSupPhone] = useState('');
-  const [newSupLink, setNewSupLink] = useState('');
-  const [newSupSaving, setNewSupSaving] = useState(false);
-  const [err, setErr]   = useState('');
+  const [err, setErr] = useState('');
   const [loading, setLoading] = useState(false);
 
   const load = useCallback(async () => {
-    const [p, s] = await Promise.all([
-      fetch('/kviz/api/crm/products', { credentials: 'include' }).then(r => r.json()),
-      fetch('/kviz/api/crm/suppliers', { credentials: 'include' }).then(r => r.json()),
-    ]);
-    setProducts(Array.isArray(p) ? p : []);
-    setSuppliers(Array.isArray(s) ? s.filter((x: Supplier) => x.is_active) : []);
+    const r = await fetch('/kviz/api/crm/products', { credentials: 'include' }).then(d => d.json()) as { products?: Product[]; warehouses?: Warehouse[]; short_code?: string } | Product[];
+    if (Array.isArray(r)) {
+      setProducts(r); // backward compat
+    } else {
+      setProducts(r.products ?? []);
+      setWarehouses(r.warehouses ?? []);
+      setShortCode(r.short_code ?? '');
+    }
   }, []);
   useEffect(() => { load(); }, [load]);
-
-  async function loadSupplies(id: string) {
-    const d = await fetch(`/kviz/api/crm/products/${id}/supplies`, { credentials: 'include' }).then(r => r.json());
-    setSupplies(Array.isArray(d) ? d : []);
-    setShowSupplies(id);
-  }
 
   async function saveProd(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault(); setErr(''); setLoading(true);
     const fd = new FormData(e.currentTarget);
-    const body = { name: fd.get('name'), barcode: fd.get('barcode') || null, is_active: fd.get('is_active') === 'on' };
+    const body: Record<string, unknown> = {
+      name: fd.get('name'),
+      barcode: fd.get('barcode') || null,
+      nomenclature: fd.get('nomenclature') || null,
+      unit: fd.get('unit') || 'шт',
+    };
+    if (editProd !== 'new') {
+      body.is_active = fd.get('is_active') === 'on';
+      const p = editProd as Product;
+      if (!p.prices_locked) {
+        body.purchase_price = fd.get('purchase_price') ? Number(fd.get('purchase_price')) : null;
+        body.retail_price = fd.get('retail_price') ? Number(fd.get('retail_price')) : null;
+      }
+    } else {
+      body.purchase_price = fd.get('purchase_price') ? Number(fd.get('purchase_price')) : null;
+      body.retail_price = fd.get('retail_price') ? Number(fd.get('retail_price')) : null;
+    }
     const { ok, data } = await api(editProd === 'new' ? 'POST' : 'PATCH',
       editProd === 'new' ? '/kviz/api/crm/products' : `/kviz/api/crm/products/${(editProd as Product).id}`, body);
     setLoading(false);
-    if (!ok) { setErr(data.error || 'Ошибка'); return; }
+    if (!ok) { setErr((data as { error?: string }).error || 'Ошибка'); return; }
     setEditProd(null); load();
-  }
-
-  async function saveNewSupplier() {
-    if (!newSupName.trim()) return;
-    setNewSupSaving(true);
-    const { ok, data } = await api('POST', '/kviz/api/crm/suppliers', { name: newSupName.trim(), phone: newSupPhone || null, link: newSupLink || null });
-    setNewSupSaving(false);
-    if (!ok) { toast.error(data.error || 'Ошибка'); return; }
-    setSuppliers(prev => [...prev, data]);
-    setSupplySupId(data.id);
-    setAddingNewSup(false);
-    setNewSupName(''); setNewSupPhone(''); setNewSupLink('');
-  }
-
-  async function saveSupply(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (!supplyFor) return;
-    setErr(''); setLoading(true);
-    const fd = new FormData(e.currentTarget);
-    const body = {
-      supplier_id: supplySupId || null,
-      quantity: fd.get('quantity'), purchase_price: fd.get('purchase_price'),
-      retail_price: fd.get('retail_price'), supplied_at: fd.get('supplied_at'),
-      notes: fd.get('notes') || null,
-    };
-    const { ok, data } = await api('POST', `/kviz/api/crm/products/${supplyFor.id}/supplies`, body);
-    setLoading(false);
-    if (!ok) { setErr(data.error || 'Ошибка'); return; }
-    setSupplyFor(null); setSupplySupId(''); load();
-  }
-
-  async function deleteSupply(id: string) {
-    const { ok, data } = await api('DELETE', `/kviz/api/crm/product-supplies/${id}`);
-    if (!ok) { toast.error(data.error || 'Ошибка'); return; }
-    if (showSupplies) loadSupplies(showSupplies);
-    setConfirm(null);
   }
 
   const visible = showArchived ? products : products.filter(p => p.is_active);
@@ -864,7 +839,7 @@ function ProductsSection() {
   return (
     <div style={S.section}>
       <div style={S.subheader}>
-        <span style={S.subTitle}>Товары и склад</span>
+        <span style={S.subTitle}>Товары</span>
         <div style={{ display: 'flex', gap: 8 }}>
           <ArchiveToggle show={showArchived} onToggle={() => setShowArchived(p => !p)} />
           <button style={S.addBtn} onClick={() => setEditProd('new')}>+ Товар</button>
@@ -872,35 +847,29 @@ function ProductsSection() {
       </div>
       <div style={S.list}>
         {visible.map(p => (
-          <div key={p.id}>
-            <div style={{ ...S.row, opacity: p.is_active ? 1 : 0.6 }}>
+          <div key={p.id} style={{ ...S.row, opacity: p.is_active ? 1 : 0.6, flexDirection: 'column', alignItems: 'stretch', gap: 4 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 8 }}>
               <div>
                 <span style={{ fontWeight: 600 }}>{p.name}</span>
                 {!p.is_active && <span style={S.badge}>архив</span>}
-                <span style={S.meta}>склад: {p.stock} шт{p.retail_price ? ` · ${fmtPrice(p.retail_price)}` : ''}</span>
+                {p.nomenclature && <span style={S.meta}> · {p.nomenclature}</span>}
+                {p.retail_price != null && <span style={S.meta}> · {fmtPrice(p.retail_price)}</span>}
               </div>
               <div style={S.rowActions}>
-                <button style={S.editBtn} onClick={() => { setSupplySupId(''); setSupplyFor(p); }}>+ Поставка</button>
-                <button style={S.editBtn} onClick={() => showSupplies === p.id ? setShowSupplies(null) : loadSupplies(p.id)}>История</button>
                 <button style={S.editBtn} onClick={() => setEditProd(p)}>✎</button>
                 <button style={S.editBtn} onClick={() => api('PATCH', `/kviz/api/crm/products/${p.id}`, { is_active: !p.is_active }).then(load)}>
                   {p.is_active ? 'В архив' : 'Восстановить'}
                 </button>
-                <button style={S.delBtn} onClick={() => setConfirm({ message: `Удалить товар «${p.name}» навсегда?`, action: () => api('DELETE', `/kviz/api/crm/products/${p.id}`).then(r => { if (!r.ok) toast.error(r.data.error || 'Ошибка'); else load(); setConfirm(null); }) })}>Удалить</button>
+                <button style={S.delBtn} onClick={() => setConfirm({ message: `Удалить товар «${p.name}» навсегда?`, action: () => api('DELETE', `/kviz/api/crm/products/${p.id}`).then(r => { if (!r.ok) toast.error((r.data as { error?: string }).error || 'Ошибка'); else load(); setConfirm(null); }) })}>Удалить</button>
               </div>
             </div>
-            {showSupplies === p.id && (
-              <div style={{ paddingLeft: 12, paddingBottom: 8, fontSize: 12, color: 'var(--text-2)' }}>
-                {supplies.map(s => (
-                  <div key={s.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid var(--border)' }}>
-                    <span>{s.supplied_at.slice(0, 10)} · {s.quantity} шт · {fmtPrice(s.purchase_price)}/шт · ост. {s.remaining}</span>
-                    <button style={{ ...S.delBtn, fontSize: 11, padding: '2px 6px' }}
-                      onClick={() => setConfirm({ message: `Удалить поставку от ${s.supplied_at.slice(0, 10)}?`, action: () => deleteSupply(s.id) })}>
-                      Удалить
-                    </button>
-                  </div>
+            {warehouses.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {warehouses.map(w => (
+                  <span key={w.id} style={{ fontSize: 11, color: 'var(--text-2)', background: 'var(--border)', borderRadius: 4, padding: '1px 6px' }}>
+                    {warehouseLabel(w, shortCode)}: {p.stock_by_wh?.[w.code] ?? 0} {p.unit ?? 'шт'}
+                  </span>
                 ))}
-                {!supplies.length && <div>Нет поставок</div>}
               </div>
             )}
           </div>
@@ -913,7 +882,19 @@ function ProductsSection() {
           <form onSubmit={saveProd}>
             {err && <div style={S.errBox}>{err}</div>}
             <Field label="Название *"><input style={S.inp} name="name" required defaultValue={editProd === 'new' ? '' : (editProd as Product).name} /></Field>
+            <Field label="Артикул / номенклатура"><input style={S.inp} name="nomenclature" defaultValue={editProd === 'new' ? '' : ((editProd as Product).nomenclature ?? '')} /></Field>
             <Field label="Штрих-код"><input style={S.inp} name="barcode" defaultValue={editProd === 'new' ? '' : ((editProd as Product).barcode ?? '')} /></Field>
+            <Field label="Единица">
+              <select style={S.inp} name="unit" defaultValue={editProd === 'new' ? 'шт' : ((editProd as Product).unit ?? 'шт')}>
+                {UNITS.map(u => <option key={u} value={u}>{u}</option>)}
+              </select>
+            </Field>
+            {(editProd === 'new' || !(editProd as Product).prices_locked) ? (<>
+              <Field label="Закупочная цена (₸)"><input style={S.inp} name="purchase_price" type="number" min="0" step="0.01" defaultValue={editProd === 'new' ? '' : ((editProd as Product).purchase_price ?? '')} /></Field>
+              <Field label="Розничная цена (₸)"><input style={S.inp} name="retail_price" type="number" min="0" step="0.01" defaultValue={editProd === 'new' ? '' : ((editProd as Product).retail_price ?? '')} /></Field>
+            </>) : (
+              <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 12 }}>Цены менять только через переоценку</div>
+            )}
             {editProd !== 'new' && (
               <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, marginBottom: 12 }}>
                 <input type="checkbox" name="is_active" defaultChecked={(editProd as Product).is_active} /> Активен
@@ -922,43 +903,6 @@ function ProductsSection() {
             <div style={S.mBtns}>
               <button type="button" style={S.cancelBtn} onClick={() => { setEditProd(null); setErr(''); }}>Отмена</button>
               <button type="submit" style={S.saveBtn} disabled={loading}>{loading ? '…' : 'Сохранить'}</button>
-            </div>
-          </form>
-        </Modal>
-      )}
-
-      {supplyFor && (
-        <Modal title={`Поставка: ${supplyFor.name}`} onClose={() => { setSupplyFor(null); setErr(''); setAddingNewSup(false); }}>
-          <form onSubmit={saveSupply}>
-            {err && <div style={S.errBox}>{err}</div>}
-            <Field label="Поставщик *">
-              <select style={S.inp} value={supplySupId} required
-                onChange={e => { if (e.target.value === '__new__') { setAddingNewSup(true); setSupplySupId(''); } else { setSupplySupId(e.target.value); setAddingNewSup(false); } }}>
-                <option value="">— выбрать —</option>
-                {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                <option value="__new__">+ Новый поставщик</option>
-              </select>
-            </Field>
-            {addingNewSup && (
-              <div style={{ background: 'var(--success-soft)', border: '1px solid var(--success)', borderRadius: 8, padding: '10px 12px', marginBottom: 12 }}>
-                <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 8 }}>Новый поставщик</div>
-                <Field label="Название *"><input style={S.inp} value={newSupName} onChange={e => setNewSupName(e.target.value)} /></Field>
-                <Field label="Телефон"><input style={S.inp} value={newSupPhone} onChange={e => setNewSupPhone(e.target.value)} /></Field>
-                <Field label="Ссылка"><input style={S.inp} value={newSupLink} onChange={e => setNewSupLink(e.target.value)} /></Field>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button type="button" style={S.saveBtn} disabled={newSupSaving || !newSupName.trim()} onClick={saveNewSupplier}>{newSupSaving ? '…' : 'Добавить'}</button>
-                  <button type="button" style={S.cancelBtn} onClick={() => setAddingNewSup(false)}>Отмена</button>
-                </div>
-              </div>
-            )}
-            <Field label="Количество *"><input style={S.inp} name="quantity" type="number" min="1" required /></Field>
-            <Field label="Закупочная цена (₸) *"><input style={S.inp} name="purchase_price" type="number" min="0" required /></Field>
-            <Field label="Розничная цена (₸) *"><input style={S.inp} name="retail_price" type="number" min="0" required /></Field>
-            <Field label="Дата поставки *"><input style={S.inp} name="supplied_at" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} /></Field>
-            <Field label="Заметки"><input style={S.inp} name="notes" /></Field>
-            <div style={S.mBtns}>
-              <button type="button" style={S.cancelBtn} onClick={() => { setSupplyFor(null); setErr(''); setAddingNewSup(false); }}>Отмена</button>
-              <button type="submit" style={S.saveBtn} disabled={loading || addingNewSup}>{loading ? '…' : 'Добавить'}</button>
             </div>
           </form>
         </Modal>
@@ -2818,6 +2762,91 @@ function LostReasonsSection() {
           </div>
         ))}
         {reasons.length === 0 && <div style={S.empty}>Причины не созданы</div>}
+      </div>
+    </div>
+  );
+}
+
+// ── Expense Items (ЗРС) ───────────────────────────────────────────────────────
+
+interface ExpenseItem { id: string; name: string; is_active: boolean; sort: number }
+
+function ExpenseItemsSection() {
+  const [items, setItems] = useState<ExpenseItem[]>([]);
+  const [err, setErr] = useState('');
+  const [newName, setNewName] = useState('');
+  const [editing, setEditing] = useState<ExpenseItem | null>(null);
+  const [editName, setEditName] = useState('');
+
+  async function load() {
+    const r = await fetch('/kviz/api/bp/expense-items?all=1', { credentials: 'include' });
+    const d = await r.json() as ExpenseItem[] | { error: string };
+    if (Array.isArray(d)) setItems(d);
+    else if ('error' in d) setErr(d.error);
+  }
+  useEffect(() => { load(); }, []);
+
+  async function create() {
+    if (!newName.trim()) return;
+    const r = await fetch('/kviz/api/bp/expense-items', {
+      method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: newName.trim() }),
+    });
+    const d = await r.json() as { error?: string };
+    if (!r.ok) { setErr(d.error ?? 'Ошибка'); return; }
+    setNewName(''); load();
+  }
+
+  async function save() {
+    if (!editing) return;
+    const r = await fetch(`/kviz/api/bp/expense-items/${editing.id}`, {
+      method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: editName }),
+    });
+    const d = await r.json() as { error?: string };
+    if (!r.ok) { setErr(d.error ?? 'Ошибка'); return; }
+    setEditing(null); load();
+  }
+
+  async function archive(item: ExpenseItem) {
+    const r = await fetch(`/kviz/api/bp/expense-items/${item.id}`, {
+      method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_active: !item.is_active }),
+    });
+    if (!r.ok) { const d = await r.json() as { error?: string }; setErr(d.error ?? 'Ошибка'); return; }
+    load();
+  }
+
+  return (
+    <div style={S.section}>
+      {err && <div style={S.errBox}>{err}<button style={{ marginLeft: 8, background: 'none', border: 'none', cursor: 'pointer' }} onClick={() => setErr('')}>✕</button></div>}
+      <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+        <input style={{ ...S.inp, flex: 1 }} placeholder="Статья расходов" value={newName} onChange={e => setNewName(e.target.value)} onKeyDown={e => e.key === 'Enter' && create()} />
+        <button style={S.addBtn} onClick={create}>+ Статья</button>
+      </div>
+      <div style={S.list}>
+        {items.map(item => (
+          <div key={item.id} style={{ ...S.row, opacity: item.is_active ? 1 : 0.5 }}>
+            {editing?.id === item.id ? (
+              <>
+                <input style={{ ...S.inp, flex: 1 }} value={editName} onChange={e => setEditName(e.target.value)} autoFocus onKeyDown={e => e.key === 'Enter' && save()} />
+                <div style={S.rowActions}>
+                  <button style={S.editBtn} onClick={save}>Сохранить</button>
+                  <button style={S.editBtn} onClick={() => setEditing(null)}>Отмена</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <span style={{ fontSize: 13, color: 'var(--text)' }}>{item.name}{!item.is_active ? ' (архив)' : ''}</span>
+                <div style={S.rowActions}>
+                  <button style={S.editBtn} onClick={() => { setEditing(item); setEditName(item.name); }}>Изменить</button>
+                  <button style={S.editBtn} onClick={() => archive(item)}>{item.is_active ? 'В архив' : 'Восстановить'}</button>
+                </div>
+              </>
+            )}
+          </div>
+        ))}
+        {items.length === 0 && <div style={S.empty}>Статьи расходов не созданы</div>}
       </div>
     </div>
   );
@@ -5337,8 +5366,9 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
     { id: 'abonements', label: 'Абонементы',    Icon: Ticket,   permKey: 'settings.abonements' },
     { id: 'services',   label: 'Услуги',         Icon: Sparkles, permKey: 'settings.services' },
     { id: 'promos',     label: 'Промокоды',      Icon: Tag,      permKey: 'settings.promos' },
-    { id: 'products',   label: 'Товары и склад', Icon: Package,  permKey: 'settings.products' },
-    { id: 'suppliers',  label: 'Поставщики',     Icon: Truck,    permKey: 'settings.suppliers' },
+    { id: 'products',      label: 'Товары',               Icon: Package,  permKey: 'settings.products' },
+    { id: 'expense-items', label: 'Статьи расходов (ЗРС)', Icon: Receipt,  permKey: 'settings.expense_items' },
+    { id: 'suppliers',     label: 'Поставщики',            Icon: Truck,    permKey: 'settings.suppliers' },
   ]},
   { id: 'money',  label: 'Деньги',        sections: [
     { id: 'payments',         label: 'Виды оплаты',  Icon: CreditCard, permKey: 'settings.payments' },
@@ -5670,7 +5700,7 @@ function BranchSection() {
     const fd = new FormData(e.currentTarget);
     const branchBody: Record<string, unknown> = {};
     // nullable fields
-    for (const k of ['name', 'legal_name', 'bin', 'country', 'city', 'address', 'phone']) {
+    for (const k of ['name', 'legal_name', 'bin', 'country', 'city', 'address', 'phone', 'short_code']) {
       branchBody[k] = fd.get(k) || null;
     }
     // NOT NULL fields — only send if non-empty
@@ -5717,6 +5747,10 @@ function BranchSection() {
             <div style={{ flex: 1, minWidth: 140 }}>
               <label style={S.label}>БИН (12 цифр)</label>
               <input style={S.inp} name="bin" defaultValue={sv('bin')} maxLength={12} inputMode="numeric" />
+            </div>
+            <div style={{ flex: 1, minWidth: 80, maxWidth: 120 }}>
+              <label style={S.label}>Сокращение</label>
+              <input style={S.inp} name="short_code" defaultValue={sv('short_code')} maxLength={8} placeholder="Б2" />
             </div>
           </div>
           <div style={{ display: 'flex', gap: 16, marginTop: 8, flexWrap: 'wrap' }}>
@@ -5914,7 +5948,8 @@ export default function SettingsPage() {
         {section === 'lead-tags'    && <LeadTagsSection />}
         {section === 'client-tags'  && <LabelsSection />}
         {section === 'task-types' && <TaskTypesSection />}
-        {section === 'lost-reasons' && <LostReasonsSection />}
+        {section === 'lost-reasons'  && <LostReasonsSection />}
+        {section === 'expense-items' && <ExpenseItemsSection />}
         {section === 'fb-users'   && <FbUsersSection />}
         {section === 'scriptolog' && <ScriptologSection />}
         {section === 'control'          && <ControlSettingsSection />}

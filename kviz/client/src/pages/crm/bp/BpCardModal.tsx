@@ -43,6 +43,7 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
   const [events, setEvents] = useState<Evt[]>([]);
   const [loading, setLoading] = useState(true);
   const [comment, setComment] = useState('');
+  const [result, setResult] = useState<'even' | 'uneven' | null>(null);
   const [movingTo, setMovingTo] = useState<BpStage | null>(null);
   const [sending, setSending] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -60,13 +61,14 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
 
   async function move(tx: BpTransition) {
     if (tx.requireComment && !comment.trim()) { toast.error('Укажите комментарий'); return; }
+    if (tx.requireResult && !result) { toast.error('Выберите итог: ровно или не ровно'); return; }
+    if (tx.requireResult && result === 'uneven' && !comment.trim()) { toast.error('Опишите, что не сошлось'); return; }
     setSending(true);
-    const r = await apiPost(`/api/bp/cards/${cardId}/move`, { to_stage: tx.to, comment: comment.trim() || undefined });
+    const r = await apiPost(`/api/bp/cards/${cardId}/move`, { to_stage: tx.to, comment: comment.trim() || undefined, result: result ?? undefined });
     setSending(false);
     if (r?.error) { toast.error(r.error); return; }
     toast.success('Стадия обновлена');
-    setComment('');
-    setMovingTo(null);
+    setComment(''); setResult(null); setMovingTo(null);
     await load(); onRefresh();
   }
 
@@ -131,6 +133,11 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
                 {card.has_discrepancy && (
                   <span style={{ background: '#FEF3C7', color: '#92400E', borderRadius: 6, padding: '2px 8px', fontSize: 12, fontWeight: 600 }}>Расхождение</span>
                 )}
+                {(card.data as Record<string, unknown>)?.result && (
+                  <span style={{ background: (card.data as Record<string, unknown>).result === 'even' ? '#D1FAE5' : '#FEE2E2', color: (card.data as Record<string, unknown>).result === 'even' ? '#065F46' : '#991B1B', borderRadius: 6, padding: '2px 8px', fontSize: 12, fontWeight: 600 }}>
+                    {(card.data as Record<string, unknown>).result === 'even' ? 'Ровно' : 'Не ровно'}
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -188,6 +195,13 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
                     rows={3}
                     style={{ width: '100%', border: '1px solid var(--border)', borderRadius: 8, padding: 10, fontSize: 14, resize: 'vertical', background: 'var(--surface)', color: 'var(--text)', fontFamily: 'inherit', boxSizing: 'border-box' }}
                   />
+                  {myTransitions.some(tx => tx.requireResult) && (
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: 13, color: 'var(--text-2)' }}>Итог:</span>
+                      <button onClick={() => setResult('even')} style={{ background: result === 'even' ? '#D1FAE5' : 'var(--border)', color: result === 'even' ? '#065F46' : 'var(--text)', border: `2px solid ${result === 'even' ? '#10B981' : 'transparent'}`, borderRadius: 8, padding: '6px 14px', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>Ровно</button>
+                      <button onClick={() => setResult('uneven')} style={{ background: result === 'uneven' ? '#FEE2E2' : 'var(--border)', color: result === 'uneven' ? '#991B1B' : 'var(--text)', border: `2px solid ${result === 'uneven' ? '#EF4444' : 'transparent'}`, borderRadius: 8, padding: '6px 14px', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>Не ровно</button>
+                    </div>
+                  )}
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <button onClick={sendComment} disabled={!comment.trim() || sending}
                       style={{ background: 'var(--border)', border: 'none', borderRadius: 8, padding: '8px 14px', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: 'var(--text)', fontFamily: 'inherit' }}>
@@ -196,6 +210,7 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
                     {myTransitions.map(tx => (
                       <button key={tx.to} onClick={() => {
                         if (tx.requireComment && !comment.trim()) { setMovingTo(tx.to); toast.info('Укажите комментарий выше'); return; }
+                        if (tx.requireResult && !result) { toast.info('Выберите итог выше'); return; }
                         move(tx);
                       }}
                         disabled={sending}
@@ -205,10 +220,12 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
                         }}>
                         → {BP_STAGE_LABELS[tx.to]}
                         {tx.requireComment && ' *'}
+                        {tx.requireResult && ' ◇'}
                       </button>
                     ))}
                   </div>
                   {movingTo && <div style={{ fontSize: 12, color: 'var(--text-2)' }}>* Для перехода необходим комментарий</div>}
+                  {myTransitions.some(tx => tx.requireResult) && <div style={{ fontSize: 12, color: 'var(--text-2)' }}>◇ Для перехода выберите итог</div>}
                 </div>
               )}
             </div>
@@ -304,9 +321,13 @@ function BpDataFields({ process, data, card }: { process: string; data: Record<s
     );
   }
   if (process === 'expense') {
+    const PAY_KIND_LABEL: Record<string, string> = { cash: 'Наличные', cashless: 'Безнал', accountant: 'Бухгалтер' };
     return (
       <>
+        {data.subject_name && <Field label="На кого" value={String(data.subject_name)} />}
         {data.purpose && <Field label="Назначение" value={String(data.purpose)} />}
+        {data.expense_item_name && <Field label="Статья расходов" value={String(data.expense_item_name)} />}
+        {data.pay_kind && <Field label="Вид оплаты" value={PAY_KIND_LABEL[String(data.pay_kind)] ?? String(data.pay_kind)} />}
         {data.note && <Field label="Примечание" value={String(data.note)} />}
       </>
     );

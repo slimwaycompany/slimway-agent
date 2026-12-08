@@ -159,7 +159,8 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'settings.devices',      label: 'Аппараты',            kind: 'row' },
       { key: 'settings.abonements',   label: 'Абонементы',          kind: 'row' },
       { key: 'settings.services',     label: 'Услуги',              kind: 'row' },
-      { key: 'settings.products',     label: 'Товары и склад',      kind: 'row' },
+      { key: 'settings.products',       label: 'Товары',                    kind: 'row' },
+      { key: 'settings.expense_items',  label: 'Статьи расходов (ЗРС)',     kind: 'row' },
       { key: 'settings.suppliers',    label: 'Поставщики',          kind: 'row' },
       { key: 'settings.promos',       label: 'Промокоды',           kind: 'row' },
       { key: 'settings.payments',     label: 'Виды оплаты',         kind: 'row' },
@@ -191,7 +192,14 @@ export const PERM_CATALOG: PermBlock[] = [
   {
     key: 'sklad', label: 'Склад', icon: '📦',
     rows: [
-      { key: 'sklad.main', label: 'Склад', kind: 'row' },
+      { key: 'sklad.main',             label: 'Склад',                      kind: 'row' },
+      { key: 'sklad.receipt',          label: 'Поступление',                kind: 'row' },
+      { key: 'sklad.transfer',         label: 'Перемещение между складами', kind: 'row' },
+      { key: 'sklad.surplus',          label: 'Оприходование',              kind: 'row' },
+      { key: 'sklad.writeoff',         label: 'Списание',                   kind: 'row' },
+      { key: 'sklad.writeoff_approve', label: 'Подтверждение списания',     kind: 'row' },
+      { key: 'sklad.reprice',          label: 'Переоценка',                 kind: 'row' },
+      { key: 'sklad.delete',           label: 'Пометить на удаление',       kind: 'row' },
     ],
   },
 ];

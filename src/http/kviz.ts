@@ -22,6 +22,7 @@ import { addLeadNote } from './fitbase';
 import { buildChatsRouter } from './chats';
 import { buildKbRouter } from './kb';
 import { buildBpRouter } from './bp';
+import { buildSkladRouter } from './sklad';
 
 const CLIENT_DIST = path.resolve(process.cwd(), 'kviz', 'client', 'dist');
 
@@ -455,6 +456,7 @@ export function mountKvizRoutes(app: Application): void {
     app.use(buildChatsRouter());
     app.use(buildKbRouter());
     app.use(buildBpRouter());
+    app.use(buildSkladRouter());
   } catch (e) {
     console.warn('[kviz] failed to mount routes:', (e as Error).message);
   }

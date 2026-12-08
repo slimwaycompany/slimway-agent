@@ -9,6 +9,7 @@ export interface BpTransition {
   who: 'author' | 'approver';
   requireComment?: boolean;
   requireFile?: boolean; // must have ≥1 file attached after last approved
+  requireResult?: boolean; // must supply result = 'even' | 'uneven' (z_report, shift_accept → success)
 }
 
 export interface BpStageConfig {
@@ -85,7 +86,7 @@ export const BP_PROCESSES: BpProcessConfig[] = [
     ],
     transitions: {
       new:    [{ to: 'review', who: 'author' }],
-      review: [{ to: 'success', who: 'approver' }, { to: 'rework', who: 'approver', requireComment: true }],
+      review: [{ to: 'success', who: 'approver', requireResult: true }, { to: 'rework', who: 'approver', requireComment: true }],
       rework: [{ to: 'review', who: 'author' }],
     },
     terminalStages: ['success'],
@@ -104,7 +105,7 @@ export const BP_PROCESSES: BpProcessConfig[] = [
     ],
     transitions: {
       new:    [{ to: 'review', who: 'author' }],
-      review: [{ to: 'success', who: 'approver' }, { to: 'rework', who: 'approver', requireComment: true }],
+      review: [{ to: 'success', who: 'approver', requireResult: true }, { to: 'rework', who: 'approver', requireComment: true }],
       rework: [{ to: 'review', who: 'author' }],
     },
     terminalStages: ['success'],

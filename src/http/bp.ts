@@ -163,11 +163,24 @@ export function buildBpRouter(): Router {
       let q = supabase.from('bp_cards').select('*')
         .eq('process', proc).eq('branch_id', BRANCH_ID).eq('is_deleted', false)
         .order('card_date', { ascending: false }).order('created_at', { ascending: false });
-      if (req.query.from)       q = q.gte('card_date', String(req.query.from));
-      if (req.query.to)         q = q.lte('card_date', String(req.query.to));
-      if (req.query.subject)    q = q.ilike('subject_name', `%${req.query.subject}%`);
-      if (req.query.author)     q = q.ilike('author_name', `%${req.query.author}%`);
-      if (req.query.stage)      q = q.eq('stage', String(req.query.stage));
+      if (req.query.from)         q = q.gte('card_date', String(req.query.from));
+      if (req.query.to)           q = q.lte('card_date', String(req.query.to));
+      if (req.query.subject)      q = q.ilike('subject_name', `%${req.query.subject}%`);
+      if (req.query.author)       q = q.ilike('author_name', `%${req.query.author}%`);
+      if (req.query.stage)        q = q.eq('stage', String(req.query.stage));
+      if (req.query.subject_id)   q = q.eq('subject_user_id', String(req.query.subject_id));
+      if (req.query.author_id)    q = q.eq('author_user_id', String(req.query.author_id));
+      if (req.query.decided_by)   q = q.eq('decided_by', String(req.query.decided_by));
+      if (req.query.amount_min)   q = q.gte('amount', Number(req.query.amount_min));
+      if (req.query.amount_max)   q = q.lte('amount', Number(req.query.amount_max));
+      if (req.query.discrepancy === 'true') q = q.eq('has_discrepancy', true);
+      if (req.query.result)       q = q.filter('data->>result', 'eq', String(req.query.result));
+      if (req.query.pay_kind)     q = q.filter('data->>pay_kind', 'eq', String(req.query.pay_kind));
+      if (req.query.expense_item_id) q = q.filter('data->>expense_item_id', 'eq', String(req.query.expense_item_id));
+      if (req.query.overdue_days) {
+        const cutoff = new Date(Date.now() - Number(req.query.overdue_days) * 86400_000).toISOString();
+        q = q.lte('stage_changed_at', cutoff);
+      }
       const { data, error } = await q.limit(500);
       if (error) {
         if (tableCheck(error)) { res.status(503).json({ error: 'Не выполнен SQL-131' }); return; }
@@ -346,7 +359,7 @@ export function buildBpRouter(): Router {
       if (ce || !card) { res.status(404).json({ error: 'Карточка не найдена' }); return; }
       const cfg = BP_PROCESS_MAP.get((card as Row).process as BpProcess)!;
 
-      const b = req.body as { to_stage: BpStage; comment?: string };
+      const b = req.body as { to_stage: BpStage; comment?: string; result?: string };
       const toStage = b.to_stage;
       const fromStage = String((card as Row).stage) as BpStage;
       const transitions = cfg.transitions[fromStage] ?? [];
@@ -370,6 +383,14 @@ export function buildBpRouter(): Router {
       }
       if (tx.requireComment && !b.comment?.trim()) {
         res.status(400).json({ error: 'Необходим комментарий' }); return;
+      }
+      if (tx.requireResult) {
+        if (b.result !== 'even' && b.result !== 'uneven') {
+          res.status(400).json({ error: 'Выберите итог: ровно или не ровно' }); return;
+        }
+        if (b.result === 'uneven' && !b.comment?.trim()) {
+          res.status(400).json({ error: 'Опишите, что не сошлось' }); return;
+        }
       }
       if (tx.requireFile) {
         const files = (card as Row).files as Row[] ?? [];
@@ -397,12 +418,19 @@ export function buildBpRouter(): Router {
         updateFields.decided_at = now;
         if (b.comment) updateFields.decision_comment = b.comment;
       }
+      if (tx.requireResult && b.result) {
+        const existingData = (card as Row).data as Row ?? {};
+        updateFields.data = { ...existingData, result: b.result, result_by: session.id, result_by_name: session.display_name, result_at: now };
+      }
       await supabase.from('bp_cards').update(updateFields).eq('id', req.params.id);
 
+      const eventText: string | null = tx.requireResult && b.result
+        ? (b.result === 'even' ? 'Итог: ровно' : `Итог: не ровно — ${b.comment ?? ''}`)
+        : (b.comment ?? null);
       await supabase.from('bp_card_events').insert({
         card_id: req.params.id, kind: 'moved',
         from_stage: fromStage, to_stage: toStage,
-        text: b.comment ?? null,
+        text: eventText,
         user_id: session.id, user_name: session.display_name,
       });
 
@@ -567,6 +595,69 @@ export function buildBpRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
+  // ── Expense items catalog ───────────────────────────────────────────────────
+
+  r.get('/kviz/api/bp/expense-items', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const hasAccess = can(session, 'bp.expense', 'view') || can(session, 'bp.expense_approve', 'view') || can(session, 'settings.expense_items', 'view') || session.role === 'admin';
+    if (!hasAccess) { res.status(403).json({ error: 'Нет прав' }); return; }
+    try {
+      let q = supabase.from('bp_expense_items').select('id,name,is_active,sort').eq('branch_id', BRANCH_ID).order('sort').order('name');
+      if (!req.query.all) q = q.eq('is_active', true);
+      const { data, error } = await q;
+      if (error) {
+        if (String(error.code) === '42P01') { res.status(503).json({ error: 'Не выполнен SQL-134' }); return; }
+        res.status(500).json({ error: error.message }); return;
+      }
+      res.json(data ?? []);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.post('/kviz/api/bp/expense-items', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'settings.expense_items', 'edit') && session.role !== 'admin') {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    const name = String(req.body.name ?? '').trim();
+    if (!name) { res.status(400).json({ error: 'Название обязательно' }); return; }
+    try {
+      const { data: last } = await supabase.from('bp_expense_items').select('sort').eq('branch_id', BRANCH_ID).order('sort', { ascending: false }).limit(1).maybeSingle();
+      const sort = Number((last as Row | null)?.sort ?? 0) + 10;
+      const { data, error } = await supabase.from('bp_expense_items').insert({ branch_id: BRANCH_ID, name, sort, is_active: true }).select().single();
+      if (error) {
+        if (String(error.code) === '42P01') { res.status(503).json({ error: 'Не выполнен SQL-134' }); return; }
+        res.status(500).json({ error: error.message }); return;
+      }
+      res.json(data);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.patch('/kviz/api/bp/expense-items/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'settings.expense_items', 'edit') && session.role !== 'admin') {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    const b = req.body as Row;
+    const allowed: Row = {};
+    if (b.name !== undefined) {
+      const n = String(b.name).trim();
+      if (!n) { res.status(400).json({ error: 'Название обязательно' }); return; }
+      allowed.name = n;
+    }
+    if (b.is_active !== undefined) allowed.is_active = Boolean(b.is_active);
+    if (b.sort !== undefined) allowed.sort = Number(b.sort);
+    if (!Object.keys(allowed).length) { res.status(400).json({ error: 'Нечего обновить' }); return; }
+    try {
+      const { data, error } = await supabase.from('bp_expense_items').update(allowed).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      if (!data) { res.status(404).json({ error: 'Статья не найдена' }); return; }
+      res.json(data);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
   // ── Reports ──────────────────────────────────────────────────────────────────
 
   r.get('/kviz/api/bp/reports/:process', async (req, res) => {
@@ -581,11 +672,19 @@ export function buildBpRouter(): Router {
       let q = supabase.from('bp_cards').select('*,bp_card_events(kind,from_stage,to_stage,text,user_name,created_at)')
         .eq('process', proc).eq('branch_id', BRANCH_ID)
         .order('card_date', { ascending: false }).order('created_at', { ascending: false });
-      if (req.query.from)    q = q.gte('card_date', String(req.query.from));
-      if (req.query.to)      q = q.lte('card_date', String(req.query.to));
-      if (req.query.subject) q = q.ilike('subject_name', `%${req.query.subject}%`);
-      if (req.query.stage)   q = q.eq('stage', String(req.query.stage));
+      if (req.query.from)         q = q.gte('card_date', String(req.query.from));
+      if (req.query.to)           q = q.lte('card_date', String(req.query.to));
+      if (req.query.subject)      q = q.ilike('subject_name', `%${req.query.subject}%`);
+      if (req.query.stage)        q = q.eq('stage', String(req.query.stage));
       if (req.query.discrepancy === 'true') q = q.eq('has_discrepancy', true);
+      if (req.query.subject_id)   q = q.eq('subject_user_id', String(req.query.subject_id));
+      if (req.query.author_id)    q = q.eq('author_user_id', String(req.query.author_id));
+      if (req.query.decided_by)   q = q.eq('decided_by', String(req.query.decided_by));
+      if (req.query.amount_min)   q = q.gte('amount', Number(req.query.amount_min));
+      if (req.query.amount_max)   q = q.lte('amount', Number(req.query.amount_max));
+      if (req.query.result)       q = q.filter('data->>result', 'eq', String(req.query.result));
+      if (req.query.pay_kind)     q = q.filter('data->>pay_kind', 'eq', String(req.query.pay_kind));
+      if (req.query.expense_item_id) q = q.filter('data->>expense_item_id', 'eq', String(req.query.expense_item_id));
       const { data, error } = await q.limit(500);
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json(data ?? []);

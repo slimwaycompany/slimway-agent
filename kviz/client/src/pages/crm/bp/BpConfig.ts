@@ -4,7 +4,7 @@ export type BpStage =
   | 'considering' | 'approved' | 'wait_docs' | 'clarify'
   | 'in_work' | 'rejected';
 
-export interface BpTransition { to: BpStage; who: 'author' | 'approver'; requireComment?: boolean; requireFile?: boolean; }
+export interface BpTransition { to: BpStage; who: 'author' | 'approver'; requireComment?: boolean; requireFile?: boolean; requireResult?: boolean; }
 export interface BpStageConfig { key: BpStage; label: string; color: string; }
 export interface BpProcessConfig {
   key: BpProcess; label: string;

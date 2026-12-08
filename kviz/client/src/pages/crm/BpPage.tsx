@@ -264,6 +264,10 @@ function RefundsSection() {
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
   const [decideRq, setDecideRq] = useState<RefundRequest | null>(null);
+  const [q, setQ] = useState('');
+  const [amtMin, setAmtMin] = useState('');
+  const [amtMax, setAmtMax] = useState('');
+  const [staleDays, setStaleDays] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -271,13 +275,18 @@ function RefundsSection() {
     const sts = statuses[tab];
     const rows: RefundRequest[] = [];
     for (const st of sts) {
-      const { data } = await apiFetch('GET', `/kviz/api/crm/refund-requests?status=${st}&limit=50`);
+      const params = new URLSearchParams({ status: st, limit: '50' });
+      if (q.trim()) params.set('q', q.trim());
+      if (amtMin) params.set('amount_min', amtMin);
+      if (amtMax) params.set('amount_max', amtMax);
+      if (staleDays) params.set('stale_days', staleDays);
+      const { data } = await apiFetch('GET', `/kviz/api/crm/refund-requests?${params}`);
       if (Array.isArray(data)) rows.push(...data);
     }
     rows.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
     setRequests(rows);
     setLoading(false);
-  }, [tab]);
+  }, [tab, q, amtMin, amtMax, staleDays]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -302,6 +311,20 @@ function RefundsSection() {
             {TAB_LABELS[k]}
           </button>
         ))}
+      </div>
+      <div style={{ display: 'flex', gap: 8, padding: '8px 16px', borderBottom: '1px solid var(--border)', flexWrap: 'wrap', alignItems: 'center', background: 'var(--bg)' }}>
+        <input placeholder="Поиск по причине" value={q} onChange={e => setQ(e.target.value)}
+          style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '5px 10px', fontSize: 13, background: 'var(--surface)', color: 'var(--text)', fontFamily: 'inherit', width: 180 }} />
+        <input type="number" placeholder="Сумма от" value={amtMin} onChange={e => setAmtMin(e.target.value)}
+          style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '5px 8px', fontSize: 13, background: 'var(--surface)', color: 'var(--text)', fontFamily: 'inherit', width: 100 }} />
+        <input type="number" placeholder="Сумма до" value={amtMax} onChange={e => setAmtMax(e.target.value)}
+          style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '5px 8px', fontSize: 13, background: 'var(--surface)', color: 'var(--text)', fontFamily: 'inherit', width: 100 }} />
+        <input type="number" placeholder="Просрочено N дней" value={staleDays} onChange={e => setStaleDays(e.target.value)} title="Новые заявки без реакции N дней"
+          style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '5px 8px', fontSize: 13, background: 'var(--surface)', color: 'var(--text)', fontFamily: 'inherit', width: 130 }} />
+        {(q || amtMin || amtMax || staleDays) && (
+          <button onClick={() => { setQ(''); setAmtMin(''); setAmtMax(''); setStaleDays(''); }}
+            style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 8, padding: '5px 10px', fontSize: 12, cursor: 'pointer', color: 'var(--text-2)', fontFamily: 'inherit' }}>Сбросить</button>
+        )}
       </div>
       <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
         {loading && <div style={{ color: 'var(--text-2)', fontSize: 14 }}>Загрузка…</div>}

@@ -1158,14 +1158,49 @@ export function buildCrmRouter(): Router {
   r.get('/kviz/api/crm/products', async (req, res) => {
     if (!requireAuth(req, res)) return;
     try {
-      const [{ data: products, error: pe }, { data: stock, error: se }] = await Promise.all([
+      type Row = Record<string, unknown>;
+      const [{ data: products, error: pe }, branchRes] = await Promise.all([
         supabase.from('crm_products').select('*').eq('branch_id', BRANCH_ID).order('name'),
-        supabase.from('crm_product_stock').select('product_id,stock,retail_price'),
+        supabase.from('crm_branches').select('short_code').eq('id', BRANCH_ID).maybeSingle(),
       ]);
       if (pe) { res.status(500).json({ error: pe.message }); return; }
-      if (se) { res.status(500).json({ error: se.message }); return; }
-      const sm = new Map((stock || []).map(s => [s.product_id, s]));
-      res.json((products || []).map(p => ({ ...p, stock: sm.get(p.id)?.stock ?? 0, retail_price: sm.get(p.id)?.retail_price ?? null })));
+      const shortCode = String((branchRes.data as Row | null)?.short_code ?? '');
+
+      // sklad tables may not exist yet (graceful fallback)
+      let warehouses: Row[] = [];
+      const moveMap = new Map<string, Map<string, number>>(); // product_id → wh_code → qty
+      let lockedSet = new Set<string>(); // product_ids that appear in posted docs
+      try {
+        const [whRes, movesRes] = await Promise.all([
+          supabase.from('sklad_warehouses').select('id,code,kind,name,sort').eq('branch_id', BRANCH_ID).order('sort'),
+          supabase.from('sklad_moves').select('product_id,wh_id,qty'),
+        ]);
+        warehouses = (whRes.data as Row[] | null) ?? [];
+        const whCodeMap = new Map((warehouses).map(w => [String(w.id), String(w.code)]));
+        for (const m of ((movesRes.data as Row[] | null) ?? [])) {
+          const pid = String(m.product_id); const code = whCodeMap.get(String(m.wh_id)) ?? String(m.wh_id);
+          if (!moveMap.has(pid)) moveMap.set(pid, new Map());
+          moveMap.get(pid)!.set(code, (moveMap.get(pid)!.get(code) ?? 0) + Number(m.qty));
+        }
+        // find product_ids in posted docs
+        const { data: postedDocs } = await supabase.from('sklad_docs').select('id').eq('branch_id', BRANCH_ID).eq('status', 'posted');
+        if (postedDocs?.length) {
+          const docIds = (postedDocs as Row[]).map(d => String(d.id));
+          const { data: lines } = await supabase.from('sklad_doc_lines').select('product_id').in('doc_id', docIds);
+          lockedSet = new Set(((lines as Row[] | null) ?? []).map(l => String(l.product_id)));
+        }
+      } catch { /* sklad tables not ready */ }
+
+      res.json({
+        products: (products ?? []).map(p => {
+          const byWh: Record<string, number> = {};
+          const whMap = moveMap.get(p.id);
+          if (whMap) for (const [code, qty] of whMap) byWh[code] = qty;
+          return { ...p, stock_by_wh: byWh, prices_locked: lockedSet.has(p.id) };
+        }),
+        warehouses,
+        short_code: shortCode,
+      });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -1175,10 +1210,12 @@ export function buildCrmRouter(): Router {
     try {
       const b = req.body as Record<string, unknown>;
       if (!b.name) { res.status(400).json({ error: 'Укажите название товара' }); return; }
-      const { data, error } = await supabase.from('crm_products').insert({
+      const ins: Record<string, unknown> = {
         branch_id: BRANCH_ID, name: String(b.name).trim(),
         barcode: b.barcode ?? null, is_active: b.is_active !== false,
-      }).select().single();
+      };
+      for (const k of ['nomenclature', 'unit', 'purchase_price', 'retail_price']) if (b[k] !== undefined) ins[k] = b[k];
+      const { data, error } = await supabase.from('crm_products').insert(ins).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       await writeAudit('product', data.id, 'create', session.display_name);
       res.json(data);
@@ -1191,7 +1228,7 @@ export function buildCrmRouter(): Router {
     try {
       const b = req.body as Record<string, unknown>;
       const upd: Record<string, unknown> = { updated_at: new Date().toISOString() };
-      for (const k of ['name', 'barcode', 'is_active']) if (b[k] !== undefined) upd[k] = b[k];
+      for (const k of ['name', 'barcode', 'is_active', 'nomenclature', 'unit', 'purchase_price', 'retail_price']) if (b[k] !== undefined) upd[k] = b[k];
       const { data, error } = await supabase.from('crm_products')
         .update(upd).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
@@ -3480,7 +3517,7 @@ export function buildCrmRouter(): Router {
     if (!requirePerm(req, res, 'settings.branch', 'edit', session)) return;
     try {
       const { branch, hours } = req.body as { branch: Record<string, unknown>; hours?: unknown[] };
-      const allowed = ['name','legal_name','bin','country','city','address','phone','timezone','currency','language','socials'];
+      const allowed = ['name','legal_name','bin','country','city','address','phone','timezone','currency','language','socials','short_code'];
       const branchUpd: Record<string, unknown> = {};
       for (const k of allowed) if (branch && k in branch) branchUpd[k] = branch[k];
 
@@ -5566,14 +5603,28 @@ export function buildCrmRouter(): Router {
       res.status(403).json({ error: 'Нет доступа' }); return;
     }
     try {
-      const { status, limit = '50', offset: off = '0', from, to } = req.query as Record<string, string>;
+      const { status, limit = '50', offset: off = '0', from, to,
+              client_id, created_by, decided_by, pay_kind, q: textQ,
+              amount_min, amount_max, fee, stale_days } = req.query as Record<string, string>;
       let q = supabase.from('crm_refund_requests')
         .select('*,crm_clients(full_name,phone),crm_sales(number,created_at),crm_sale_items(name)')
         .eq('branch_id', BRANCH_ID).order('created_at', { ascending: false })
         .range(Number(off), Number(off) + Number(limit) - 1);
-      if (status) q = q.eq('status', status) as typeof q;
-      if (from) q = q.gte('created_at', from) as typeof q;
-      if (to)   q = q.lte('created_at', to + 'T23:59:59') as typeof q;
+      if (status)      q = q.eq('status', status) as typeof q;
+      if (from)        q = q.gte('created_at', from) as typeof q;
+      if (to)          q = q.lte('created_at', to + 'T23:59:59') as typeof q;
+      if (client_id)   q = q.eq('client_id', client_id) as typeof q;
+      if (created_by)  q = q.eq('created_by', created_by) as typeof q;
+      if (decided_by)  q = q.eq('decided_by', decided_by) as typeof q;
+      if (pay_kind)    q = q.eq('pay_kind', pay_kind) as typeof q;
+      if (textQ)       q = q.ilike('reason', `%${textQ}%`) as typeof q;
+      if (amount_min)  q = q.gte('calc_amount', Number(amount_min)) as typeof q;
+      if (amount_max)  q = q.lte('calc_amount', Number(amount_max)) as typeof q;
+      if (fee === 'true') q = q.eq('fee_on', true) as typeof q;
+      if (stale_days) {
+        const cutoff = new Date(Date.now() - Number(stale_days) * 86400_000).toISOString();
+        q = q.eq('status', 'new').lte('created_at', cutoff) as typeof q;
+      }
       const { data, error } = await q;
       if (error) { res.status(500).json({ error: 'Ошибка загрузки заявок' }); return; }
       res.json(data ?? []);
