@@ -149,6 +149,18 @@ export async function runFitbaseOps(): Promise<Record<string, unknown>> {
     return { inserted: 0, total_fetched: allItems.length };
   }
 
+  // Кассир, исправленный вручную (cashier_manual=true), — не затирать тем, что пришло из Fitbase:
+  // в Fitbase кассир = автор операции, а иногда кассир проводит продажу под чужой учёткой.
+  const ids = rows.map(r => r.fitbase_id);
+  for (let i = 0; i < ids.length; i += 500) {
+    const { data: manual, error: manErr } = await supabase.from('fitbase_operations')
+      .select('fitbase_id, cashier').eq('cashier_manual', true).in('fitbase_id', ids.slice(i, i + 500));
+    if (manErr?.code === '42703') { console.warn('[fitbase-ops] нет колонки cashier_manual — нужен SQL'); break; }
+    if (manErr) throw new Error(`[fitbase-ops] manual cashier lookup: ${manErr.message}`);
+    const byId = new Map((manual ?? []).map(m => [m.fitbase_id as number, m.cashier as string | null]));
+    for (const r of rows) if (byId.has(r.fitbase_id)) r.cashier = byId.get(r.fitbase_id)!;
+  }
+
   // Upsert in chunks of 100
   let inserted = 0;
   const CHUNK = 100;
