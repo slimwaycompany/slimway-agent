@@ -23,6 +23,9 @@
 - Функции: `crm_checkout(jsonb)`, `crm_refund(jsonb)` — одна транзакция; `crm_shift_expected_cash(uuid)`. Execute только у сервера.
 
 ## Сделано
+
+### 08.12.2026 · (коммит ниже) · hotfix · «Провести» возврат по заявке — 500
+**`src/http/crm.ts`** (`POST /kviz/api/crm/refund-requests/:id/execute`): payload для `crm_refund` был другой формы (branch_id, amount, fee_amount, без `shift_id`/`items`/`reason`/`created_by`), а `payments_plan` клиент никогда не заполняет → RPC падал → 500. Теперь payload собирается как в `POST /refund`: `shift_id` открытой смены (нет смены → 409), `items` = позиция заявки или все позиции продажи (`qty` полностью, `amount` = одобренная сумма, делится пропорционально `total`), `payments` = `payments_plan`, а если пуст — способы оплаты продажи из `crm_sale_payments` пропорционально (возврат тем способом, которым платили). Ошибки RPC → `translateRpcError`, 400 с понятным текстом. После возврата — `runAutomation` по клиенту.
 ### 04.12.2026 · 3f83e32 · task 126 ч1 · Открытие смены без ввода суммы
 
 **`src/http/crm.ts`** (`GET /kviz/api/crm/shifts/current`): при отсутствии открытой смены теперь возвращает `{ shift: null, last_closed: { number, closed_at, counted_cash } | null }` — данные последней закрытой смены для справочного показа.

@@ -5688,20 +5688,63 @@ export function buildCrmRouter(): Router {
       const { data: rq } = await supabase.from('crm_refund_requests').select('*').eq('id', req.params.id).single();
       if (!rq) { res.status(404).json({ error: 'Заявка не найдена' }); return; }
       if ((rq as any).status !== 'approved') { res.status(400).json({ error: 'Возврат можно провести только по согласованной заявке' }); return; }
-      const payments_plan: Record<string,unknown>[] = Array.isArray((rq as any).payments_plan) ? (rq as any).payments_plan : [];
+      const amount = Math.round(Number((rq as any).approved_amount ?? (rq as any).calc_amount ?? 0));
+      if (!(amount > 0)) { res.status(400).json({ error: 'Сумма возврата по заявке равна 0' }); return; }
+      const { data: openShift } = await supabase.from('crm_cash_shifts')
+        .select('id').eq('branch_id', BRANCH_ID).eq('status', 'open').maybeSingle();
+      if (!openShift) { res.status(409).json({ error: 'Нет открытой смены' }); return; }
+
+      // crm_refund ждёт тот же payload, что и POST /refund: shift_id, reason, created_by, items[], payments[]
+      let itemsQ = supabase.from('crm_sale_items').select('id,qty,total').eq('sale_id', (rq as any).sale_id);
+      if ((rq as any).sale_item_id) itemsQ = itemsQ.eq('id', (rq as any).sale_item_id);
+      const { data: saleItems } = await itemsQ;
+      const its = (saleItems ?? []) as Array<{ id: string; qty: number; total: number }>;
+      if (!its.length) { res.status(400).json({ error: 'Позиции продажи для возврата не найдены' }); return; }
+
+      // Сумма заявки делится по позициям и по способам оплаты пропорционально; остаток — в последнюю строку
+      const split = <T>(rows: T[], weight: (r: T) => number): number[] => {
+        const total = rows.reduce((s, r) => s + weight(r), 0);
+        let left = amount;
+        return rows.map((r, i) => {
+          if (i === rows.length - 1) return left;
+          const part = total > 0 ? Math.round(amount * weight(r) / total) : 0;
+          left -= part; return part;
+        });
+      };
+      const itemAmounts = split(its, r => Number(r.total ?? 0));
+      const items = its.map((it, i) => ({ sale_item_id: it.id, qty: Number(it.qty ?? 1), amount: itemAmounts[i] }));
+
+      // Возврат — тем способом, которым платили (решение 02.12), если план оплат в заявке не задан
+      const plan: Record<string, unknown>[] = Array.isArray((rq as any).payments_plan) ? (rq as any).payments_plan : [];
+      let payments: { method_id: number; amount: number }[];
+      if (plan.length) {
+        payments = plan.map(p => ({ method_id: Number(p.method_id), amount: Number(p.amount) })).filter(p => p.method_id && p.amount > 0);
+      } else {
+        const { data: salePays } = await supabase.from('crm_sale_payments')
+          .select('payment_method_id,amount').eq('sale_id', (rq as any).sale_id);
+        const pays = ((salePays ?? []) as Array<{ payment_method_id: number; amount: number }>).filter(p => Number(p.amount) > 0);
+        if (!pays.length) { res.status(400).json({ error: 'У продажи нет оплат — не понятно, каким способом вернуть деньги' }); return; }
+        const payAmounts = split(pays, p => Number(p.amount));
+        payments = pays.map((p, i) => ({ method_id: Number(p.payment_method_id), amount: payAmounts[i] })).filter(p => p.amount > 0);
+      }
+
       const rpcPayload = {
-        branch_id: BRANCH_ID, sale_id: (rq as any).sale_id, sale_item_id: (rq as any).sale_item_id ?? null,
-        client_plan_id: (rq as any).client_plan_id ?? null, recount_visits: Boolean((rq as any).recount_visits),
-        fee_amount: Number((rq as any).fee_amount ?? 0),
-        amount: Number((rq as any).approved_amount ?? (rq as any).calc_amount ?? 0),
-        payments: payments_plan.map(p => ({ method_id: Number(p.method_id), amount: Number(p.amount) })),
-        cashier: session.display_name,
+        sale_id: (rq as any).sale_id,
+        shift_id: openShift.id,
+        reason: String((rq as any).reason || 'Возврат по заявке'),
+        created_by: session.display_name,
+        items,
+        payments,
       };
       const { data: rpcResult, error: rpcErr } = await supabase.rpc('crm_refund', { p: rpcPayload });
-      if (rpcErr) { console.error('[refund-execute]', rpcErr); res.status(500).json({ error: 'Ошибка при проведении возврата' }); return; }
+      if (rpcErr) {
+        console.error('[refund-execute] rpc error:', rpcErr.message, JSON.stringify(rpcPayload));
+        res.status(400).json({ error: translateRpcError(rpcErr.message) }); return;
+      }
       const refund_id = (rpcResult as any)?.refund_id ?? null;
       await supabase.from('crm_refund_requests').update({ status: 'done', refund_id, done_by_name: session.display_name, done_at: new Date().toISOString() }).eq('id', req.params.id);
       await writeAudit('crm_refund_requests', req.params.id, 'done', session.display_name);
+      if ((rq as any).client_id) runAutomation({ clientIds: [String((rq as any).client_id)] }).catch(console.error);
       res.json({ ok: true, refund_id });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });

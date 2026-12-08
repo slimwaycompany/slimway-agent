@@ -23,7 +23,7 @@
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 17.11.2026 | task 64: живой фон (blob-анимация), тени/стекло/покачивание, переходы слайдов, точки, прогресс, блик, вспышка, эффекты в редакторе |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 16.11.2026 | task 48-4: trial_24h без подарка; safeDeleteDelayed — cancelled только после OK/404 |
 | CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 03.12.2026 | task 125: заморозка клиента — кнопка в шапке КК, freeze/unfreeze эндпоинты, freeze_until в crm_clients; PlanWindow — бейдж «⏸ Пауза» |
-| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 04.12.2026 | task 126 ч1: открытие смены без ввода суммы; GET /shifts/current возвращает last_closed |
+| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 08.12.2026 | hotfix: «Провести» возврат по заявке — payload crm_refund (смена, позиции, способы оплаты продажи) |
 | CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 04.12.2026 | task 128: emitLive на 6 booking-мутаций; SchedulePage stale-cache+prefetch; useLive обновляет открытый день |
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 04.12.2026 | task 128: refCache для funnels/lead-tags/lost-reasons/app-users/ad-sources; FunnelPage stale-while-revalidate + кеш лидов |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |
