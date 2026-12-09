@@ -121,14 +121,15 @@ export default function BpBoard({ cfg }: { cfg: BpProcessConfig }) {
   const fItemId    = searchParams.get('f_item_id')    ?? '';
   const fAmtMin    = searchParams.get('f_amt_min')    ?? '';
   const fAmtMax    = searchParams.get('f_amt_max')    ?? '';
-  const activeFilters = [fSubjectId, fAuthorId, fDecidedBy, fResult, fPayKind, fItemId, fAmtMin, fAmtMax].filter(Boolean).length;
+  const fStmtType  = searchParams.get('f_stmt_type')  ?? '';
+  const activeFilters = [fSubjectId, fAuthorId, fDecidedBy, fResult, fPayKind, fItemId, fAmtMin, fAmtMax, fStmtType].filter(Boolean).length;
 
   function setFilter(key: string, value: string) {
     setSearchParams(p => { if (value) p.set(key, value); else p.delete(key); return p; }, { replace: true });
   }
   function clearFilters() {
     setSearchParams(p => {
-      ['f_subject_id','f_author_id','f_decided_by','f_result','f_pay_kind','f_item_id','f_amt_min','f_amt_max'].forEach(k => p.delete(k));
+      ['f_subject_id','f_author_id','f_decided_by','f_result','f_pay_kind','f_item_id','f_amt_min','f_amt_max','f_stmt_type'].forEach(k => p.delete(k));
       return p;
     }, { replace: true });
   }
@@ -147,6 +148,7 @@ export default function BpBoard({ cfg }: { cfg: BpProcessConfig }) {
       if (fItemId)    url += `&expense_item_id=${encodeURIComponent(fItemId)}`;
       if (fAmtMin)    url += `&amount_min=${encodeURIComponent(fAmtMin)}`;
       if (fAmtMax)    url += `&amount_max=${encodeURIComponent(fAmtMax)}`;
+      if (fStmtType)  url += `&stmt_type=${encodeURIComponent(fStmtType)}`;
       const data = await apiGet(url);
       if (data?.error) {
         if (String(data.error).includes('SQL-131')) { setSqlError(data.error); setCards([]); }
@@ -154,7 +156,7 @@ export default function BpBoard({ cfg }: { cfg: BpProcessConfig }) {
       } else setCards(data ?? []);
     } catch { toast.error('Ошибка загрузки'); }
     setLoading(false);
-  }, [cfg.key, from, to, fSubjectId, fAuthorId, fDecidedBy, fResult, fPayKind, fItemId, fAmtMin, fAmtMax]);
+  }, [cfg.key, from, to, fSubjectId, fAuthorId, fDecidedBy, fResult, fPayKind, fItemId, fAmtMin, fAmtMax, fStmtType]);
 
   useEffect(() => { if (canView) load(); }, [canView, load]);
   useLive(['bp.changed'], () => { load(); });
@@ -289,6 +291,9 @@ export default function BpBoard({ cfg }: { cfg: BpProcessConfig }) {
             <FilterInput label="Сумма от" value={fAmtMin} onChange={v => setFilter('f_amt_min', v)} type="number" />
             <FilterInput label="Сумма до" value={fAmtMax} onChange={v => setFilter('f_amt_max', v)} type="number" />
           </>)}
+          {cfg.key === 'client_statement' && (
+            <FilterSelectStatic label="Тип" value={fStmtType} onChange={v => setFilter('f_stmt_type', v)} options={[['', 'Все типы'], ['Возврат средств', 'Возврат средств'], ['Передача абонемента', 'Передача абонемента'], ['Заморозка', 'Заморозка'], ['Жалоба', 'Жалоба'], ['Другое', 'Другое']]} />
+          )}
           {activeFilters > 0 && (
             <button onClick={clearFilters} style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 8, padding: '5px 10px', fontSize: 12, cursor: 'pointer', color: 'var(--text-2)', fontFamily: 'inherit', alignSelf: 'flex-end', marginBottom: 2 }}>Сбросить</button>
           )}

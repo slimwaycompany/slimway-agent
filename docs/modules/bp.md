@@ -60,6 +60,60 @@
 
 ## Сделано
 
+### 09.12.2026 · task 137 · Слияние Смены→Отметки, авто-карточка Z при закрытии кассы, канбан возвратов, возврат в минус, Передача абонемента, выпадашка навигации
+
+**Сервер (`src/http/bp.ts`):**
+- Экспортирует `createZReportCard(cashShiftId, closingDoc, session)` — создаётся при `/close-with-doc`; дубль по `cash_shift_id` отсекается.
+- Новый фильтр `stmt_type` для `/bp/:process/cards` и `/bp/reports/:process` — по `data->>'statement_type'`.
+- `POST /kviz/api/bp/z-report/backfill` — создаёт Z-карточки для старых закрытий без карточки (в стадии `success`).
+- `GET /kviz/api/bp/:process/cards`: для `checkin` и отчётов — `see_all` фильтрует своих vs всех; смена включает `status`, `sheet_synced_end`.
+- `GET /kviz/api/bp/reports/:process`: новый фильтр `stmt_type`.
+
+**Сервер (`src/http/shifts.ts`):**
+- `PATCH /kviz/api/shifts/:id` — право `bp.checkin_approve` или admin; пишет событие в `bp_card_events` («Смена изменена») и `crm_audit_log`.
+
+**Сервер (`src/http/crm.ts`):**
+- `cashInShift(shiftId)` — общая функция подсчёта наличных в открытой смене.
+- 409 `CASH_NEGATIVE` в `/refund` и `/refund-requests/:id/execute` при недостатке наличных.
+- `POST /kviz/api/crm/refund-requests/:id/allow-negative` — право `kassa.refund_negative`.
+- `POST /kviz/api/crm/clients/:id/plans` — возвращает активные абонементы клиента.
+
+**Сервер (`src/core/permissions.ts`):**
+- Новое право `kassa.refund_negative`; `reports.bp_checkin` имеет `hasSeeAll: true`; `reports.shifts` помечен устаревшим.
+
+**Клиент (`BpPage.tsx`):**
+- Убрана левая панель (`bp-sidebar`); навигация — выпадающий список в заголовке страницы (desktop+mobile).
+- `RefundsSection` заменён `RefundsKanban` — 4-колонный DnD (@dnd-kit), чипы, правая панель, `allow_negative`, CASH_NEGATIVE обработка.
+
+**Клиент (`BpCreateModal.tsx`):**
+- `ClientStatementForm` полностью переписан: поиск клиента из `crm_clients` или свободный текст; тип «Передача абонемента» (список абонементов, получатель, кол-во); «Заморозка» (дата + дни); «Возврат средств» (подсказка).
+- Типы: `Возврат средств`, `Передача абонемента`, `Заморозка`, `Жалоба`, `Другое` («Перенос занятий» больше не создаётся, только показывается в старых карточках).
+
+**Клиент (`BpBoard.tsx`):**
+- Новый фильтр `f_stmt_type` для `client_statement` доски.
+
+**Клиент (`BpCardModal.tsx`):**
+- Автоматически созданные Z-карточки (есть `data.closing_no`) показывают покупюрник, все суммы, кнопку «Печать».
+
+**Клиент (`ReportsPage.tsx`, `BpReportSection`):**
+- В checkin: колонки «Начало/Конец/Часов», пометка «! не в таблице», кнопка редактирования смены, итого по месяцам.
+- В z_report: колонки «№ закрытия», «Открыл», «Закрыл», «Ожидаемые», «Фактически», «Разница», кнопка «Печать».
+- Удалены `ShiftsSection` и `KassaClosingsSection`; `shifts` и `kassa-closings` убраны из `REPORT_COLUMNS`.
+
+**Клиент (`SettingsPage.tsx`):**
+- Раздел «Инструменты БП» (кнопка backfill Z-карточек).
+
+**Клиент (`SkladPage.tsx`):**
+- Убрана левая панель; навигация — выпадающий список в заголовке.
+
+**Оболочка (`public/shell-app.js`):**
+- Выпадающие меню на вкладках BP, Склад, Замеры; hover 150/250 мс на десктопе, tap на мобиле.
+- `sw-navigate` postMessage → iframe navigate via React Router.
+
+**`kviz/client/src/App.tsx`:** обработчик `sw-navigate` → `navigate(path)`.
+
+**SQL-137 (выполнен Сергеем):** поля `minus_allowed_by`, `minus_allowed_by_name`, `minus_allowed_at`, `minus_amount` в `crm_refund_requests`; перенос прав `kassa.closings → reports.bp_z_report`, `reports.shifts → (устарело)`.
+
 ### 09.12.2026 · task 136 · Фото отметки в карточке, FileThumbs, compressImage, автоимя файла, фикс дублей напоминаний
 
 **Сервер (`src/http/bp.ts`):**
@@ -136,7 +190,7 @@
 - Нет
 
 ## Следующее
-- **09.12.2026 — решения Сергея (тред «Собрать полный список задач и ТЗ»), ТЗ не собирать до «собирай».**
+- task 138: Отчёты — 4 отдела, Остатки товаров, печать перемещения/акта списания, сумма прописью.
   - **«Смены» убираем** — дублирует «Отметки на смене». Перед удалением сверить логику (отчёт «Смены» в Отчётах, /kviz/api/shifts: правка смены, часы, Google-таблица смен) и перенести в «Отметки на смене» всё, чего там нет. Ничего не сломать.
   - **Возвраты — один.** Возвраты есть и в «Продажах» (Отчёты), и в БП — оставить один (в БП / отчёт в «Отделе контроля качества»).
   - **Закрытие кассы → Z-отчёт.** Логику из «Закрытия кассы» (Продажи: покупюрные ведомости, итоги, печать по шаблону) влить в Z-отчёт БП; отчёт «Закрытия кассы» убрать. Сергей пришлёт скрин закрытия смены для подгонки.

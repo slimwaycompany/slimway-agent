@@ -35,7 +35,7 @@ interface SalesData {
   ops: SalesOp[];
 }
 
-type Section = 'shifts' | 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'kassa-closings' | 'trial-peak' | 'dietitian' | 'dietitian_work' | 'refunds' | 'bp-checkin' | 'bp-z-report' | 'bp-shift-accept' | 'bp-expense' | 'bp-client-statement';
+type Section = 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'trial-peak' | 'dietitian' | 'dietitian_work' | 'refunds' | 'bp-checkin' | 'bp-z-report' | 'bp-shift-accept' | 'bp-expense' | 'bp-client-statement';
 
 interface TbuPeriod {
   label: string; from: string; to: string;
@@ -88,7 +88,6 @@ function downloadCSV(rows: (string | number)[][], filename: string) {
 
 const today = new Date().toISOString().slice(0, 10);
 const monthStart = today.slice(0, 7) + '-01';
-const SHIFT_STATUS: Record<string, string> = { open: 'открыта', closed: 'закрыта', auto_closed: 'авто' };
 
 // ── Board definition (columns layout) ────────────────────────────────────────
 
@@ -97,7 +96,6 @@ const REPORT_COLUMNS: { title: string; adminOnly: boolean; items: { id: Section;
     title: 'Менеджер', adminOnly: false,
     items: [
       { id: 'tasks',   label: 'Задачи',       desc: 'Выполнение задач по периоду',     adminOnly: false },
-      { id: 'shifts',  label: 'Смены',         desc: 'Отметки, часы, сотрудники',       adminOnly: false },
       { id: 'control',  label: 'Контроль 5п',        desc: '5 стандартов работы менеджеров',  adminOnly: true  },
       { id: 'control2', label: 'Контроль 2.0 (тест)', desc: 'Линейки ролей, пункты, оплата',   adminOnly: true  },
     ],
@@ -110,8 +108,6 @@ const REPORT_COLUMNS: { title: string; adminOnly: boolean; items: { id: Section;
       { id: 'plan-fact',       label: 'План-факт (срез)',   desc: 'Срез на дату, план по шагам',      adminOnly: true },
       { id: 'payroll',         label: 'Зарплата',           desc: 'Расчёт зарплаты сотрудников',      adminOnly: true },
       { id: 'tbu',             label: 'ТБУ',               desc: 'Точка безубыточности, каскад',     adminOnly: true },
-      { id: 'kassa-closings',  label: 'Закрытия кассы',    desc: 'Покупюрные ведомости и итоги',      adminOnly: false },
-      { id: 'refunds',         label: 'Возвраты',           desc: 'Выполненные и отклонённые заявки',   adminOnly: false },
     ],
   },
   {
@@ -240,7 +236,6 @@ export default function ReportsPage() {
       )}
 
       {/* Sections */}
-      {section === 'shifts'         && <ShiftsSection />}
       {section === 'tasks'          && <TasksSection isAdmin={isAdmin} />}
       {section === 'measures'       && <MeasuresSection />}
       {section === 'inbody'         && <InBodySection />}
@@ -256,7 +251,6 @@ export default function ReportsPage() {
       {section === 'control'         && isAdmin && <ControlSection />}
       {section === 'control2'        && isAdmin && <Control2Section />}
       {section === 'plan-fact'       && isAdmin && <PlanFactSection />}
-      {section === 'kassa-closings'  && <KassaClosingsSection />}
       {section === 'trial-peak'      && isAdmin && <TrialPeakSection />}
       {section === 'dietitian'       && <DietitianSection />}
       {section === 'dietitian_work'  && <DietitianWorkSection />}
@@ -266,147 +260,6 @@ export default function ReportsPage() {
       {section === 'bp-shift-accept'     && <BpReportSection process="shift_accept" />}
       {section === 'bp-expense'          && <BpReportSection process="expense" />}
       {section === 'bp-client-statement' && <BpReportSection process="client_statement" />}
-    </div>
-  );
-}
-
-// ── Shifts section ────────────────────────────────────────────────────────────
-
-function ShiftsSection() {
-  const [shiftFrom, setShiftFrom] = useState(monthStart);
-  const [shiftTo, setShiftTo]     = useState(today);
-  const [shifts, setShifts]       = useState<ShiftRecord[]>([]);
-  const [loading, setLoading]     = useState(false);
-  const [editShift, setEditShift] = useState<Partial<ShiftRecord> | null>(null);
-  const [saving, setSaving]       = useState(false);
-  const [error, setError]         = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const r = await fetch(`/kviz/api/shifts?from=${shiftFrom}&to=${shiftTo}`, { credentials: 'include' });
-      setShifts(r.ok ? await r.json() : []);
-    } catch {} finally { setLoading(false); }
-  }, [shiftFrom, shiftTo]);
-
-  const monthlyTotals = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const sh of shifts) {
-      if (!sh.started_at || !sh.ended_at) continue;
-      const key = `${sh.user_name}|${sh.shift_date.slice(0, 7)}`;
-      map.set(key, (map.get(key) ?? 0) + calcHoursNum(sh));
-    }
-    return [...map.entries()]
-      .map(([k, h]) => { const [name, month] = k.split('|'); return { name, month, hours: h }; })
-      .sort((a, b) => a.month.localeCompare(b.month) || a.name.localeCompare(b.name));
-  }, [shifts]);
-
-  const saveShift = async () => {
-    if (!editShift?.id) return;
-    setSaving(true); setError(null);
-    try {
-      const body: Record<string, unknown> = {};
-      if (editShift.started_at !== undefined) body.started_at = editShift.started_at;
-      if (editShift.ended_at   !== undefined) body.ended_at   = editShift.ended_at;
-      if (editShift.status     !== undefined) body.status     = editShift.status;
-      if (editShift.replacing  !== undefined) body.replacing  = editShift.replacing;
-      if (editShift.comment    !== undefined) body.comment    = editShift.comment;
-      const r = await fetch(`/kviz/api/shifts/${editShift.id}`, {
-        method: 'PATCH', credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      const d = await r.json();
-      if (!r.ok) throw new Error(d.error || 'Ошибка');
-      setEditShift(null);
-      await load();
-    } catch (e) { setError(String(e)); }
-    finally { setSaving(false); }
-  };
-
-  return (
-    <div style={s.section}>
-      <div style={s.filterRow}>
-        <input type="date" style={s.dateInp} value={shiftFrom} onChange={e => setShiftFrom(e.target.value)} />
-        <span style={{ color: 'var(--text-2)' }}>—</span>
-        <input type="date" style={s.dateInp} value={shiftTo} onChange={e => setShiftTo(e.target.value)} />
-        <button style={s.loadBtn} onClick={load} disabled={loading}>{loading ? '...' : 'Загрузить'}</button>
-        {shifts.length > 0 && (
-          <button style={s.csvBtn} onClick={() => {
-            const rows = [
-              ['Дата','Сотрудник','Начало','Конец','Часов','Статус','Замена','Комментарий'],
-              ...shifts.map(sh => [sh.shift_date, sh.user_name, fmtHHMM(sh.started_at), fmtHHMM(sh.ended_at), calcHours(sh), sh.status, sh.replacing ?? '', sh.comment ?? '']),
-            ];
-            downloadCSV(rows, `shifts_${shiftFrom}_${shiftTo}.csv`);
-          }}>CSV</button>
-        )}
-      </div>
-
-      {shifts.length === 0 && !loading && <div style={s.empty}>Нет данных за период</div>}
-
-      {shifts.map(sh => (
-        <div key={sh.id} style={shiftRowSt(sh)}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={s.rowTitle}>
-              {fmtDate(sh.shift_date)} · {sh.user_name}
-              {sh.replacing && <span style={s.muted}> (замена: {sh.replacing})</span>}
-            </div>
-            <div style={s.rowMeta}>
-              {fmtHHMM(sh.started_at)} — {fmtHHMM(sh.ended_at)} · {calcHours(sh)} ч
-              {' · '}{SHIFT_STATUS[sh.status] ?? sh.status}
-              {sh.ended_at && !sh.sheet_synced_end && <span style={s.warn}> ! не в таблице</span>}
-            </div>
-            {sh.comment && <div style={{ ...s.rowMeta, marginTop: 2 }}>{sh.comment}</div>}
-          </div>
-          <button style={s.editBtn} onClick={() => setEditShift({ ...sh })}>Ред.</button>
-        </div>
-      ))}
-
-      {monthlyTotals.length > 0 && (
-        <div style={{ marginTop: 24 }}>
-          <div style={s.sectionTitle}>Итого по месяцам</div>
-          {monthlyTotals.map(mt => (
-            <div key={mt.month + mt.name} style={s.totalRow}>
-              <span>{mt.month} · {mt.name}</span>
-              <span style={{ fontWeight: 700, color: 'var(--primary)' }}>{mt.hours.toFixed(1)} ч</span>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {editShift && (
-        <div style={s.overlay}>
-          <div style={s.modal}>
-            <h3 style={s.mh3}>Редактировать смену</h3>
-            {error && <div style={s.errBox}>{error}</div>}
-            <MField label="Начало (Екб)">
-              <input style={s.inp} type="datetime-local" value={toYekLocal(editShift.started_at)}
-                onChange={e => setEditShift(p => ({ ...p!, started_at: fromYekLocal(e.target.value) }))} />
-            </MField>
-            <MField label="Конец (Екб)">
-              <input style={s.inp} type="datetime-local" value={toYekLocal(editShift.ended_at)}
-                onChange={e => setEditShift(p => ({ ...p!, ended_at: e.target.value ? fromYekLocal(e.target.value) : null }))} />
-            </MField>
-            <MField label="Статус">
-              <select style={s.inp} value={editShift.status ?? 'closed'} onChange={e => setEditShift(p => ({ ...p!, status: e.target.value }))}>
-                <option value="open">открыта</option>
-                <option value="closed">закрыта</option>
-                <option value="auto_closed">авто-закрыта</option>
-              </select>
-            </MField>
-            <MField label="Замена">
-              <input style={s.inp} value={editShift.replacing ?? ''} onChange={e => setEditShift(p => ({ ...p!, replacing: e.target.value || null }))} />
-            </MField>
-            <MField label="Комментарий">
-              <input style={s.inp} value={editShift.comment ?? ''} onChange={e => setEditShift(p => ({ ...p!, comment: e.target.value || null }))} />
-            </MField>
-            <div style={s.mBtns}>
-              <button style={s.cancelBtn} onClick={() => { setEditShift(null); setError(null); }}>Отмена</button>
-              <button style={s.saveBtn} disabled={saving} onClick={saveShift}>{saving ? '...' : 'Сохранить'}</button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -3795,14 +3648,6 @@ function TrialPeakSection() {
 
 // ── Styles ─────────────────────────────────────────────────────────────────────
 
-const shiftRowSt = (sh: ShiftRecord): React.CSSProperties => ({
-  background: sh.ended_at && !sh.sheet_synced_end ? '#fef9f9' : 'var(--surface)',
-  borderRadius: 10, padding: '10px 12px', marginBottom: 8,
-  display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8,
-  boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
-  borderLeft: `4px solid ${sh.status === 'open' ? 'var(--success)' : sh.status === 'auto_closed' ? 'var(--warning)' : 'var(--text-3)'}`,
-});
-
 const s: Record<string, React.CSSProperties> = {
   root:         { height: '100vh', overflow: 'auto', background: 'var(--surface-2)', fontFamily: "'Manrope',system-ui,sans-serif", display: 'flex', flexDirection: 'column' },
   header:       { padding: '10px 16px', background: 'var(--surface)', borderBottom: '1px solid var(--border)', position: 'sticky', top: 0, zIndex: 10, flexShrink: 0 },
@@ -4768,117 +4613,6 @@ function PlanFactSection() {
   );
 }
 
-// ── Kassa Closings Section ────────────────────────────────────────────────────
-
-interface KassaClosing {
-  id: string; shift_date: string; number: number; closing_no: number;
-  opened_by: string; opened_at: string; closed_by: string; closed_at: string;
-  opening_cash: number; expected_cash: number; counted_cash: number; difference: number;
-  closing_doc: Record<string,number> | null;
-}
-
-function KassaClosingsSection() {
-  const [rows, setRows] = useState<KassaClosing[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [err, setErr] = useState('');
-  const [selected, setSelected] = useState<KassaClosing | null>(null);
-  const printRef = useRef<HTMLIFrameElement>(null);
-
-  useEffect(() => {
-    setLoading(true);
-    fetch('/kviz/api/crm/kassa/closings?limit=50', { credentials: 'include' })
-      .then(r => r.json())
-      .then(d => { if (Array.isArray(d)) setRows(d); else setErr(d.error || 'Ошибка'); })
-      .catch(() => setErr('Ошибка загрузки'))
-      .finally(() => setLoading(false));
-  }, []);
-
-  function fmtM(n: number) { return Number(n).toLocaleString('ru-RU') + ' ₸'; }
-  function fmtDT(iso: string) { return new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); }
-
-  function handlePrint(d: KassaClosing) {
-    if (!printRef.current) return;
-    const doc = d.closing_doc ?? d;
-    const iframe = printRef.current;
-    iframe.srcdoc = closingDocHtml(doc as Parameters<typeof closingDocHtml>[0]);
-    iframe.onload = () => { iframe.contentWindow?.print(); };
-  }
-
-  if (loading) return <div style={{ padding: 24, color: 'var(--text-3)' }}>Загрузка…</div>;
-  if (err) return <div style={{ padding: 24, color: 'var(--danger)' }}>{err}</div>;
-
-  return (
-    <div style={{ padding: '16px 20px' }}>
-      <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 12 }}>Закрытия кассы</div>
-      {rows.length === 0 && <div style={{ color: 'var(--text-3)', fontSize: 13 }}>Закрытий с покупюрной ведомостью нет</div>}
-      <div style={{ overflowX: 'auto' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-          <thead>
-            <tr style={{ background: 'var(--surface-2)' }}>
-              {['№ закрытия', 'Дата смены', 'Открыл', 'Закрыл', 'Ожидаемые', 'Фактически', 'Разница', ''].map(h => (
-                <th key={h} style={{ padding: '8px 10px', borderBottom: '2px solid var(--border)', textAlign: h === '' ? 'right' : 'left', fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap' }}>{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map(row => (
-              <tr key={row.id} style={{ borderBottom: '1px solid var(--border)' }}>
-                <td style={{ padding: '8px 10px', fontWeight: 700 }}>#{row.closing_no}</td>
-                <td style={{ padding: '8px 10px' }}>{row.shift_date}</td>
-                <td style={{ padding: '8px 10px', color: 'var(--text-2)', fontSize: 12 }}>{row.opened_by}<br/>{fmtDT(row.opened_at)}</td>
-                <td style={{ padding: '8px 10px', color: 'var(--text-2)', fontSize: 12 }}>{row.closed_by}<br/>{fmtDT(row.closed_at)}</td>
-                <td style={{ padding: '8px 10px' }}>{fmtM(row.expected_cash)}</td>
-                <td style={{ padding: '8px 10px', fontWeight: 600 }}>{fmtM(row.counted_cash)}</td>
-                <td style={{ padding: '8px 10px', fontWeight: 600, color: row.difference >= 0 ? 'var(--success)' : 'var(--danger)' }}>
-                  {row.difference >= 0 ? '+' : ''}{fmtM(row.difference)}
-                </td>
-                <td style={{ padding: '8px 10px', textAlign: 'right' }}>
-                  <button style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 6, padding: '3px 10px', fontSize: 12, cursor: 'pointer', marginRight: 4 }} onClick={() => setSelected(row)}>Детали</button>
-                  <button style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 6, padding: '3px 10px', fontSize: 12, cursor: 'pointer' }} onClick={() => handlePrint(row)}>Печать</button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <iframe ref={printRef} style={{ display: 'none' }} title="print" />
-      {selected && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 200 }}>
-          <div style={{ background: 'var(--surface)', borderRadius: 16, padding: 24, width: 'min(480px,96vw)', maxHeight: '85vh', overflow: 'auto' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <span style={{ fontWeight: 700, fontSize: 15 }}>Закрытие №{selected.closing_no} · {selected.shift_date}</span>
-              <button style={{ background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', color: 'var(--text-2)' }} onClick={() => setSelected(null)}>✕</button>
-            </div>
-            <div style={{ fontSize: 13, lineHeight: 1.8 }}>
-              <div><b>Открыл:</b> {selected.opened_by}, {fmtDT(selected.opened_at)}</div>
-              <div><b>Закрыл:</b> {selected.closed_by}, {fmtDT(selected.closed_at)}</div>
-              <div><b>Остаток на открытие:</b> {fmtM(selected.opening_cash)}</div>
-              {selected.closing_doc && (
-                <>
-                  <div><b>Продажи нал.:</b> {fmtM(Number((selected.closing_doc as Record<string,number>).cash_sales ?? 0))}</div>
-                  <div><b>Продажи карта:</b> {fmtM(Number((selected.closing_doc as Record<string,number>).card_sales ?? 0))}</div>
-                  <div><b>Возвраты нал.:</b> {fmtM(Number((selected.closing_doc as Record<string,number>).cash_refunds ?? 0))}</div>
-                  <div><b>Внесения:</b> {fmtM(Number((selected.closing_doc as Record<string,number>).mov_in ?? 0))}</div>
-                  <div><b>Изъятия:</b> {fmtM(Number((selected.closing_doc as Record<string,number>).mov_out ?? 0))}</div>
-                </>
-              )}
-              <div><b>Ожидаемые наличные:</b> {fmtM(selected.expected_cash)}</div>
-              <div><b>Фактически:</b> {fmtM(selected.counted_cash)}</div>
-              <div style={{ color: selected.difference >= 0 ? 'var(--success)' : 'var(--danger)', fontWeight: 700 }}>
-                {selected.difference >= 0 ? 'Излишек' : 'Недостача'}: {fmtM(Math.abs(selected.difference))}
-              </div>
-            </div>
-            <div style={{ display: 'flex', gap: 8, marginTop: 16, justifyContent: 'flex-end' }}>
-              <button style={{ padding: '7px 14px', background: 'var(--primary)', color: 'var(--surface)', border: 'none', borderRadius: 8, fontWeight: 600, fontSize: 13, cursor: 'pointer' }} onClick={() => handlePrint(selected)}>Печать</button>
-              <button style={{ padding: '7px 14px', background: 'none', border: '1px solid var(--border)', borderRadius: 8, fontSize: 13, cursor: 'pointer', color: 'var(--text)' }} onClick={() => setSelected(null)}>Закрыть</button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 // ── Dietitian Section ─────────────────────────────────────────────────────────
 
 interface DietClient {
@@ -5214,7 +4948,13 @@ function BpReportSection({ process }: { process: BpProcess }) {
   const [fResult, setFResult] = useState('');
   const [rows, setRows] = useState<BpCard[]>([]);
   const [loading, setLoading] = useState(false);
+  const [editShift, setEditShift] = useState<Partial<ShiftRecord> | null>(null);
+  const [savingShift, setSavingShift] = useState(false);
+  const [shiftErr, setShiftErr] = useState<string | null>(null);
+  const printRef = useRef<HTMLIFrameElement>(null);
 
+  const isCheckin = process === 'checkin';
+  const isZReport = process === 'z_report';
   const hasDisc = ['z_report','shift_accept'].includes(process);
   const isExpense = process === 'expense';
 
@@ -5236,10 +4976,59 @@ function BpReportSection({ process }: { process: BpProcess }) {
     navigate(`/crm/bp/${process}?card=${id}`);
   }
 
+  // Monthly totals for checkin (hours per person per month)
+  const checkinMonthlyTotals = useMemo(() => {
+    if (!isCheckin) return [];
+    const map = new Map<string, number>();
+    for (const card of rows) {
+      const ss = card.staff_shifts as Record<string, unknown> | null;
+      if (!ss?.started_at || !ss?.ended_at) continue;
+      const hours = (new Date(String(ss.ended_at)).getTime() - new Date(String(ss.started_at)).getTime()) / 3_600_000;
+      const name = String(card.subject_name ?? '');
+      const month = String(card.card_date ?? '').slice(0, 7);
+      const key = `${name}|${month}`;
+      map.set(key, (map.get(key) ?? 0) + hours);
+    }
+    return [...map.entries()]
+      .map(([k, h]) => { const [name, month] = k.split('|'); return { name, month, hours: h }; })
+      .sort((a, b) => a.month.localeCompare(b.month) || a.name.localeCompare(b.name));
+  }, [rows, isCheckin]);
+
+  const saveShift = async () => {
+    if (!editShift?.id) return;
+    setSavingShift(true); setShiftErr(null);
+    try {
+      const body: Record<string, unknown> = {};
+      if (editShift.started_at !== undefined) body.started_at = editShift.started_at;
+      if (editShift.ended_at   !== undefined) body.ended_at   = editShift.ended_at;
+      if (editShift.status     !== undefined) body.status     = editShift.status;
+      if (editShift.replacing  !== undefined) body.replacing  = editShift.replacing;
+      if (editShift.comment    !== undefined) body.comment    = editShift.comment;
+      const r = await fetch(`/kviz/api/shifts/${editShift.id}`, {
+        method: 'PATCH', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'Ошибка');
+      setEditShift(null);
+      await load();
+    } catch (e) { setShiftErr(String(e)); }
+    finally { setSavingShift(false); }
+  };
+
+  function printZReport(doc: Record<string, unknown>) {
+    if (!printRef.current) return;
+    const iframe = printRef.current;
+    iframe.srcdoc = closingDocHtml(doc as Parameters<typeof closingDocHtml>[0]);
+    iframe.onload = () => { iframe.contentWindow?.print(); };
+  }
+
   function exportXlsx() {
     const ws = XLSX.utils.json_to_sheet(rows.map(r => {
       const data = r.data as Record<string, unknown> ?? {};
       const result = data.result as string | undefined;
+      const ss = r.staff_shifts as Record<string, unknown> | null;
       const row: Record<string, unknown> = {
         '№': r.no, 'Дата': fmtBpDate(r.card_date), 'Сотрудник': r.subject_name, 'Автор': r.author_name,
         'Стадия': BP_STAGE_LABELS[String(r.stage) as BpStage] ?? r.stage,
@@ -5251,6 +5040,24 @@ function BpReportSection({ process }: { process: BpProcess }) {
         row['Статья расходов'] = data.expense_item_name ?? '';
         row['Вид оплаты'] = PAY_KIND_LABEL[String(data.pay_kind ?? '')] ?? '';
       }
+      if (isCheckin && ss) {
+        const hrs = ss.started_at && ss.ended_at
+          ? ((new Date(String(ss.ended_at)).getTime() - new Date(String(ss.started_at)).getTime()) / 3_600_000).toFixed(1)
+          : '';
+        row['Начало'] = ss.started_at ? fmtHHMM(String(ss.started_at)) : '';
+        row['Конец']  = ss.ended_at   ? fmtHHMM(String(ss.ended_at))   : '';
+        row['Часов']  = hrs;
+        row['Замена'] = ss.replacing ?? '';
+        row['В таблице'] = ss.sheet_synced_end ? 'да' : 'нет';
+      }
+      if (isZReport) {
+        row['№ закрытия']  = data.closing_no ?? '';
+        row['Открыл']      = data.opened_by ?? '';
+        row['Закрыл']      = data.closed_by ?? '';
+        row['Ожидаемые']   = data.expected_cash ?? '';
+        row['Фактически']  = data.counted_cash  ?? '';
+        row['Разница']     = data.difference     ?? '';
+      }
       return row;
     }));
     const wb = XLSX.utils.book_new();
@@ -5259,9 +5066,10 @@ function BpReportSection({ process }: { process: BpProcess }) {
   }
 
   // Totals for z_report/shift_accept
-  const evenCount = hasDisc ? rows.filter(r => (r.data as Record<string, unknown>)?.result === 'even').length : 0;
+  const evenCount  = hasDisc ? rows.filter(r => (r.data as Record<string, unknown>)?.result === 'even').length : 0;
   const unevenCount = hasDisc ? rows.filter(r => (r.data as Record<string, unknown>)?.result === 'uneven').length : 0;
-  const unevenSum = hasDisc ? rows.filter(r => (r.data as Record<string, unknown>)?.result === 'uneven' && r.has_discrepancy).reduce((s, r) => s + Math.abs(Number(r.amount ?? 0)), 0) : 0;
+  const unevenSum  = hasDisc ? rows.filter(r => (r.data as Record<string, unknown>)?.result === 'uneven' && r.has_discrepancy)
+    .reduce((acc, r) => acc + Math.abs(Number(r.amount ?? 0)), 0) : 0;
 
   return (
     <div style={{ padding: '0 16px 32px' }}>
@@ -5271,7 +5079,7 @@ function BpReportSection({ process }: { process: BpProcess }) {
         <input type="date" value={to} onChange={e => setTo(e.target.value)} style={cs.dateInp} />
         <select value={stage} onChange={e => setStage(e.target.value)} style={{ ...cs.dateInp, minWidth: 160 }}>
           <option value="">Все стадии</option>
-          {cfg.stages.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}
+          {cfg.stages.map(st => <option key={st.key} value={st.key}>{st.label}</option>)}
         </select>
         {hasDisc && (<>
           <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
@@ -5298,34 +5106,65 @@ function BpReportSection({ process }: { process: BpProcess }) {
                 <th style={cs.th}>№</th>
                 <th style={cs.th}>Дата</th>
                 <th style={cs.th}>Сотрудник</th>
+                {isCheckin && <><th style={cs.th}>Начало</th><th style={cs.th}>Конец</th><th style={cs.th}>Часов</th></>}
                 {isExpense && <th style={cs.th}>Название</th>}
                 {(process === 'z_report' || process === 'shift_accept') && <th style={cs.th}>По отчёту</th>}
+                {isZReport && <><th style={cs.th}>№ закрытия</th><th style={cs.th}>Открыл</th><th style={cs.th}>Закрыл</th><th style={cs.th}>Ожидаемые</th><th style={cs.th}>Фактически</th><th style={cs.th}>Разница</th></>}
                 {isExpense && <th style={cs.th}>Сумма</th>}
-                {hasDisc && <th style={cs.th}>Расхождение</th>}
+                {hasDisc && !isZReport && <th style={cs.th}>Расхождение</th>}
                 {hasDisc && <th style={cs.th}>Итог</th>}
                 {isExpense && <th style={cs.th}>Статья</th>}
                 {isExpense && <th style={cs.th}>Вид оплаты</th>}
                 <th style={cs.th}>Стадия</th>
                 <th style={cs.th}>Решение принял</th>
+                {(isCheckin || isZReport) && <th style={cs.th}></th>}
               </tr>
             </thead>
             <tbody>
               {rows.map((r, i) => {
                 const data = r.data as Record<string, unknown> ?? {};
                 const result = data.result as string | undefined;
+                const ss = r.staff_shifts as Record<string, unknown> | null;
+                const shiftHours = isCheckin && ss?.started_at && ss?.ended_at
+                  ? ((new Date(String(ss.ended_at)).getTime() - new Date(String(ss.started_at)).getTime()) / 3_600_000).toFixed(1)
+                  : null;
+                const notInSheet = isCheckin && ss?.ended_at && !ss?.sheet_synced_end;
+                const zDiff = isZReport ? Number(data.difference ?? 0) : 0;
                 return (
                   <tr key={String(r.id)} style={{ ...cs.tr, background: i % 2 ? 'var(--surface-2)' : 'var(--surface)', cursor: 'pointer' }}
                     onClick={() => openCard(String(r.id))}>
                     <td style={cs.td}>#{String(r.no)}</td>
                     <td style={cs.td}>{fmtBpDate(r.card_date)}</td>
-                    <td style={{ ...cs.td, textAlign: 'left' }}>{String(r.subject_name ?? r.author_name ?? '—')}</td>
+                    <td style={{ ...cs.td, textAlign: 'left' }}>
+                      {String(r.subject_name ?? r.author_name ?? '—')}
+                      {notInSheet && <span style={{ color: 'var(--danger)', fontSize: 11, marginLeft: 5, fontWeight: 700 }}>! не в таблице</span>}
+                    </td>
+                    {isCheckin && (
+                      <>
+                        <td style={cs.td}>{ss?.started_at ? fmtHHMM(String(ss.started_at)) : '—'}</td>
+                        <td style={cs.td}>{ss?.ended_at   ? fmtHHMM(String(ss.ended_at))   : '—'}</td>
+                        <td style={{ ...cs.td, fontWeight: shiftHours ? 600 : 400 }}>{shiftHours ?? '—'}</td>
+                      </>
+                    )}
                     {isExpense && <td style={{ ...cs.td, textAlign: 'left' }}>{String(r.title ?? '—')}</td>}
                     {(process === 'z_report' || process === 'shift_accept') && <td style={cs.td}>{fmtBpMoney(r.amount)}</td>}
+                    {isZReport && (
+                      <>
+                        <td style={cs.td}>{data.closing_no ? `#${data.closing_no}` : '—'}</td>
+                        <td style={{ ...cs.td, fontSize: 12 }}>{String(data.opened_by ?? '—')}</td>
+                        <td style={{ ...cs.td, fontSize: 12 }}>{String(data.closed_by ?? '—')}</td>
+                        <td style={cs.td}>{fmtBpMoney(data.expected_cash)}</td>
+                        <td style={{ ...cs.td, fontWeight: 600 }}>{fmtBpMoney(data.counted_cash)}</td>
+                        <td style={{ ...cs.td, fontWeight: 600, color: zDiff >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                          {data.difference !== undefined ? (zDiff >= 0 ? '+' : '') + fmtBpMoney(data.difference) : '—'}
+                        </td>
+                      </>
+                    )}
                     {isExpense && <td style={cs.td}>{fmtBpMoney(r.amount)}</td>}
-                    {hasDisc && <td style={cs.td}>{r.has_discrepancy ? <span style={{ color: 'var(--danger)', fontWeight: 700 }}>Да</span> : '—'}</td>}
+                    {hasDisc && !isZReport && <td style={cs.td}>{r.has_discrepancy ? <span style={{ color: 'var(--danger)', fontWeight: 700 }}>Да</span> : '—'}</td>}
                     {hasDisc && (
                       <td style={cs.td}>
-                        {result === 'even' && <span style={{ background: '#D1FAE5', color: '#065F46', borderRadius: 4, fontSize: 11, padding: '1px 5px', fontWeight: 600 }}>Ровно</span>}
+                        {result === 'even'   && <span style={{ background: '#D1FAE5', color: '#065F46', borderRadius: 4, fontSize: 11, padding: '1px 5px', fontWeight: 600 }}>Ровно</span>}
                         {result === 'uneven' && <span style={{ background: '#FEE2E2', color: '#991B1B', borderRadius: 4, fontSize: 11, padding: '1px 5px', fontWeight: 600 }}>Не ровно</span>}
                         {!result && '—'}
                       </td>
@@ -5338,6 +5177,30 @@ function BpReportSection({ process }: { process: BpProcess }) {
                       </span>
                     </td>
                     <td style={{ ...cs.td, fontSize: 12 }}>{String(r.decided_name ?? '—')}</td>
+                    {isCheckin && (
+                      <td style={{ ...cs.td, whiteSpace: 'nowrap' }} onClick={e => e.stopPropagation()}>
+                        {r.staff_shift_id && (
+                          <button style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 6, padding: '2px 8px', fontSize: 11, cursor: 'pointer' }}
+                            onClick={() => {
+                              const shSS = ss ?? {};
+                              setEditShift({
+                                id: String(r.staff_shift_id),
+                                started_at: shSS.started_at ? String(shSS.started_at) : '',
+                                ended_at:   shSS.ended_at   ? String(shSS.ended_at)   : null,
+                                status:     shSS.status     ? String(shSS.status)     : 'closed',
+                                replacing:  shSS.replacing  ? String(shSS.replacing)  : null,
+                                comment:    shSS.comment    ? String(shSS.comment)    : null,
+                              } as Partial<ShiftRecord>);
+                            }}>Ред.</button>
+                        )}
+                      </td>
+                    )}
+                    {isZReport && (
+                      <td style={{ ...cs.td, whiteSpace: 'nowrap' }} onClick={e => e.stopPropagation()}>
+                        <button style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 6, padding: '2px 8px', fontSize: 11, cursor: 'pointer' }}
+                          onClick={() => printZReport(data)}>Печать</button>
+                      </td>
+                    )}
                   </tr>
                 );
               })}
@@ -5357,12 +5220,74 @@ function BpReportSection({ process }: { process: BpProcess }) {
       {isExpense && rows.length > 0 && (
         <div style={{ marginTop: 12, fontSize: 13, color: 'var(--text-2)', display: 'flex', gap: 16, flexWrap: 'wrap' }}>
           <span>Всего заявок: <b style={{ color: 'var(--text)' }}>{rows.length}</b></span>
-          <span>Одобрено: <b style={{ color: 'var(--text)' }}>{fmtBpMoney(rows.filter(r => ['approved','wait_docs','review','clarify','success'].includes(String(r.stage))).reduce((s, r) => s + Number(r.amount ?? 0), 0))}</b></span>
-          <span>В «Успехе»: <b style={{ color: 'var(--text)' }}>{fmtBpMoney(rows.filter(r => r.stage === 'success').reduce((s, r) => s + Number(r.amount ?? 0), 0))}</b></span>
+          <span>Одобрено: <b style={{ color: 'var(--text)' }}>{fmtBpMoney(rows.filter(r => ['approved','wait_docs','review','clarify','success'].includes(String(r.stage))).reduce((acc, r) => acc + Number(r.amount ?? 0), 0))}</b></span>
+          <span>В «Успехе»: <b style={{ color: 'var(--text)' }}>{fmtBpMoney(rows.filter(r => r.stage === 'success').reduce((acc, r) => acc + Number(r.amount ?? 0), 0))}</b></span>
+        </div>
+      )}
+
+      {/* Checkin: monthly hours totals */}
+      {isCheckin && checkinMonthlyTotals.length > 0 && (
+        <div style={{ marginTop: 24 }}>
+          <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)', marginBottom: 8 }}>Итого часов по месяцам</div>
+          {checkinMonthlyTotals.map(mt => (
+            <div key={mt.month + mt.name} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '5px 0', borderBottom: '1px solid var(--border)' }}>
+              <span>{mt.month} · {mt.name}</span>
+              <span style={{ fontWeight: 700, color: 'var(--primary)' }}>{mt.hours.toFixed(1)} ч</span>
+            </div>
+          ))}
         </div>
       )}
 
       <div style={{ marginTop: 12, fontSize: 11, color: 'var(--text-3)' }}>{fmtBpDT(new Date().toISOString())}</div>
+
+      {/* Print iframe for z_report */}
+      <iframe ref={printRef} style={{ display: 'none' }} title="print-zreport" />
+
+      {/* Shift edit modal for checkin */}
+      {editShift && (
+        <div style={cs.overlay}>
+          <div style={cs.modal}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+              <span style={{ fontWeight: 700, fontSize: 15 }}>Редактировать смену</span>
+              <button style={cs.closeBtn} onClick={() => { setEditShift(null); setShiftErr(null); }}>✕</button>
+            </div>
+            {shiftErr && <div style={{ background: 'var(--danger-soft)', color: 'var(--danger)', padding: '8px 12px', borderRadius: 8, fontSize: 13, marginBottom: 12 }}>{shiftErr}</div>}
+            <MField label="Начало (Екб)">
+              <input style={{ width: '100%', padding: '9px 12px', border: '1.5px solid var(--input-border)', borderRadius: 8, fontSize: 14, fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box' }}
+                type="datetime-local" value={toYekLocal(editShift.started_at)}
+                onChange={e => setEditShift(p => ({ ...p!, started_at: fromYekLocal(e.target.value) }))} />
+            </MField>
+            <MField label="Конец (Екб)">
+              <input style={{ width: '100%', padding: '9px 12px', border: '1.5px solid var(--input-border)', borderRadius: 8, fontSize: 14, fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box' }}
+                type="datetime-local" value={toYekLocal(editShift.ended_at)}
+                onChange={e => setEditShift(p => ({ ...p!, ended_at: e.target.value ? fromYekLocal(e.target.value) : null }))} />
+            </MField>
+            <MField label="Статус">
+              <select style={{ width: '100%', padding: '9px 12px', border: '1.5px solid var(--input-border)', borderRadius: 8, fontSize: 14, fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box' }}
+                value={editShift.status ?? 'closed'} onChange={e => setEditShift(p => ({ ...p!, status: e.target.value }))}>
+                <option value="open">открыта</option>
+                <option value="closed">закрыта</option>
+                <option value="auto_closed">авто-закрыта</option>
+              </select>
+            </MField>
+            <MField label="Замена">
+              <input style={{ width: '100%', padding: '9px 12px', border: '1.5px solid var(--input-border)', borderRadius: 8, fontSize: 14, fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box' }}
+                value={editShift.replacing ?? ''}
+                onChange={e => setEditShift(p => ({ ...p!, replacing: e.target.value || null }))} />
+            </MField>
+            <MField label="Комментарий">
+              <input style={{ width: '100%', padding: '9px 12px', border: '1.5px solid var(--input-border)', borderRadius: 8, fontSize: 14, fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box' }}
+                value={editShift.comment ?? ''}
+                onChange={e => setEditShift(p => ({ ...p!, comment: e.target.value || null }))} />
+            </MField>
+            <div style={{ display: 'flex', gap: 8, marginTop: 20, justifyContent: 'flex-end' }}>
+              <button style={{ padding: '8px 16px', background: 'none', border: '1px solid var(--border)', borderRadius: 8, fontSize: 14, cursor: 'pointer', fontFamily: 'inherit' }}
+                onClick={() => { setEditShift(null); setShiftErr(null); }}>Отмена</button>
+              <button style={cs.saveBtn} disabled={savingShift} onClick={saveShift}>{savingShift ? '...' : 'Сохранить'}</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

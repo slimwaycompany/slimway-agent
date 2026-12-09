@@ -5,6 +5,10 @@ import { toast } from '../../lib/toast';
 import { ErrorBoundary } from '../../components/ui/ErrorBoundary';
 import { BP_PROCESSES, BP_PROCESS_MAP, type BpProcess } from './bp/BpConfig';
 import BpBoard from './bp/BpBoard';
+import {
+  DndContext, DragOverlay, useDraggable, useDroppable,
+  type DragEndEvent, type DragStartEvent, PointerSensor, useSensor, useSensors,
+} from '@dnd-kit/core';
 
 // ── Existing refunds code (unchanged) ───────────────────────────────────────
 
@@ -19,6 +23,7 @@ interface RefundRequest {
   fee_on: boolean; fee_percent: number; fee_amount: number;
   recount_visits: boolean; visits_used: number; visits_amount: number;
   full_refund: boolean;
+  minus_allowed_at?: string | null; minus_allowed_by_name?: string | null; minus_amount?: number | null;
   crm_clients: { full_name: string; phone: string } | null;
   crm_sales: { number: number; created_at: string } | null;
 }
@@ -251,105 +256,287 @@ function DecideModal({ rq, onDone, onClose }: { rq: RefundRequest; onDone: () =>
   );
 }
 
-type TabKey = 'new' | 'approved_done' | 'rejected';
-const TAB_LABELS: Record<TabKey, string> = { new: 'Новые', approved_done: 'Выполненные', rejected: 'Отклонённые' };
-const STATUS_COLORS: Record<RqStatus, string> = { new: 'var(--warning)', approved: 'var(--success)', done: 'var(--brand)', rejected: 'var(--danger)', cancelled: 'var(--text-3)' };
+const STATUS_COLORS: Record<RqStatus, string> = { new: '#F59E0B', approved: '#10B981', done: '#6366F1', rejected: '#EF4444', cancelled: '#9CA3AF' };
 const STATUS_LABELS: Record<RqStatus, string> = { new: 'Новая', approved: 'Согласована', done: 'Выполнен', rejected: 'Отклонена', cancelled: 'Отменена' };
 
-function RefundsSection() {
+type KanbanCol = { status: RqStatus[]; label: string; color: string };
+const KANBAN_COLS: KanbanCol[] = [
+  { status: ['new'],                label: 'Новые',              color: '#F59E0B' },
+  { status: ['approved'],           label: 'Согласованные',      color: '#10B981' },
+  { status: ['done'],               label: 'Выполненные',        color: '#6366F1' },
+  { status: ['rejected','cancelled'], label: 'Отклонённые',      color: '#EF4444' },
+];
+
+function staleDaysCount(created_at: string): number {
+  return Math.floor((Date.now() - new Date(created_at).getTime()) / 86400_000);
+}
+
+function RqChip({ rq, onClick, isDragging }: { rq: RefundRequest; onClick: () => void; isDragging?: boolean }) {
+  const days = staleDaysCount(rq.created_at);
+  const amount = rq.approved_amount !== null ? rq.approved_amount : rq.calc_amount;
+  return (
+    <div onClick={onClick} style={{
+      background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10,
+      padding: '10px 12px', cursor: 'pointer', fontSize: 13, lineHeight: 1.4,
+      boxShadow: isDragging ? 'var(--shadow-lg,0 4px 20px rgba(0,0,0,0.15))' : 'var(--shadow)',
+      opacity: isDragging ? 0.8 : 1, userSelect: 'none',
+    }}>
+      <div style={{ fontWeight: 700, color: 'var(--text)', marginBottom: 2 }}>
+        #{rq.number}
+        {days >= 3 && rq.status === 'new' && <span style={{ background: '#FEF3C7', color: '#92400E', borderRadius: 4, fontSize: 10, padding: '1px 5px', fontWeight: 600, marginLeft: 6 }}>{days} дн.</span>}
+      </div>
+      <div style={{ color: 'var(--text-2)', fontSize: 12 }}>{rq.crm_clients?.full_name ?? '—'}</div>
+      <div style={{ color: 'var(--primary)', fontWeight: 600, marginTop: 3, fontSize: 12 }}>{fmtMoney(amount)}</div>
+      {rq.crm_sales && <div style={{ color: 'var(--text-3)', fontSize: 11, marginTop: 2 }}>Продажа #{rq.crm_sales.number}</div>}
+      <div style={{ color: 'var(--text-3)', fontSize: 11, marginTop: 1 }}>{rq.created_by_name}</div>
+    </div>
+  );
+}
+
+function DraggableRq({ rq, canDrag, onClick }: { rq: RefundRequest; canDrag: boolean; onClick: () => void }) {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: rq.id, disabled: !canDrag });
+  return (
+    <div ref={setNodeRef} {...attributes} {...listeners} style={{ opacity: isDragging ? 0.3 : 1 }}>
+      <RqChip rq={rq} onClick={onClick} />
+    </div>
+  );
+}
+
+function DroppableRqCol({ colId, label, color, rqs, canDrag, onRqClick, isOver }: {
+  colId: string; label: string; color: string; rqs: RefundRequest[]; canDrag: boolean; onRqClick: (rq: RefundRequest) => void; isOver: boolean;
+}) {
+  const { setNodeRef } = useDroppable({ id: colId });
+  return (
+    <div ref={setNodeRef} style={{
+      flex: '0 0 220px', background: isOver ? 'var(--primary-soft)' : 'var(--bg)',
+      borderRadius: 12, padding: '0 0 16px', display: 'flex', flexDirection: 'column',
+      border: isOver ? '2px dashed var(--primary)' : '2px solid transparent', transition: 'background .15s, border .15s',
+    }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 12px 10px', position: 'sticky', top: 0, background: 'inherit', zIndex: 1 }}>
+        <div style={{ width: 10, height: 10, borderRadius: '50%', background: color, flexShrink: 0 }} />
+        <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--text)' }}>{label}</span>
+        <span style={{ marginLeft: 'auto', background: 'var(--border)', borderRadius: 999, padding: '1px 7px', fontSize: 12, color: 'var(--text-2)', fontWeight: 600 }}>{rqs.length}</span>
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '0 10px', flex: 1, minHeight: 60 }}>
+        {rqs.map(rq => <DraggableRq key={rq.id} rq={rq} canDrag={canDrag} onClick={() => onRqClick(rq)} />)}
+      </div>
+    </div>
+  );
+}
+
+function RefundsKanban() {
   const canCreate  = usePerm('bp.refunds', 'edit');
   const canApprove = usePerm('bp.refunds_approve', 'edit');
-  const [tab, setTab] = useState<TabKey>('new');
-  const [requests, setRequests] = useState<RefundRequest[]>([]);
+  const canNegative = usePerm('kassa.refund_negative', 'edit');
+  const [colData, setColData] = useState<Record<string, RefundRequest[]>>({ new: [], approved: [], done: [], rejected: [] });
   const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState<RefundRequest | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [decideRq, setDecideRq] = useState<RefundRequest | null>(null);
-  const [q, setQ] = useState('');
-  const [amtMin, setAmtMin] = useState('');
-  const [amtMax, setAmtMax] = useState('');
-  const [staleDays, setStaleDays] = useState('');
+  const [executing, setExecuting] = useState<string | null>(null);
+  const [cashNegErr, setCashNegErr] = useState<{ rqId: string; have: number; need: number } | null>(null);
+  const [draggingRq, setDraggingRq] = useState<RefundRequest | null>(null);
+  const [overCol, setOverCol] = useState<string | null>(null);
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
   const load = useCallback(async () => {
     setLoading(true);
-    const statuses: Record<TabKey, string[]> = { new: ['new'], approved_done: ['approved', 'done'], rejected: ['rejected', 'cancelled'] };
-    const sts = statuses[tab];
-    const rows: RefundRequest[] = [];
-    for (const st of sts) {
-      const params = new URLSearchParams({ status: st, limit: '50' });
-      if (q.trim()) params.set('q', q.trim());
-      if (amtMin) params.set('amount_min', amtMin);
-      if (amtMax) params.set('amount_max', amtMax);
-      if (staleDays) params.set('stale_days', staleDays);
-      const { data } = await apiFetch('GET', `/kviz/api/crm/refund-requests?${params}`);
-      if (Array.isArray(data)) rows.push(...data);
-    }
-    rows.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-    setRequests(rows);
+    const results = await Promise.all([
+      apiFetch('GET', '/kviz/api/crm/refund-requests?status=new&limit=100'),
+      apiFetch('GET', '/kviz/api/crm/refund-requests?status=approved&limit=100'),
+      apiFetch('GET', '/kviz/api/crm/refund-requests?status=done&limit=50'),
+      apiFetch('GET', '/kviz/api/crm/refund-requests?status=rejected&limit=50&status2=cancelled'),
+    ]);
+    const [n, a, d, r] = results.map(res => Array.isArray(res.data) ? res.data as RefundRequest[] : []);
+    // Also fetch cancelled separately since API doesn't support multiple statuses
+    const { data: cancelled } = await apiFetch('GET', '/kviz/api/crm/refund-requests?status=cancelled&limit=50');
+    setColData({
+      new: n,
+      approved: a,
+      done: d,
+      rejected: [...r, ...(Array.isArray(cancelled) ? cancelled as RefundRequest[] : [])].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()),
+    });
     setLoading(false);
-  }, [tab, q, amtMin, amtMax, staleDays]);
+  }, []);
 
   useEffect(() => { load(); }, [load]);
 
-  const S = {
-    card: { background: 'var(--surface)', borderRadius: 12, border: '1px solid var(--border)', padding: '12px 16px', marginBottom: 10 } as React.CSSProperties,
-    badge: (status: RqStatus) => ({ display: 'inline-block', padding: '2px 8px', borderRadius: 20, fontSize: 11, fontWeight: 700, background: STATUS_COLORS[status] + '22', color: STATUS_COLORS[status] }) as React.CSSProperties,
+  function findRq(id: string): RefundRequest | null {
+    for (const col of Object.values(colData)) {
+      const found = col.find(r => r.id === id);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  async function executeRefund(rq: RefundRequest, allowNegative = false) {
+    setExecuting(rq.id); setCashNegErr(null);
+    const body: Record<string, unknown> = {};
+    if (allowNegative) body.allow_negative = true;
+    const { ok, data } = await apiFetch('POST', `/kviz/api/crm/refund-requests/${rq.id}/execute`, body);
+    setExecuting(null);
+    if (!ok) {
+      if (data.code === 'CASH_NEGATIVE') {
+        setCashNegErr({ rqId: rq.id, have: Number(data.have), need: Number(data.need) });
+        return;
+      }
+      toast.error(data.error || 'Ошибка при проведении');
+      return;
+    }
+    toast.success('Возврат проведён');
+    if (selected?.id === rq.id) setSelected(null);
+    await load();
+  }
+
+  async function allowNegative(rqId: string) {
+    const { ok, data } = await apiFetch('POST', `/kviz/api/crm/refund-requests/${rqId}/allow-negative`);
+    if (!ok) { toast.error(data.error || 'Ошибка'); return; }
+    toast.success('Разрешение выдано');
+    await load();
+  }
+
+  function handleDragStart(e: DragStartEvent) {
+    const rq = findRq(String(e.active.id));
+    if (rq) setDraggingRq(rq);
+  }
+  function handleDragOver(e: { over: { id: string } | null }) {
+    setOverCol(e.over ? String(e.over.id) : null);
+  }
+  async function handleDragEnd(e: DragEndEvent) {
+    setDraggingRq(null); setOverCol(null);
+    if (!e.over) return;
+    const rq = findRq(String(e.active.id));
+    if (!rq) return;
+    const toColId = String(e.over.id);
+    const fromColId = rq.status === 'cancelled' ? 'rejected' : rq.status;
+    if (fromColId === toColId) return;
+    // new → approved or new → rejected: open DecideModal
+    if (rq.status === 'new' && (toColId === 'approved' || toColId === 'rejected')) {
+      setDecideRq(rq); return;
+    }
+    // approved → done: execute
+    if (rq.status === 'approved' && toColId === 'done') {
+      await executeRefund(rq); return;
+    }
+    toast.info('Этот переход не поддерживается');
+  }
+
+  const colRqs = (statuses: RqStatus[]): RefundRequest[] => {
+    const colKey = statuses[0] === 'rejected' || statuses.includes('cancelled') ? 'rejected' : statuses[0];
+    return colData[colKey] ?? [];
   };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div style={{ display: 'flex', alignItems: 'center', padding: '12px 16px', borderBottom: '1px solid var(--border)', gap: 10 }}>
+      {/* Header */}
+      <div style={{ display: 'flex', alignItems: 'center', padding: '10px 16px', borderBottom: '1px solid var(--border)', gap: 10, flexShrink: 0 }}>
         <span style={{ fontWeight: 700, fontSize: 15, color: 'var(--text)', flex: 1 }}>Возвраты</span>
         {canCreate && (
-          <button onClick={() => setShowCreate(true)} style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: 'var(--primary)', color: '#fff', fontWeight: 600, cursor: 'pointer', fontSize: 13, fontFamily: 'inherit' }}>
-            + Заявка на возврат
+          <button onClick={() => setShowCreate(true)} style={{ padding: '7px 14px', borderRadius: 8, border: 'none', background: 'var(--primary)', color: '#fff', fontWeight: 600, cursor: 'pointer', fontSize: 13, fontFamily: 'inherit' }}>
+            + Заявка
           </button>
         )}
       </div>
-      <div style={{ display: 'flex', gap: 2, padding: '0 16px', borderBottom: '1px solid var(--border)', background: 'var(--surface)' }}>
-        {(Object.keys(TAB_LABELS) as TabKey[]).map(k => (
-          <button key={k} onClick={() => setTab(k)} style={{ padding: '10px 16px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600, fontFamily: 'inherit', color: tab === k ? 'var(--primary)' : 'var(--text-2)', borderBottom: tab === k ? '2px solid var(--primary)' : '2px solid transparent' }}>
-            {TAB_LABELS[k]}
-          </button>
-        ))}
-      </div>
-      <div style={{ display: 'flex', gap: 8, padding: '8px 16px', borderBottom: '1px solid var(--border)', flexWrap: 'wrap', alignItems: 'center', background: 'var(--bg)' }}>
-        <input placeholder="Поиск по причине" value={q} onChange={e => setQ(e.target.value)}
-          style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '5px 10px', fontSize: 13, background: 'var(--surface)', color: 'var(--text)', fontFamily: 'inherit', width: 180 }} />
-        <input type="number" placeholder="Сумма от" value={amtMin} onChange={e => setAmtMin(e.target.value)}
-          style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '5px 8px', fontSize: 13, background: 'var(--surface)', color: 'var(--text)', fontFamily: 'inherit', width: 100 }} />
-        <input type="number" placeholder="Сумма до" value={amtMax} onChange={e => setAmtMax(e.target.value)}
-          style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '5px 8px', fontSize: 13, background: 'var(--surface)', color: 'var(--text)', fontFamily: 'inherit', width: 100 }} />
-        <input type="number" placeholder="Просрочено N дней" value={staleDays} onChange={e => setStaleDays(e.target.value)} title="Новые заявки без реакции N дней"
-          style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '5px 8px', fontSize: 13, background: 'var(--surface)', color: 'var(--text)', fontFamily: 'inherit', width: 130 }} />
-        {(q || amtMin || amtMax || staleDays) && (
-          <button onClick={() => { setQ(''); setAmtMin(''); setAmtMax(''); setStaleDays(''); }}
-            style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 8, padding: '5px 10px', fontSize: 12, cursor: 'pointer', color: 'var(--text-2)', fontFamily: 'inherit' }}>Сбросить</button>
-        )}
-      </div>
-      <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
-        {loading && <div style={{ color: 'var(--text-2)', fontSize: 14 }}>Загрузка…</div>}
-        {!loading && requests.length === 0 && <div style={{ color: 'var(--text-3)', fontSize: 14 }}>Заявок нет</div>}
-        {requests.map(rq => (
-          <div key={rq.id} style={S.card}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>Заявка #{rq.number} &nbsp;<span style={S.badge(rq.status)}>{STATUS_LABELS[rq.status]}</span></div>
-                <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 2 }}>{rq.crm_clients?.full_name ?? '—'}{rq.crm_sales && ` · Продажа #${rq.crm_sales.number}`}</div>
-                <div style={{ fontSize: 12, color: 'var(--text-3)' }}>Оплачено: {fmtMoney(rq.paid_amount)} · К возврату: {fmtMoney(rq.calc_amount)}{rq.approved_amount !== null && rq.approved_amount !== rq.calc_amount ? ` · Согласовано: ${fmtMoney(rq.approved_amount)}` : ''}</div>
-                <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>{rq.reason} · {fmtDT(rq.created_at)} · {rq.created_by_name}</div>
-                {rq.decided_by_name && <div style={{ fontSize: 12, color: 'var(--text-3)' }}>{rq.status === 'rejected' ? 'Отклонил' : 'Согласовал'}: {rq.decided_by_name}{rq.decision_comment ? ` · ${rq.decision_comment}` : ''}</div>}
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                {rq.status === 'new' && canApprove && (
-                  <button onClick={() => setDecideRq(rq)} style={{ padding: '6px 14px', borderRadius: 7, border: 'none', background: 'var(--primary)', color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>Рассмотреть</button>
-                )}
-              </div>
+      {/* Kanban */}
+      {loading && <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-2)', fontSize: 14 }}>Загрузка…</div>}
+      {!loading && (
+        <DndContext sensors={sensors} onDragStart={handleDragStart} onDragOver={handleDragOver as never} onDragEnd={handleDragEnd}>
+          <div style={{ flex: 1, overflowX: 'auto', overflowY: 'hidden', padding: '12px 12px 0' }}>
+            <div style={{ display: 'flex', gap: 12, height: '100%', minWidth: 'max-content' }}>
+              {KANBAN_COLS.map(col => (
+                <DroppableRqCol
+                  key={col.status[0]}
+                  colId={col.status[0]}
+                  label={col.label}
+                  color={col.color}
+                  rqs={colRqs(col.status)}
+                  canDrag={canApprove}
+                  onRqClick={rq => setSelected(rq)}
+                  isOver={overCol === col.status[0]}
+                />
+              ))}
             </div>
           </div>
-        ))}
-      </div>
+          <DragOverlay>
+            {draggingRq && <RqChip rq={draggingRq} onClick={() => {}} isDragging />}
+          </DragOverlay>
+        </DndContext>
+      )}
+
+      {/* Detail panel */}
+      {selected && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 300, display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end' }}
+          onClick={e => { if (e.target === e.currentTarget) setSelected(null); }}>
+          <div style={{ width: '100%', maxWidth: 480, height: '100%', background: 'var(--surface)', display: 'flex', flexDirection: 'column', boxShadow: '-4px 0 24px rgba(0,0,0,.2)', overflowY: 'auto' }}>
+            <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontWeight: 700, fontSize: 16 }}>Заявка #{selected.number}</div>
+                <span style={{ background: STATUS_COLORS[selected.status] + '22', color: STATUS_COLORS[selected.status], borderRadius: 6, padding: '2px 8px', fontSize: 12, fontWeight: 600 }}>{STATUS_LABELS[selected.status]}</span>
+              </div>
+              <button onClick={() => setSelected(null)} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', color: 'var(--text-2)', lineHeight: 1 }}>×</button>
+            </div>
+            <div style={{ flex: 1, overflowY: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
+              <RqField label="Клиент"       value={selected.crm_clients?.full_name ?? '—'} />
+              <RqField label="Телефон"      value={selected.crm_clients?.phone ?? '—'} />
+              <RqField label="Продажа"      value={selected.crm_sales ? `#${selected.crm_sales.number}` : '—'} />
+              <RqField label="Причина"      value={selected.reason} />
+              <RqField label="Оплачено"     value={fmtMoney(selected.paid_amount)} />
+              <RqField label="К возврату"   value={fmtMoney(selected.calc_amount)} />
+              {selected.approved_amount !== null && <RqField label="Согласовано" value={fmtMoney(selected.approved_amount)} />}
+              {selected.fee_on && <RqField label="Комиссия" value={`${selected.fee_percent}% = ${fmtMoney(selected.fee_amount)}`} />}
+              {selected.recount_visits && <RqField label="Занятия" value={`${selected.visits_used} = ${fmtMoney(selected.visits_amount)}`} />}
+              <RqField label="Автор"        value={`${selected.created_by_name} · ${fmtDT(selected.created_at)}`} />
+              {selected.decided_by_name && <RqField label="Решение" value={`${selected.decided_by_name}${selected.decision_comment ? ` — ${selected.decision_comment}` : ''}`} />}
+              {selected.minus_allowed_by_name && <RqField label="Возврат в минус" value={`Разрешил ${selected.minus_allowed_by_name}`} />}
+              {cashNegErr?.rqId === selected.id && (
+                <div style={{ background: '#FEE2E2', border: '1px solid #EF4444', borderRadius: 8, padding: '10px 12px', marginTop: 8 }}>
+                  <div style={{ fontWeight: 600, color: '#991B1B', marginBottom: 6 }}>
+                    В кассе {fmtMoney(cashNegErr.have)}, нужно {fmtMoney(cashNegErr.need)}. Нужно разрешение на возврат в минус.
+                  </div>
+                  {canNegative && (
+                    <button onClick={() => executeRefund(selected, true)}
+                      style={{ padding: '6px 14px', background: '#EF4444', color: '#fff', border: 'none', borderRadius: 7, fontWeight: 600, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit' }}>
+                      Провести в минус
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+            {/* Actions */}
+            <div style={{ padding: '12px 20px', borderTop: '1px solid var(--border)', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {selected.status === 'new' && canApprove && (
+                <button onClick={() => { setDecideRq(selected); setSelected(null); }}
+                  style={{ padding: '8px 16px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 8, fontWeight: 600, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit' }}>
+                  Рассмотреть
+                </button>
+              )}
+              {selected.status === 'approved' && (
+                <button disabled={executing === selected.id} onClick={() => executeRefund(selected)}
+                  style={{ padding: '8px 16px', background: 'var(--success)', color: '#fff', border: 'none', borderRadius: 8, fontWeight: 600, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit', opacity: executing === selected.id ? 0.6 : 1 }}>
+                  {executing === selected.id ? '…' : 'Провести возврат'}
+                </button>
+              )}
+              {selected.status === 'approved' && canNegative && !selected.minus_allowed_at && (
+                <button onClick={() => allowNegative(selected.id)}
+                  style={{ padding: '8px 16px', background: 'none', border: '1px solid var(--danger)', color: 'var(--danger)', borderRadius: 8, fontWeight: 600, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit' }}>
+                  Разрешить в минус
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
       {showCreate && <CreateRequestModal onDone={() => { setShowCreate(false); load(); }} onClose={() => setShowCreate(false)} />}
       {decideRq && <DecideModal rq={decideRq} onDone={() => { setDecideRq(null); load(); }} onClose={() => setDecideRq(null)} />}
+    </div>
+  );
+}
+
+function RqField({ label, value }: { label: string; value: string }) {
+  return (
+    <div style={{ display: 'flex', gap: 8, fontSize: 13 }}>
+      <span style={{ color: 'var(--text-2)', minWidth: 100, flexShrink: 0 }}>{label}</span>
+      <span style={{ color: 'var(--text)', fontWeight: 500 }}>{value}</span>
     </div>
   );
 }
@@ -385,30 +572,15 @@ export default function BpPage() {
   const activeCfg = active && active.key !== 'refunds' ? BP_PROCESS_MAP.get(active.key as BpProcess) : null;
 
   return (
-    <div style={{ display: 'flex', height: '100dvh', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--bg)', color: 'var(--text)' }}>
-      {/* Sidebar — desktop */}
-      <nav className="bp-sidebar" style={{ width: 220, flexShrink: 0, borderRight: '1px solid var(--border)', padding: '16px 0', display: 'flex', flexDirection: 'column', gap: 2, overflowY: 'auto' }}>
-        <div style={{ padding: '0 16px 10px', fontSize: 12, fontWeight: 700, color: 'var(--text-2)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Бизнес-процессы</div>
-        {NAV_ITEMS.map(n => (
-          <button key={n.key} onClick={() => navigate(n.path)}
-            style={{ background: active?.key === n.key ? 'var(--primary-soft)' : 'none', border: 'none', borderRadius: 8, padding: '9px 16px', textAlign: 'left', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: active?.key === n.key ? 'var(--primary)' : 'var(--text)', margin: '0 8px', fontFamily: 'inherit' }}>
-            {n.label}
-          </button>
-        ))}
-      </nav>
-
-      {/* Main area */}
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
-        {/* Mobile nav toggle */}
-        <div className="bp-mob-header" style={{ display: 'none', padding: '10px 16px', borderBottom: '1px solid var(--border)', alignItems: 'center', gap: 10 }}>
-          <button onClick={() => setMobileOpen(o => !o)} style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: 'var(--text)', fontFamily: 'inherit' }}>
-            {active?.label ?? 'Выберите раздел'} ▾
-          </button>
-        </div>
-
-        {/* Mobile dropdown */}
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--bg)', color: 'var(--text)' }}>
+      {/* Header with dropdown nav */}
+      <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, position: 'relative' }}>
+        <button onClick={() => setMobileOpen(o => !o)}
+          style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: 'var(--text)', fontFamily: 'inherit', display: 'flex', alignItems: 'center', gap: 6 }}>
+          {active?.label ?? 'Выберите раздел'} <span style={{ opacity: 0.6 }}>▾</span>
+        </button>
         {mobileOpen && (
-          <div style={{ position: 'absolute', top: 52, left: 0, right: 0, zIndex: 100, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, margin: '0 12px', padding: '6px 0', boxShadow: 'var(--shadow)' }}>
+          <div style={{ position: 'absolute', top: '100%', left: 16, zIndex: 200, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '6px 0', boxShadow: 'var(--shadow)', minWidth: 200 }}>
             {NAV_ITEMS.map(n => (
               <button key={n.key} onClick={() => { navigate(n.path); setMobileOpen(false); }}
                 style={{ width: '100%', background: active?.key === n.key ? 'var(--primary-soft)' : 'none', border: 'none', padding: '10px 16px', textAlign: 'left', fontSize: 14, fontWeight: 600, cursor: 'pointer', color: active?.key === n.key ? 'var(--primary)' : 'var(--text)', fontFamily: 'inherit' }}>
@@ -417,29 +589,22 @@ export default function BpPage() {
             ))}
           </div>
         )}
-
-        {/* Content */}
-        <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-          {active?.key === 'refunds' && <ErrorBoundary name="bp-refunds"><RefundsSection /></ErrorBoundary>}
-          {activeCfg && (
-            <ErrorBoundary name={`bp-${activeCfg.key}`}>
-              <BpBoard key={activeCfg.key} cfg={activeCfg} />
-            </ErrorBoundary>
-          )}
-          {!active && (
-            <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-2)', fontSize: 14 }}>
-              Выберите раздел слева
-            </div>
-          )}
-        </div>
       </div>
 
-      <style>{`
-        @media (max-width: 640px) {
-          .bp-sidebar { display: none !important; }
-          .bp-mob-header { display: flex !important; }
-        }
-      `}</style>
+      {/* Content */}
+      <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+        {active?.key === 'refunds' && <ErrorBoundary name="bp-refunds"><RefundsKanban /></ErrorBoundary>}
+        {activeCfg && (
+          <ErrorBoundary name={`bp-${activeCfg.key}`}>
+            <BpBoard key={activeCfg.key} cfg={activeCfg} />
+          </ErrorBoundary>
+        )}
+        {!active && (
+          <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-2)', fontSize: 14 }}>
+            Выберите раздел
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { randomUUID } from 'crypto';
 import { supabase } from '../db/supabase';
-import { getSessionWithPerms, can } from './auth';
+import { getSessionWithPerms, can, seeAll } from './auth';
 import { emitLive } from '../core/liveBus';
 import { notify } from '../lib/notify';
 import { BP_PROCESS_MAP, type BpProcess, type BpStage, bpFileName } from '../core/bpProcesses';
@@ -181,6 +181,7 @@ export function buildBpRouter(): Router {
       if (req.query.result)       q = q.filter('data->>result', 'eq', String(req.query.result));
       if (req.query.pay_kind)     q = q.filter('data->>pay_kind', 'eq', String(req.query.pay_kind));
       if (req.query.expense_item_id) q = q.filter('data->>expense_item_id', 'eq', String(req.query.expense_item_id));
+      if (req.query.stmt_type)    q = q.filter('data->>statement_type', 'eq', String(req.query.stmt_type));
       if (req.query.overdue_days) {
         const cutoff = new Date(Date.now() - Number(req.query.overdue_days) * 86400_000).toISOString();
         q = q.lte('stage_changed_at', cutoff);
@@ -690,7 +691,10 @@ export function buildBpRouter(): Router {
       res.status(403).json({ error: 'Нет прав' }); return;
     }
     try {
-      let q = supabase.from('bp_cards').select('*,bp_card_events(kind,from_stage,to_stage,text,user_name,created_at)')
+      const selectFields = proc === 'checkin'
+        ? '*,bp_card_events(kind,from_stage,to_stage,text,user_name,created_at),staff_shifts(started_at,ended_at,status,sheet_synced_end,replacing,comment,role,position_id)'
+        : '*,bp_card_events(kind,from_stage,to_stage,text,user_name,created_at)';
+      let q = supabase.from('bp_cards').select(selectFields)
         .eq('process', proc).eq('branch_id', BRANCH_ID)
         .order('card_date', { ascending: false }).order('created_at', { ascending: false });
       if (req.query.from)         q = q.gte('card_date', String(req.query.from));
@@ -706,9 +710,45 @@ export function buildBpRouter(): Router {
       if (req.query.result)       q = q.filter('data->>result', 'eq', String(req.query.result));
       if (req.query.pay_kind)     q = q.filter('data->>pay_kind', 'eq', String(req.query.pay_kind));
       if (req.query.expense_item_id) q = q.filter('data->>expense_item_id', 'eq', String(req.query.expense_item_id));
+      if (req.query.stmt_type)    q = q.filter('data->>statement_type', 'eq', String(req.query.stmt_type));
+      // see_all: for checkin, non-admin/non-see_all users see only own cards
+      if (proc === 'checkin' && session.role !== 'admin' && !seeAll(session, reportPerm)) {
+        q = q.eq('subject_user_id', session.id);
+      }
       const { data, error } = await q.limit(500);
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json(data ?? []);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // POST /kviz/api/bp/z-report/backfill — create Z-cards for old closings (admin only)
+  r.post('/kviz/api/bp/z-report/backfill', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session || session.role !== 'admin') { res.status(403).json({ error: 'Только admin' }); return; }
+    try {
+      const { data: shifts } = await supabase.from('crm_cash_shifts')
+        .select('id,shift_date,opened_by,closed_by,closing_doc')
+        .eq('status', 'closed').eq('branch_id', BRANCH_ID)
+        .not('closing_no', 'is', null);
+      const toProcess = (shifts ?? []) as Row[];
+      let created = 0;
+      for (const sh of toProcess) {
+        const { data: existing } = await supabase.from('bp_cards')
+          .select('id').eq('process', 'z_report').eq('cash_shift_id', sh.id as string).eq('is_deleted', false).maybeSingle();
+        if (existing) continue;
+        const doc = sh.closing_doc as Row | null;
+        await supabase.from('bp_cards').insert({
+          process: 'z_report', stage: 'success', branch_id: BRANCH_ID,
+          author_name: String(sh.closed_by ?? sh.opened_by ?? 'Система'),
+          subject_name: String(sh.closed_by ?? sh.opened_by ?? 'Система'),
+          cash_shift_id: sh.id, card_date: String(sh.shift_date ?? ''),
+          has_discrepancy: doc ? Number(doc.difference ?? 0) !== 0 : false,
+          data: doc ? { ...doc, is_backfill: true } : { is_backfill: true },
+          files: [],
+        });
+        created++;
+      }
+      res.json({ ok: true, created });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -774,4 +814,29 @@ export async function updateCheckinCard(shiftId: string, endedAt: string, autoCl
       user_name: 'Система',
     });
   } catch (e) { console.warn('[bp] updateCheckinCard error:', e); }
+}
+
+// Called from crm.ts after cash shift close to auto-create Z-report card
+export async function createZReportCard(
+  cashShiftId: string,
+  closingDoc: Row,
+  closedBy: string,
+): Promise<void> {
+  try {
+    // Skip if card already exists
+    const { data: existing } = await supabase.from('bp_cards')
+      .select('id').eq('process', 'z_report').eq('cash_shift_id', cashShiftId).eq('is_deleted', false).maybeSingle();
+    if (existing) return;
+
+    const shiftDate = String(closingDoc.shift_date ?? '');
+    const { error } = await supabase.from('bp_cards').insert({
+      process: 'z_report', stage: 'new', branch_id: BRANCH_ID,
+      author_name: closedBy, subject_name: closedBy,
+      cash_shift_id: cashShiftId, card_date: shiftDate,
+      has_discrepancy: Number(closingDoc.difference ?? 0) !== 0,
+      data: { ...closingDoc },
+      files: [],
+    });
+    if (error) { console.error('[bp] createZReportCard insert error:', error.message); }
+  } catch (e) { console.error('[bp] createZReportCard error:', e); }
 }

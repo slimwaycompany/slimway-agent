@@ -25,7 +25,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   Palette, Cpu, CalendarDays, Monitor, Ticket, Sparkles, Tag, Package, Truck,
   CreditCard, Banknote, Filter, Megaphone, XCircle, Hash, CheckSquare,
-  MessageSquare, Users, CalendarCheck, BarChart2, Layers, Laptop, Link, Phone, Activity, User, Building2, Lock, RefreshCw, Shield, Receipt,
+  MessageSquare, Users, CalendarCheck, BarChart2, Layers, Laptop, Link, Phone, Activity, User, Building2, Lock, RefreshCw, Shield, Receipt, Wrench,
 } from 'lucide-react';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -5401,6 +5401,7 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
     { id: 'pbx',         label: 'АТС',                 Icon: Phone,          permKey: 'settings.pbx' },
     { id: 'service',     label: 'Данные InBody',       Icon: Activity,       permKey: 'settings.service' },
     { id: 'aggregator',  label: 'Агрегатор WhatsApp',  Icon: MessageSquare,  permKey: 'settings.aggregator' },
+    { id: 'bp-tools',    label: 'Инструменты БП',      Icon: Wrench,         permKey: 'settings.fb_sync' },
   ]},
 ];
 
@@ -5961,10 +5962,45 @@ export default function SettingsPage() {
         {section === 'kassa-passwords'  && <KassaPasswordsSection />}
         {section === 'automation'       && <AutomationSettings />}
         {section === 'fb-sync'          && <FbSyncSettings />}
+        {section === 'bp-tools'         && <BpToolsSection />}
         {section === 'aggregator'       && <AggregatorSection />}
         {section === 'vault'            && <VaultSection />}
         {section === 'security'         && <SecuritySection />}
       </div>
+    </div>
+  );
+}
+
+// ── BP Tools Section ──────────────────────────────────────────────────────────
+
+function BpToolsSection() {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
+
+  async function runBackfill() {
+    if (!await showConfirm('Создать Z-карточки для старых закрытий? Существующие не будут дублироваться.')) return;
+    setBusy(true); setResult(null);
+    try {
+      const r = await fetch('/kviz/api/bp/z-report/backfill', { method: 'POST', credentials: 'include' });
+      const d = await r.json();
+      if (!r.ok) { toast.error(d.error || 'Ошибка'); return; }
+      setResult(`Создано: ${d.created ?? 0}, пропущено: ${d.skipped ?? 0}`);
+      toast.success('Готово');
+    } catch { toast.error('Ошибка сети'); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <div style={{ padding: '16px 20px' }}>
+      <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 8 }}>Восстановление Z-карточек</div>
+      <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 16 }}>
+        Создаёт карточки Z-отчётов для закрытий кассы, у которых их нет. Только для старых закрытий, до автоматического создания. Повторный запуск дублей не создаёт.
+      </div>
+      <button disabled={busy} onClick={runBackfill}
+        style={{ padding: '9px 18px', background: 'var(--primary)', color: 'var(--surface)', border: 'none', borderRadius: 8, fontWeight: 600, fontSize: 14, cursor: busy ? 'not-allowed' : 'pointer', fontFamily: 'inherit', opacity: busy ? 0.7 : 1 }}>
+        {busy ? 'Загрузка…' : 'Создать Z-карточки для старых закрытий'}
+      </button>
+      {result && <div style={{ marginTop: 12, fontSize: 13, color: 'var(--success)', fontWeight: 600 }}>{result}</div>}
     </div>
   );
 }

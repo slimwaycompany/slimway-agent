@@ -1746,4 +1746,121 @@
     if (e.data.topic === 'notify') fetchBellCount();
   });
 
+  // ── Dropdown menus for BP, Склад, Замеры ────────────────────────────────────
+  (function () {
+    var BP_ITEMS = [
+      { label: 'Отметки на смене',   path: '/kviz/crm/bp/checkin',          perm: 'bp.checkin' },
+      { label: 'Z-отчёты',           path: '/kviz/crm/bp/z_report',         perm: 'bp.z_report' },
+      { label: 'Приём смены',        path: '/kviz/crm/bp/shift_accept',     perm: 'bp.shift_accept' },
+      { label: 'ЗРС',                path: '/kviz/crm/bp/expense',          perm: 'bp.expense' },
+      { label: 'Заявления клиентов', path: '/kviz/crm/bp/client_statement', perm: 'bp.client_statement' },
+      { label: 'Возвраты',           path: '/kviz/crm/bp/refunds',          perm: 'bp.refunds' },
+    ];
+    var SKLAD_ITEMS = [
+      { label: 'Поступление',     path: '/kviz/crm/sklad/receipt',         perm: 'sklad.main' },
+      { label: 'Перемещение',     path: '/kviz/crm/sklad/transfer',        perm: 'sklad.main' },
+      { label: 'Оприходование',   path: '/kviz/crm/sklad/surplus',         perm: 'sklad.main' },
+      { label: 'Списание',        path: '/kviz/crm/sklad/writeoff',        perm: 'sklad.main' },
+      { label: 'Переоценка',      path: '/kviz/crm/sklad/reprice',         perm: 'sklad.main' },
+      { label: 'Межфилиальное',   path: '/kviz/crm/sklad/branch_transfer', perm: 'sklad.main' },
+    ];
+    var MEASURE_ITEMS = [
+      { label: 'Новый замер',     path: '/kviz/measure/new',           perm: 'measure' },
+      { label: 'InBody скан',     path: '/kviz/measure/inbody',        perm: 'measure' },
+      { label: 'InBody импорт',   path: '/kviz/measure/inbody-import', perm: 'measure' },
+      { label: 'Поиск клиента',   path: '/kviz/measure',               perm: 'measure' },
+    ];
+
+    // Inject CSS once
+    var ddStyle = document.createElement('style');
+    ddStyle.textContent = '.tab-dd{position:relative}.tab-dd-menu{display:none;position:absolute;top:calc(100% + 4px);left:50%;transform:translateX(-50%);z-index:600;min-width:200px;background:var(--surface,#fff);border:1px solid var(--border,#e5e7eb);border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.13);padding:4px 0}.tab-dd-menu.open{display:block}.tab-dd-item{width:100%;text-align:left;border:none;background:none;padding:9px 16px;font-size:13px;font-weight:600;cursor:pointer;color:var(--text,#111);font-family:inherit;white-space:nowrap;display:block}.tab-dd-item:hover{background:var(--primary-soft,rgba(2,189,182,.1));color:var(--primary,#02BDB6)}';
+    document.head.appendChild(ddStyle);
+
+    function navToSection(tabName, path) {
+      showTab(tabName);
+      var frameId = tabName + '-iframe';
+      var frame = document.getElementById(frameId);
+      if (frame && frame.contentWindow) {
+        try { frame.contentWindow.postMessage({ type: 'sw-navigate', path: path }, origin); } catch (e2) {}
+      }
+    }
+
+    function setupDropdown(btnId, tabName, items) {
+      var btn = document.getElementById(btnId);
+      if (!btn) return;
+
+      // Filter by permission: show if user has at least one related perm
+      var perms = window.SW_PERMS || {};
+      var visItems = items.filter(function (it) { return !!perms[it.perm]; });
+      if (visItems.length === 0) return; // no access — no dropdown
+
+      var wrapper = document.createElement('span');
+      wrapper.className = 'tab-dd';
+      btn.parentNode.insertBefore(wrapper, btn);
+      wrapper.appendChild(btn);
+
+      var menu = document.createElement('div');
+      menu.className = 'tab-dd-menu';
+      visItems.forEach(function (item) {
+        var el = document.createElement('button');
+        el.className = 'tab-dd-item';
+        el.textContent = item.label;
+        el.setAttribute('data-path', item.path);
+        menu.appendChild(el);
+      });
+      wrapper.appendChild(menu);
+
+      // Desktop hover (delay 150ms open, 250ms close)
+      var oTimer = null, cTimer = null;
+      function open() { clearTimeout(cTimer); oTimer = setTimeout(function () { menu.classList.add('open'); }, 150); }
+      function close() { clearTimeout(oTimer); cTimer = setTimeout(function () { menu.classList.remove('open'); }, 250); }
+      wrapper.addEventListener('mouseenter', function () { if (window.innerWidth > 640) open(); });
+      wrapper.addEventListener('mouseleave', function () { if (window.innerWidth > 640) close(); });
+
+      // Click on menu items
+      menu.addEventListener('click', function (e) {
+        var el2 = e.target;
+        while (el2 && !el2.getAttribute('data-path')) el2 = el2.parentElement;
+        if (!el2) return;
+        e.stopPropagation();
+        menu.classList.remove('open');
+        mobileDropOpen = false;
+        navToSection(tabName, el2.getAttribute('data-path'));
+      });
+
+      // Mobile/tablet: first tap = open, second tap = close (item tap handled above)
+      var mobileDropOpen = false;
+      btn.addEventListener('click', function (e) {
+        if (window.innerWidth > 640) {
+          // Desktop: toggle or navigate to last/default
+          clearTimeout(oTimer); clearTimeout(cTimer);
+          if (menu.classList.contains('open')) {
+            menu.classList.remove('open');
+          } else {
+            menu.classList.add('open');
+          }
+        } else {
+          e.stopPropagation();
+          if (!mobileDropOpen) {
+            mobileDropOpen = true;
+            menu.classList.add('open');
+          } else {
+            mobileDropOpen = false;
+            menu.classList.remove('open');
+            showTab(tabName);
+          }
+        }
+      });
+
+      document.addEventListener('click', function () {
+        mobileDropOpen = false;
+        menu.classList.remove('open');
+      });
+    }
+
+    setupDropdown('tab-btn-bp', 'bp', BP_ITEMS);
+    setupDropdown('tab-btn-sklad', 'sklad', SKLAD_ITEMS);
+    setupDropdown('tab-btn-measure', 'measure', MEASURE_ITEMS);
+  }());
+
 })();

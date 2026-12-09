@@ -123,6 +123,10 @@ export default function App() {
         try { sessionStorage.removeItem('crm-settings-section'); sessionStorage.removeItem('reports-section'); } catch {}
         navigate(path, { replace: true });
         setHomeNonce(n => n + 1);
+      } else if (e.data.type === 'sw-navigate') {
+        const dest = (e.data.path as string) ?? '';
+        const stripped = dest.startsWith('/kviz') ? dest.slice(5) : dest;
+        if (stripped) navigate(stripped);
       }
     }
     window.addEventListener('message', onMsg);

@@ -15,7 +15,7 @@
 | Склад | `modules/sklad.md` | Спроектировать модуль Склад | 🟡 | 09.12.2026 | task 134 ч.11: Касса только с 0090 — фильтр витрины, цена из crm_products, предпроверка, translateRpcError |
 | Агент воронки Fitbase | `modules/agent.md` | Агент и овчарка | 🟢 | 01.12.2026 | task 119: fitbase.disabled — все Fitbase-задачи уважают флаг; fitbaseSalesMirror — зеркало продаж каждые 15 мин |
 | Овчарка (окно уведомлений) | `modules/ovcharka.md` | Агент и овчарка | 🟢 | 19.11.2026 | task 72: sw.js не перехватывает navigate-запросы — FetchEvent network error исправлен |
-| Бизнес-процессы (BP) | `modules/bp.md` | CRM: касса | 🟢 | 09.12.2026 | task 136: фото отметки в бакете shift-photos (фикс), копирование фото в bp-files, FileThumbs, compressImage, авто-имя файла bpFileName(), download_url |
+| Бизнес-процессы (BP) | `modules/bp.md` | CRM: касса | 🟢 | 09.12.2026 | task 137: авто-карточка Z при закрытии кассы, канбан возвратов, возврат в минус, Передача абонемента, выпадашка навигации BP/Склад/Замеры |
 | Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 05.12.2026 | task 131: кнопки смены удалены из ManagerPage, ссылка на /crm/bp/checkin |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 26.11.2026 | task 108Б: интервал замеров из params.days метки, timerLabel(intervalDays) в карточке клиента |

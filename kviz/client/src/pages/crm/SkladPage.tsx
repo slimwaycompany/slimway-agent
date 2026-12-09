@@ -454,29 +454,15 @@ export default function SkladPage() {
   const activeSection = SECTIONS.find(s => s.key === activeKey);
 
   return (
-    <div style={{ display: 'flex', height: '100dvh', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--bg)', color: 'var(--text)' }}>
-      {/* Sidebar */}
-      <nav style={{ width: 220, flexShrink: 0, borderRight: '1px solid var(--border)', padding: '16px 0', display: 'flex', flexDirection: 'column', gap: 2, overflowY: 'auto' }}>
-        <div style={{ padding: '0 16px 12px', fontSize: 13, fontWeight: 700, color: 'var(--text-2)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Склад</div>
-        {SECTIONS.map(s => (
-          <button key={s.key} onClick={() => { navigate(`/crm/sklad/${s.key}`); setShowDoc(false); setOpen(false); }}
-            style={{ background: activeKey === s.key ? 'var(--primary-soft)' : 'none', border: 'none', borderRadius: 8,
-              padding: '9px 16px', textAlign: 'left', fontSize: 14, fontWeight: 600, cursor: 'pointer',
-              color: activeKey === s.key ? 'var(--primary)' : 'var(--text)', margin: '0 8px', fontFamily: 'inherit' }}>
-            {s.label}
-          </button>
-        ))}
-      </nav>
-
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        {/* Mobile nav */}
-        <div style={{ display: 'none', padding: '12px 16px', borderBottom: '1px solid var(--border)', alignItems: 'center', gap: 10 }} className="sklad-mob-header">
-          <button onClick={() => setOpen(o => !o)} style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: 'var(--text)', fontFamily: 'inherit' }}>
-            {activeSection?.label ?? 'Раздел'} ▾
-          </button>
-        </div>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--bg)', color: 'var(--text)' }}>
+      {/* Header with dropdown nav */}
+      <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, position: 'relative' }}>
+        <button onClick={() => setOpen(o => !o)}
+          style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: 'var(--text)', fontFamily: 'inherit', display: 'flex', alignItems: 'center', gap: 6 }}>
+          {activeSection?.label ?? 'Выберите раздел'} <span style={{ opacity: 0.6 }}>▾</span>
+        </button>
         {open && (
-          <div style={{ position: 'absolute', top: 52, left: 0, right: 0, zIndex: 100, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, margin: '0 12px', padding: '6px 0', boxShadow: 'var(--shadow)' }}>
+          <div style={{ position: 'absolute', top: '100%', left: 16, zIndex: 200, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '6px 0', boxShadow: 'var(--shadow)', minWidth: 200 }}>
             {SECTIONS.map(s => (
               <button key={s.key} onClick={() => { navigate(`/crm/sklad/${s.key}`); setOpen(false); setShowDoc(false); }}
                 style={{ width: '100%', background: activeKey === s.key ? 'var(--primary-soft)' : 'none', border: 'none', padding: '10px 16px', textAlign: 'left', fontSize: 14, fontWeight: 600, cursor: 'pointer', color: activeKey === s.key ? 'var(--primary)' : 'var(--text)', fontFamily: 'inherit' }}>
@@ -485,46 +471,39 @@ export default function SkladPage() {
             ))}
           </div>
         )}
-
-        <div style={{ flex: 1, overflowY: 'auto' }}>
-          {!activeKey && (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-2)', fontSize: 14 }}>Выберите раздел</div>
-          )}
-          {activeKey === 'branch_transfer' && (
-            <div style={{ padding: 32, textAlign: 'center', color: 'var(--text-2)' }}>
-              <div style={{ fontSize: 48, marginBottom: 12 }}>🚧</div>
-              <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--text)', marginBottom: 6 }}>Межфилиальное перемещение</div>
-              <div style={{ fontSize: 14 }}>Раздел в разработке</div>
-            </div>
-          )}
-          {activeKey && activeKey !== 'branch_transfer' && (
-            showDoc ? (
-              <DocForm
-                kind={activeKey}
-                warehouses={warehouses}
-                canPost={canPost(activeKey)}
-                canDelete={canDelete}
-                onClose={() => setShowDoc(false)}
-              />
-            ) : (
-              <Journal
-                kind={activeKey}
-                warehouses={warehouses}
-                canPost={canPost(activeKey)}
-                canDelete={canDelete}
-                onNew={() => setShowDoc(true)}
-              />
-            )
-          )}
-        </div>
       </div>
 
-      <style>{`
-        @media (max-width: 640px) {
-          nav { display: none !important; }
-          .sklad-mob-header { display: flex !important; }
-        }
-      `}</style>
+      <div style={{ flex: 1, overflowY: 'auto' }}>
+        {!activeKey && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-2)', fontSize: 14 }}>Выберите раздел</div>
+        )}
+        {activeKey === 'branch_transfer' && (
+          <div style={{ padding: 32, textAlign: 'center', color: 'var(--text-2)' }}>
+            <div style={{ fontSize: 48, marginBottom: 12 }}>🚧</div>
+            <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--text)', marginBottom: 6 }}>Межфилиальное перемещение</div>
+            <div style={{ fontSize: 14 }}>Раздел в разработке</div>
+          </div>
+        )}
+        {activeKey && activeKey !== 'branch_transfer' && (
+          showDoc ? (
+            <DocForm
+              kind={activeKey}
+              warehouses={warehouses}
+              canPost={canPost(activeKey)}
+              canDelete={canDelete}
+              onClose={() => setShowDoc(false)}
+            />
+          ) : (
+            <Journal
+              kind={activeKey}
+              warehouses={warehouses}
+              canPost={canPost(activeKey)}
+              canDelete={canDelete}
+              onNew={() => setShowDoc(true)}
+            />
+          )
+        )}
+      </div>
     </div>
   );
 }

@@ -87,7 +87,8 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'kassa.refunds',   label: 'Возвраты',            kind: 'row' },
       { key: 'kassa.discounts', label: 'Скидки и смена цены', kind: 'row' },
       { key: 'kassa.bonus',     label: 'Бонусы',              kind: 'row' },
-      { key: 'kassa.closings',  label: 'Закрытия смены',      kind: 'row' },
+      { key: 'kassa.closings',         label: 'Закрытия смены',                 kind: 'row' },
+      { key: 'kassa.refund_negative',  label: 'Разрешать возврат в минус кассы', kind: 'row' },
     ],
   },
   {
@@ -120,7 +121,7 @@ export const PERM_CATALOG: PermBlock[] = [
     key: 'reports', label: 'Отчёты', icon: '📊',
     rows: [
       { key: 'reports.tasks',         label: 'Задачи',                   kind: 'row', hasSeeAll: true },
-      { key: 'reports.shifts',        label: 'Смены',                    kind: 'row', hasSeeAll: true },
+      { key: 'reports.shifts',        label: 'Смены (устарело → Отметки на смене)', kind: 'row', hasSeeAll: true },
       { key: 'reports.control',            label: 'Контроль 5п',              kind: 'row', hasSeeAll: true },
       { key: 'reports.control_cc',         label: 'Контроль call center',     kind: 'row', hasSeeAll: true },
       { key: 'reports.control_consultant', label: 'Контроль консультант',     kind: 'row', hasSeeAll: true },
@@ -138,7 +139,7 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'reports.daily_metrics', label: 'Метрики по дням',          kind: 'row' },
       { key: 'reports.dietitian',              label: 'Отчёт диетолога',          kind: 'row', hasSeeAll: true },
       { key: 'reports.dietitian_work',         label: 'Работа диетолога',          kind: 'row' },
-      { key: 'reports.bp_checkin',             label: 'Отч. «Отметки на смене»',   kind: 'row' },
+      { key: 'reports.bp_checkin',             label: 'Отч. «Отметки на смене»',   kind: 'row', hasSeeAll: true },
       { key: 'reports.bp_z_report',            label: 'Отч. «Z-отчёты»',           kind: 'row' },
       { key: 'reports.bp_shift_accept',        label: 'Отч. «Приёмы смены»',       kind: 'row' },
       { key: 'reports.bp_expense',             label: 'Отч. «ЗРС»',                kind: 'row' },

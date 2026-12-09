@@ -1,4 +1,4 @@
-import { useState, useEffect, useContext } from 'react';
+import { useState, useEffect, useContext, useRef } from 'react';
 import { apiGet, apiPost } from '../../../api';
 import { toast } from '../../../lib/toast';
 import { PermContext } from '../../../lib/permContext';
@@ -430,12 +430,100 @@ function ExpenseForm({ onSubmit, sending }: { onSubmit: SubmitFn; sending: boole
 
 // ── Client statement form ─────────────────────────────────────────────────────
 
-const STATEMENT_TYPES = ['Возврат средств', 'Перенос занятий', 'Заморозка', 'Жалоба', 'Другое'];
+const STATEMENT_TYPES = ['Возврат средств', 'Передача абонемента', 'Заморозка', 'Жалоба', 'Другое'];
+
+type CrmClient = { id: string; full_name: string; phone?: string | null };
+type ClientPlan = { id: string; name: string; sessions_left: number | null; sessions_total: number | null };
 
 function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sending: boolean }) {
-  const [title, setTitle] = useState('');
   const [stType, setStType] = useState('');
   const [note, setNote] = useState('');
+
+  // Client picker
+  const [clientSearch, setClientSearch] = useState('');
+  const [clientResults, setClientResults] = useState<CrmClient[]>([]);
+  const [selectedClient, setSelectedClient] = useState<CrmClient | null>(null);
+  const [clientManual, setClientManual] = useState('');
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Передача абонемента
+  const [plans, setPlans] = useState<ClientPlan[]>([]);
+  const [planId, setPlanId] = useState('');
+  const [recipientSearch, setRecipientSearch] = useState('');
+  const [recipientResults, setRecipientResults] = useState<CrmClient[]>([]);
+  const [selectedRecipient, setSelectedRecipient] = useState<CrmClient | null>(null);
+  const [recipientManual, setRecipientManual] = useState('');
+  const [transferAll, setTransferAll] = useState(true);
+  const [transferSessions, setTransferSessions] = useState('');
+  const [transferReason, setTransferReason] = useState('');
+  const recipientTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Заморозка
+  const [freezeFrom, setFreezeFrom] = useState(yekToday());
+  const [freezeDays, setFreezeDays] = useState('');
+
+  function searchClients(val: string, setter: (r: CrmClient[]) => void) {
+    if (val.length < 2) { setter([]); return; }
+    apiGet(`/api/crm/clients?search=${encodeURIComponent(val)}&limit=8`).then(r => {
+      if (Array.isArray(r)) setter(r as CrmClient[]);
+    });
+  }
+
+  function handleClientSearch(val: string) {
+    setClientSearch(val);
+    setSelectedClient(null);
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => searchClients(val, setClientResults), 300);
+  }
+
+  function handleRecipientSearch(val: string) {
+    setRecipientSearch(val);
+    setSelectedRecipient(null);
+    if (recipientTimer.current) clearTimeout(recipientTimer.current);
+    recipientTimer.current = setTimeout(() => searchClients(val, setRecipientResults), 300);
+  }
+
+  useEffect(() => {
+    if (!selectedClient || stType !== 'Передача абонемента') { setPlans([]); setPlanId(''); return; }
+    apiGet(`/api/crm/clients/${selectedClient.id}/plans`).then(r => {
+      if (Array.isArray(r)) setPlans(r as ClientPlan[]);
+    });
+  }, [selectedClient, stType]);
+
+  const clientName = selectedClient ? selectedClient.full_name : clientManual.trim();
+
+  function handleSubmit() {
+    if (!stType) { toast.error('Выберите тип заявления'); return; }
+    if (!clientName) { toast.error('Укажите клиента'); return; }
+    if (stType === 'Передача абонемента' && !planId && plans.length > 0) { toast.error('Выберите абонемент'); return; }
+    const selectedPlan = plans.find(p => p.id === planId);
+    const recipientName = selectedRecipient ? selectedRecipient.full_name : recipientManual.trim();
+    const title = `${stType}: ${clientName}`;
+    onSubmit({
+      process: 'client_statement',
+      title,
+      data: {
+        statement_type: stType,
+        client_id: selectedClient?.id ?? null,
+        client_name: clientName,
+        client_phone: selectedClient?.phone ?? null,
+        ...(stType === 'Передача абонемента' ? {
+          client_plan_id: planId || null,
+          client_plan_name: selectedPlan?.name ?? null,
+          recipient_client_id: selectedRecipient?.id ?? null,
+          recipient_name: recipientName || null,
+          transfer_all: transferAll,
+          transfer_sessions: transferAll ? null : (Number(transferSessions) || null),
+          transfer_reason: transferReason.trim() || null,
+        } : {}),
+        ...(stType === 'Заморозка' ? {
+          freeze_from: freezeFrom,
+          freeze_days: Number(freezeDays) || null,
+        } : {}),
+        note: note.trim() || null,
+      },
+    });
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -445,24 +533,123 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
           {STATEMENT_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
         </select>
       </FormField>
-      <FormField label="Клиент / описание *" required>
-        <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Имя клиента или описание"
-          style={inputStyle} />
+
+      {/* Client picker */}
+      <FormField label="Клиент">
+        {selectedClient ? (
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <span style={{ flex: 1, fontSize: 14, color: 'var(--text)' }}>{selectedClient.full_name}{selectedClient.phone ? ` · ${selectedClient.phone}` : ''}</span>
+            <button type="button" onClick={() => { setSelectedClient(null); setClientSearch(''); setClientResults([]); }}
+              style={{ background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', color: 'var(--text-2)' }}>×</button>
+          </div>
+        ) : (
+          <div style={{ position: 'relative' }}>
+            <input value={clientSearch} onChange={e => handleClientSearch(e.target.value)}
+              placeholder="Поиск по ФИО или телефону" style={inputStyle} />
+            {clientResults.length > 0 && (
+              <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 50, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, boxShadow: 'var(--shadow)', maxHeight: 200, overflowY: 'auto' }}>
+                {clientResults.map(c => (
+                  <button key={c.id} type="button" onClick={() => { setSelectedClient(c); setClientSearch(''); setClientResults([]); }}
+                    style={{ width: '100%', textAlign: 'left', padding: '8px 12px', fontSize: 13, border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text)', fontFamily: 'inherit' }}>
+                    {c.full_name}{c.phone ? ` · ${c.phone}` : ''}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </FormField>
+      {!selectedClient && (
+        <FormField label="ФИО (если нет в базе)">
+          <input value={clientManual} onChange={e => setClientManual(e.target.value)}
+            placeholder="Иванова Мария" style={inputStyle} />
+        </FormField>
+      )}
+
+      {/* Передача абонемента */}
+      {stType === 'Передача абонемента' && (<>
+        <FormField label="Абонемент">
+          <select value={planId} onChange={e => setPlanId(e.target.value)} style={inputStyle}>
+            <option value="">— выберите —</option>
+            {plans.map(p => <option key={p.id} value={p.id}>{p.name}{p.sessions_left != null ? ` (осталось ${p.sessions_left})` : ''}</option>)}
+          </select>
+          {selectedClient && plans.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 4 }}>Нет активных абонементов</div>}
+          {!selectedClient && <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 4 }}>Выберите клиента для списка абонементов</div>}
+        </FormField>
+        <FormField label="Кому передать">
+          {selectedRecipient ? (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <span style={{ flex: 1, fontSize: 14, color: 'var(--text)' }}>{selectedRecipient.full_name}</span>
+              <button type="button" onClick={() => { setSelectedRecipient(null); setRecipientSearch(''); setRecipientResults([]); }}
+                style={{ background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', color: 'var(--text-2)' }}>×</button>
+            </div>
+          ) : (
+            <div style={{ position: 'relative' }}>
+              <input value={recipientSearch} onChange={e => handleRecipientSearch(e.target.value)}
+                placeholder="Поиск по ФИО или телефону" style={inputStyle} />
+              {recipientResults.length > 0 && (
+                <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 50, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, boxShadow: 'var(--shadow)', maxHeight: 200, overflowY: 'auto' }}>
+                  {recipientResults.map(c => (
+                    <button key={c.id} type="button" onClick={() => { setSelectedRecipient(c); setRecipientSearch(''); setRecipientResults([]); }}
+                      style={{ width: '100%', textAlign: 'left', padding: '8px 12px', fontSize: 13, border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text)', fontFamily: 'inherit' }}>
+                      {c.full_name}{c.phone ? ` · ${c.phone}` : ''}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          {!selectedRecipient && (
+            <input value={recipientManual} onChange={e => setRecipientManual(e.target.value)}
+              placeholder="ФИО + телефон (если нет в базе)" style={{ ...inputStyle, marginTop: 6 }} />
+          )}
+        </FormField>
+        <FormField label="Что передаём">
+          <div style={{ display: 'flex', gap: 8 }}>
+            {(['all', 'partial'] as const).map(v => (
+              <button key={v} type="button" onClick={() => setTransferAll(v === 'all')} style={{
+                flex: 1, padding: '7px', fontSize: 13, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer', borderRadius: 8, border: '2px solid',
+                background: (v === 'all') === transferAll ? 'var(--primary)' : 'var(--surface)',
+                color: (v === 'all') === transferAll ? '#fff' : 'var(--text)',
+                borderColor: (v === 'all') === transferAll ? 'var(--primary)' : 'var(--border)',
+              }}>{v === 'all' ? 'Весь остаток' : 'N сеансов'}</button>
+            ))}
+          </div>
+        </FormField>
+        {!transferAll && (
+          <FormField label="Количество сеансов" required>
+            <input type="number" min={1} value={transferSessions} onChange={e => setTransferSessions(e.target.value)} style={inputStyle} />
+          </FormField>
+        )}
+        <FormField label="Причина передачи">
+          <input value={transferReason} onChange={e => setTransferReason(e.target.value)} style={inputStyle} />
+        </FormField>
+      </>)}
+
+      {/* Заморозка */}
+      {stType === 'Заморозка' && (<>
+        <FormField label="Дата начала заморозки *" required>
+          <input type="date" value={freezeFrom} onChange={e => setFreezeFrom(e.target.value)} style={inputStyle} />
+        </FormField>
+        <FormField label="На сколько дней *" required>
+          <input type="number" min={1} value={freezeDays} onChange={e => setFreezeDays(e.target.value)} placeholder="14" style={inputStyle} />
+        </FormField>
+      </>)}
+
+      {/* Возврат средств hint */}
+      {stType === 'Возврат средств' && (
+        <div style={{ padding: '10px 12px', background: 'var(--primary-soft,#e0faf9)', borderRadius: 8, fontSize: 13, color: 'var(--text-2)' }}>
+          Деньги возвращаются через раздел «Возвраты».
+        </div>
+      )}
+
       <FormField label="Примечание">
         <textarea value={note} onChange={e => setNote(e.target.value)} rows={3}
           style={{ ...inputStyle, resize: 'vertical' }} />
       </FormField>
-      <button onClick={() => {
-        if (!stType) { toast.error('Выберите тип заявления'); return; }
-        if (!title.trim()) { toast.error('Заполните описание'); return; }
-        onSubmit({
-          process: 'client_statement', title: title.trim(),
-          data: { statement_type: stType, note: note.trim() || null },
-        });
-      }} disabled={sending}
+      <button onClick={handleSubmit} disabled={sending}
         style={{ background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 20px', fontSize: 14, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
-        Создать карточку
+        {sending ? 'Отправка…' : 'Создать карточку'}
       </button>
     </div>
   );

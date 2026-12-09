@@ -6,6 +6,7 @@ import { toast } from '../../../lib/toast';
 import { type BpProcessConfig, type BpStage, type BpTransition, BP_STAGE_LABELS, BP_STAGE_COLORS, formatMoney } from './BpConfig';
 import { compressImage } from '../../../lib/compressImage';
 import FileThumbs, { type FileEntry } from '../../../components/FileThumbs';
+import { closingDocHtml } from '../../../lib/closingDocHtml';
 
 type Card = Record<string, unknown>;
 type Evt  = Record<string, unknown>;
@@ -276,8 +277,13 @@ function BpDataFields({ process, data, card }: { process: string; data: Record<s
     );
   }
   if (process === 'z_report') {
-    // New format has cash_report key; old format has expected_cash/counted_cash
-    const isNew = data.cash_report !== undefined;
+    // Auto-created by createZReportCard: has closing_no from closing_doc
+    const isAuto = data.closing_no !== undefined;
+    // Manual new format has cash_report key
+    const isNew = !isAuto && data.cash_report !== undefined;
+    if (isAuto) {
+      return <ZReportAutoFields data={data} />;
+    }
     if (!isNew) {
       return (
         <div style={{ padding: '10px 12px', background: 'var(--bg)', borderRadius: 8, fontSize: 13, color: 'var(--text-2)' }}>
@@ -344,4 +350,51 @@ function BpDataFields({ process, data, card }: { process: string; data: Record<s
     );
   }
   return null;
+}
+
+function ZReportAutoFields({ data }: { data: Record<string, unknown> }) {
+  const printRef = useRef<HTMLIFrameElement>(null);
+  const diff = Number(data.difference ?? 0);
+
+  function handlePrint() {
+    if (!printRef.current) return;
+    const iframe = printRef.current;
+    iframe.srcdoc = closingDocHtml(data as Parameters<typeof closingDocHtml>[0]);
+    iframe.onload = () => { iframe.contentWindow?.print(); };
+  }
+
+  function fmtDT(iso: unknown) {
+    if (!iso) return '—';
+    return new Date(String(iso)).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Yekaterinburg' });
+  }
+
+  return (
+    <>
+      <Field label="№ закрытия" value={data.closing_no ? `#${data.closing_no}` : '—'} />
+      <Field label="Открыл" value={data.opened_by ? `${data.opened_by}, ${fmtDT(data.opened_at)}` : '—'} />
+      <Field label="Закрыл" value={data.closed_by ? `${data.closed_by}, ${fmtDT(data.closed_at)}` : '—'} />
+      <Field label="Остаток на открытие" value={formatMoney(Number(data.opening_cash ?? 0))} />
+      {data.cash_sales !== undefined && <Field label="Продажи нал." value={formatMoney(Number(data.cash_sales))} />}
+      {data.card_sales !== undefined && <Field label="Продажи карта" value={formatMoney(Number(data.card_sales))} />}
+      {data.cash_refunds !== undefined && <Field label="Возвраты нал." value={formatMoney(Number(data.cash_refunds))} />}
+      {data.card_refunds !== undefined && Number(data.card_refunds) > 0 && <Field label="Возвраты карта" value={formatMoney(Number(data.card_refunds))} />}
+      {data.mov_in !== undefined && <Field label="Внесения" value={formatMoney(Number(data.mov_in))} />}
+      {data.mov_out !== undefined && <Field label="Изъятия" value={formatMoney(Number(data.mov_out))} />}
+      <Field label="Ожидаемые наличные" value={formatMoney(Number(data.expected_cash ?? 0))} />
+      <Field label="Фактически" value={formatMoney(Number(data.counted_cash ?? 0))} />
+      <div style={{ display: 'flex', gap: 8, fontSize: 13, alignItems: 'center' }}>
+        <span style={{ color: 'var(--text-2)', minWidth: 120 }}>Разница</span>
+        <span style={{ fontWeight: 700, color: diff >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+          {diff >= 0 ? '+' : ''}{formatMoney(diff)}
+        </span>
+      </div>
+      <div style={{ marginTop: 10 }}>
+        <button onClick={handlePrint}
+          style={{ padding: '7px 16px', background: 'var(--primary)', color: 'var(--surface)', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
+          Печать
+        </button>
+      </div>
+      <iframe ref={printRef} style={{ display: 'none' }} title="print-closing" />
+    </>
+  );
 }

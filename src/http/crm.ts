@@ -14,6 +14,7 @@ import { emitLive } from '../core/liveBus';
 import { cacheGet, cacheSet, cacheInvalidate } from '../lib/refCache';
 import { notify } from '../lib/notify';
 import { skladStockMap } from './sklad';
+import { createZReportCard } from './bp';
 
 const BRANCH_ID         = '00000000-0000-0000-0000-000000000001';
 const GENERIC_CRM_ERROR = 'Ошибка кассы, сообщите администратору';
@@ -130,6 +131,34 @@ function normSocial(v: unknown): string | null {
   const s = String(v).trim();
   if (!s) return null;
   return s.replace(/^https?:\/\/[^/]+\//i, '').replace(/^@/, '').split('?')[0].replace(/\/$/, '') || null;
+}
+
+// Cash in open shift: opening + cashSales + movIn - cashRefunds - movOut
+async function cashInShift(shiftId: string): Promise<number> {
+  const { data: sh } = await supabase.from('crm_cash_shifts').select('opening_cash').eq('id', shiftId).single();
+  const opening = Number((sh as Record<string, unknown> | null)?.opening_cash ?? 0);
+
+  const { data: salesInShift } = await supabase.from('crm_sales').select('id').eq('shift_id', shiftId);
+  const saleIds = (salesInShift ?? []).map((s: Record<string, unknown>) => s.id as string);
+  const { data: refundsInShift } = await supabase.from('crm_refunds').select('id').eq('shift_id', shiftId);
+  const refundIds = (refundsInShift ?? []).map((r: Record<string, unknown>) => r.id as string);
+
+  const [movRes, salePays, refundPays] = await Promise.all([
+    supabase.from('crm_cash_movements').select('type,amount').eq('shift_id', shiftId),
+    saleIds.length ? supabase.from('crm_sale_payments').select('amount,payment_method_id,crm_payment_methods(kind)').in('sale_id', saleIds) : { data: [] as unknown[] },
+    refundIds.length ? supabase.from('crm_refund_payments').select('amount,payment_method_id,crm_payment_methods(kind)').in('refund_id', refundIds) : { data: [] as unknown[] },
+  ]);
+  let cashSales = 0, cashRefunds = 0, movIn = 0, movOut = 0;
+  for (const p of (salePays.data ?? []) as Array<Record<string, unknown>>) {
+    if ((p.crm_payment_methods as Record<string, unknown> | null)?.kind === 'cash') cashSales += Number(p.amount);
+  }
+  for (const p of (refundPays.data ?? []) as Array<Record<string, unknown>>) {
+    if ((p.crm_payment_methods as Record<string, unknown> | null)?.kind === 'cash') cashRefunds += Number(p.amount);
+  }
+  for (const m of (movRes.data ?? []) as Array<Record<string, unknown>>) {
+    if (m.type === 'in') movIn += Number(m.amount); else movOut += Number(m.amount);
+  }
+  return opening + cashSales + movIn - cashRefunds - movOut;
 }
 
 // Asia/Yekaterinburg = UTC+5
@@ -1952,6 +1981,19 @@ export function buildCrmRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
+  r.get('/kviz/api/crm/clients/:id/plans', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      const { data, error } = await supabase.from('crm_client_plans')
+        .select('id,name,status,sessions_left,sessions_total,valid_until')
+        .eq('client_id', req.params.id).in('status', ['active', 'not_activated'])
+        .order('created_at', { ascending: false });
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      res.json(data ?? []);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
   r.patch('/kviz/api/crm/clients/:id', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
@@ -2445,6 +2487,25 @@ export function buildCrmRouter(): Router {
         items,
         payments,
       };
+
+      // Check cash-negative: sum cash portion of this refund vs cash in shift
+      const allowNegative = b.allow_negative === true;
+      if (!allowNegative) {
+        const { data: cashMethods } = await supabase.from('crm_payment_methods').select('id').eq('kind', 'cash');
+        const cashMethodIds = new Set((cashMethods ?? []).map((m: Record<string, unknown>) => Number(m.id)));
+        const cashRefundAmt = payments.filter(p => cashMethodIds.has(p.method_id)).reduce((s, p) => s + p.amount, 0);
+        if (cashRefundAmt > 0) {
+          const have = await cashInShift(String((openShift as Record<string, unknown>).id));
+          if (cashRefundAmt > have) {
+            const hasNegPerm = can(session, 'kassa.refund_negative', 'edit');
+            if (!hasNegPerm) {
+              res.status(409).json({ code: 'CASH_NEGATIVE', have, need: cashRefundAmt,
+                error: `В кассе ${have.toLocaleString('ru-KZ')} ₸, возврат наличными ${cashRefundAmt.toLocaleString('ru-KZ')} ₸. Нужно разрешение на возврат в минус` });
+              return;
+            }
+          }
+        }
+      }
 
       const { data, error } = await supabase.rpc('crm_refund', { p: payload });
       if (error) {
@@ -5258,6 +5319,7 @@ export function buildCrmRouter(): Router {
       }).eq('id', shiftId);
 
       if (error) { console.error('[close-with-doc]', error); res.status(500).json({ error: 'Не удалось закрыть смену' }); return; }
+      createZReportCard(shiftId, closing_doc as Record<string, unknown>, closedBy).catch(e => console.error('[close-with-doc] createZReportCard:', e));
       res.json({ ok: true, closing_no: closingNo, closing_doc });
     } catch (e) { console.error('[close-with-doc]', e); res.status(500).json({ error: String(e) }); }
   });
@@ -5815,6 +5877,27 @@ export function buildCrmRouter(): Router {
         items,
         payments,
       };
+
+      // Check cash-negative
+      const allowNeg = (req.body as Record<string, unknown>).allow_negative === true;
+      const isAlreadyAllowed = !!(rq as any).minus_allowed_at;
+      if (!allowNeg && !isAlreadyAllowed) {
+        const { data: cashMethods } = await supabase.from('crm_payment_methods').select('id').eq('kind', 'cash');
+        const cashMethodIds = new Set((cashMethods ?? []).map((m: Record<string, unknown>) => Number(m.id)));
+        const cashAmt = payments.filter(p => cashMethodIds.has(p.method_id)).reduce((s, p) => s + p.amount, 0);
+        if (cashAmt > 0) {
+          const have = await cashInShift(String((openShift as Record<string, unknown>).id));
+          if (cashAmt > have) {
+            const hasNegPerm = can(session, 'kassa.refund_negative', 'edit');
+            if (!hasNegPerm) {
+              res.status(409).json({ code: 'CASH_NEGATIVE', have, need: cashAmt,
+                error: `В кассе ${have.toLocaleString('ru-KZ')} ₸, возврат наличными ${cashAmt.toLocaleString('ru-KZ')} ₸. Нужно разрешение на возврат в минус` });
+              return;
+            }
+          }
+        }
+      }
+
       const { data: rpcResult, error: rpcErr } = await supabase.rpc('crm_refund', { p: rpcPayload });
       if (rpcErr) {
         console.error('[refund-execute] rpc error:', rpcErr.message, JSON.stringify(rpcPayload));
@@ -5825,6 +5908,26 @@ export function buildCrmRouter(): Router {
       await writeAudit('crm_refund_requests', req.params.id, 'done', session.display_name);
       if ((rq as any).client_id) runAutomation({ clientIds: [String((rq as any).client_id)] }).catch(console.error);
       res.json({ ok: true, refund_id });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // POST /kviz/api/crm/refund-requests/:id/allow-negative — allow cash-negative refund
+  r.post('/kviz/api/crm/refund-requests/:id/allow-negative', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'kassa.refund_negative', 'edit', session)) return;
+    try {
+      const { data: rq } = await supabase.from('crm_refund_requests').select('id,status,approved_amount,calc_amount').eq('id', req.params.id).single();
+      if (!rq) { res.status(404).json({ error: 'Заявка не найдена' }); return; }
+      if (!['new', 'approved'].includes(String((rq as any).status))) { res.status(400).json({ error: 'Разрешить можно только для заявок «Новая» или «Согласована»' }); return; }
+      const amount = Number((rq as any).approved_amount ?? (rq as any).calc_amount ?? 0);
+      await supabase.from('crm_refund_requests').update({
+        minus_allowed_by: session.id,
+        minus_allowed_by_name: session.display_name,
+        minus_allowed_at: new Date().toISOString(),
+        minus_amount: amount,
+      }).eq('id', req.params.id);
+      await writeAudit('crm_refund_requests', req.params.id, 'allow_negative', session.display_name);
+      res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

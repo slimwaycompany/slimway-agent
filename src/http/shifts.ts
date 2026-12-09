@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { supabase } from '../db/supabase';
-import { getSession, requireAdmin } from './auth';
+import { getSession, getSessionWithPerms, requireAdmin, can } from './auth';
 import { env } from '../config';
 import { postToControlSheet } from '../jobs/controlSheetSync';
 import { getTrustedDevice, uploadPhoto, getPhotoUrl, getTodaySchedule, getArriveBeforeMinutes } from './checkin';
@@ -444,10 +444,15 @@ export function buildShiftsRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
-  // PATCH /shifts/:id — admin only
+  // PATCH /shifts/:id — admin or bp.checkin_approve
   r.patch('/kviz/api/shifts/:id', async (req, res) => {
-    if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin' && !can(session, 'bp.checkin_approve', 'edit')) {
+      res.status(403).json({ error: 'Нет права редактировать смены' }); return;
+    }
     try {
+      const shiftId = req.params.id;
       const b = req.body as Record<string, unknown>;
       const allowed: Record<string, unknown> = {};
       const timeEdited = b.started_at !== undefined || b.ended_at !== undefined;
@@ -459,8 +464,29 @@ export function buildShiftsRouter(): Router {
       if (timeEdited) allowed.sheet_synced_end = false;
 
       const { data, error } = await supabase.from('staff_shifts')
-        .update(allowed).eq('id', req.params.id).select().single();
+        .update(allowed).eq('id', shiftId).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
+
+      // Write event to bp_card and crm_audit_log
+      try {
+        const { data: card } = await supabase.from('bp_cards')
+          .select('id').eq('process', 'checkin').eq('staff_shift_id', shiftId).maybeSingle();
+        const changeDesc = Object.entries(b).filter(([k]) => ['started_at','ended_at','status','replacing','comment'].includes(k))
+          .map(([k, v]) => `${k}: ${String(v ?? '')}`).join('; ');
+        if (card) {
+          await supabase.from('bp_card_events').insert({
+            card_id: (card as Record<string, unknown>).id,
+            kind: 'edited', text: `Смена изменена: ${changeDesc}`,
+            user_name: session.display_name,
+          });
+        }
+        await supabase.from('crm_audit_log').insert({
+          table_name: 'staff_shifts', record_id: shiftId,
+          action: 'update', user_id: session.id,
+          user_name: session.display_name, branch_id: BRANCH_ID,
+          diff: { changed: changeDesc },
+        });
+      } catch { /* non-fatal */ }
 
       if (data?.ended_at && data?.started_at) {
         const statusLabel = data.status === 'auto_closed' ? 'закрыта автоматически' : 'закрыта';
@@ -473,7 +499,7 @@ export function buildShiftsRouter(): Router {
             comment: String(data.comment ?? ''),
           });
           await supabase.from('staff_shifts').update({ sheet_synced_end: true }).eq('id', data.id);
-          data.sheet_synced_end = true;
+          (data as Record<string, unknown>).sheet_synced_end = true;
         } catch { /* non-fatal — will retry via watch */ }
       }
       res.json(data);
