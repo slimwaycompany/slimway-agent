@@ -165,3 +165,55 @@ export const BP_PROCESS_MAP = new Map<BpProcess, BpProcessConfig>(
 );
 
 export const DENOMINATIONS = [20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50, 20, 10, 5, 2, 1];
+
+const STATEMENT_PREFIXES: Record<string, string> = {
+  'Возврат средств': 'Возврат',
+  'Перенос занятий': 'Передача',
+  'Заморозка': 'Заморозка',
+  'Жалоба': 'Жалоба',
+  'Другое': 'Другое',
+};
+
+export function bpFileName(params: {
+  process: string;
+  cardDate: string;       // YYYY-MM-DD
+  subjectName?: string;
+  statementType?: string;
+  clientName?: string;
+  branchCode: string;
+  ext: string;
+  existingNames: string[];
+}): string {
+  const { process, cardDate, subjectName, statementType, clientName, branchCode, ext, existingNames } = params;
+  if (process === 'expense') return ''; // ЗРС keeps original name
+
+  const [yyyy, mm, dd] = cardDate.split('-');
+  const dateStr = `${dd}.${mm}.${yyyy}`;
+  let prefix: string;
+
+  if (process === 'checkin') {
+    prefix = `Отметка_${(subjectName ?? '').trim().replace(/\s+/g, '_')}_${branchCode}_${dateStr}`;
+  } else if (process === 'z_report') {
+    prefix = `Z_${branchCode}_${dateStr}`;
+  } else if (process === 'shift_accept') {
+    prefix = `Приём_${branchCode}_${dateStr}`;
+  } else if (process === 'client_statement') {
+    const p = statementType ? (STATEMENT_PREFIXES[statementType] ?? 'Другое') : 'Другое';
+    prefix = `${p}_${branchCode}_${dateStr}`;
+    if (clientName) {
+      prefix += `_${clientName.trim().split(/\s+/).slice(0, 2).join('_')}`;
+    }
+  } else {
+    return '';
+  }
+
+  prefix = prefix.replace(/\s+/g, '_').replace(/[/\\:*?"<>|]/g, '');
+  const lo = ext.toLowerCase();
+  const base = `${prefix}.${lo}`;
+  if (!existingNames.includes(base)) return base;
+  for (let n = 2; n <= 99; n++) {
+    const c = `${prefix}_${n}.${lo}`;
+    if (!existingNames.includes(c)) return c;
+  }
+  return base;
+}

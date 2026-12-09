@@ -6,6 +6,7 @@ import { MeasureLayout } from './MeasureLayout';
 import { parseInBody } from '../../utils/inbody';
 import { extractIBData, qrFromImage } from '../../lib/qrFromImage';
 import { useQrCamera } from '../../lib/useQrCamera';
+import { compressImage } from '../../lib/compressImage';
 
 const CIRC_KEYS = ['neck','chest','arm_l','arm_r','waist','belly','glutes','thigh_l','thigh_r','shin_l','shin_r'] as const;
 type CircKey = typeof CIRC_KEYS[number];
@@ -651,7 +652,8 @@ function InBodyDialog({ clientId, onDone, onClose, isAdmin }: {
     setParseErr('');
     setDiagInfo(null);
     try {
-      const ibData = await qrFromImage(file);
+      const compressed = await compressImage(file, 'scan');
+      const ibData = await qrFromImage(compressed);
       if (ibData) {
         tryParse(ibData);
       } else {

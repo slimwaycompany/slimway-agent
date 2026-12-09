@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { showConfirm } from '../../lib/confirm';
 import { toast } from '../../lib/toast';
+import { compressImage } from '../../lib/compressImage';
 import { useBreakpoint } from '../../lib/useBreakpoint';
 import { usePerm } from '../../lib/permContext';
 import { formatPlanRestriction } from '../../lib/planRestriction';
@@ -333,14 +334,15 @@ function ClientForm({ client, adSources, onSave, onCancel }: {
     if (!ok) { setErr(data.error || 'Ошибка'); setLoading(false); return; }
     const saved = data as ClientFull;
     if (photoFile) {
+      const compressed = await compressImage(photoFile, 'photo');
       const reader = new FileReader();
       reader.onload = async () => {
         const b64 = String(reader.result).split(',')[1];
-        await apiJSON('POST', `/kviz/api/crm/clients/${saved.id}/photo`, { data: b64, mime: photoFile.type });
+        await apiJSON('POST', `/kviz/api/crm/clients/${saved.id}/photo`, { data: b64, mime: compressed.type });
         setLoading(false); onSave(saved);
       };
       reader.onerror = () => { setLoading(false); onSave(saved); };
-      reader.readAsDataURL(photoFile);
+      reader.readAsDataURL(compressed);
     } else { setLoading(false); onSave(saved); }
   }
 

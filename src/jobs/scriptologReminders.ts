@@ -220,35 +220,55 @@ export async function runScriptologReminders(): Promise<Record<string, unknown>>
     }
   }
 
-  // ── Load existing scheduled reminders ────────────────────────────────────
-  const { data: existingRows } = await supabase
-    .from('script_reminders')
-    .select('id, dedupe_key, status, easychat_delayed_id, easychat_dialogue_id, fitbase_visit_id')
-    .in('status', ['scheduled', 'sent'])
-    .gt('send_at', new Date(nowTs * 1000).toISOString());
+  // ── Check if unique index exists (SQL-136 prerequisite) ──────────────────
+  {
+    const { data: idxRow } = await supabase.from('pg_indexes' as unknown as 'script_reminders')
+      .select('indexname' as 'id')
+      .eq('tablename' as 'id', 'script_reminders')
+      .eq('indexname' as 'id', 'script_reminders_dedupe_live')
+      .maybeSingle();
+    if (!idxRow) console.warn(`[${JOB_NAME}] нет индекса script_reminders_dedupe_live`);
+  }
 
+  // ── Load existing scheduled reminders (no time filter — dedupe by key) ────
+  // Load by visit IDs in the fetch window (paged by 200) so we catch rows
+  // whose send_at is already in the past (e.g. trial_3h +60s race condition).
+  const allVisitIds = fitbaseVisits.map(v => String((v as Record<string, unknown>).id ?? '')).filter(Boolean);
+
+  type ExRow = { id: string; dedupe_key: string; status: string; send_at: string; easychat_delayed_id: number | null; easychat_dialogue_id: number | null; fitbase_visit_id: string | null };
+  const allExistingRows: ExRow[] = [];
+  for (let i = 0; i < allVisitIds.length; i += 200) {
+    const chunk = allVisitIds.slice(i, i + 200);
+    const { data } = await supabase
+      .from('script_reminders')
+      .select('id, dedupe_key, status, send_at, easychat_delayed_id, easychat_dialogue_id, fitbase_visit_id')
+      .in('status', ['scheduled', 'sent'])
+      .in('fitbase_visit_id', chunk);
+    if (data) allExistingRows.push(...(data as unknown as ExRow[]));
+  }
+
+  // scheduledMap: all rows (for dup check regardless of send_at)
   const scheduledMap = new Map<string, { id: string; easychat_delayed_id: number | null; easychat_dialogue_id: number | null }>();
+  // scheduledByVisit: same, keyed by visit id
   const scheduledByVisit = new Map<string, { id: string; dedupeKey: string; easychat_delayed_id: number | null; easychat_dialogue_id: number | null }[]>();
-  for (const r of (existingRows ?? [])) {
+  // futureScheduled: only rows with send_at > now (used for orphan cancellation)
+  const futureScheduled = new Map<string, { id: string; easychat_delayed_id: number | null }>();
+
+  for (const r of allExistingRows) {
     const key = String(r.dedupe_key);
-    scheduledMap.set(key, {
-      id: String(r.id),
-      easychat_delayed_id: r.easychat_delayed_id as number | null,
-      easychat_dialogue_id: r.easychat_dialogue_id as number | null,
-    });
+    const entry = { id: String(r.id), easychat_delayed_id: r.easychat_delayed_id, easychat_dialogue_id: r.easychat_dialogue_id };
+    scheduledMap.set(key, entry);
     const vid = String(r.fitbase_visit_id ?? '');
     if (vid) {
       if (!scheduledByVisit.has(vid)) scheduledByVisit.set(vid, []);
-      scheduledByVisit.get(vid)!.push({
-        id: String(r.id),
-        dedupeKey: key,
-        easychat_delayed_id: r.easychat_delayed_id as number | null,
-        easychat_dialogue_id: r.easychat_dialogue_id as number | null,
-      });
+      scheduledByVisit.get(vid)!.push({ id: String(r.id), dedupeKey: key, easychat_delayed_id: r.easychat_delayed_id, easychat_dialogue_id: r.easychat_dialogue_id });
+    }
+    if (new Date(r.send_at).getTime() / 1000 > nowTs) {
+      futureScheduled.set(key, { id: String(r.id), easychat_delayed_id: r.easychat_delayed_id });
     }
   }
 
-  const stats = { scheduled: 0, cancelled: 0, failed: 0, skipped: 0 };
+  const stats = { scheduled: 0, cancelled: 0, failed: 0, skipped: 0, dup_blocked: 0 };
   const planned: { kind: string; send_at: string; lang: string }[] = [];
   const decisions: Decision[] = [];
   const expectedKeys = new Set<string>();
@@ -453,20 +473,7 @@ export async function runScriptologReminders(): Promise<Record<string, unknown>>
 
       if (dry) continue;
 
-      let delayedId = 0;
-      try {
-        delayedId = await scheduleMessage(token, dialogue.dialogue_id, msgText, sendAt);
-      } catch (e) {
-        const msg = String(e);
-        if (msg.includes('auth error 401') || msg.includes('auth error 403')) {
-          await upsertTokenAlert(nowTs);
-          return { status: 'error', reason: 'EasyChat token invalid', ...stats, planned, dry, decisions };
-        }
-        console.error(`[${JOB_NAME}] scheduleMessage ${kind} visit=${visitId}: ${msg}`);
-        stats.skipped++;
-        continue;
-      }
-
+      // Insert row first (reserve slot), then schedule in EasyChat
       const row: Record<string, unknown> = {
         client_key: sc?.client_key ?? `fitbase:${clientFbId}`,
         kind,
@@ -477,17 +484,39 @@ export async function runScriptologReminders(): Promise<Record<string, unknown>>
         send_at: sendAtIso,
         message_text: msgText,
         fitbase_visit_id: visitId,
-        easychat_delayed_id: delayedId || null,
+        easychat_delayed_id: null,
         easychat_dialogue_id: dialogue.dialogue_id,
       };
 
-      const { error } = await supabase.from('script_reminders').insert(row);
-      if (error) {
-        console.error(`[${JOB_NAME}] insert ${kind} visit=${visitId}: ${error.message}`);
+      const { data: insertedRow, error: insertErr } = await supabase.from('script_reminders').insert(row).select('id').single();
+      if (insertErr) {
+        if (String(insertErr.code) === '23505') {
+          kindReasons[kindReasons.length - 1] = `${kind}: уже стоит (индекс)`;
+          stats.dup_blocked++;
+          continue;
+        }
+        console.error(`[${JOB_NAME}] insert ${kind} visit=${visitId}: ${insertErr.message}`);
         stats.skipped++;
-      } else {
-        stats.scheduled++;
+        continue;
       }
+
+      let delayedId = 0;
+      try {
+        delayedId = await scheduleMessage(token, dialogue.dialogue_id, msgText, sendAt);
+      } catch (e) {
+        const msg = String(e);
+        await supabase.from('script_reminders').update({ status: 'failed', error: msg }).eq('id', (insertedRow as Record<string, unknown>).id);
+        if (msg.includes('auth error 401') || msg.includes('auth error 403')) {
+          await upsertTokenAlert(nowTs);
+          return { status: 'error', reason: 'EasyChat token invalid', ...stats, planned, dry, decisions };
+        }
+        console.error(`[${JOB_NAME}] scheduleMessage ${kind} visit=${visitId}: ${msg}`);
+        stats.skipped++;
+        continue;
+      }
+
+      await supabase.from('script_reminders').update({ easychat_delayed_id: delayedId || null }).eq('id', (insertedRow as Record<string, unknown>).id);
+      stats.scheduled++;
     }
 
     decisions.push({
@@ -498,8 +527,9 @@ export async function runScriptologReminders(): Promise<Record<string, unknown>>
     });
   }
 
-  // ── Cancel orphan scheduled rows (visit gone or time changed) ─────────────
-  for (const [dedupeKey, row] of scheduledMap) {
+  // ── Cancel orphan future-scheduled rows (visit gone or time changed) ───────
+  // Only cancel rows with send_at > now; past/sent rows are left alone.
+  for (const [dedupeKey, row] of futureScheduled) {
     if (expectedKeys.has(dedupeKey)) continue;
     if (row.easychat_delayed_id) {
       const result = await safeDeleteDelayed(token, row.easychat_delayed_id);
@@ -521,6 +551,7 @@ export async function runScriptologReminders(): Promise<Record<string, unknown>>
     cancelled: stats.cancelled,
     failed: stats.failed,
     skipped: stats.skipped,
+    dup_blocked: stats.dup_blocked,
     dry,
     dialogues: dialogueMap.size,
   };

@@ -15,13 +15,13 @@
 | Склад | `modules/sklad.md` | Спроектировать модуль Склад | 🟡 | 08.12.2026 | task 134 (ч6–10): `src/http/sklad.ts` 8 эндпоинтов, 6 вкладок с Journal+DocForm, карточка товара с остатками по складам, SQL-135-A выполнен; ждёт SQL-135-B (Касса только с 0090) |
 | Агент воронки Fitbase | `modules/agent.md` | Агент и овчарка | 🟢 | 01.12.2026 | task 119: fitbase.disabled — все Fitbase-задачи уважают флаг; fitbaseSalesMirror — зеркало продаж каждые 15 мин |
 | Овчарка (окно уведомлений) | `modules/ovcharka.md` | Агент и овчарка | 🟢 | 19.11.2026 | task 72: sw.js не перехватывает navigate-запросы — FetchEvent network error исправлен |
-| Бизнес-процессы (BP) | `modules/bp.md` | CRM: касса | 🟢 | 08.12.2026 | task 134: итог ровно/не ровно (ResultDialog, плашка), фильтры на досках и в возвратах, поля ЗРС (кто/на кого/цель/статья/вид оплаты), справочник статей расходов, фиксы is_active, колонка «Итог» в отчётах |
+| Бизнес-процессы (BP) | `modules/bp.md` | CRM: касса | 🟢 | 09.12.2026 | task 136: фото отметки в бакете shift-photos (фикс), копирование фото в bp-files, FileThumbs, compressImage, авто-имя файла bpFileName(), download_url |
 | Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 05.12.2026 | task 131: кнопки смены удалены из ManagerPage, ссылка на /crm/bp/checkin |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 26.11.2026 | task 108Б: интервал замеров из params.days метки, timerLabel(intervalDays) в карточке клиента |
 | Отчёты | `modules/reports.md` | Отчёты | 🟢 | 08.12.2026 | task 133.1: кнопка ✎ «Сменить кассира» в отчёте «Продажи»; правка (`cashier_manual`) не затирается синком Fitbase |
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 17.11.2026 | task 64: живой фон (blob-анимация), тени/стекло/покачивание, переходы слайдов, точки, прогресс, блик, вспышка, эффекты в редакторе |
-| Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 16.11.2026 | task 48-4: trial_24h без подарка; safeDeleteDelayed — cancelled только после OK/404 |
+| Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
 | CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 03.12.2026 | task 125: заморозка клиента — кнопка в шапке КК, freeze/unfreeze эндпоинты, freeze_until в crm_clients; PlanWindow — бейдж «⏸ Пауза» |
 | CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 08.12.2026 | hotfix: «Провести» возврат по заявке — payload crm_refund (смена, позиции, способы оплаты продажи) |
 | CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 04.12.2026 | task 128: emitLive на 6 booking-мутаций; SchedulePage stale-cache+prefetch; useLive обновляет открытый день |

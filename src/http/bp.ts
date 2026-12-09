@@ -5,7 +5,7 @@ import { supabase } from '../db/supabase';
 import { getSessionWithPerms, can } from './auth';
 import { emitLive } from '../core/liveBus';
 import { notify } from '../lib/notify';
-import { BP_PROCESS_MAP, type BpProcess, type BpStage } from '../core/bpProcesses';
+import { BP_PROCESS_MAP, type BpProcess, type BpStage, bpFileName } from '../core/bpProcesses';
 
 const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -27,8 +27,12 @@ async function signFiles(files: Row[]): Promise<Row[]> {
   if (!files.length) return files;
   return Promise.all(files.map(async f => {
     if (!f.path) return f;
-    const { data } = await supabase.storage.from('bp-files').createSignedUrl(String(f.path), 600);
-    return { ...f, url: data?.signedUrl ?? '' };
+    const name = String(f.name ?? 'file');
+    const [inline, dl] = await Promise.all([
+      supabase.storage.from('bp-files').createSignedUrl(String(f.path), 600),
+      supabase.storage.from('bp-files').createSignedUrl(String(f.path), 600, { download: name }),
+    ]);
+    return { ...f, url: inline.data?.signedUrl ?? '', download_url: dl.data?.signedUrl ?? '' };
   }));
 }
 
@@ -218,7 +222,7 @@ export function buildBpRouter(): Router {
         if (sh) {
           let photo_url: string | null = null;
           if ((sh as Row).photo_in_path) {
-            const { data: su } = await supabase.storage.from('staff-photos').createSignedUrl(String((sh as Row).photo_in_path), 600);
+            const { data: su } = await supabase.storage.from('shift-photos').createSignedUrl(String((sh as Row).photo_in_path), 600);
             photo_url = su?.signedUrl ?? null;
           }
           signedCard = { ...signedCard, shift_photo_url: photo_url, shift_started_at: (sh as Row).started_at, shift_ended_at: (sh as Row).ended_at, shift_role: (sh as Row).role };
@@ -541,9 +545,26 @@ export function buildBpRouter(): Router {
         res.status(500).json({ error: msg }); return;
       }
 
+      // Auto-name the file
       const kind = String(req.query.kind ?? '').trim() || undefined;
+      const existingNames = ((card as Row).files as Row[] ?? []).map(f => String(f.name ?? ''));
+      const { data: branchRow } = await supabase.from('crm_branches').select('short_code').eq('id', BRANCH_ID).maybeSingle();
+      const branchCode = String((branchRow as Row | null)?.short_code ?? 'Б');
+      const cardData = (card as Row).data as Row ?? {};
+      const autoName = bpFileName({
+        process: String((card as Row).process ?? ''),
+        cardDate: String((card as Row).card_date ?? yekToday()),
+        subjectName: String((card as Row).subject_name ?? ''),
+        statementType: String(cardData.statement_type ?? ''),
+        clientName: String(cardData.client_name ?? (card as Row).title ?? ''),
+        branchCode,
+        ext,
+        existingNames,
+      });
+      const finalName = autoName || originalname;
+
       const fileEntry: Row = {
-        path, name: originalname, type: mimetype, size: buffer.length,
+        path, name: finalName, orig_name: originalname, type: mimetype, size: buffer.length,
         uploaded_by: session.display_name, uploaded_at: new Date().toISOString(),
         ...(kind ? { kind } : {}),
       };
@@ -552,7 +573,7 @@ export function buildBpRouter(): Router {
 
       await supabase.from('bp_card_events').insert({
         card_id: req.params.id, kind: 'file_added',
-        text: originalname, user_id: session.id, user_name: session.display_name,
+        text: finalName, user_id: session.id, user_name: session.display_name,
       });
 
       const { data: su } = await supabase.storage.from('bp-files').createSignedUrl(path, 600);
@@ -704,14 +725,39 @@ const BP_STAGE_LABELS_MAP: Record<string, string> = {
 // Called from shifts.ts after shift start to auto-create checkin card
 export async function createCheckinCard(shiftId: string, userId: string, userName: string, shiftDate: string): Promise<void> {
   try {
-    const { error } = await supabase.from('bp_cards').insert({
+    const { data: card, error } = await supabase.from('bp_cards').insert({
       process: 'checkin', stage: 'new', branch_id: BRANCH_ID,
       author_user_id: userId, author_name: userName,
       subject_user_id: userId, subject_name: userName,
       staff_shift_id: shiftId, card_date: shiftDate,
       data: {}, files: [],
-    });
-    if (error) console.warn('[bp] createCheckinCard failed:', error.message);
+    }).select('id').single();
+    if (error || !card) { console.warn('[bp] createCheckinCard failed:', error?.message); return; }
+
+    // Copy checkin photo from shift-photos to bp-files
+    try {
+      const { data: sh } = await supabase.from('staff_shifts').select('photo_in_path').eq('id', shiftId).maybeSingle();
+      if ((sh as Row | null)?.photo_in_path) {
+        const srcPath = String((sh as Row).photo_in_path);
+        const { data: srcData } = await supabase.storage.from('shift-photos').download(srcPath);
+        if (srcData) {
+          const cardId = String((card as Row).id);
+          const destPath = `checkin/${cardId}/${randomUUID()}.jpg`;
+          const { error: upErr } = await supabase.storage.from('bp-files').upload(destPath, srcData, { contentType: 'image/jpeg' });
+          if (!upErr) {
+            const { data: branchRow } = await supabase.from('crm_branches').select('short_code').eq('id', BRANCH_ID).maybeSingle();
+            const branchCode = String((branchRow as Row | null)?.short_code ?? 'Б');
+            const autoName = bpFileName({ process: 'checkin', cardDate: shiftDate, subjectName: userName, branchCode, ext: 'jpg', existingNames: [] });
+            const fileEntry: Row = {
+              path: destPath, name: autoName || `Отметка_${userName}.jpg`, orig_name: srcPath.split('/').pop() ?? 'photo.jpg',
+              type: 'image/jpeg', kind: 'checkin_in',
+              uploaded_by: 'Система', uploaded_at: new Date().toISOString(),
+            };
+            await supabase.from('bp_cards').update({ files: [fileEntry] }).eq('id', cardId);
+          }
+        }
+      }
+    } catch (e) { console.error('[bp] createCheckinCard photo copy error:', e); }
   } catch (e) { console.warn('[bp] createCheckinCard error:', e); }
 }
 

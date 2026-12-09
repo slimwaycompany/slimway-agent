@@ -4,6 +4,8 @@ import { usePerm, useRole } from '../../../lib/permContext';
 import { showConfirm } from '../../../lib/confirm';
 import { toast } from '../../../lib/toast';
 import { type BpProcessConfig, type BpStage, type BpTransition, BP_STAGE_LABELS, BP_STAGE_COLORS, formatMoney } from './BpConfig';
+import { compressImage } from '../../../lib/compressImage';
+import FileThumbs, { type FileEntry } from '../../../components/FileThumbs';
 
 type Card = Record<string, unknown>;
 type Evt  = Record<string, unknown>;
@@ -85,7 +87,9 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
   async function uploadFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    const fd = new FormData(); fd.append('file', file);
+    const mode = ['z_report', 'shift_accept'].includes(cfg.key) ? 'scan' : 'photo';
+    const compressed = await compressImage(file, mode);
+    const fd = new FormData(); fd.append('file', compressed);
     setSending(true);
     const r = await fetch(`/kviz/api/bp/cards/${cardId}/files`, { method: 'POST', credentials: 'include', body: fd }).then(x => x.json());
     setSending(false);
@@ -114,6 +118,12 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
   });
 
   const files = (card?.files as Record<string, unknown>[] ?? []);
+  const fileEntries: FileEntry[] = files.map(f => ({
+    name: String(f.name ?? 'файл'),
+    url: String(f.url ?? ''),
+    download_url: f.download_url ? String(f.download_url) : undefined,
+    kind: f.kind ? String(f.kind) : undefined,
+  }));
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', zIndex: 1000, display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end' }}
@@ -164,16 +174,9 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
               {/* Files */}
               <div style={{ padding: '12px 20px', borderBottom: '1px solid var(--border)' }}>
                 <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text)', marginBottom: 8 }}>Файлы ({files.length})</div>
-                {files.map((f, i) => (
-                  <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 0', fontSize: 13 }}>
-                    <a href={String(f.url ?? '#')} target="_blank" rel="noreferrer" style={{ color: 'var(--primary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {String(f.name ?? 'файл')}
-                    </a>
-                    {canEdit && <button onClick={() => deleteFile(i)} style={{ background: 'none', border: 'none', color: 'var(--text-3)', cursor: 'pointer', fontSize: 16 }}>×</button>}
-                  </div>
-                ))}
+                <FileThumbs files={fileEntries} canDelete={canEdit} onDelete={deleteFile} />
                 {canEdit && (
-                  <label style={{ display: 'inline-block', marginTop: 6, cursor: 'pointer', color: 'var(--primary)', fontSize: 13, fontWeight: 600 }}>
+                  <label style={{ display: 'inline-block', marginTop: 8, cursor: 'pointer', color: 'var(--primary)', fontSize: 13, fontWeight: 600 }}>
                     + Прикрепить файл
                     <input ref={fileRef} type="file" accept=".jpg,.jpeg,.png,.webp,.heic,.pdf" style={{ display: 'none' }} onChange={uploadFile} />
                   </label>
@@ -265,7 +268,7 @@ function BpDataFields({ process, data, card }: { process: string; data: Record<s
         {data.left_early_minutes ? <Field label="Ушёл раньше" value={`${data.left_early_minutes} мин`} /> : null}
         {data.auto_closed ? <Field label="Закрыта" value="Автоматически" /> : null}
         {photoUrl
-          ? <div style={{ marginTop: 8 }}><img src={photoUrl} alt="Фото отметки" style={{ width: '100%', maxWidth: 280, borderRadius: 8 }} /></div>
+          ? <div style={{ marginTop: 8 }}><FileThumbs files={[{ name: 'Фото отметки', url: photoUrl, kind: 'checkin_in' }]} /></div>
           : isGapDate
             ? <div style={{ marginTop: 8, fontSize: 13, color: 'var(--text-2)', fontStyle: 'italic' }}>Фото не сохранено (сбой 04.12)</div>
             : null}

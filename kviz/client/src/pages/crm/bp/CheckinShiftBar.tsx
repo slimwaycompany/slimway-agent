@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { compressImage } from '../../../lib/compressImage';
 
 interface ShiftStatus {
   my_shift: { id: string; status: string; started_at: string } | null;
@@ -76,13 +77,19 @@ export default function CheckinShiftBar({ onRefresh }: { onRefresh: () => void }
     streamRef.current = null;
   }
 
-  function capturePhoto() {
+  async function capturePhoto() {
     if (!videoRef.current) return;
     const cv = document.createElement('canvas');
-    cv.width = 320; cv.height = 240;
-    cv.getContext('2d')?.drawImage(videoRef.current, 0, 0, 320, 240);
-    setPhoto(cv.toDataURL('image/jpeg', 0.7));
+    cv.width = videoRef.current.videoWidth || 320;
+    cv.height = videoRef.current.videoHeight || 240;
+    cv.getContext('2d')?.drawImage(videoRef.current, 0, 0, cv.width, cv.height);
     stopStream();
+    const dataUrl = cv.toDataURL('image/jpeg', 0.9);
+    const compressed = await compressImage(dataUrl, 'photo');
+    // read compressed back as dataURL
+    const reader = new FileReader();
+    reader.onload = () => setPhoto(reader.result as string);
+    reader.readAsDataURL(compressed);
   }
 
   function openModal() {

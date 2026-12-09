@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { usePerm } from '../../lib/permContext';
 import { useLive } from '../../lib/live';
 import { toast } from '../../lib/toast';
+import { compressImage } from '../../lib/compressImage';
 import PageHeader from '../../components/ui/PageHeader';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -401,8 +402,9 @@ export default function ChatsPage() {
 
   async function sendFile(file: File) {
     if (!activeChatId) return;
+    const compressed = await compressImage(file, 'photo');
     const fd = new FormData();
-    fd.append('file', file);
+    fd.append('file', compressed);
     fd.append('chat_id', activeChatId);
     setSending(true);
     const { ok, data } = await api('POST', '/kviz/api/chats/send-media', fd);

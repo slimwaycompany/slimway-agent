@@ -123,7 +123,7 @@ async function getCheckinHiddenPositions(): Promise<string[]> {
 // Upload base64 JPEG to shift-photos bucket
 export async function uploadPhoto(base64: string, userId: string, type: 'in' | 'out'): Promise<string> {
   const buf = Buffer.from(base64.replace(/^data:image\/\w+;base64,/, ''), 'base64');
-  if (buf.byteLength > 500_000) throw new Error('Фото слишком большое (макс. 500 КБ)');
+  if (buf.byteLength > 1_500_000) throw new Error('Фото слишком большое (макс. 1,5 МБ)');
 
   const today = yekToday();
   const hhmm  = yekHHMM(new Date());

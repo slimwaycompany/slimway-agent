@@ -43,6 +43,15 @@ Chrome-расширение: боковая панель рядом с чато�
 
 ## Сделано
 
+### 09.12.2026 · task 136 · Фикс дублей напоминаний EasyChat (~30 сообщений на клиентку)
+
+**`src/jobs/scriptologReminders.ts`:**
+- Корень: `trial_3h` имеет `send_at = now+60сек`, при повторном запуске через минуту строка уходила из `> now`-фильтра → повторное планирование. Итог: ~30 EasyChat-сообщений.
+- **Исправление**: load existing без фильтра по времени — пагинированная выборка по `visitId` чанками по 200 (`.in('fitbase_visit_id', chunk)` + `status IN ('scheduled','sent')`).
+- **Insert-first pattern**: сначала `INSERT` строки в БД, потом `scheduleMessage`; при `23505` (нарушение уникального индекса) → `dup_blocked++`, `continue`.
+- Orphan cancellation теперь только по строкам с `send_at > now` (`futureScheduled` map), чтобы не трогать уже отправленные.
+- Добавлено предупреждение при отсутствии индекса `script_reminders_dedupe_live` (приложение работает и без него через `scheduledMap`).
+
 ### 16.11.2026 · задача 48-4 · напоминание 24ч без подарка; отмена только после подтверждённого удаления
 
 - **`src/core/easychat.ts`**: добавлен `safeDeleteDelayed(token, delayedId)` → `'ok' | 'gone' | 'auth' | 'error'`; перехватывает ошибки `deleteDelayed`, логирует `error`-случай; DRY → `deleteDelayed` возвращает без броска → `'ok'`.

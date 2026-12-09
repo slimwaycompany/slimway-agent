@@ -3,6 +3,7 @@ import { useLive } from '../../lib/live';
 import { usePerm } from '../../lib/permContext';
 import { PermContext } from '../../lib/permContext';
 import { toast } from '../../lib/toast';
+import { compressImage } from '../../lib/compressImage';
 
 const EMOJIS = ['👍', '❤️', '🎉', '😂', '🔥'] as const;
 const KIND_LABEL: Record<string, string> = {
@@ -316,8 +317,9 @@ function PostForm({ onCreated, isMod }: { onCreated: () => void; isMod: boolean 
   const uploadFiles = async (fileList: FileList) => {
     setUploading(true);
     for (const f of Array.from(fileList)) {
+      const compressed = await compressImage(f, 'photo');
       const fd = new FormData();
-      fd.append('file', f);
+      fd.append('file', compressed);
       const r = await fetch('/kviz/api/feed/upload', { method: 'POST', credentials: 'include', body: fd });
       const d = await r.json();
       if (r.ok) setFiles(fs => [...fs, { path: d.path, name: d.name, type: d.type, size: d.size }]);

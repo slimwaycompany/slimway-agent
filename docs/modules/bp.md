@@ -46,7 +46,10 @@
 - **Checkin как BP-карточка**: при `POST /shifts/start` автоматически создаётся `bp_cards` с `process_key='checkin'`; при `POST /shifts/end` — карточка переводится в стадию `success`. Таким образом отметки на смене отражаются в канбан-доске.
 - **DnD-переходы**: если переход требует `requireComment` или `requireFile` — открывается модалка карточки вместо прямого перевода.
 - **Покупюрный счётчик**: `DENOMINATIONS = [20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50, 20, 10, 5, 2, 1]`; сумма считается клиентом и сервером независимо; расхождение с `shift.expected_cash` → `has_discrepancy: true`.
-- **Файлы**: хранятся в Supabase Storage `bp-files/{cardId}/{filename}`; в `bp_cards.files` — массив объектов `{name, url, size, uploaded_at}`.
+- **Файлы**: хранятся в Supabase Storage `bp-files/{cardId}/{filename}`; в `bp_cards.files` — массив объектов `{name, orig_name, url, download_url, size, kind, uploaded_at}`.
+- **Автоимя файла**: `bpFileName()` в `src/core/bpProcesses.ts` формирует `<Префикс>_<БрanchCode>_<DD.MM.YYYY>[_<Клиент>].<ext>`; ЗРС — оригинальное имя; дубли деduplicируются суффиксами _2, _3.
+- **compressImage**: клиентская библиотека `kviz/client/src/lib/compressImage.ts`; mode=photo (≤900 KB, 1600px), mode=scan (≤1 MB, 2200px); применяется во всех upload-точках кроме InBodyScanPage и TvScreenEditor.
+- **FileThumbs**: компонент `kviz/client/src/components/FileThumbs.tsx`; grid thumbnails + lightbox (Esc/←/→, скачать, удалить, PDF-iframe); бейджи kind (checkin_in/z_report/terminal).
 - **Реалтайм**: мутации шлют `emitLive({ topic: 'bp.changed' })`; доска слушает через `useLive(['bp.changed'])`.
 - **Права**: `bp.{process}` — создание и базовые действия; `bp.{process}_approve` — согласование и перевод в терминальные стадии.
 - **uuid**: `randomUUID()` из `crypto` (Node.js built-in) — `uuid` пакет не установлен.
@@ -56,6 +59,26 @@
 Процесс «Возвраты» (`bp.refunds`) управляется из того же `BpPage.tsx` в отдельном пункте навигации. API — в `src/http/crm.ts` (`/kviz/api/crm/refund-requests`). Это отдельный механизм (не через `bp_cards`), использует таблицы `crm_refund_requests`, `crm_refund_request_items`.
 
 ## Сделано
+
+### 09.12.2026 · task 136 · Фото отметки в карточке, FileThumbs, compressImage, автоимя файла, фикс дублей напоминаний
+
+**Сервер (`src/http/bp.ts`):**
+- `GET /api/bp/cards/:id` для process=checkin: бакет исправлен `staff-photos` → `shift-photos`.
+- `createCheckinCard()`: копирует фото смены из `shift-photos` в `bp-files/checkin/{cardId}/`, создаёт запись в `files[]` с `kind='checkin_in'` и авто-именем.
+- `POST /api/bp/cards/:id/files`: сохраняет `name` (авто) и `orig_name` (оригинальное); лимит поднят до 1,5 МБ.
+- `signFiles()`: возвращает `url` (inline) и `download_url` (с `{ download: name }`).
+- Лимит upload в `src/http/checkin.ts`: 500 KB → 1,5 MB.
+
+**Сервер (`src/core/bpProcesses.ts`):**
+- `bpFileName({ process, cardDate, subjectName, statementType, clientName, branchCode, ext, existingNames })` — чистая функция авто-именования файлов; ЗРС возвращает пустую строку (original).
+
+**Клиент:**
+- `kviz/client/src/lib/compressImage.ts` — новая библиотека; `compressImage(input, mode)` + `fmtBytes()`.
+- `kviz/client/src/components/FileThumbs.tsx` — новый компонент grid+lightbox.
+- `BpCardModal.tsx` — compress в `uploadFile()`, файлы через `<FileThumbs>`, фото отметки через `<FileThumbs>`.
+- `BpCreateModal.tsx` — compress перед upload.
+- `CheckinShiftBar.tsx` — compress в `capturePhoto()`.
+- `FeedPage.tsx`, `ChatsPage.tsx`, `ClientsPage.tsx`, `measure/ClientPage.tsx` — compress перед upload.
 
 ### 08.12.2026 · task 134 · Итог ровно/не ровно, фильтры, поля ЗРС, статьи расходов
 

@@ -3,6 +3,7 @@ import { apiGet, apiPost } from '../../../api';
 import { toast } from '../../../lib/toast';
 import { PermContext } from '../../../lib/permContext';
 import { type BpProcessConfig, DENOMINATIONS, formatMoney } from './BpConfig';
+import { compressImage, fmtBytes } from '../../../lib/compressImage';
 
 type Shift = Record<string, unknown>;
 
@@ -495,9 +496,18 @@ export default function BpCreateModal({ cfg, onClose, onCreated }: {
     const r = await apiPost('/api/bp/cards', body);
     if (r?.error) { setSending(false); toast.error(r.error); return; }
     const cardId = String(r.id ?? r.card?.id ?? '');
+    const proc = String(body.process ?? '');
+    const scanKinds = new Set(['z_report', 'terminal']);
     for (const { file, kind } of files) {
+      // scan mode for Z-report / shift acceptance files, photo for others
+      const mode = scanKinds.has(kind) || proc === 'z_report' || proc === 'shift_accept' ? 'scan' : 'photo';
+      const origSize = file.size;
+      const compressed = await compressImage(file, mode);
+      if (compressed.size < origSize) {
+        console.log(`[compress] ${file.name}: ${fmtBytes(origSize)} → ${fmtBytes(compressed.size)}`);
+      }
       const fd = new FormData();
-      fd.append('file', file);
+      fd.append('file', compressed, compressed.name);
       const fr = await fetch(`/kviz/api/bp/cards/${cardId}/files?kind=${kind}`, {
         method: 'POST', credentials: 'include', body: fd,
       });
