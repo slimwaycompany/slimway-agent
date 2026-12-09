@@ -157,9 +157,13 @@ const RPC_ERROR_MAP: Record<string, string> = {
 };
 
 function translateRpcError(msg: string): string {
+  if (msg.includes('NO_SALE_WAREHOUSE')) return 'У филиала нет склада витрины 0090';
   if (msg.includes('OUT_OF_STOCK')) {
-    const name = msg.split('OUT_OF_STOCK:')[1]?.split(/[\s,"]/)[0] ?? '';
-    return `Не хватает на складе${name ? ': ' + name : ''}`;
+    const after = msg.split('OUT_OF_STOCK:')[1] ?? '';
+    const m = after.match(/^(.+?)\s*\(на витрине (\d+(?:\.\d+)?)\)/);
+    if (m) return `Недостаточно на витрине: ${m[1]}, есть ${m[2]}`;
+    const name = after.split(/[\s,"]/)[0] ?? '';
+    return `Недостаточно на витрине${name ? ': ' + name : ''}`;
   }
   if (msg.includes('INSUFFICIENT_BALANCE')) {
     const wallet = msg.split('INSUFFICIENT_BALANCE:')[1]?.split(/[\s,"]/)[0] ?? '';
@@ -1197,7 +1201,7 @@ export function buildCrmRouter(): Router {
           const byWh: Record<string, number> = {};
           const whMap = moveMap.get(p.id);
           if (whMap) for (const [code, qty] of whMap) byWh[code] = qty;
-          return { ...p, stock_by_wh: byWh, prices_locked: lockedSet.has(p.id) };
+          return { ...p, stock_by_wh: byWh, stock: byWh['0090'] ?? 0, prices_locked: lockedSet.has(p.id) };
         }),
         warehouses,
         short_code: shortCode,
@@ -2308,11 +2312,34 @@ export function buildCrmRouter(): Router {
 
       const [planRes, stockRes] = await Promise.all([
         planIds.length ? supabase.from('crm_plans').select('id,price,is_free_booking').in('id', planIds) : { data: [] as any[], error: null },
-        productIds.length ? supabase.from('crm_product_stock').select('product_id,retail_price').in('product_id', productIds) : { data: [] as any[], error: null },
+        productIds.length ? supabase.from('crm_products').select('id,name,retail_price').in('id', productIds).eq('branch_id', BRANCH_ID) : { data: [] as any[], error: null },
       ]);
       const planPriceMap    = new Map((planRes.data || []).map((p: any) => [String(p.id), n0(p.price)]));
       const planFreeMap     = new Map((planRes.data || []).map((p: any) => [String(p.id), Boolean(p.is_free_booking)]));
-      const productPriceMap = new Map((stockRes.data || []).map((p: any) => [String(p.product_id), n0(p.retail_price)]));
+      const productPriceMap = new Map((stockRes.data || []).map((p: any) => [String(p.id), n0(p.retail_price)]));
+      const productNameMap  = new Map((stockRes.data || []).map((p: any) => [String(p.id), String(p.name ?? '')]));
+
+      // Pre-check 0090 stock before RPC
+      if (productIds.length) {
+        try {
+          type Row = Record<string, unknown>;
+          const { data: whRow } = await supabase.from('sklad_warehouses')
+            .select('id').eq('branch_id', BRANCH_ID).eq('code', '0090').maybeSingle();
+          const wh0090 = (whRow as Row | null)?.id ? String((whRow as Row).id) : null;
+          if (wh0090) {
+            const stock0090 = await skladStockMap([wh0090]);
+            for (const it of rawItems.filter(it => it.item_type === 'product')) {
+              const pid = String(it.product_id || '');
+              const qty = Math.max(1, Math.round(n0(it.qty)));
+              const available = stock0090.get(pid)?.get(wh0090) ?? 0;
+              if (available < qty) {
+                const name = productNameMap.get(pid) || 'товар';
+                res.status(400).json({ error: `Недостаточно на витрине: ${name}, есть ${available}` }); return;
+              }
+            }
+          }
+        } catch { /* sklad tables not ready — RPC will check */ }
+      }
 
       const items: Record<string, unknown>[] = [];
       for (const it of rawItems) {

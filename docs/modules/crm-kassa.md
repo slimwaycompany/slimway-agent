@@ -24,6 +24,11 @@
 
 ## Сделано
 
+### 09.12.2026 · task 134 ч.11 · Товары только со склада 0090
+- `KassaPage.tsx`: загрузка продуктов совместима с новым форматом `{ products }`, `stock = stock_by_wh['0090']`; `activeProducts` фильтрует только `is_active && stock > 0` — товары без витрины не показываются.
+- Checkout `crm.ts`: цена из `crm_products.retail_price` (не из вью `crm_product_stock`); предпроверка 0090 перед RPC → 400 «Недостаточно на витрине».
+- `translateRpcError`: `NO_SALE_WAREHOUSE:` + обновлён `OUT_OF_STOCK:` под новый формат SQL-135-B.
+
 ### 08.12.2026 · (коммит ниже) · hotfix · «Провести» возврат по заявке — 500
 **`src/http/crm.ts`** (`POST /kviz/api/crm/refund-requests/:id/execute`): payload для `crm_refund` был другой формы (branch_id, amount, fee_amount, без `shift_id`/`items`/`reason`/`created_by`), а `payments_plan` клиент никогда не заполняет → RPC падал → 500. Теперь payload собирается как в `POST /refund`: `shift_id` открытой смены (нет смены → 409), `items` = позиция заявки или все позиции продажи (`qty` полностью, `amount` = одобренная сумма, делится пропорционально `total`), `payments` = `payments_plan`, а если пуст — способы оплаты продажи из `crm_sale_payments` пропорционально (возврат тем способом, которым платили). Ошибки RPC → `translateRpcError`, 400 с понятным текстом. После возврата — `runAutomation` по клиенту.
 ### 04.12.2026 · 3f83e32 · task 126 ч1 · Открытие смены без ввода суммы

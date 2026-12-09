@@ -286,7 +286,11 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
   // Load plans, products and device types
   useEffect(() => {
     api('GET', '/kviz/api/crm/plans').then(({ data }) => { if (Array.isArray(data)) setPlans(data); });
-    api('GET', '/kviz/api/crm/products').then(({ data }) => { if (Array.isArray(data)) setProducts(data); });
+    api('GET', '/kviz/api/crm/products').then(({ data }) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const list: Product[] = Array.isArray(data) ? data : ((data as any)?.products ?? []);
+      setProducts(list.map(p => ({ ...p, stock: (p as any).stock_by_wh?.['0090'] ?? (p.stock ?? 0) })));
+    });
     api('GET', '/kviz/api/crm/device-types').then(({ data }) => { if (Array.isArray(data)) setDeviceTypes(data); });
   }, []);
 
@@ -426,7 +430,7 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
   const planSearchLc = planSearch.toLowerCase();
   const activePlans = plans.filter(p => p.is_active && p.kind === (tab === 'abonement' ? 'abonement' : 'service') &&
     (!planSearchLc || p.name.toLowerCase().includes(planSearchLc) || String(p.price).includes(planSearch)));
-  const activeProducts = products.filter(p => p.is_active);
+  const activeProducts = products.filter(p => p.is_active && p.stock > 0);
   const isGuest = client === 'guest';
   const noClient = client === null;
   const showProfileWarn = client !== null && client !== 'guest' && !client.profile_complete;

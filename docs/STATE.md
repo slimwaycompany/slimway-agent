@@ -12,7 +12,7 @@
 | Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 05.12.2026 | task 126.2: флаги maintenance/pz1 в app_system_flags, loadFlagsFromDb+setInterval 10 с, честные ошибки АЗ5 через Render |
 | Задачи (канбан) | `modules/tasks.md` | Спроектировать канбан и базу знаний | ⚪ | 04.12.2026 | спроектировано: один канбан, режимы постановщик/исполнитель/наблюдатель, механика и визуал Trello, колонки и метки — в Настройках; ТЗ 130 переписать |
 | База знаний и обучение | `modules/kb.md` | Спроектировать канбан и базу знаний | 🟢 | 05.12.2026 | task 132: 5 вкладок, типы статей, картинки/галерея/вложения, 40+ статей (оборудование, скрипты, обучение Хармози, регламенты/СОП/бланки) |
-| Склад | `modules/sklad.md` | Спроектировать модуль Склад | 🟡 | 08.12.2026 | task 134 (ч6–10): `src/http/sklad.ts` 8 эндпоинтов, 6 вкладок с Journal+DocForm, карточка товара с остатками по складам, SQL-135-A выполнен; ждёт SQL-135-B (Касса только с 0090) |
+| Склад | `modules/sklad.md` | Спроектировать модуль Склад | 🟡 | 09.12.2026 | task 134 ч.11: Касса только с 0090 — фильтр витрины, цена из crm_products, предпроверка, translateRpcError |
 | Агент воронки Fitbase | `modules/agent.md` | Агент и овчарка | 🟢 | 01.12.2026 | task 119: fitbase.disabled — все Fitbase-задачи уважают флаг; fitbaseSalesMirror — зеркало продаж каждые 15 мин |
 | Овчарка (окно уведомлений) | `modules/ovcharka.md` | Агент и овчарка | 🟢 | 19.11.2026 | task 72: sw.js не перехватывает navigate-запросы — FetchEvent network error исправлен |
 | Бизнес-процессы (BP) | `modules/bp.md` | CRM: касса | 🟢 | 09.12.2026 | task 136: фото отметки в бакете shift-photos (фикс), копирование фото в bp-files, FileThumbs, compressImage, авто-имя файла bpFileName(), download_url |
@@ -23,7 +23,7 @@
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 17.11.2026 | task 64: живой фон (blob-анимация), тени/стекло/покачивание, переходы слайдов, точки, прогресс, блик, вспышка, эффекты в редакторе |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
 | CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 03.12.2026 | task 125: заморозка клиента — кнопка в шапке КК, freeze/unfreeze эндпоинты, freeze_until в crm_clients; PlanWindow — бейдж «⏸ Пауза» |
-| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 08.12.2026 | hotfix: «Провести» возврат по заявке — payload crm_refund (смена, позиции, способы оплаты продажи) |
+| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 09.12.2026 | task 134 ч.11: товары только с 0090, цена из crm_products, предпроверка склада |
 | CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 04.12.2026 | task 128: emitLive на 6 booking-мутаций; SchedulePage stale-cache+prefetch; useLive обновляет открытый день |
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 04.12.2026 | task 128: refCache для funnels/lead-tags/lost-reasons/app-users/ad-sources; FunnelPage stale-while-revalidate + кеш лидов |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |
