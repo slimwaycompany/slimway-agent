@@ -67,6 +67,10 @@
 - **`qrcode`**: генерация base64 PNG QR-кода из URI.
 - **`kviz/client/src/pages/crm/SettingsPage.tsx`**: раздел «Безопасность» в группе «Моё» — `SecuritySection` (статус 2FA, QR при настройке, отключение).
 
+### 09.12.2026 · task 138 · Новое право reports.stock
+
+**`src/core/permissions.ts`**: в блок `reports` добавлено `reports.stock` (Отч. Остатки товаров, `view`). Доступ к `GET /kviz/api/sklad/stock-at` по `reports.stock` view ИЛИ `sklad.main` ИЛИ admin.
+
 ### 02.12.2026 · task 121 · Новые права: bp, reports.refunds, kb.edit
 
 **`src/core/permissions.ts`**: новый блок `bp` (Бизнес-процессы) с двумя строками: `bp.refunds` (Возвраты: создать заявку) и `bp.refunds_approve` (Согласование возвратов). `kassa.refunds` — проведение возврата в Кассе (ранее только admin, теперь право). `reports.refunds` добавлено в блок `reports`. `kb.edit` добавлено в блок `settings`. Все новые права добавлены в пресеты `branch_manager`, `company_manager`, `trainer_coach`.

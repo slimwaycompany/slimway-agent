@@ -190,7 +190,27 @@ export function buildSkladRouter(): Router {
       if (!docRes.data) { res.status(404).json({ error: 'Документ не найден' }); return; }
       const [wh92, wh97] = await Promise.all([whIdByCode('0092'), whIdByCode('0097')]);
       const kindD = String((docRes.data as Row).kind);
-      res.json({ ...docOut(docRes.data as Row, wh92, wh97), lines: ((linesRes.data as Row[]) ?? []).map(l => lineOut(l, kindD)) });
+      let costByProduct: Map<string, number> | null = null;
+      if (kindD === 'writeoff' && (docRes.data as Row).status === 'posted') {
+        try {
+          const { data: moves } = await supabase
+            .from('sklad_moves').select('product_id,qty,supply_id,crm_product_supplies(purchase_price)')
+            .eq('doc_id', req.params.id);
+          if (moves) {
+            costByProduct = new Map<string, number>();
+            for (const m of (moves as Row[])) {
+              const pid = String(m.product_id);
+              const pp = Number((m.crm_product_supplies as Row | null)?.purchase_price ?? 0);
+              costByProduct.set(pid, (costByProduct.get(pid) ?? 0) + Number(m.qty) * pp);
+            }
+          }
+        } catch { /* graceful — cost_sum stays null */ }
+      }
+      const lines = ((linesRes.data as Row[]) ?? []).map(l => ({
+        ...lineOut(l, kindD),
+        cost_sum: costByProduct?.get(String(l.product_id)) ?? null,
+      }));
+      res.json({ ...docOut(docRes.data as Row, wh92, wh97), lines });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -282,6 +302,119 @@ export function buildSkladRouter(): Router {
   });
 
   // ── Mark deleted ──────────────────────────────────────────────────────────────
+
+  // ── Stock at point-in-time (requires SQL-138: sklad_stock_at) ────────────────
+
+  r.get('/kviz/api/sklad/stock-at', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const hasStock = can(session, 'reports.stock', 'view');
+    const hasSklad = can(session, 'sklad.main', 'view');
+    if (!hasStock && !hasSklad && session.role !== 'admin') {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    try {
+      // Parse `at` (ISO, default = now)
+      const atParam = req.query.at as string | undefined;
+      const atTs = atParam ? new Date(atParam) : new Date();
+      if (isNaN(atTs.getTime())) { res.status(400).json({ error: 'Неверный формат at' }); return; }
+      const atIso = atTs.toISOString();
+      const isNow = Math.abs(atTs.getTime() - Date.now()) < 60_000;
+
+      // Call RPC
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('sklad_stock_at', { p_branch: BRANCH_ID, p_at: atIso });
+      if (rpcErr) {
+        const msg = rpcErr.message ?? '';
+        if (msg.includes('42883') || msg.includes('does not exist') || msg.includes('function')) {
+          res.status(503).json({ error: 'Не выполнен SQL-138' }); return;
+        }
+        res.status(500).json({ error: msg }); return;
+      }
+
+      // Enrich with product and warehouse info
+      const [productsRes, whRes] = await Promise.all([
+        supabase.from('crm_products').select('id,name,barcode,nomenclature,unit,purchase_price,retail_price').eq('branch_id', BRANCH_ID),
+        supabase.from('sklad_warehouses').select('id,code,name,sort').eq('branch_id', BRANCH_ID).order('sort'),
+      ]);
+      const branchRes = await supabase.from('crm_branches').select('short_code').eq('id', BRANCH_ID).maybeSingle();
+      const shortCode = String((branchRes.data as Row | null)?.short_code ?? '');
+      const prefix = shortCode ? `${shortCode}_` : '';
+
+      const productMap = new Map<string, Row>((productsRes.data as Row[] ?? []).map(p => [String(p.id), p]));
+      const whMap = new Map<string, Row>((whRes.data as Row[] ?? []).map(w => [String(w.id), { ...w, label: `${prefix}${w.code} · ${w.name}` }]));
+
+      // Parse filters
+      const whFilter = (req.query.warehouse_ids as string | undefined)?.split(',').filter(Boolean) ?? [];
+      const productQ = (req.query.product_q as string | undefined)?.toLowerCase() ?? '';
+      const withZero = req.query.with_zero === '1';
+
+      const rawRows = (rpcData as Row[] ?? []).filter(r => {
+        const qty = Number(r.qty ?? 0);
+        if (!withZero && qty <= 0) return false;
+        const wid = String(r.warehouse_id);
+        if (whFilter.length && !whFilter.includes(wid)) return false;
+        if (productQ) {
+          const p = productMap.get(String(r.product_id));
+          const haystack = `${p?.name ?? ''} ${p?.nomenclature ?? ''} ${p?.barcode ?? ''}`.toLowerCase();
+          if (!haystack.includes(productQ)) return false;
+        }
+        return true;
+      });
+
+      const rows = rawRows.map(r => {
+        const p = productMap.get(String(r.product_id)) ?? {} as Row;
+        const w = whMap.get(String(r.warehouse_id)) ?? {} as Row;
+        return {
+          product_id:   r.product_id,
+          warehouse_id: r.warehouse_id,
+          wh_code:      w.code,
+          wh_name:      w.name,
+          wh_label:     (w as Row & { label?: string }).label,
+          name:         p.name,
+          barcode:      p.barcode,
+          nomenclature: p.nomenclature,
+          unit:         p.unit,
+          purchase_price: Number(p.purchase_price ?? 0),
+          retail_price:   Number(p.retail_price ?? 0),
+          qty:          Number(r.qty ?? 0),
+        };
+      });
+
+      const warehouses = (whRes.data as Row[] ?? []).map(w => ({ id: w.id, code: w.code, name: w.name, label: `${prefix}${w.code} · ${w.name}` }));
+
+      // Discrepancy check if at ≈ now
+      let discrepancy: { count: number } | null = null;
+      if (isNow) {
+        try {
+          const { data: curStock } = await supabase.from('crm_product_supplies')
+            .select('product_id,warehouse_id,remaining').gt('remaining', 0).eq('branch_id', BRANCH_ID);
+          const curMap = new Map<string, number>();
+          for (const s of (curStock as Row[] ?? [])) {
+            const k = `${s.product_id}|${s.warehouse_id}`;
+            curMap.set(k, (curMap.get(k) ?? 0) + Number(s.remaining));
+          }
+          const rpcMap = new Map<string, number>();
+          for (const r2 of (rpcData as Row[] ?? [])) {
+            const k = `${r2.product_id}|${r2.warehouse_id}`;
+            rpcMap.set(k, (rpcMap.get(k) ?? 0) + Number(r2.qty));
+          }
+          let mismatch = 0;
+          const allKeys = new Set([...curMap.keys(), ...rpcMap.keys()]);
+          for (const k of allKeys) {
+            if (Math.abs((curMap.get(k) ?? 0) - (rpcMap.get(k) ?? 0)) > 0.001) {
+              mismatch++;
+              const [pid, wid] = k.split('|');
+              const pName = String(productMap.get(pid)?.name ?? pid);
+              console.warn(`[stock-at] mismatch ${pName} wh=${wid}: rpc=${rpcMap.get(k) ?? 0} cur=${curMap.get(k) ?? 0}`);
+            }
+          }
+          if (mismatch > 0) discrepancy = { count: mismatch };
+        } catch { /* ignore comparison error */ }
+      }
+
+      res.json({ rows, warehouses, discrepancy });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
 
   r.post('/kviz/api/sklad/docs/:id/delete', async (req, res) => {
     const session = await getSessionWithPerms(req);

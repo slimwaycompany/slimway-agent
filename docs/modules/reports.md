@@ -32,6 +32,22 @@
 
 ## Сделано (верхние записи)
 
+### 09.12.2026 · task 138 · 4 отдела, Остатки товаров, amountInWords
+
+**`kviz/client/src/pages/reports/ReportsPage.tsx`:**
+- `REPORT_COLUMNS` переработан с 5 на 4 колонки: «Отдел продаж», «Отдел маркетинга» (adminOnly), «Отдел контроля качества», «Отдел финансов» (adminOnly). Порядок и состав строго по ТЗ.
+- `ALL_SECTIONS_FLAT` — `Set` всех id; при инициализации `section` из URL/sessionStorage id не из множества сбрасывается в `null` → показывается доска (старые id `shifts`, `kassa-closings` больше не ломают страницу).
+- `openGroups`: стали localStorage; при наличии старых имён (ни одно из NEW_NAMES) — сбрасывается к дефолту `{Отдел продаж, Отдел контроля качества}`.
+- Добавлен `StockSection` (~150 строк) — Остатки на дату и время: фильтры (дата+время, склады-флажки, поиск, переключатель нулей), пивот-таблица с колонками складов, итого qty, суммы закупа и розницы; карточки для мобильных; две кнопки Excel («Документ для пересчёта» с пустыми Факт/Разница, «Excel как на экране»); жёлтый баннер расхождения.
+- Добавлены заглушки `rko` и `pko` («Раздел появится в ТЗ 139»).
+- Право: `reports.stock` (view) ИЛИ `sklad.main`.
+
+**`kviz/client/src/lib/amountInWords.ts`** (новый): `amountInWords(n)` — сумма прописью на русском. Корректный род: тысяча (ж.р. — одна/две), миллион (м.р. — один/два). Поддерживает миллиарды. Используется в `writeoffActHtml.ts` и `transferDocHtml.ts`.
+
+**`src/http/sklad.ts`:** новый эндпоинт `GET /kviz/api/sklad/stock-at` — вызывает RPC `sklad_stock_at(p_branch, p_at)` (SQL-138), обогащает `crm_products` + `sklad_warehouses`, фильтры warehouse_ids/product_q/with_zero; если RPC не найдена — 503 «Не выполнен SQL-138»; при `at ≈ now (±1 мин)` — проверяет расхождение с `crm_product_supplies.remaining`, пишет `console.warn`.
+
+**`src/core/permissions.ts`:** добавлено право `reports.stock` (Отч. Остатки товаров, view) в блок `reports`.
+
 ### 08.12.2026 · task 133.1 · Кнопка «Сменить кассира» в отчёте по продажам
 
 Отчёт «Продажи» (`SalesSection` в `ReportsPage.tsx`): у строки продажи кнопка ✎ рядом с кассиром → `Modal` со списком сотрудников. Сервер (`src/http/cash.ts`, только admin): `GET /kviz/api/reports/cashier-options` — имена Fitbase из `fin_staff.fitbase_name` (`getStaffMap`); `PATCH /kviz/api/reports/sales/:id/cashier` — проверяет имя по этому списку, меняет `crm_sales.cashier` и, если продажа из Fitbase, `fitbase_operations.cashier` + `cashier_manual=true` по `raw->>order_id`; пишет `crm_audit_log` (`action=cashier_change`). Отчёты «По кассирам», ЗП, план-факт подхватывают правку сразу.

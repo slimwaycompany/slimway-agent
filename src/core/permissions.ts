@@ -144,6 +144,7 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'reports.bp_shift_accept',        label: 'Отч. «Приёмы смены»',       kind: 'row' },
       { key: 'reports.bp_expense',             label: 'Отч. «ЗРС»',                kind: 'row' },
       { key: 'reports.bp_client_statement',    label: 'Отч. «Заявления клиентов»', kind: 'row' },
+      { key: 'reports.stock',                   label: 'Отч. Остатки товаров',       kind: 'row' },
     ],
   },
   ...(KVIZ_TAB_VISIBLE ? [{

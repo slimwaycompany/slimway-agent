@@ -1,8 +1,10 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { apiGet, apiPost, apiPatch } from '../../api';
 import { usePerm, useRole } from '../../lib/permContext';
 import { toast } from '../../lib/toast';
+import { transferDocHtml } from '../../lib/print/transferDocHtml';
+import { writeoffActHtml } from '../../lib/print/writeoffActHtml';
 
 type Warehouse = { id: string; code: string; kind: string; name: string; sort: number; label: string };
 type Product = { id: string; name: string; barcode: string | null; nomenclature: string | null; unit: string | null; retail_price: number | null; purchase_price: number | null };
@@ -36,6 +38,18 @@ function yekMonth(): [string, string] {
 
 // ── Journal ───────────────────────────────────────────────────────────────────
 
+function usePrintDoc() {
+  const ifrRef = useRef<HTMLIFrameElement>(null);
+  function printHtml(html: string) {
+    if (!ifrRef.current) return;
+    const ifr = ifrRef.current;
+    ifr.srcdoc = html;
+    ifr.onload = () => { ifr.contentWindow?.print(); ifr.onload = null; };
+  }
+  const iframe = <iframe ref={ifrRef} style={{ display: 'none' }} title="print" />;
+  return { printHtml, iframe };
+}
+
 function Journal({ kind, warehouses, canPost, canDelete, onNew }: {
   kind: string; warehouses: Warehouse[]; canPost: boolean; canDelete: boolean;
   onNew: () => void;
@@ -49,6 +63,8 @@ function Journal({ kind, warehouses, canPost, canDelete, onNew }: {
   const [loading, setLoading] = useState(false);
   const [openDoc, setOpenDoc] = useState<string | null>(null);
 
+  const { printHtml, iframe: printIframe } = usePrintDoc();
+
   const load = useCallback(async () => {
     setLoading(true);
     const data = await apiGet(`/api/sklad/docs?kind=${kind}&from=${dateFrom}&to=${dateTo}&q=${encodeURIComponent(q)}&deleted=${showDeleted ? 1 : 0}`);
@@ -56,6 +72,46 @@ function Journal({ kind, warehouses, canPost, canDelete, onNew }: {
     if (Array.isArray(data)) setDocs(data);
     else if (data?.error) toast.error(data.error);
   }, [kind, dateFrom, dateTo, q, showDeleted]);
+
+  const canPrintKind = kind === 'transfer' || kind === 'writeoff';
+  async function printDoc(docId: string, e: React.MouseEvent) {
+    e.stopPropagation();
+    const full = await apiGet(`/api/sklad/docs/${docId}`);
+    if (full?.error) { toast.error(full.error); return; }
+    const branchRes = await apiGet('/api/crm/branch');
+    const branchName = branchRes?.name ?? '';
+    const branchAddr = branchRes?.address ?? '';
+    const shortCode  = branchRes?.short_code ?? '';
+    if (kind === 'transfer') {
+      const whFrom = warehouses.find(w => w.id === full.wh_from_id);
+      const whTo   = warehouses.find(w => w.id === full.wh_to_id);
+      printHtml(transferDocHtml({
+        number: full.number, doc_date: full.doc_date, created_at: full.created_at,
+        created_by: full.created_by ?? '', wh_from_label: whFrom?.label ?? full.wh_from_id ?? '',
+        wh_to_label: whTo?.label ?? full.wh_to_id ?? '', comment: full.comment,
+        branch_name: branchName, branch_address: branchAddr, branch_short: shortCode,
+        lines: (full.lines ?? []).map((l: Record<string, unknown>) => ({
+          barcode: String(l.barcode ?? ''), name: String(l.product_name ?? ''),
+          nomenclature: l.nomenclature ? String(l.nomenclature) : null,
+          qty: Number(l.qty), price: l.price_out != null ? Number(l.price_out) : null,
+          unit: l.unit ? String(l.unit) : null,
+        })),
+        is_draft: full.status !== 'posted',
+      }));
+    } else {
+      const whLabel = warehouses.find(w => w.code === '0097')?.label ?? 'К списанию';
+      printHtml(writeoffActHtml({
+        number: full.number, doc_date: full.doc_date, created_by: full.created_by ?? '',
+        wh_label: whLabel, reason: full.reason ?? full.comment ?? '',
+        branch_name: branchName,
+        lines: (full.lines ?? []).map((l: Record<string, unknown>) => ({
+          name: String(l.product_name ?? ''), qty: Number(l.qty),
+          cost_sum: l.cost_sum != null ? Number(l.cost_sum) : null,
+          unit: l.unit ? String(l.unit) : null,
+        })),
+      }));
+    }
+  }
 
   useEffect(() => { load(); }, [load]);
 
@@ -92,6 +148,7 @@ function Journal({ kind, warehouses, canPost, canDelete, onNew }: {
 
       {loading && <div style={{ color: 'var(--text-2)', fontSize: 13 }}>Загрузка…</div>}
 
+      {printIframe}
       <div style={{ overflowX: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
           <thead>
@@ -101,6 +158,7 @@ function Journal({ kind, warehouses, canPost, canDelete, onNew }: {
               <th style={th}>Склад</th>
               <th style={th}>Комментарий</th>
               <th style={th}>Статус</th>
+              {canPrintKind && <th style={th}></th>}
             </tr>
           </thead>
           <tbody>
@@ -117,6 +175,12 @@ function Journal({ kind, warehouses, canPost, canDelete, onNew }: {
                     {STATUS_LABEL[d.status] ?? d.status}
                   </span>
                 </td>
+                {canPrintKind && (
+                  <td style={td}>
+                    <button onClick={e => printDoc(d.id, e)}
+                      style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 14, color: 'var(--text-2)', padding: '2px 4px', title: 'Печать' }}>🖨️</button>
+                  </td>
+                )}
               </tr>
             ))}
             {!docs.length && !loading && (
@@ -144,6 +208,7 @@ function DocForm({ docId, kind, warehouses, canPost, canDelete, onClose }: {
   docId?: string; kind: string; warehouses: Warehouse[]; canPost: boolean; canDelete: boolean;
   onClose: () => void;
 }) {
+  const { printHtml, iframe: printIframe } = usePrintDoc();
   const [doc, setDoc] = useState<Partial<SkladDoc>>({ kind, doc_date: new Date().toISOString().slice(0, 10) });
   const [lines, setLines] = useState<DocLine[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -344,6 +409,29 @@ function DocForm({ docId, kind, warehouses, canPost, canDelete, onClose }: {
       {isReadOnly && doc.status === 'posted' && canDelete && (
         <div style={{ paddingTop: 8, borderTop: '1px solid var(--border)' }}>
           <button onClick={markDelete} disabled={saving} style={{ ...btnSecondary, color: '#DC2626', borderColor: '#DC2626' }}>{saving ? '…' : 'Пометить на удаление'}</button>
+        </div>
+      )}
+
+      {/* Print button for transfer and writeoff */}
+      {docId && (kind === 'transfer' || kind === 'writeoff') && (
+        <div style={{ paddingTop: 8 }}>
+          {printIframe}
+          <button onClick={async () => {
+            const full = await apiGet(`/api/sklad/docs/${docId}`);
+            if (full?.error) { toast.error(full.error); return; }
+            const branchRes = await apiGet('/api/crm/branch');
+            const branchName = branchRes?.name ?? ''; const branchAddr = branchRes?.address ?? ''; const shortCode = branchRes?.short_code ?? '';
+            if (kind === 'transfer') {
+              const whFrom = warehouses.find(w => w.id === full.wh_from_id); const whTo = warehouses.find(w => w.id === full.wh_to_id);
+              printHtml(transferDocHtml({ number: full.number, doc_date: full.doc_date, created_at: full.created_at, created_by: full.created_by ?? '', wh_from_label: whFrom?.label ?? '', wh_to_label: whTo?.label ?? '', comment: full.comment, branch_name: branchName, branch_address: branchAddr, branch_short: shortCode,
+                lines: (full.lines ?? []).map((l: Record<string, unknown>) => ({ barcode: String(l.barcode ?? ''), name: String(l.product_name ?? ''), nomenclature: l.nomenclature ? String(l.nomenclature) : null, qty: Number(l.qty), price: l.price_out != null ? Number(l.price_out) : null, unit: l.unit ? String(l.unit) : null })),
+                is_draft: doc.status !== 'posted' }));
+            } else {
+              const whLabel = warehouses.find(w => w.code === '0097')?.label ?? 'К списанию';
+              printHtml(writeoffActHtml({ number: full.number, doc_date: full.doc_date, created_by: full.created_by ?? '', wh_label: whLabel, reason: full.reason ?? full.comment ?? '', branch_name: branchName,
+                lines: (full.lines ?? []).map((l: Record<string, unknown>) => ({ name: String(l.product_name ?? ''), qty: Number(l.qty), cost_sum: l.cost_sum != null ? Number(l.cost_sum) : null, unit: l.unit ? String(l.unit) : null })) }));
+            }
+          }} style={btnSecondary}>🖨️ Печать {kind === 'writeoff' ? 'акта' : ''}</button>
         </div>
       )}
 

@@ -35,7 +35,7 @@ interface SalesData {
   ops: SalesOp[];
 }
 
-type Section = 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'trial-peak' | 'dietitian' | 'dietitian_work' | 'refunds' | 'bp-checkin' | 'bp-z-report' | 'bp-shift-accept' | 'bp-expense' | 'bp-client-statement';
+type Section = 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'trial-peak' | 'dietitian' | 'dietitian_work' | 'refunds' | 'bp-checkin' | 'bp-z-report' | 'bp-shift-accept' | 'bp-expense' | 'bp-client-statement' | 'stock' | 'rko' | 'pko';
 
 interface TbuPeriod {
   label: string; from: string; to: string;
@@ -93,58 +93,57 @@ const monthStart = today.slice(0, 7) + '-01';
 
 const REPORT_COLUMNS: { title: string; adminOnly: boolean; items: { id: Section; label: string; desc: string; adminOnly: boolean }[] }[] = [
   {
-    title: 'Менеджер', adminOnly: false,
+    title: 'Отдел продаж', adminOnly: false,
     items: [
-      { id: 'tasks',   label: 'Задачи',       desc: 'Выполнение задач по периоду',     adminOnly: false },
-      { id: 'control',  label: 'Контроль 5п',        desc: '5 стандартов работы менеджеров',  adminOnly: true  },
-      { id: 'control2', label: 'Контроль 2.0 (тест)', desc: 'Линейки ролей, пункты, оплата',   adminOnly: true  },
+      { id: 'sales',           label: 'Отчёт по продажам',      desc: 'Операции, разбивка по кассиру/менеджеру', adminOnly: true },
+      { id: 'renewals',        label: 'Отчёт по продлениям',    desc: 'Новые, продления, вернулись',             adminOnly: true },
+      { id: 'plan-fact',       label: 'План-факт (срез)',        desc: 'Срез на дату, план по шагам',             adminOnly: true },
+      { id: 'trial-peak',      label: 'Пик пробных',            desc: 'Когда больше всего пробных',              adminOnly: true },
+      { id: 'measures',        label: 'Отчёт по замерам тела',  desc: 'Список замеров, фильтры, Excel',          adminOnly: false },
+      { id: 'inbody',          label: 'Отчёт по InBody',        desc: 'Клиенты с тестами, динамика',             adminOnly: false },
+      { id: 'studio',          label: 'Результаты студии',       desc: 'Счётчики и таблица клиенток',             adminOnly: false },
+      { id: 'dietitian',       label: 'Диетолог — клиенты',     desc: 'Список клиентов, заметки, теги',          adminOnly: false },
     ],
   },
   {
-    title: 'Продажи', adminOnly: false,
+    title: 'Отдел маркетинга', adminOnly: true,
     items: [
-      { id: 'sales',           label: 'Отчёт по продажам', desc: 'Операции Fitbase, разбивка',      adminOnly: true },
-      { id: 'renewals',        label: 'Продления',          desc: 'Новые, продления, вернулись',      adminOnly: true },
-      { id: 'plan-fact',       label: 'План-факт (срез)',   desc: 'Срез на дату, план по шагам',      adminOnly: true },
-      { id: 'payroll',         label: 'Зарплата',           desc: 'Расчёт зарплаты сотрудников',      adminOnly: true },
-      { id: 'tbu',             label: 'ТБУ',               desc: 'Точка безубыточности, каскад',     adminOnly: true },
+      { id: 'fact-day',      label: 'Факт дня',          desc: 'Что произошло в период',               adminOnly: true },
+      { id: 'day-rhythm',    label: 'Дневной такт',      desc: 'Судьба лидов периода',                 adminOnly: true },
+      { id: 'daily-metrics', label: 'Метрики по дням',   desc: 'Воронка и продажи по дням месяца',     adminOnly: true },
+      { id: 'occupancy',     label: 'Занятия и загруженность', desc: 'Сетка день × час, фильтры',      adminOnly: true },
     ],
   },
   {
-    title: 'Клиенты', adminOnly: false,
+    title: 'Отдел контроля качества', adminOnly: false,
     items: [
-      { id: 'measures',       label: 'Отчёт по замерам тела',  desc: 'Список замеров, фильтры, Excel',     adminOnly: false },
-      { id: 'inbody',         label: 'Отчёт по InBody',        desc: 'Клиенты с тестами, динамика',        adminOnly: false },
-      { id: 'studio',         label: 'Результаты студии',       desc: 'Счётчики и таблица клиенток',        adminOnly: false },
-      { id: 'dietitian',      label: 'Диетолог — клиенты',     desc: 'Список клиентов, заметки, теги',     adminOnly: false },
-      { id: 'dietitian_work', label: 'Диетолог — работа',      desc: 'Статистика по диетологам за период', adminOnly: false },
-      { id: 'occupancy',      label: 'Занятия и загруженность', desc: 'Сетка день × час, фильтры',         adminOnly: true },
+      { id: 'bp-checkin',          label: 'Отметки на смене',     desc: 'Смены, опоздания, ранний уход',          adminOnly: false },
+      { id: 'bp-z-report',         label: 'Z-отчёты',             desc: 'Суммы, расхождения, доработки',          adminOnly: false },
+      { id: 'bp-shift-accept',     label: 'Приём смены',          desc: 'Купюрник, пересчёт, разница',            adminOnly: false },
+      { id: 'bp-client-statement', label: 'Заявления клиентов',   desc: 'От кого, статус, кто разобрал',          adminOnly: false },
+      { id: 'refunds',             label: 'Возвраты',             desc: 'Выполненные и отклонённые заявки',        adminOnly: false },
+      { id: 'tasks',               label: 'Задачи',               desc: 'Выполнение задач по периоду',             adminOnly: false },
+      { id: 'dietitian_work',      label: 'Диетолог — работа',    desc: 'Статистика по диетологам за период',     adminOnly: false },
+      { id: 'control',             label: 'Контроль 5п',          desc: '5 стандартов работы менеджеров',         adminOnly: true },
+      { id: 'control2',            label: 'Контроль 2.0 (тест)',  desc: 'Линейки ролей, пункты, оплата',          adminOnly: true },
+      { id: 'stock',               label: 'Остатки товаров',      desc: 'Остаток на дату и время, Excel',         adminOnly: false },
     ],
   },
   {
-    title: 'Маркетинг', adminOnly: true,
+    title: 'Отдел финансов', adminOnly: true,
     items: [
-      { id: 'fact-day',      label: 'Факт дня',           desc: 'Что произошло в период',                  adminOnly: true },
-      { id: 'day-rhythm',    label: 'Дневной такт',       desc: 'Судьба лидов периода',                    adminOnly: true },
-      { id: 'daily-metrics', label: 'Метрики по дням',    desc: 'Воронка и продажи по дням месяца',         adminOnly: true },
-      { id: 'trial-peak',    label: 'Пик пробных',        desc: 'Когда больше всего пробных записано и пришло', adminOnly: true },
-    ],
-  },
-  {
-    title: 'Бизнес-процессы', adminOnly: false,
-    items: [
-      { id: 'bp-checkin',          label: 'Отметки на смене',     desc: 'Смены, опоздания, ранний уход, стадии',   adminOnly: false },
-      { id: 'bp-z-report',         label: 'Закрытия смен (Z)',    desc: 'Суммы, расхождения, доработки',           adminOnly: false },
-      { id: 'bp-shift-accept',     label: 'Приёмы смены',         desc: 'Купюрник, пересчёт, разница',             adminOnly: false },
-      { id: 'bp-expense',          label: 'ЗРС — расходы',        desc: 'Суммы заявок, одобренные, закрывашки',    adminOnly: false },
-      { id: 'bp-client-statement', label: 'Заявления клиентов',   desc: 'От кого, статус, кто разобрал',           adminOnly: false },
-      { id: 'refunds',             label: 'Возвраты',             desc: 'Выполненные и отклонённые заявки',         adminOnly: false },
+      { id: 'payroll',    label: 'Зарплата',      desc: 'Расчёт зарплаты сотрудников',    adminOnly: true },
+      { id: 'tbu',        label: 'ТБУ',           desc: 'Точка безубыточности, каскад',   adminOnly: true },
+      { id: 'bp-expense', label: 'ЗРС — расходы', desc: 'Суммы заявок, одобренные',       adminOnly: false },
+      { id: 'rko',        label: 'РКО',           desc: 'Расходные кассовые ордера',      adminOnly: true },
+      { id: 'pko',        label: 'ПКО',           desc: 'Приходные кассовые ордера',      adminOnly: true },
     ],
   },
 ];
 
 // flat list for header title lookup
 const ALL_SECTIONS = REPORT_COLUMNS.flatMap(c => c.items);
+const ALL_SECTIONS_FLAT = new Set(ALL_SECTIONS.map(s => s.id));
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
@@ -154,16 +153,25 @@ export default function ReportsPage() {
   const [section, setSection] = useState<Section | null>(() => {
     try {
       const urlSec = new URLSearchParams(window.location.search).get('section') as Section | null;
-      if (urlSec) return urlSec;
-      return (sessionStorage.getItem('reports-section') as Section | null) ?? null;
+      if (urlSec && ALL_SECTIONS_FLAT.has(urlSec)) return urlSec;
+      const saved = sessionStorage.getItem('reports-section') as Section | null;
+      if (saved && ALL_SECTIONS_FLAT.has(saved)) return saved;
+      return null;
     } catch { return null; }
   });
   const [role, setRole] = useState<string>('manager');
   const [openGroups, setOpenGroups] = useState<Set<string>>(() => {
+    const NEW_NAMES = new Set(['Отдел продаж', 'Отдел маркетинга', 'Отдел контроля качества', 'Отдел финансов']);
+    const DEFAULT = new Set(['Отдел продаж', 'Отдел контроля качества']);
     try {
       const saved = localStorage.getItem(LS_OPEN_GROUPS);
-      return saved ? new Set(JSON.parse(saved) as string[]) : new Set(['Менеджер', 'Клиенты']);
-    } catch { return new Set(['Менеджер', 'Клиенты']); }
+      if (saved) {
+        const arr = JSON.parse(saved) as string[];
+        // If none of the saved names are from new column titles, use default
+        if (arr.some(n => NEW_NAMES.has(n))) return new Set(arr.filter(n => NEW_NAMES.has(n)));
+      }
+    } catch {}
+    return DEFAULT;
   });
 
   function toggleGroup(title: string) {
@@ -260,6 +268,9 @@ export default function ReportsPage() {
       {section === 'bp-shift-accept'     && <BpReportSection process="shift_accept" />}
       {section === 'bp-expense'          && <BpReportSection process="expense" />}
       {section === 'bp-client-statement' && <BpReportSection process="client_statement" />}
+      {section === 'stock'               && <StockSection />}
+      {section === 'rko'                 && <div style={s.section}><div style={s.empty}>Раздел появится в ТЗ 139</div></div>}
+      {section === 'pko'                 && <div style={s.section}><div style={s.empty}>Раздел появится в ТЗ 139</div></div>}
     </div>
   );
 }
@@ -4912,6 +4923,229 @@ function RefundsSection() {
               </tbody>
             </table>
           </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ── Stock section ─────────────────────────────────────────────────────────────
+
+interface StockRow {
+  product_id: string; warehouse_id: string; wh_code: string; wh_name: string; wh_label: string;
+  name: string; barcode: string | null; nomenclature: string | null; unit: string | null;
+  purchase_price: number; retail_price: number; qty: number;
+}
+interface StockWh { id: string; code: string; name: string; label: string }
+
+function yekNow(): { date: string; time: string } {
+  const d = new Date(Date.now() + 5 * 3600_000);
+  return {
+    date: d.toISOString().slice(0, 10),
+    time: `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`,
+  };
+}
+
+function StockSection() {
+  const now = yekNow();
+  const [atDate, setAtDate] = useState(now.date);
+  const [atTime, setAtTime] = useState(now.time);
+  const [warehouses, setWarehouses] = useState<StockWh[]>([]);
+  const [selWh, setSelWh] = useState<Set<string>>(new Set());
+  const [productQ, setProductQ] = useState('');
+  const [withZero, setWithZero] = useState(false);
+  const [rows, setRows] = useState<StockRow[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState('');
+  const [discrepancy, setDiscrepancy] = useState<{ count: number } | null>(null);
+
+  useEffect(() => {
+    fetch('/kviz/api/sklad/warehouses', { credentials: 'include' })
+      .then(r => r.ok ? r.json() : [])
+      .then((data: StockWh[]) => {
+        if (!Array.isArray(data)) return;
+        setWarehouses(data);
+        setSelWh(new Set(data.map(w => w.id)));
+      }).catch(() => {});
+  }, []);
+
+  async function load() {
+    setLoading(true); setErr(''); setDiscrepancy(null);
+    try {
+      const at = new Date(`${atDate}T${atTime}:00+05:00`).toISOString();
+      const whIds = [...selWh].join(',');
+      const params = new URLSearchParams({ at, warehouse_ids: whIds, product_q: productQ, with_zero: withZero ? '1' : '0' });
+      const r = await fetch(`/kviz/api/sklad/stock-at?${params}`, { credentials: 'include' });
+      const d = await r.json();
+      if (!r.ok) { setErr(d.error ?? 'Ошибка'); setRows(null); return; }
+      setRows(d.rows ?? []);
+      setDiscrepancy(d.discrepancy ?? null);
+    } catch (e) { setErr(String(e)); }
+    finally { setLoading(false); }
+  }
+
+  // Pivot: group rows by product, columns = selected warehouses
+  const selWhList = warehouses.filter(w => selWh.has(w.id));
+  interface PivotRow { product_id: string; name: string; barcode: string | null; nomenclature: string | null; unit: string | null; purchase_price: number; retail_price: number; qty_by_wh: Record<string, number>; total_qty: number; total_cost: number; total_retail: number }
+  const pivoted = useMemo<PivotRow[]>(() => {
+    if (!rows) return [];
+    const map = new Map<string, PivotRow>();
+    for (const r of rows) {
+      if (!map.has(r.product_id)) map.set(r.product_id, { product_id: r.product_id, name: r.name, barcode: r.barcode, nomenclature: r.nomenclature, unit: r.unit, purchase_price: r.purchase_price, retail_price: r.retail_price, qty_by_wh: {}, total_qty: 0, total_cost: 0, total_retail: 0 });
+      const p = map.get(r.product_id)!;
+      p.qty_by_wh[r.warehouse_id] = (p.qty_by_wh[r.warehouse_id] ?? 0) + r.qty;
+      p.total_qty += r.qty;
+      p.total_cost   += r.qty * r.purchase_price;
+      p.total_retail += r.qty * r.retail_price;
+    }
+    return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+  }, [rows]);
+
+  const totals = useMemo(() => ({ qty: pivoted.reduce((s, r) => s + r.total_qty, 0), cost: pivoted.reduce((s, r) => s + r.total_cost, 0), retail: pivoted.reduce((s, r) => s + r.total_retail, 0) }), [pivoted]);
+
+  function fmtMon(n: number) { return n.toLocaleString('ru', { maximumFractionDigits: 2 }) + ' ₸'; }
+
+  function downloadExcel(forRecount: boolean) {
+    const dateLabel = `${atDate.split('-').reverse().join('.')} ${atTime}`;
+    const wb = XLSX.utils.book_new();
+    if (forRecount) {
+      const header = ['№', 'Код', 'Номенклатура', 'Ед.', 'Склад', 'Кол-во по учёту', 'Факт', 'Разница', 'Примечание'];
+      const data: (string | number | null)[][] = [header];
+      let idx = 1;
+      for (const p of pivoted) {
+        for (const w of selWhList) {
+          const qty = p.qty_by_wh[w.id] ?? 0;
+          if (!withZero && qty === 0) continue;
+          data.push([idx++, p.barcode ?? '', p.name, p.unit ?? 'шт', w.label, qty, null, null, null]);
+        }
+      }
+      data.push(['', '', '', '', '', '', '', '', '']);
+      data.push(['Пересчитал: ____________________', '', '', '', 'Проверил: ____________________', '', '', 'Дата: ____________', '']);
+      const ws = XLSX.utils.aoa_to_sheet(data);
+      ws['!cols'] = [{ wch: 5 }, { wch: 14 }, { wch: 36 }, { wch: 6 }, { wch: 20 }, { wch: 15 }, { wch: 10 }, { wch: 12 }, { wch: 20 }];
+      ws['!pageSetup'] = { orientation: 'landscape', paperSize: 9, fitToWidth: 1, fitToHeight: 0 };
+      ws['!printTitles'] = { rows: { s: 0, e: 0 } };
+      XLSX.utils.sheet_add_aoa(ws, [[`Остатки товаров на ${dateLabel}`]], { origin: { r: -1, c: 0 } });
+      XLSX.utils.book_append_sheet(wb, ws, 'Остатки');
+      XLSX.writeFile(wb, `Остатки_Б2_${atDate.split('-').reverse().join('.')}.xlsx`);
+    } else {
+      const header: (string)[] = ['№', 'Код', 'Номенклатура', 'Ед.', ...selWhList.map(w => w.code), 'Итого кол-во', 'Сумма закуп', 'Сумма розница'];
+      const data: (string | number | null)[][] = [header];
+      pivoted.forEach((p, i) => {
+        data.push([i + 1, p.barcode ?? '', p.name, p.unit ?? 'шт', ...selWhList.map(w => p.qty_by_wh[w.id] ?? 0), p.total_qty, p.total_cost, p.total_retail]);
+      });
+      data.push(['', '', 'Итого', '', ...selWhList.map(w => pivoted.reduce((s, p) => s + (p.qty_by_wh[w.id] ?? 0), 0)), totals.qty, totals.cost, totals.retail]);
+      const ws = XLSX.utils.aoa_to_sheet(data);
+      XLSX.utils.book_append_sheet(wb, ws, 'Остатки');
+      XLSX.writeFile(wb, `Остатки_${atDate}.xlsx`);
+    }
+  }
+
+  const isMob = typeof window !== 'undefined' && window.innerWidth <= 640;
+
+  return (
+    <div style={s.section}>
+      {/* Filters */}
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text-2)' }}>На дату и время
+          <div style={{ display: 'flex', gap: 4 }}>
+            <input type="date" value={atDate} onChange={e => setAtDate(e.target.value)} style={s.dateInp} />
+            <input type="time" value={atTime} onChange={e => setAtTime(e.target.value)} style={{ ...s.dateInp, width: 90 }} />
+          </div>
+        </label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text-2)' }}>Склады
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {warehouses.map(w => (
+              <label key={w.id} style={{ display: 'flex', gap: 3, alignItems: 'center', fontSize: 12, cursor: 'pointer' }}>
+                <input type="checkbox" checked={selWh.has(w.id)} onChange={e => setSelWh(prev => { const n = new Set(prev); e.target.checked ? n.add(w.id) : n.delete(w.id); return n; })} />
+                {w.code}
+              </label>
+            ))}
+          </div>
+        </label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text-2)' }}>Номенклатура
+          <input placeholder="Поиск" value={productQ} onChange={e => setProductQ(e.target.value)} style={{ ...s.dateInp, width: 160 }} />
+        </label>
+        <label style={{ display: 'flex', gap: 4, alignItems: 'center', fontSize: 12, color: 'var(--text-2)', cursor: 'pointer' }}>
+          <input type="checkbox" checked={withZero} onChange={e => setWithZero(e.target.checked)} /> Нулевые
+        </label>
+        <button style={s.loadBtn} onClick={load} disabled={loading}>{loading ? '...' : 'Сформировать'}</button>
+      </div>
+
+      {err && <div style={{ background: 'var(--danger-soft)', border: '1px solid var(--danger)', borderRadius: 8, padding: '8px 12px', color: 'var(--danger)', fontSize: 13, marginBottom: 10 }}>{err}</div>}
+
+      {discrepancy && discrepancy.count > 0 && (
+        <div style={{ background: '#FEF3C7', border: '1px solid #F59E0B', borderRadius: 8, padding: '8px 12px', fontSize: 13, marginBottom: 10, color: '#92400E' }}>
+          ⚠️ История движения не сходится с текущим остатком по {discrepancy.count} позициям. Смотрите лог сервера.
+        </div>
+      )}
+
+      {rows !== null && rows.length === 0 && !loading && (
+        <div style={s.empty}>Нет данных за выбранный период</div>
+      )}
+
+      {rows !== null && pivoted.length > 0 && (
+        <>
+          {/* Excel buttons */}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+            <button style={s.csvBtn} onClick={() => downloadExcel(true)}>📄 Документ для пересчёта (Excel)</button>
+            <button style={s.csvBtn} onClick={() => downloadExcel(false)}>Excel (как на экране)</button>
+          </div>
+
+          {!isMob ? (
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                <thead>
+                  <tr style={{ background: 'var(--surface-2)', borderBottom: '2px solid var(--border)' }}>
+                    <th style={{ ...s.th8, width: 32 }}>№</th>
+                    <th style={s.th8}>Код</th>
+                    <th style={s.th8}>Номенклатура</th>
+                    <th style={s.th8}>Ед.</th>
+                    {selWhList.map(w => <th key={w.id} style={{ ...s.th8, textAlign: 'right' }}>{w.code}</th>)}
+                    <th style={{ ...s.th8, textAlign: 'right' }}>Итого кол-во</th>
+                    <th style={{ ...s.th8, textAlign: 'right' }}>Сумма закуп</th>
+                    <th style={{ ...s.th8, textAlign: 'right' }}>Сумма розница</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pivoted.map((p, i) => (
+                    <tr key={p.product_id} style={{ borderBottom: '1px solid var(--border)', background: i % 2 ? 'var(--surface-2)' : undefined }}>
+                      <td style={{ ...s.td8, textAlign: 'center' }}>{i + 1}</td>
+                      <td style={s.td8}>{p.barcode ?? '—'}</td>
+                      <td style={s.td8}>{p.name}{p.nomenclature ? <span style={{ color: 'var(--text-3)', fontSize: 11 }}> ({p.nomenclature})</span> : null}</td>
+                      <td style={s.td8}>{p.unit ?? '—'}</td>
+                      {selWhList.map(w => <td key={w.id} style={{ ...s.td8, textAlign: 'right' }}>{p.qty_by_wh[w.id] ?? 0}</td>)}
+                      <td style={{ ...s.td8, textAlign: 'right', fontWeight: 600 }}>{p.total_qty}</td>
+                      <td style={{ ...s.td8, textAlign: 'right' }}>{fmtMon(p.total_cost)}</td>
+                      <td style={{ ...s.td8, textAlign: 'right' }}>{fmtMon(p.total_retail)}</td>
+                    </tr>
+                  ))}
+                  <tr style={{ borderTop: '2px solid var(--border)', fontWeight: 700, background: 'var(--surface-2)' }}>
+                    <td colSpan={4} style={s.td8}>Итого</td>
+                    {selWhList.map(w => <td key={w.id} style={{ ...s.td8, textAlign: 'right' }}>{pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0), 0)}</td>)}
+                    <td style={{ ...s.td8, textAlign: 'right' }}>{totals.qty}</td>
+                    <td style={{ ...s.td8, textAlign: 'right' }}>{fmtMon(totals.cost)}</td>
+                    <td style={{ ...s.td8, textAlign: 'right' }}>{fmtMon(totals.retail)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {pivoted.map(p => (
+                <div key={p.product_id} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: '10px 12px' }}>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>{p.name}</div>
+                  {p.nomenclature && <div style={{ fontSize: 11, color: 'var(--text-2)' }}>{p.nomenclature}</div>}
+                  <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 4, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                    {selWhList.filter(w => p.qty_by_wh[w.id]).map(w => (
+                      <span key={w.id}>{w.code}: {p.qty_by_wh[w.id]}</span>
+                    ))}
+                  </div>
+                  <div style={{ marginTop: 4, fontSize: 12, fontWeight: 600 }}>Итого: {p.total_qty} {p.unit ?? ''} · {fmtMon(p.total_retail)}</div>
+                </div>
+              ))}
+            </div>
+          )}
         </>
       )}
     </div>
