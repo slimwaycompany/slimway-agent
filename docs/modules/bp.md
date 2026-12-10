@@ -60,6 +60,23 @@
 
 ## Сделано
 
+### 10.12.2026 · task 139.2 · Триггеры заявлений при переходе в «Успех»
+
+**`src/http/bp.ts`** (`PATCH /kviz/api/bp/cards/:id/move`): при переводе `client_statement` → `success` выполняется действие по `statement_type` ровно один раз (guard `!cardData.applied_at`). Требуется право `bp.client_statement_approve`. При ошибке карточка НЕ переводится в `success` (возвращается 400).
+
+| `statement_type` | Действие |
+|---|---|
+| `freeze` | RPC `crm_plan_freeze` для всех планов клиента в статусах `active`/`not_activated`; обновляет `crm_clients.freeze_until` |
+| `transfer` | Списывает `sessionsToTransfer` с исходного плана, создаёт новый `crm_client_plans` (source='manual') для получателя; заполняет `transferred_from_plan_id`/`transferred_to_plan_id` |
+| `refund` | Создаёт запись в `crm_refund_requests`, сохраняет `refund_request_id` в `data` карточки |
+| `complaint`, `other` | Без действий |
+
+После успешного действия в `card.data` добавляются `applied_at`, `applied_by`, `apply_result='ok'`.
+
+**Таблицы:** `crm_client_plans` — `transferred_from_plan_id uuid`, `transferred_to_plan_id uuid` (SQL-139.2).
+
+**Также:** `GET /kviz/api/crm/clients/:id/bp` — список `bp_cards` и `crm_refund_requests` по клиенту (JSONB-поиск по `data->>'client_id'` и `data->>'recipient_client_id'`); право `crm.view_client`.
+
 ### 10.12.2026 · task 139 · Кнопка «Создать РКО» в карточке ЗРС
 
 **`kviz/client/src/pages/crm/bp/BpCardModal.tsx`**: в разделе `expense` при стадии `approved` и `pay_kind === 'cash'` и наличии права `finance.rko` (edit) появляется кнопка «Создать РКО». Открывает `CashDocsJournal` в боковом оверлее с предзаполненными: сумма из карточки, получатель = `subject_name` ЗРС, основание = «Расход по ЗРС № N: цель», `expense_card_id`.

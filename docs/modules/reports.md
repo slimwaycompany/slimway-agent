@@ -32,6 +32,17 @@
 
 ## Сделано (верхние записи)
 
+### 10.12.2026 · task 139.2 · Провал в сотрудника в «Работе диетолога»; попап заметок клиента
+
+**`src/http/crm.ts`**:
+- `GET /kviz/api/crm/reports/dietitian/work` — исправлены фильтры заметок: добавлены `branch_id` и `is_deleted=false`; добавлена колонка `clients_with_work` в сводку.
+- `GET /kviz/api/crm/reports/dietitian/work/:userId?from&to` — детальный список клиентов с заметками: `client_id`, `client_name`, `client_phone`, `notes_count`, `last_note_at`, `last_note_text` (120 символов), `notes[]`. Права: `reports.dietitian_work`; без edit-права — только своя строка.
+
+**`kviz/client/src/pages/reports/ReportsPage.tsx`** (`DietitianWorkSection`):
+- 3 состояния: сводная таблица → провал в сотрудника (per-client) → детальные заметки клиента.
+- Клик по строке сотрудника → `GET /dietitian/work/:userId` → таблица с клиентами и числом заметок.
+- Клик по клиенту → все заметки за период.
+
 ### 10.12.2026 · task 139 · РКО и ПКО в «Отделе финансов»
 
 **`kviz/client/src/pages/finance/CashDocsJournal.tsx`** (новый): компонент подключён в ReportsPage вместо заглушек ТЗ 139. Секции `rko` и `pko` в «Отделе финансов» теперь показывают полный журнал с формой документа.

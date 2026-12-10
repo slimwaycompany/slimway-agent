@@ -535,8 +535,25 @@ export function buildCrmLeadsRouter(): Router {
       if (req.query.manager_user_id)  q = q.eq('manager_user_id',  req.query.manager_user_id  as string);
       if (req.query.ad_source_id)     q = q.eq('ad_source_id',     req.query.ad_source_id     as string);
       if (req.query.tag)              q = q.contains('tags', [req.query.tag as string]);
-      if (req.query.created_from)     q = q.gte('fb_created_at',   req.query.created_from     as string);
-      if (req.query.created_to)       q = q.lte('fb_created_at',   (req.query.created_to as string) + 'T23:59:59Z');
+      // List-mode: touch period OR created period (Asia/Yekaterinburg UTC+5)
+      const touchFrom = req.query.touch_from as string | undefined;
+      const touchTo   = req.query.touch_to   as string | undefined;
+      const incOverdue = req.query.include_overdue === '1';
+      if (touchFrom && touchTo) {
+        const todayUtc5 = new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
+        const parts: string[] = [
+          `and(fb_created_at.gte.${touchFrom},fb_created_at.lte.${touchTo}T23:59:59Z)`,
+          `and(next_touch_at.gte.${touchFrom},next_touch_at.lte.${touchTo})`,
+        ];
+        if (incOverdue) parts.push(`and(next_touch_at.lte.${todayUtc5},next_touch_at.not.is.null)`);
+        q = q.or(parts.join(','));
+      } else if (incOverdue) {
+        const todayUtc5 = new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
+        q = q.lte('next_touch_at', todayUtc5).not('next_touch_at', 'is', null);
+      } else {
+        if (req.query.created_from) q = q.gte('fb_created_at', req.query.created_from as string);
+        if (req.query.created_to)   q = q.lte('fb_created_at', (req.query.created_to as string) + 'T23:59:59Z');
+      }
       if (req.query.search) {
         const s = `%${req.query.search}%`;
         q = q.or(`name.ilike.${s},surname.ilike.${s},phone.ilike.${s},title.ilike.${s}`);
@@ -754,6 +771,12 @@ export function buildCrmLeadsRouter(): Router {
       if (b.is_archived === true)          upd.archived_at     = new Date().toISOString();
       if (b.tags            !== undefined) upd.tags            = Array.isArray(b.tags) ? b.tags : [];
       if (b.is_duplicate    !== undefined) upd.is_duplicate    = Boolean(b.is_duplicate);
+      if (b.notes           !== undefined) {
+        upd.notes = b.notes ?? null;
+        upd.notes_updated_at = new Date().toISOString();
+        upd.notes_updated_by = session.display_name;
+      }
+      if (b.next_touch_at   !== undefined) upd.next_touch_at   = b.next_touch_at ?? null;
 
       const { data, error } = await supabase.from('crm_leads')
         .update(upd).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
@@ -763,6 +786,9 @@ export function buildCrmLeadsRouter(): Router {
       if (b.stage_id !== undefined) {
         const { data: stage } = await supabase.from('crm_funnel_stages').select('name').eq('id', b.stage_id as string).single();
         await writeActivity(req.params.id, 'stage_change', `Этап → ${stage?.name ?? 'Unknown'}`, session.display_name);
+      }
+      if (b.notes !== undefined) {
+        await writeAudit('crm_lead', req.params.id, 'notes_updated', session.display_name, { text: String(b.notes ?? '').slice(0, 100) });
       }
 
       res.json(data);

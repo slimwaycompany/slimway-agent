@@ -49,6 +49,8 @@ interface Lead {
   is_archived: boolean; is_overdue: boolean; is_duplicate: boolean;
   tags: string[]; fitbase_manager_name: string | null; manager_user_id: string | null;
   ad_source_id: string | null; description: string | null; qualify_temperature?: string | null;
+  notes: string | null; notes_updated_at: string | null; notes_updated_by: string | null;
+  next_touch_at: string | null;
 }
 
 interface LostReason { id: string; name: string; }
@@ -225,77 +227,168 @@ function BottomDropPanel({ stages }: { stages: Stage[] }) {
 
 // ── List mode table ────────────────────────────────────────────────────────────
 
-function LeadTable({ leads, stages, adSources, onRowClick, onMoveClick }: {
-  leads: Lead[]; stages: Stage[]; adSources: AdSource[];
-  onRowClick: (l: Lead) => void; onMoveClick: (l: Lead) => void;
-}) {
-  const stageMap   = new Map(stages.map(s => [s.id, s]));
-  const sourceMap  = new Map(adSources.map(s => [s.id, s.name]));
-  const [sortKey, setSortKey]   = useState<string>('fb_created_at');
-  const [sortAsc, setSortAsc]   = useState(false);
-  const isMobile = typeof window !== 'undefined' && window.innerWidth <= 640;
+function NotesCell({ lead, onSaved }: { lead: Lead; onSaved: (l: Lead) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [val, setVal] = useState(lead.notes ?? '');
+  const [saving, setSaving] = useState(false);
+  const taRef = useRef<HTMLTextAreaElement>(null);
 
-  function toggleSort(key: string) {
-    if (sortKey === key) setSortAsc(a => !a);
-    else { setSortKey(key); setSortAsc(true); }
+  function startEdit(e: React.MouseEvent) { e.stopPropagation(); setVal(lead.notes ?? ''); setEditing(true); setTimeout(() => taRef.current?.focus(), 0); }
+
+  async function save() {
+    if (val === (lead.notes ?? '')) { setEditing(false); return; }
+    setSaving(true);
+    const r = await fetch(`/kviz/api/crm/leads/${lead.id}`, { method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notes: val || null }) });
+    setSaving(false);
+    if (r.ok) { const d = await r.json(); onSaved(d as Lead); }
+    setEditing(false);
   }
 
+  if (editing) {
+    return (
+      <textarea ref={taRef} value={val} onChange={e => setVal(e.target.value)}
+        onBlur={save}
+        onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); } if (e.key === 'Escape') { setEditing(false); } }}
+        onClick={e => e.stopPropagation()}
+        style={{ width: '100%', minHeight: 48, padding: '4px 6px', border: '1.5px solid var(--primary)', borderRadius: 6, fontSize: 12, resize: 'vertical', fontFamily: 'inherit', background: 'var(--surface)', color: 'var(--text)', boxSizing: 'border-box' }}
+        disabled={saving}
+      />
+    );
+  }
+
+  const short = (lead.notes ?? '').split('\n').slice(0, 2).join(' ');
+  const meta = lead.notes_updated_by ? `изм. ${fmtDate(lead.notes_updated_at)}, ${lead.notes_updated_by.split(' ')[0]}` : '';
+  return (
+    <div onClick={startEdit} title={lead.notes ?? ''} style={{ cursor: 'text', minHeight: 24 }}>
+      {short ? <span style={{ fontSize: 12, color: 'var(--text)', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{short}</span>
+              : <span style={{ fontSize: 12, color: 'var(--text-3)' }}>+ заметка</span>}
+      {meta && <div style={{ fontSize: 10, color: 'var(--text-3)', marginTop: 2 }}>{meta}</div>}
+    </div>
+  );
+}
+
+function TouchCell({ lead, onSaved }: { lead: Lead; onSaved: (l: Lead) => void }) {
+  const [editing, setEditing] = useState(false);
+  const today = utc5Today();
+  const val = lead.next_touch_at ?? '';
+
+  function startEdit(e: React.MouseEvent) { e.stopPropagation(); setEditing(true); }
+
+  async function patch(date: string | null) {
+    setEditing(false);
+    if (date === val) return;
+    const r = await fetch(`/kviz/api/crm/leads/${lead.id}`, { method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ next_touch_at: date }) });
+    if (r.ok) { const d = await r.json(); onSaved(d as Lead); }
+  }
+
+  const isOverdue = val && val < today;
+  const isToday = val === today;
+
+  if (editing) {
+    return (
+      <div onClick={e => e.stopPropagation()} style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 160 }}>
+        <input type="date" defaultValue={val} autoFocus
+          onBlur={e => patch(e.target.value || null)}
+          onKeyDown={e => { if (e.key === 'Escape') setEditing(false); }}
+          style={{ border: '1.5px solid var(--primary)', borderRadius: 6, padding: '3px 6px', fontSize: 12, background: 'var(--surface)', color: 'var(--text)', fontFamily: 'inherit' }} />
+        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+          {[['Сег.', today], ['Завтра', utc5Today(-1)], ['+3', utc5Today(-3)], ['+7', utc5Today(-7)]].map(([lbl, d]) => (
+            <button key={lbl} type="button" onMouseDown={() => patch(d)}
+              style={{ fontSize: 10, padding: '2px 5px', border: '1px solid var(--border)', borderRadius: 4, background: 'var(--surface)', cursor: 'pointer', fontFamily: 'inherit', color: 'var(--text-2)' }}>{lbl}</button>
+          ))}
+          <button type="button" onMouseDown={() => patch(null)}
+            style={{ fontSize: 10, padding: '2px 5px', border: '1px solid var(--border)', borderRadius: 4, background: 'var(--surface)', cursor: 'pointer', fontFamily: 'inherit', color: 'var(--danger)' }}>✕</button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div onClick={startEdit} style={{ cursor: 'pointer', fontSize: 12, fontWeight: isOverdue || isToday ? 700 : 400, color: isOverdue ? 'var(--danger)' : isToday ? 'var(--primary)' : 'var(--text-2)', whiteSpace: 'nowrap' }}>
+      {val ? fmtDate(val) : <span style={{ color: 'var(--text-3)' }}>—</span>}
+      {isOverdue && <span style={{ marginLeft: 4, fontSize: 10 }}>⚠</span>}
+    </div>
+  );
+}
+
+function LeadTable({ leads, stages, onRowClick, onMoveClick, onLeadUpdated }: {
+  leads: Lead[]; stages: Stage[];
+  onRowClick: (l: Lead) => void; onMoveClick: (l: Lead) => void;
+  onLeadUpdated: (l: Lead) => void;
+}) {
+  const stageMap = new Map(stages.map(s => [s.id, s]));
+  const isMobile = typeof window !== 'undefined' && window.innerWidth <= 640;
+  const today = utc5Today();
+
+  // Sort: overdue → today touch → new created
   const sorted = [...leads].sort((a, b) => {
-    const va = (a as Record<string, unknown>)[sortKey] ?? '';
-    const vb = (b as Record<string, unknown>)[sortKey] ?? '';
-    const cmp = String(va).localeCompare(String(vb), 'ru');
-    return sortAsc ? cmp : -cmp;
+    const aOver = a.next_touch_at && a.next_touch_at < today ? 0 : (a.next_touch_at === today ? 1 : (a.next_touch_at ? 2 : 3));
+    const bOver = b.next_touch_at && b.next_touch_at < today ? 0 : (b.next_touch_at === today ? 1 : (b.next_touch_at ? 2 : 3));
+    if (aOver !== bOver) return aOver - bOver;
+    // within same group: newer created first
+    return (b.fb_created_at ?? '').localeCompare(a.fb_created_at ?? '');
   });
 
   if (isMobile) {
     return (
       <div style={{ flex: 1, overflowY: 'auto', padding: '8px 12px' }}>
-        {sorted.map(l => <LeadCard key={l.id} lead={l} onClick={() => onRowClick(l)} onMoveClick={() => onMoveClick(l)} />)}
+        {sorted.map(l => {
+          const isOverdue = l.next_touch_at && l.next_touch_at < today;
+          return (
+            <div key={l.id} style={{ background: isOverdue ? 'var(--danger-soft)' : 'var(--surface)', borderRadius: 10, padding: '10px 12px', marginBottom: 8, border: '1px solid var(--border)', boxShadow: '0 1px 4px rgba(0,0,0,0.07)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                <span style={{ fontWeight: 600, fontSize: 13, cursor: 'pointer', color: 'var(--text)' }} onClick={() => onRowClick(l)}>{leadTitle(l)}</span>
+                <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{fmtDate(l.fb_created_at)}</span>
+              </div>
+              {l.phone && <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 4 }}>{formatPhone(l.phone)}</div>}
+              {l.stage_id && (() => { const s = stageMap.get(l.stage_id!); return s ? <span style={{ background: s.color ?? 'var(--surface-2)', borderRadius: 4, padding: '1px 7px', fontSize: 11, fontWeight: 600, color: '#fff', textShadow: '0 0 3px rgba(0,0,0,0.5)' }}>{s.name}</span> : null; })()}
+              <div style={{ marginTop: 6, display: 'flex', gap: 8 }}>
+                <TouchCell lead={l} onSaved={onLeadUpdated} />
+              </div>
+              {l.notes && <div style={{ marginTop: 4, fontSize: 12, color: 'var(--text-2)', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{l.notes}</div>}
+            </div>
+          );
+        })}
         {sorted.length === 0 && <div style={{ textAlign: 'center', color: 'var(--text-3)', padding: 32, fontSize: 14 }}>Нет заявок</div>}
       </div>
     );
   }
 
-  const TH: React.CSSProperties = { textAlign: 'left', padding: '6px 10px', fontSize: 11, fontWeight: 700, color: 'var(--text-2)', textTransform: 'uppercase', letterSpacing: '0.04em', cursor: 'pointer', whiteSpace: 'nowrap', userSelect: 'none' };
-  const TD: React.CSSProperties = { padding: '7px 10px', fontSize: 13, verticalAlign: 'middle', borderBottom: '1px solid var(--border)' };
+  const TH: React.CSSProperties = { textAlign: 'left', padding: '6px 10px', fontSize: 11, fontWeight: 700, color: 'var(--text-2)', textTransform: 'uppercase', letterSpacing: '0.04em', whiteSpace: 'nowrap', userSelect: 'none' };
+  const TD: React.CSSProperties = { padding: '7px 10px', fontSize: 13, verticalAlign: 'top', borderBottom: '1px solid var(--border)' };
 
   return (
     <div style={{ flex: 1, overflowY: 'auto', overflowX: 'auto', padding: '12px 16px' }}>
       <table style={{ width: '100%', borderCollapse: 'collapse', fontFamily: "'Manrope',system-ui,sans-serif" }}>
         <thead style={{ position: 'sticky', top: 0, background: 'var(--surface-2)', zIndex: 1 }}>
           <tr>
-            {[['title','Имя'],['phone','Телефон'],['stage_id','Этап'],['manager','Менеджер'],['ad_source_id','Источник'],['tags','Теги'],['budget','Бюджет'],['fb_created_at','Создана']].map(([k, lbl]) => (
-              <th key={k} style={TH} onClick={() => toggleSort(k)}>
-                {lbl}{sortKey === k ? (sortAsc ? ' ↑' : ' ↓') : ''}
-              </th>
+            {[['fb_created_at','Создана'],['title','ФИО'],['stage_id','Этап'],['phone','Телефон'],['next_touch_at','Следующее касание'],['notes','Заметки']].map(([k, lbl]) => (
+              <th key={k} style={TH}>{lbl}</th>
             ))}
           </tr>
         </thead>
         <tbody>
           {sorted.map(l => {
             const stage = stageMap.get(l.stage_id ?? '');
+            const isOverdue = l.next_touch_at && l.next_touch_at < today;
             return (
-              <tr key={l.id} onClick={() => onRowClick(l)} style={{ cursor: 'pointer', background: l.is_overdue ? 'var(--danger-soft)' : 'transparent' }}
+              <tr key={l.id} style={{ cursor: 'pointer', background: isOverdue ? 'var(--danger-soft)' : 'transparent' }}
                 onMouseEnter={e => (e.currentTarget.style.background = 'var(--surface-2)')}
-                onMouseLeave={e => (e.currentTarget.style.background = l.is_overdue ? 'var(--danger-soft)' : 'transparent')}
+                onMouseLeave={e => (e.currentTarget.style.background = isOverdue ? 'var(--danger-soft)' : 'transparent')}
               >
-                <td style={TD}><b>{leadTitle(l)}</b>{l.is_duplicate && <span style={{ marginLeft: 5, fontSize: 10, background: 'var(--warning-soft)', color: '#b45309', borderRadius: 4, padding: '1px 5px' }}>дубль</span>}</td>
-                <td style={{ ...TD, whiteSpace: 'nowrap' }}>{formatPhone(l.phone)}</td>
-                <td style={TD}>
-                  {stage && <span style={{ background: stage.color ?? 'var(--surface-2)', borderRadius: 4, padding: '2px 8px', fontSize: 12, fontWeight: 600, color: '#fff', textShadow: '0 0 3px rgba(0,0,0,0.5)' }}>{stage.name}</span>}
+                <td style={{ ...TD, whiteSpace: 'nowrap' }} onClick={() => onRowClick(l)}>{fmtDate(l.fb_created_at)}</td>
+                <td style={TD} onClick={() => onRowClick(l)}><b style={{ fontSize: 13 }}>{leadTitle(l)}</b>{l.is_duplicate && <span style={{ marginLeft: 5, fontSize: 10, background: 'var(--warning-soft)', color: '#b45309', borderRadius: 4, padding: '1px 5px' }}>дубль</span>}</td>
+                <td style={TD} onClick={() => onRowClick(l)}>
+                  {stage && <span style={{ background: stage.color ?? 'var(--surface-2)', borderRadius: 4, padding: '2px 8px', fontSize: 12, fontWeight: 600, color: '#fff', textShadow: '0 0 3px rgba(0,0,0,0.5)', whiteSpace: 'nowrap' }}>{stage.name}</span>}
                 </td>
-                <td style={TD}>{l.fitbase_manager_name?.split(' ')[0] ?? '—'}</td>
-                <td style={TD}>{l.ad_source_id ? (sourceMap.get(l.ad_source_id) ?? '—') : '—'}</td>
-                <td style={TD}>
-                  {l.tags?.slice(0, 2).map((t, i) => <span key={i} style={{ marginRight: 3, fontSize: 11, background: 'rgba(2,189,182,0.12)', color: 'var(--primary)', borderRadius: 4, padding: '1px 5px' }}>{t}</span>)}
-                </td>
-                <td style={{ ...TD, whiteSpace: 'nowrap', color: 'var(--primary)', fontWeight: 700 }}>{l.budget && Number(l.budget) > 0 ? `${Number(l.budget).toLocaleString('ru-RU')} ₸` : ''}</td>
-                <td style={{ ...TD, whiteSpace: 'nowrap' }}>{fmtDate(l.fb_created_at)}</td>
+                <td style={{ ...TD, whiteSpace: 'nowrap' }} onClick={() => onRowClick(l)}>{formatPhone(l.phone)}</td>
+                <td style={{ ...TD, minWidth: 130 }}><TouchCell lead={l} onSaved={onLeadUpdated} /></td>
+                <td style={{ ...TD, minWidth: 180, maxWidth: 300 }}><NotesCell lead={l} onSaved={onLeadUpdated} /></td>
               </tr>
             );
           })}
           {sorted.length === 0 && (
-            <tr><td colSpan={8} style={{ textAlign: 'center', padding: 32, color: 'var(--text-3)', fontSize: 14 }}>Нет заявок</td></tr>
+            <tr><td colSpan={6} style={{ textAlign: 'center', padding: 32, color: 'var(--text-3)', fontSize: 14 }}>Нет заявок</td></tr>
           )}
         </tbody>
       </table>
@@ -490,13 +583,20 @@ export default function FunnelPage() {
     });
   }
 
-  // Filters (persisted in localStorage)
+  // Board filters (persisted in localStorage)
   const [fManager,  setFManager]  = useState(() => (typeof window !== 'undefined' ? localStorage.getItem('crm-filter-manager')  ?? '' : ''));
   const [fAdSource, setFAdSource] = useState(() => (typeof window !== 'undefined' ? localStorage.getItem('crm-filter-adsource') ?? '' : ''));
   const [fTag,      setFTag]      = useState(() => (typeof window !== 'undefined' ? localStorage.getItem('crm-filter-tag')      ?? '' : ''));
   const [fDateFrom, setFDateFrom] = useState(() => (typeof window !== 'undefined' ? localStorage.getItem('crm-filter-from')     ?? '' : ''));
   const [fDateTo,   setFDateTo]   = useState(() => (typeof window !== 'undefined' ? localStorage.getItem('crm-filter-to')       ?? '' : ''));
   const [fDatePreset, setFDatePreset] = useState(() => (typeof window !== 'undefined' ? localStorage.getItem('crm-filter-preset') ?? '' : ''));
+
+  // List-mode filters (separate state + localStorage keys)
+  const lToday = utc5Today();
+  const [lPreset,   setLPreset]   = useState(() => (typeof window !== 'undefined' ? localStorage.getItem('crm-list-preset')   ?? 'today' : 'today'));
+  const [lFrom,     setLFrom]     = useState(() => (typeof window !== 'undefined' ? localStorage.getItem('crm-list-from')     ?? lToday  : lToday));
+  const [lTo,       setLTo]       = useState(() => (typeof window !== 'undefined' ? localStorage.getItem('crm-list-to')       ?? lToday  : lToday));
+  const [lOverdue,  setLOverdue]  = useState(() => { try { return localStorage.getItem('crm-list-overdue') !== '0'; } catch { return true; } });
 
   const autoRefreshRef  = useRef<ReturnType<typeof setInterval> | null>(null);
   const searchDebRef    = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -509,7 +609,7 @@ export default function FunnelPage() {
 
   const activeFilterCount = [fManager, fAdSource, fTag, fDateFrom, fDateTo].filter(Boolean).length;
 
-  // Persist filter changes
+  // Persist filter changes (board)
   useEffect(() => { localStorage.setItem('crm-filter-manager',  fManager);  }, [fManager]);
   useEffect(() => { localStorage.setItem('crm-filter-adsource', fAdSource); }, [fAdSource]);
   useEffect(() => { localStorage.setItem('crm-filter-tag',      fTag);      }, [fTag]);
@@ -517,6 +617,11 @@ export default function FunnelPage() {
   useEffect(() => { localStorage.setItem('crm-filter-to',       fDateTo);   }, [fDateTo]);
   useEffect(() => { localStorage.setItem('crm-filter-preset',   fDatePreset); }, [fDatePreset]);
   useEffect(() => { localStorage.setItem('crm-funnel-view',     viewMode);  }, [viewMode]);
+  // Persist list-mode filters
+  useEffect(() => { localStorage.setItem('crm-list-preset',  lPreset);  }, [lPreset]);
+  useEffect(() => { localStorage.setItem('crm-list-from',    lFrom);    }, [lFrom]);
+  useEffect(() => { localStorage.setItem('crm-list-to',      lTo);      }, [lTo]);
+  useEffect(() => { localStorage.setItem('crm-list-overdue', lOverdue ? '1' : '0'); }, [lOverdue]);
 
   // URL params for direct navigation from schedule (e.g. openClientLead)
   const urlFunnelId = useRef(new URLSearchParams(window.location.search).get('funnel_id') ?? '');
@@ -551,34 +656,50 @@ export default function FunnelPage() {
     if (abortCtrl.current) abortCtrl.current.abort();
     abortCtrl.current = new AbortController();
     const params = new URLSearchParams({ funnel_id: selFunnelId });
-    const noFilters = !dSearch && !showArchived && !fManager && !fAdSource && !fTag && !fDateFrom && !fDateTo;
-    if (dSearch)    params.set('search',          dSearch);
-    if (showArchived) params.set('is_archived',   '1');
-    if (fManager)   params.set('manager_user_id', fManager);
-    if (fAdSource)  params.set('ad_source_id',    fAdSource);
-    if (fTag)       params.set('tag',             fTag);
-    if (fDateFrom)  params.set('created_from',    fDateFrom);
-    if (fDateTo)    params.set('created_to',      fDateTo);
-    // Show stale cached leads immediately (unfiltered view only)
-    if (noFilters) {
-      try {
-        const stale = localStorage.getItem(`cca:${userRef.current}:leads:${selFunnelId}`);
-        if (stale) setLeads(JSON.parse(stale) as Lead[]);
-      } catch {}
+    if (viewMode === 'list') {
+      // List-mode: use touch-period filters
+      if (lFrom)    params.set('touch_from', lFrom);
+      if (lTo)      params.set('touch_to',   lTo);
+      if (lOverdue) params.set('include_overdue', '1');
+      if (dSearch)  params.set('search', dSearch);
+    } else {
+      // Board-mode: use classic filters
+      const noFilters = !dSearch && !showArchived && !fManager && !fAdSource && !fTag && !fDateFrom && !fDateTo;
+      if (dSearch)    params.set('search',          dSearch);
+      if (showArchived) params.set('is_archived',   '1');
+      if (fManager)   params.set('manager_user_id', fManager);
+      if (fAdSource)  params.set('ad_source_id',    fAdSource);
+      if (fTag)       params.set('tag',             fTag);
+      if (fDateFrom)  params.set('created_from',    fDateFrom);
+      if (fDateTo)    params.set('created_to',      fDateTo);
+      // Show stale cached leads immediately (unfiltered board view only)
+      if (noFilters) {
+        try {
+          const stale = localStorage.getItem(`cca:${userRef.current}:leads:${selFunnelId}`);
+          if (stale) setLeads(JSON.parse(stale) as Lead[]);
+        } catch {}
+      }
+      // Cache only when no filters (board mode)
+      const noFiltersRef = noFilters;
+      fetch(`/kviz/api/crm/leads?${params}`, { credentials: 'include', signal: abortCtrl.current.signal })
+        .then(r => { if (r.status === 401) { window.parent?.postMessage({ type: 'auth-required' }, '*'); throw new Error('401'); } return r.json(); })
+        .then(data => {
+          if (Array.isArray(data)) {
+            setLeads(data as Lead[]);
+            if (noFiltersRef) {
+              try { localStorage.setItem(`cca:${userRef.current}:leads:${selFunnelId}`, JSON.stringify(data)); } catch {}
+            }
+          }
+          setLoading(false);
+        })
+        .catch(e => { if ((e as Error).name !== 'AbortError') setLoading(false); });
+      return;
     }
     fetch(`/kviz/api/crm/leads?${params}`, { credentials: 'include', signal: abortCtrl.current.signal })
       .then(r => { if (r.status === 401) { window.parent?.postMessage({ type: 'auth-required' }, '*'); throw new Error('401'); } return r.json(); })
-      .then(data => {
-        if (Array.isArray(data)) {
-          setLeads(data as Lead[]);
-          if (noFilters) {
-            try { localStorage.setItem(`cca:${userRef.current}:leads:${selFunnelId}`, JSON.stringify(data)); } catch {}
-          }
-        }
-        setLoading(false);
-      })
+      .then(data => { if (Array.isArray(data)) setLeads(data as Lead[]); setLoading(false); })
       .catch(e => { if ((e as Error).name !== 'AbortError') setLoading(false); });
-  }, [selFunnelId, dSearch, showArchived, fManager, fAdSource, fTag, fDateFrom, fDateTo]);
+  }, [selFunnelId, dSearch, showArchived, fManager, fAdSource, fTag, fDateFrom, fDateTo, viewMode, lFrom, lTo, lOverdue]);
 
   useEffect(() => { loadLeads(); }, [loadLeads]);
 
@@ -620,6 +741,15 @@ export default function FunnelPage() {
   function resetFilters() {
     setFManager(''); setFAdSource(''); setFTag('');
     setFDateFrom(''); setFDateTo(''); setFDatePreset('');
+  }
+
+  function applyListPreset(preset: string) {
+    setLPreset(preset);
+    const t = utc5Today();
+    if (preset === 'today')     { setLFrom(t);            setLTo(t); }
+    else if (preset === 'yesterday') { const y = utc5Today(1); setLFrom(y); setLTo(y); }
+    else if (preset === 'tomorrow')  { const tm = utc5Today(-1); setLFrom(tm); setLTo(tm); }
+    else if (preset === '')     { setLFrom(''); setLTo(''); }
   }
 
   function selectFunnel(id: string) {
@@ -821,13 +951,38 @@ export default function FunnelPage() {
           </DragOverlay>
         </DndContext>
       ) : (
-        <LeadTable
-          leads={leads}
-          stages={stages}
-          adSources={adSources}
-          onRowClick={l => setOpenLead(l)}
-          onMoveClick={l => setMobileMoveLead(l)}
-        />
+        <>
+          {/* List-mode filter bar */}
+          <div style={{ background: 'var(--surface)', borderBottom: '1px solid var(--border)', padding: '8px 16px', display: 'flex', flexWrap: 'wrap', gap: 8, flexShrink: 0, alignItems: 'center' }}>
+            {[['today','Сегодня'],['yesterday','Вчера'],['tomorrow','Завтра'],['','Любой период']].map(([v,lbl]) => (
+              <button key={v} onClick={() => applyListPreset(v)}
+                style={{ padding: '4px 10px', border: '1.5px solid ' + (lPreset === v ? 'var(--primary)' : 'var(--input-border)'), borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', background: lPreset === v ? 'var(--primary)' : 'var(--surface)', color: lPreset === v ? '#fff' : 'var(--text-2)' }}>
+                {lbl}
+              </button>
+            ))}
+            <button onClick={() => setLPreset('custom')}
+              style={{ padding: '4px 10px', border: '1.5px solid ' + (lPreset === 'custom' ? 'var(--primary)' : 'var(--input-border)'), borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', background: lPreset === 'custom' ? 'var(--primary)' : 'var(--surface)', color: lPreset === 'custom' ? '#fff' : 'var(--text-2)' }}>
+              Свой
+            </button>
+            {lPreset === 'custom' && (
+              <>
+                <input type="date" value={lFrom} onChange={e => setLFrom(e.target.value)} style={{ padding: '4px 8px', border: '1.5px solid var(--input-border)', borderRadius: 6, fontSize: 12, fontFamily: 'inherit', background: 'var(--surface)', color: 'var(--text)' }} />
+                <input type="date" value={lTo}   onChange={e => setLTo(e.target.value)}   style={{ padding: '4px 8px', border: '1.5px solid var(--input-border)', borderRadius: 6, fontSize: 12, fontFamily: 'inherit', background: 'var(--surface)', color: 'var(--text)' }} />
+              </>
+            )}
+            <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--text-2)', cursor: 'pointer', marginLeft: 4 }}>
+              <input type="checkbox" checked={lOverdue} onChange={e => setLOverdue(e.target.checked)} /> + просроченные
+            </label>
+            <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--text-3)' }}>{leads.length} заявок</span>
+          </div>
+          <LeadTable
+            leads={leads}
+            stages={stages}
+            onRowClick={l => setOpenLead(l)}
+            onMoveClick={l => setMobileMoveLead(l)}
+            onLeadUpdated={updated => setLeads(prev => prev.map(l => l.id === (updated as Lead).id ? { ...l, ...(updated as Lead) } : l))}
+          />
+        </>
       )}
 
       {/* Mobile stage picker */}

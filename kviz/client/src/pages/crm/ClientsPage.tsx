@@ -716,7 +716,9 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
   const [clientFreezeOpen, setClientFreezeOpen] = useState(false);
   const [clientUnfreezeOpen, setClientUnfreezeOpen] = useState(false);
   const [splitPlan, setSplitPlan] = useState<ClientPlan | null>(null);
-  const [centerTab, setCenterTab] = useState<'important' | 'visits' | 'bookings'>('important');
+  const [centerTab, setCenterTab] = useState<'important' | 'visits' | 'bookings' | 'bp'>('important');
+  const [bpData, setBpData] = useState<{ cards: Record<string,unknown>[]; refunds: Record<string,unknown>[] } | null>(null);
+  const [bpLoading, setBpLoading] = useState(false);
   const [clientLead, setClientLead] = useState<{ lead_id: string; funnel_id: string | null; stage_id: string | null } | null | undefined>(undefined);
   const [visits, setVisits] = useState<{ id: string; source: 'crm'|'fitbase'; date: string; time: string|null; status: string; label: string|null }[] | null>(null);
   const [visitsTotal, setVisitsTotal] = useState(0);
@@ -901,6 +903,13 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
     if (centerTab === 'bookings') { setBookingsPage(1); loadBookings(bookingsFilter, 1); }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [centerTab, bookingsFilter, clientId]);
+
+  useEffect(() => {
+    if (centerTab !== 'bp') return;
+    setBpLoading(true);
+    fetch(`/kviz/api/crm/clients/${clientId}/bp`, { credentials: 'include' })
+      .then(r => r.json()).then(d => { setBpData(d); setBpLoading(false); }).catch(() => setBpLoading(false));
+  }, [centerTab, clientId]);
 
   if (loading) return (
     <div className="cp-overlay" onClick={onClose}>
@@ -1189,10 +1198,10 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
 
               {/* Center column tab switcher */}
               <div className="cp-feed-tabs" style={{ marginBottom: 8 }}>
-                {(['important', 'visits', 'bookings'] as const).map(t => (
+                {(['important', 'visits', 'bookings', 'bp'] as const).map(t => (
                   <button key={t} className={`cp-feed-tab${centerTab === t ? ' cp-feed-tab--active' : ''}`}
                     onClick={() => setCenterTab(t)}>
-                    {t === 'important' ? 'Покупки' : t === 'visits' ? 'Посещения' : 'Записи'}
+                    {t === 'important' ? 'Покупки' : t === 'visits' ? 'Посещения' : t === 'bookings' ? 'Записи' : 'БП'}
                   </button>
                 ))}
               </div>
@@ -1289,6 +1298,54 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
                       </div>
                     )}
                   </div>
+                </div>
+              )}
+
+              {centerTab === 'bp' && (
+                <div className="cp-window" style={{ flex: 1 }}>
+                  <div className="cp-window-hdr">Бизнес-процессы</div>
+                  {bpLoading && <div style={{ padding: 12, fontSize: 13, color: 'var(--text-3)' }}>Загрузка…</div>}
+                  {!bpLoading && bpData && (
+                    <div style={{ maxHeight: 420, overflowY: 'auto' }}>
+                      {(bpData.cards.length === 0 && bpData.refunds.length === 0) && (
+                        <div style={{ padding: 12, fontSize: 13, color: 'var(--text-3)' }}>Нет связанных карточек</div>
+                      )}
+                      {bpData.cards.map(c => {
+                        const d = (c.data ?? {}) as Record<string,unknown>;
+                        const dateStr = String(c.created_at ?? '').slice(0, 10).split('-').reverse().join('.');
+                        const stageColors: Record<string,string> = { success: '#16a34a', rejected: '#dc2626', approved: '#2563eb', review: '#d97706', pending: '#6b7280', clarify: '#7c3aed', draft: '#9ca3af' };
+                        const stageLabels: Record<string,string> = { success: 'Успех', rejected: 'Отказ', approved: 'Одобрено', review: 'На проверке', pending: 'Ожидает', clarify: 'Уточнение', draft: 'Черновик' };
+                        const stage = String(c.stage ?? '');
+                        const processLabels: Record<string,string> = { client_statement: 'Заявление', expense: 'ЗРС', z_report: 'Z-отчёт', shift_accept: 'Приём смены', checkin: 'Отметка' };
+                        return (
+                          <div key={String(c.id)} style={{ padding: '8px 14px', borderBottom: '1px solid var(--border)', fontSize: 13, cursor: 'pointer' }}
+                            onClick={() => window.parent?.postMessage({ type: 'sw-navigate', path: `/kviz/crm/bp/${c.process}?card=${c.id}` }, '*')}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                              <div>
+                                <span style={{ fontWeight: 500 }}>{String(c.title ?? '—')}</span>
+                                {d.statement_type && <span style={{ marginLeft: 6, fontSize: 11, color: 'var(--text-3)' }}>{String(d.statement_type)}</span>}
+                              </div>
+                              <span style={{ fontSize: 11, fontWeight: 600, color: stageColors[stage] ?? 'var(--text-2)', whiteSpace: 'nowrap' }}>{stageLabels[stage] ?? stage}</span>
+                            </div>
+                            <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 2 }}>{processLabels[String(c.process)] ?? String(c.process)} · {dateStr}{c.author_name ? ` · ${String(c.author_name)}` : ''}</div>
+                          </div>
+                        );
+                      })}
+                      {bpData.refunds.map(r => {
+                        const dateStr = String(r.created_at ?? '').slice(0, 10).split('-').reverse().join('.');
+                        const statusColors: Record<string,string> = { pending: '#d97706', approved: '#16a34a', rejected: '#dc2626' };
+                        return (
+                          <div key={String(r.id)} style={{ padding: '8px 14px', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                              <span>Возврат {r.amount ? `${Number(r.amount).toLocaleString('ru-RU')} ₸` : ''}</span>
+                              <span style={{ fontSize: 11, fontWeight: 600, color: statusColors[String(r.status)] ?? 'var(--text-2)' }}>{String(r.status ?? '')}</span>
+                            </div>
+                            <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 2 }}>{dateStr}{r.reason ? ` · ${String(r.reason).slice(0, 60)}` : ''}</div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
 

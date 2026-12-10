@@ -3079,6 +3079,28 @@ export function buildCrmRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
+  // ── Client BP cards ───────────────────────────────────────────────────────────
+  r.get('/kviz/api/crm/clients/:id/bp', async (req, res) => {
+    if (!requireAuth(req, res)) return;
+    try {
+      const clientId = req.params.id;
+      // bp_cards where client_id or recipient_client_id matches
+      const { data: cards } = await supabase.from('bp_cards')
+        .select('id,process,title,stage,created_at,author_name,data,decided_name,decision_comment')
+        .or(`data->>client_id.eq.${clientId},data->>recipient_client_id.eq.${clientId}`)
+        .order('created_at', { ascending: false }).limit(100);
+      // crm_refund_requests of this client
+      const { data: refunds } = await supabase.from('crm_refund_requests')
+        .select('id,amount,status,reason,created_at,created_by,card_id')
+        .eq('client_id', clientId)
+        .order('created_at', { ascending: false }).limit(50);
+      res.json({
+        cards: (cards ?? []) as Record<string,unknown>[],
+        refunds: (refunds ?? []) as Record<string,unknown>[],
+      });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
   r.post('/kviz/api/crm/clients/:id/balance-ops', async (req, res) => {
     if (!requireAdmin(req, res)) return;
     if (!requireKassaToken(req, res, ['full', 'master'])) return;
@@ -5506,10 +5528,14 @@ export function buildCrmRouter(): Router {
         clientsByDietitian.get(did)!.push(c.id as string);
       }
 
+      const allClientIds = [...new Set([...clientsByDietitian.values()].flat())];
+
       const [usersRes, notesRes] = await Promise.all([
         supabase.from('app_users').select('id,display_name').in('id', dietitianIds),
         supabase.from('crm_dietitian_notes')
           .select('client_id,author_name,created_at')
+          .eq('branch_id', BRANCH_ID).eq('is_deleted', false)
+          .in('client_id', allClientIds.length ? allClientIds : ['00000000-0000-0000-0000-000000000000'])
           .gte('created_at', from + 'T00:00:00+05:00')
           .lte('created_at', to   + 'T23:59:59+05:00'),
       ]);
@@ -5528,14 +5554,72 @@ export function buildCrmRouter(): Router {
         const cids = clientsByDietitian.get(did) || [];
         const notes = cids.flatMap(cid => notesByClientId.get(cid) || []);
         const sortedNotes = notes.sort((a, b) => b.created_at.localeCompare(a.created_at));
+        const clientsWithWork = cids.filter(cid => (notesByClientId.get(cid)?.length ?? 0) > 0).length;
         return {
           dietitian_id: did,
           dietitian_name: userMap.get(did) ?? did,
           clients_count: cids.length,
+          clients_with_work: clientsWithWork,
           notes_count: notes.length,
           last_note_at: sortedNotes[0]?.created_at ?? null,
         };
       }).sort((a, b) => b.notes_count - a.notes_count));
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Dietitian work drill-down (per dietitian, per client notes) ───────────────
+  r.get('/kviz/api/crm/reports/dietitian/work/:userId', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'reports.dietitian_work', 'view', session)) return;
+    // Without see_all perm: can only view own row
+    const canSeeAll = session && can(session, 'reports.dietitian_work', 'edit');
+    if (!canSeeAll && session && req.params.userId !== session.id) {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    try {
+      const from = String(req.query.from || '').slice(0, 10);
+      const to   = String(req.query.to   || '').slice(0, 10);
+      if (!from || !to) { res.status(400).json({ error: 'from и to обязательны' }); return; }
+
+      const { data: clients } = await supabase.from('crm_clients')
+        .select('id,full_name,phone').eq('branch_id', BRANCH_ID).eq('is_deleted', false)
+        .eq('dietitian_user_id', req.params.userId);
+      if (!clients?.length) { res.json([]); return; }
+
+      const clientIds = (clients as Record<string,unknown>[]).map(c => c.id as string);
+      const { data: notes } = await supabase.from('crm_dietitian_notes')
+        .select('id,client_id,text,created_at,author_name')
+        .eq('branch_id', BRANCH_ID).eq('is_deleted', false)
+        .in('client_id', clientIds)
+        .gte('created_at', from + 'T00:00:00+05:00')
+        .lte('created_at', to   + 'T23:59:59+05:00')
+        .order('created_at', { ascending: false });
+
+      const notesByClient = new Map<string, Record<string,unknown>[]>();
+      for (const n of (notes || []) as Record<string,unknown>[]) {
+        const cid = n.client_id as string;
+        if (!notesByClient.has(cid)) notesByClient.set(cid, []);
+        notesByClient.get(cid)!.push(n);
+      }
+
+      const result = (clients as Record<string,unknown>[])
+        .filter(c => (notesByClient.get(c.id as string)?.length ?? 0) > 0)
+        .map(c => {
+          const cNotes = notesByClient.get(c.id as string) ?? [];
+          const last = cNotes[0];
+          return {
+            client_id: c.id,
+            client_name: c.full_name,
+            client_phone: c.phone,
+            notes_count: cNotes.length,
+            last_note_at: last?.created_at ?? null,
+            last_note_text: String(last?.text ?? '').slice(0, 120),
+            notes: cNotes.map(n => ({ id: n.id, text: n.text, created_at: n.created_at, author_name: n.author_name })),
+          };
+        })
+        .sort((a, b) => String(b.last_note_at ?? '').localeCompare(String(a.last_note_at ?? '')));
+
+      res.json(result);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

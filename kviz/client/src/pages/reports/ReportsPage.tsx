@@ -4772,7 +4772,13 @@ function DietitianSection() {
 
 interface DietWorkRow {
   dietitian_id: string; dietitian_name: string;
-  clients_count: number; notes_count: number; last_note_at: string | null;
+  clients_count: number; clients_with_work: number; notes_count: number; last_note_at: string | null;
+}
+
+interface DietWorkClientRow {
+  client_id: string; client_name: string; client_phone: string | null;
+  notes_count: number; last_note_at: string | null; last_note_text: string;
+  notes: { id: string; text: string; created_at: string; author_name: string }[];
 }
 
 function DietitianWorkSection() {
@@ -4780,6 +4786,10 @@ function DietitianWorkSection() {
   const [to, setTo]     = useState(today);
   const [rows, setRows] = useState<DietWorkRow[]>([]);
   const [loading, setLoading] = useState(false);
+  const [drillRow, setDrillRow] = useState<DietWorkRow | null>(null);
+  const [drillData, setDrillData] = useState<DietWorkClientRow[]>([]);
+  const [drillLoading, setDrillLoading] = useState(false);
+  const [openClient, setOpenClient] = useState<DietWorkClientRow | null>(null);
 
   async function load() {
     setLoading(true);
@@ -4788,7 +4798,68 @@ function DietitianWorkSection() {
     setLoading(false);
   }
 
+  async function openDrillDown(row: DietWorkRow) {
+    setDrillRow(row);
+    setDrillLoading(true);
+    const r = await fetch(`/kviz/api/crm/reports/dietitian/work/${row.dietitian_id}?from=${from}&to=${to}`, { credentials: 'include' });
+    if (r.ok) setDrillData(await r.json()); else { toast.error('Ошибка загрузки'); setDrillData([]); }
+    setDrillLoading(false);
+  }
+
   useEffect(() => { load(); }, []);
+
+  if (openClient) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <button onClick={() => setOpenClient(null)} style={{ alignSelf: 'flex-start', background: 'none', border: 'none', cursor: 'pointer', fontSize: 13, color: 'var(--primary)', fontWeight: 600, padding: '4px 0' }}>← Назад</button>
+        <div style={{ fontWeight: 700, fontSize: 15 }}>{openClient.client_name}</div>
+        {openClient.client_phone && <div style={{ fontSize: 13, color: 'var(--text-2)' }}>{openClient.client_phone}</div>}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {openClient.notes.map(n => (
+            <div key={n.id} style={{ background: 'var(--surface-2)', borderRadius: 8, padding: '10px 14px', fontSize: 13 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                <span style={{ fontWeight: 600, fontSize: 12, color: 'var(--text-2)' }}>{n.author_name}</span>
+                <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{new Date(n.created_at).toLocaleDateString('ru', { timeZone: 'Asia/Yekaterinburg' })}</span>
+              </div>
+              <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>{n.text}</div>
+            </div>
+          ))}
+          {openClient.notes.length === 0 && <div style={s.empty}>Нет заметок</div>}
+        </div>
+      </div>
+    );
+  }
+
+  if (drillRow) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <button onClick={() => setDrillRow(null)} style={{ alignSelf: 'flex-start', background: 'none', border: 'none', cursor: 'pointer', fontSize: 13, color: 'var(--primary)', fontWeight: 600, padding: '4px 0' }}>← Назад</button>
+        <div style={{ fontWeight: 700, fontSize: 15 }}>{drillRow.dietitian_name} — клиенты с заметками</div>
+        {drillLoading && <div style={s.empty}>Загрузка…</div>}
+        {!drillLoading && drillData.length === 0 && <div style={s.empty}>Нет заметок за период</div>}
+        {!drillLoading && drillData.length > 0 && (
+          <table style={cs.table}>
+            <thead><tr>
+              <th style={cs.th}>Клиент</th>
+              <th style={cs.th}>Заметок</th>
+              <th style={cs.th}>Последняя</th>
+              <th style={cs.th}>Текст</th>
+            </tr></thead>
+            <tbody>
+              {drillData.map(c => (
+                <tr key={c.client_id} style={{ ...cs.tr, cursor: 'pointer' }} onClick={() => setOpenClient(c)}>
+                  <td style={cs.td}>{c.client_name}</td>
+                  <td style={cs.td}>{c.notes_count}</td>
+                  <td style={cs.td}>{c.last_note_at ? new Date(c.last_note_at).toLocaleDateString('ru', { timeZone: 'Asia/Yekaterinburg' }) : '—'}</td>
+                  <td style={{ ...cs.td, maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.last_note_text}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -4810,16 +4881,18 @@ function DietitianWorkSection() {
           <thead>
             <tr>
               <th style={cs.th}>Диетолог</th>
-              <th style={cs.th}>Клиентов</th>
+              <th style={cs.th}>Клиентов всего</th>
+              <th style={cs.th}>Работали с клиентами</th>
               <th style={cs.th}>Заметок за период</th>
               <th style={cs.th}>Последняя заметка</th>
             </tr>
           </thead>
           <tbody>
             {rows.map(r => (
-              <tr key={r.dietitian_id} style={cs.tr}>
+              <tr key={r.dietitian_id} style={{ ...cs.tr, cursor: 'pointer' }} onClick={() => openDrillDown(r)}>
                 <td style={cs.td}>{r.dietitian_name}</td>
                 <td style={cs.td}>{r.clients_count}</td>
+                <td style={cs.td}>{r.clients_with_work}</td>
                 <td style={cs.td}>{r.notes_count}</td>
                 <td style={cs.td}>{r.last_note_at ? new Date(r.last_note_at).toLocaleDateString('ru', { timeZone: 'Asia/Yekaterinburg' }) : '—'}</td>
               </tr>

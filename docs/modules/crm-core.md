@@ -7,7 +7,7 @@
 
 ## Где код
 - `kviz/client/src/pages/crm/SettingsPage.tsx` — вкладка «Настройки»: аппараты, абонементы/услуги (с составом), товары и поставки, поставщики, промокоды, виды оплаты, рекламные источники, занятия, сервис (crm_settings)
-- `kviz/client/src/pages/crm/ClientsPage.tsx` — вкладка «Клиенты»: список клиентов, анкета, карточка клиента (вкладки Анкета / Абонементы / Продажи), баланс депозита и бонусов
+- `kviz/client/src/pages/crm/ClientsPage.tsx` — вкладка «Клиенты»: список клиентов, анкета, карточка клиента (вкладки Анкета / Абонементы / Продажи / **БП** (task 139.2)), баланс депозита и бонусов
 - `kviz/client/src/pages/crm/PlanWindow.tsx` — окно абонемента (mode=client и mode=template): `CPlan`, `TPlan`, `PlanWindowProps`
 - `src/http/crm.ts` — единственный серверный файл CRM (`buildCrmRouter`): все маршруты `/kviz/api/crm/*`, `runCrmLifecycle()`
 - `src/jobs/fitbaseHistoryImport.ts` — импорт истории Fitbase: `linkBodyClients`, `getLinkStats`, `startHistoryImport`, `runFitbaseHistoryImport`; маршруты `/run/fitbase-history-import` в `src/index.ts`

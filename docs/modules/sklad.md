@@ -76,6 +76,14 @@
 
 ## Сделано
 
+### 10.12.2026 · task 139.2 · Акт оприходования и Акт переоценки; «Основание» для оприходования
+
+**`kviz/client/src/lib/print/surplusActHtml.ts`** (новый): HTML A4 «Акт оприходования ТМЦ» для вида `surplus`. Колонки: №/Код/Наим./Ед./Кол-во/Цена/Сумма; итог прописью; подписи: Председатель комиссии / Член комиссии ×2 / МОЛ (created_by).
+
+**`kviz/client/src/lib/print/repriceActHtml.ts`** (новый): HTML A4 landscape «Акт переоценки» для вида `reprice`. Колонки: №/Код/Наим./Ед./Кол-во остатка/Старая цена/Новая цена/Разница/Сумма до/Сумма после/Сумма переоценки; подписи: Утвердил (director_name) / Составил (created_by) / МОЛ.
+
+**`kviz/client/src/pages/crm/SkladPage.tsx`**: `buildPrintHtml()` расширена — `surplus` (использует склад 0092) и `reprice` (ландшафт, читает `director_name` из org); `canPrintKind` добавлены surplus и reprice; поле «Основание» для surplus переименовано в «Основание *» (required), валидация при проведении.
+
 ### 10.12.2026 · task 139.1 · Печать документов склада — исправление и рефакторинг
 
 **`src/http/sklad.ts`** — `GET /kviz/api/sklad/docs/:id`: строки теперь обогащаются из `crm_products` (name, barcode, nomenclature, unit); себестоимость (cost_sum) для `writeoff` и `transfer` теперь считается правильно — через `sklad_moves.supply_id → crm_product_supplies(product_id, purchase_price)` (ранее ошибочно брался `sklad_moves.product_id`, колонки нет); добавлен блок `org` в ответ из `crm_branches` (legal_name, bin, address, city, short_code); `GET /kviz/api/sklad/stock-at` тоже отдаёт `org`.

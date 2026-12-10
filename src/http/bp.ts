@@ -459,6 +459,97 @@ export function buildBpRouter(): Router {
         const existingData = (card as Row).data as Row ?? {};
         updateFields.data = { ...existingData, result: b.result, result_by: session.id, result_by_name: session.display_name, result_at: now };
       }
+
+      // ── client_statement → success: execute action once (guard applied_at) ────
+      if ((card as Row).process === 'client_statement' && toStage === 'success') {
+        const cardData = ((card as Row).data ?? {}) as Row;
+        if (!cardData.applied_at) {
+          if (!can(session, 'bp.client_statement_approve', 'edit') && session.role !== 'admin') {
+            res.status(403).json({ error: 'Нет права bp.client_statement_approve' }); return;
+          }
+          const stType = String(cardData.statement_type ?? '');
+          const clientId = String(cardData.client_id ?? '');
+          let applyResult = 'ok';
+          try {
+            if (stType === 'Заморозка') {
+              const days = Number(cardData.freeze_days ?? 0);
+              const freezeFrom = String(cardData.freeze_from ?? yekToday());
+              if (!days || days < 1) throw new Error('Укажите количество дней заморозки');
+              if (!clientId) throw new Error('Не указан клиент');
+              const { data: activePlans } = await supabase.from('crm_client_plans')
+                .select('id').eq('client_id', clientId).in('status', ['active', 'not_activated']);
+              if (!activePlans?.length) throw new Error('Нет активных абонементов для заморозки');
+              const errors: string[] = [];
+              for (const cp of activePlans as Row[]) {
+                const { error: fzErr } = await supabase.rpc('crm_plan_freeze', { p_plan_id: cp.id, p_days: days });
+                if (fzErr) { console.error('[bp freeze]', fzErr.message); errors.push(fzErr.message); }
+              }
+              if (errors.length === activePlans.length) throw new Error(errors[0]);
+              const freezeUntil = new Date(new Date(freezeFrom).getTime() + days * 86400_000).toISOString().slice(0, 10);
+              await supabase.from('crm_clients').update({ freeze_until: freezeUntil }).eq('id', clientId);
+
+            } else if (stType === 'Передача абонемента') {
+              const planId = String(cardData.client_plan_id ?? '');
+              const recipientId = String(cardData.recipient_client_id ?? '');
+              if (!planId) throw new Error('Не указан абонемент для передачи');
+              if (!recipientId) throw new Error('Не указан получатель');
+              const transferAll = Boolean(cardData.transfer_all);
+              const transferSessions = Number(cardData.transfer_sessions ?? 0);
+
+              const { data: srcPlan } = await supabase.from('crm_client_plans')
+                .select('id,sessions_left,sessions_total,plan_id,valid_until,name').eq('id', planId).single();
+              if (!srcPlan) throw new Error('Абонемент не найден');
+              const sp = srcPlan as Row;
+              const sessionsLeft = Number(sp.sessions_left ?? 0);
+              const sessionsToTransfer = transferAll ? sessionsLeft : Math.min(transferSessions, sessionsLeft);
+              if (sessionsToTransfer <= 0) throw new Error('Нет сеансов для передачи');
+
+              // Deduct from source
+              const { error: upd1 } = await supabase.from('crm_client_plans')
+                .update({ sessions_left: sessionsLeft - sessionsToTransfer, transferred_to_plan_id: 'pending' })
+                .eq('id', planId);
+              if (upd1) throw new Error(upd1.message);
+
+              // Create new plan for recipient (source='manual' until 'transfer' added to check constraint)
+              const { data: newPlan, error: newPlanErr } = await supabase.from('crm_client_plans').insert({
+                branch_id: BRANCH_ID, client_id: recipientId, plan_id: sp.plan_id,
+                name: String(sp.name ?? ''), sessions_total: sessionsToTransfer, sessions_left: sessionsToTransfer,
+                valid_until: sp.valid_until, source: 'manual',
+                transferred_from_plan_id: planId,
+                created_by: session.display_name,
+              }).select().single();
+              if (newPlanErr) throw new Error(newPlanErr.message);
+
+              // Update source plan with the actual new plan id
+              await supabase.from('crm_client_plans').update({ transferred_to_plan_id: (newPlan as Row).id }).eq('id', planId);
+
+            } else if (stType === 'Возврат средств') {
+              if (!clientId) throw new Error('Не указан клиент');
+              const amount = Number(cardData.refund_amount ?? 0);
+              const { data: refReq, error: refErr } = await supabase.from('crm_refund_requests').insert({
+                branch_id: BRANCH_ID, client_id: clientId,
+                amount: amount > 0 ? amount : null,
+                reason: String(cardData.note ?? ''),
+                status: 'pending',
+                created_by: session.display_name,
+                card_id: req.params.id,
+              }).select('id').single();
+              if (refErr) throw new Error(refErr.message);
+              // Store refund request id in card data
+              const updatedData: Row = { ...cardData, refund_request_id: (refReq as Row).id };
+              updateFields.data = updatedData;
+            }
+            // Жалоба / Другое — no action needed
+          } catch (actionErr) {
+            res.status(400).json({ error: String(actionErr) }); return;
+          }
+
+          // Mark applied
+          const existingData = (updateFields.data ?? cardData) as Row;
+          updateFields.data = { ...existingData, applied_at: now, applied_by: session.display_name, apply_result: applyResult };
+        }
+      }
+
       await supabase.from('bp_cards').update(updateFields).eq('id', req.params.id);
 
       const eventText: string | null = tx.requireResult && b.result

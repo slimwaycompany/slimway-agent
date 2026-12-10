@@ -7,6 +7,21 @@
 
 ## Сделано
 
+### 10.12.2026 · task 139.2 · Заметки и дата следующего касания в списке воронки; фильтр периода
+
+**`src/http/crmLeads.ts`**:
+- `GET /kviz/api/crm/leads` — новые параметры `touch_from`, `touch_to`, `include_overdue=1`; OR-условие через PostgREST `.or()`: `(created_at IN period) OR (next_touch_at IN period) OR (overdue)`.
+- `PATCH /kviz/api/crm/leads/:id` — поля `notes` (пишет `notes_updated_at`, `notes_updated_by`, запись в `crm_audit_log`) и `next_touch_at`.
+
+**`kviz/client/src/pages/crm/FunnelPage.tsx`**:
+- Тип `Lead`: поля `notes`, `notes_updated_at`, `notes_updated_by`, `next_touch_at`.
+- `NotesCell`: inline-textarea, сохраняет по blur/Enter, отменяет по Esc; под полем — «изм. ДД.ММ, Имя».
+- `TouchCell`: клик → выбор даты + быстрые кнопки Сег./Завтра/+3/+7/✕; просроченное = красное, сегодня = акцент.
+- `LeadTable`: 6 колонок (Создана, ФИО, Этап, Телефон, Следующее касание, Заметки); сортировка: просрочено → сегодня → есть дата → нет даты, внутри — по дате создания.
+- Фильтры режима «список» (отдельные от board): localStorage-ключи `crm-list-*`; пресеты Сегодня/Вчера/Завтра + произвольный период + флаг «просроченные»; по умолчанию «Сегодня + просроченные».
+
+**Таблицы:** `crm_leads` — колонки `notes text`, `notes_updated_at timestamptz`, `notes_updated_by text`, `next_touch_at date` (SQL-139.2 выполнен Сергеем).
+
 ### 10.12.2026 · task 139.1 · Право funnel.lost; архивные клиенты; DnD-панель; backfill
 
 **`src/core/permissions.ts`** — новое право `funnel.lost` (view) в блоке `funnel`; добавлено в пресеты `branch_manager` (edit) и `company_manager` (view).

@@ -6,6 +6,8 @@ import { toast } from '../../lib/toast';
 import { transferDocHtml } from '../../lib/print/transferDocHtml';
 import { writeoffActHtml } from '../../lib/print/writeoffActHtml';
 import { receiptDocHtml } from '../../lib/print/receiptDocHtml';
+import { surplusActHtml } from '../../lib/print/surplusActHtml';
+import { repriceActHtml } from '../../lib/print/repriceActHtml';
 
 type Warehouse = { id: string; code: string; kind: string; name: string; sort: number; label: string };
 type Product = { id: string; name: string; barcode: string | null; nomenclature: string | null; unit: string | null; retail_price: number | null; purchase_price: number | null };
@@ -89,6 +91,28 @@ function buildPrintHtml(full: FullDoc, kind: string, warehouses: Warehouse[]): s
       lines: lines.map(l => ({ barcode: l.barcode != null ? String(l.barcode) : null, name: String(l.name ?? ''), nomenclature: l.nomenclature != null ? String(l.nomenclature) : null, qty: Number(l.qty), price: l.price_in != null ? Number(l.price_in) : null, unit: l.unit != null ? String(l.unit) : null })),
     });
   }
+  if (kind === 'surplus') {
+    const whLabel = warehouses.find(w => w.code === '0092')?.label ?? 'Запасы';
+    return surplusActHtml({
+      number: String(full.number), doc_date: String(full.doc_date),
+      created_by: String(full.created_by ?? ''), wh_label: whLabel,
+      reason: String(full.reason ?? full.comment ?? ''),
+      org_name: orgName, org_address: orgAddress, org_bin: orgBin,
+      lines: lines.map(l => ({ barcode: l.barcode != null ? String(l.barcode) : null, name: String(l.name ?? ''), nomenclature: l.nomenclature != null ? String(l.nomenclature) : null, qty: Number(l.qty), price: l.price_in != null ? Number(l.price_in) : null, unit: l.unit != null ? String(l.unit) : null })),
+    });
+  }
+  if (kind === 'reprice') {
+    const whId = String(full.wh_id ?? full.wh_from_id ?? '');
+    const whLabel = warehouses.find(w => w.id === whId)?.label ?? 'Склад';
+    const orgFull = (full.org ?? {}) as Record<string, unknown>;
+    return repriceActHtml({
+      number: String(full.number), doc_date: String(full.doc_date),
+      created_by: String(full.created_by ?? ''), wh_label: whLabel,
+      director_name: orgFull.director_name != null ? String(orgFull.director_name) : null,
+      org_name: orgName, org_address: orgAddress, org_bin: orgBin,
+      lines: lines.map(l => ({ barcode: l.barcode != null ? String(l.barcode) : null, name: String(l.name ?? ''), nomenclature: l.nomenclature != null ? String(l.nomenclature) : null, qty: Number(l.qty), unit: l.unit != null ? String(l.unit) : null, price_old: l.price_out != null ? Number(l.price_out) : null, price_new: l.price_new != null ? Number(l.price_new) : null })),
+    });
+  }
   throw new Error('Печать недоступна для этого типа документа');
 }
 
@@ -115,7 +139,7 @@ function Journal({ kind, warehouses, canPost, canDelete, onNew }: {
     else if (data?.error) toast.error(data.error);
   }, [kind, dateFrom, dateTo, q, showDeleted]);
 
-  const canPrintKind = kind === 'transfer' || kind === 'writeoff' || kind === 'receipt';
+  const canPrintKind = kind === 'transfer' || kind === 'writeoff' || kind === 'receipt' || kind === 'surplus' || kind === 'reprice';
   async function printDoc(docId: string, e: React.MouseEvent) {
     e.stopPropagation();
     const full = await apiGet(`/api/sklad/docs/${docId}`);
@@ -276,6 +300,7 @@ function DocForm({ docId, kind, warehouses, canPost, canDelete, onClose }: {
     if (kind === 'transfer' && doc.wh_from_id === doc.wh_to_id) { setErr('Склад источника и назначения совпадают'); return false; }
     if (kind === 'transfer' && !doc.comment?.trim()) { setErr('Комментарий обязателен для перемещения'); return false; }
     if (kind === 'writeoff' && !doc.comment?.trim()) { setErr('Причина обязательна для списания'); return false; }
+    if (kind === 'surplus' && !doc.comment?.trim()) { setErr('Основание обязательно для оприходования'); return false; }
     if (!lines.length) { setErr('Добавьте хотя бы одну строку'); return false; }
     for (const l of lines) {
       if (!l.product_id) { setErr('Выберите товар в строке'); return false; }
@@ -373,9 +398,14 @@ function DocForm({ docId, kind, warehouses, canPost, canDelete, onClose }: {
             <input value={doc.comment ?? ''} disabled={isReadOnly} placeholder="Обязателен" onChange={e => setDoc(d => ({ ...d, comment: e.target.value }))} style={{ ...inp, width: '100%' }} />
           </label>
         </>)}
-        {(kind === 'receipt' || kind === 'surplus') && (
+        {kind === 'receipt' && (
           <label style={{ ...fldLabel, flex: 1, minWidth: 200 }}>Комментарий
             <input value={doc.comment ?? ''} disabled={isReadOnly} onChange={e => setDoc(d => ({ ...d, comment: e.target.value }))} style={{ ...inp, width: '100%' }} />
+          </label>
+        )}
+        {kind === 'surplus' && (
+          <label style={{ ...fldLabel, flex: 1, minWidth: 200 }}>Основание *
+            <input value={doc.comment ?? ''} disabled={isReadOnly} placeholder="Причина оприходования" onChange={e => setDoc(d => ({ ...d, comment: e.target.value }))} style={{ ...inp, width: '100%' }} />
           </label>
         )}
         {kind === 'reprice' && (
@@ -422,8 +452,8 @@ function DocForm({ docId, kind, warehouses, canPost, canDelete, onClose }: {
         </div>
       )}
 
-      {/* Print button for transfer, writeoff, receipt */}
-      {docId && (kind === 'transfer' || kind === 'writeoff' || kind === 'receipt') && (
+      {/* Print button for transfer, writeoff, receipt, surplus, reprice */}
+      {docId && (kind === 'transfer' || kind === 'writeoff' || kind === 'receipt' || kind === 'surplus' || kind === 'reprice') && (
         <div style={{ paddingTop: 8 }}>
           {printIframe}
           <button onClick={async () => {
