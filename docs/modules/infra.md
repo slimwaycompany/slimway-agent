@@ -159,6 +159,7 @@
 - **48 ошибок `tsc --noEmit`** в несвязанных модулях (выявлено хотфикс 89b-1, 24.11.2026): `App.tsx`, `kviz/client/src/components/tv/` (ImageBox, TvBackground, TvScreen, TvScreenEditor, tvScreenLayout.ts), `src/pages/ResultsPage.tsx`, `SummaryPage.tsx`, `src/pages/crm/FunnelPage.tsx`, `StagePopup.tsx`, `src/pages/manager/ManagerPage.tsx`, `src/pages/crm/ClientPage.tsx` (если есть), `src/pages/measure/NewMeasurePage.tsx`, `src/pages/reports/ReportsPage.tsx`, `src/utils/inbody.ts`, `parseLookinBodyCSV.ts`. Не добавлять `tsc --noEmit` в `npm run build` — слишком много, в чужих модулях. Чинить по одному при работе с соответствующим модулем.
 
 ## Следующее
+- **10.12.2026 — ТЗ 139.1:** выпадающие меню БП/Склад/Замеры в шапке не видны — `.tabs{overflow-x:auto}` обрезает `position:absolute`; рендерить меню в body с `position:fixed`.
 - **04.12.2026 — «Ускорение всего» (Сергей: «пока запиши», ТЗ не собирать).** Вопрос Сергея: хранить данные (воронки, расписание) в кеше, а не грузить каждый раз?
   - Шаг 1 — замер: где тормозит открытие Воронки и Расписания (время каждого API, размер ответа, число запросов, повторные выборки, N+1, fetchAll без нужды); итог — таблица «экран → запросы → мс».
   - Шаг 2 — кеш «показать сразу из кеша, обновить в фоне» (stale-while-revalidate) + realtime (SSE/liveBus уже есть с ТЗ 111) для точечных обновлений.
