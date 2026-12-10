@@ -413,6 +413,38 @@ export function buildBpRouter(): Router {
         if (!hasNewFile) { res.status(400).json({ error: 'Необходим хотя бы один прикреплённый документ' }); return; }
       }
 
+      // z_report: require z + terminal files when moving to review/success
+      if ((card as Row).process === 'z_report' && (toStage === 'review' || toStage === 'success')) {
+        const files = (card as Row).files as Row[] ?? [];
+        const hasZ = files.some(f => !f.kind || f.kind === 'z'); // old files without kind count as z
+        const hasTerminal = files.some(f => f.kind === 'terminal');
+        if (!hasZ) { res.status(400).json({ error: 'Прикрепите Z-отчёт' }); return; }
+        if (!hasTerminal) {
+          // Check if shift had cashless ops
+          const cashShiftId = (card as Row).cash_shift_id as string | null;
+          let hasCashless = false;
+          if (cashShiftId) {
+            const cardData = (card as Row).data as Row ?? {};
+            const cashlessReport = Number(cardData.cashless_report ?? -1);
+            if (cashlessReport > 0) {
+              hasCashless = true;
+            } else if (cashlessReport < 0) {
+              // No cashless_report in data — query sales
+              const { data: salesInShift } = await supabase.from('crm_sales').select('id').eq('shift_id', cashShiftId);
+              const saleIds = (salesInShift ?? []).map((s: Row) => s.id as string);
+              if (saleIds.length) {
+                const { data: payments } = await supabase.from('crm_sale_payments')
+                  .select('crm_payment_methods(kind)').in('sale_id', saleIds);
+                hasCashless = (payments ?? []).some((p: Row) => ((p.crm_payment_methods as Row | null)?.kind) === 'cashless');
+              }
+            }
+          }
+          if (hasCashless) {
+            res.status(400).json({ error: 'Прикрепите отчёт терминала: в смене были безналичные операции' }); return;
+          }
+        }
+      }
+
       const now = new Date().toISOString();
       const updateFields: Row = {
         stage: toStage, stage_changed_at: now, updated_at: now,
@@ -548,6 +580,12 @@ export function buildBpRouter(): Router {
 
       // Auto-name the file
       const kind = String(req.query.kind ?? '').trim() || undefined;
+      // z_report requires kind=z or kind=terminal
+      if ((card as Row).process === 'z_report') {
+        if (kind !== 'z' && kind !== 'terminal') {
+          res.status(400).json({ error: 'Выберите тип вложения: Z-отчёт или Терминал' }); return;
+        }
+      }
       const existingNames = ((card as Row).files as Row[] ?? []).map(f => String(f.name ?? ''));
       const { data: branchRow } = await supabase.from('crm_branches').select('short_code').eq('id', BRANCH_ID).maybeSingle();
       const branchCode = String((branchRow as Row | null)?.short_code ?? 'Б');
@@ -561,6 +599,7 @@ export function buildBpRouter(): Router {
         branchCode,
         ext,
         existingNames,
+        kind,
       });
       const finalName = autoName || originalname;
 

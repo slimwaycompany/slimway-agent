@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { supabase } from '../db/supabase';
-import { getSession, requireAuth, requireAdmin } from './auth';
+import { getSession, requireAuth, requireAdmin, getSessionWithPerms, can } from './auth';
 import { runCrmLeadsSync, isFitbaseSyncEnabled } from '../jobs/crmLeadsSync';
 import { previewFitbaseLeadsImport, runFitbaseLeadsImportBg, importRunStatus } from '../jobs/fitbaseLeadsImport';
 import { acquireLock, releaseLock } from '../core/lock';
@@ -525,7 +525,8 @@ export function buildCrmLeadsRouter(): Router {
   });
 
   r.get('/kviz/api/crm/leads', async (req, res) => {
-    if (!requireAuth(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     try {
       let q = supabase.from('crm_leads').select('*').eq('branch_id', BRANCH_ID);
       if (req.query.funnel_id)        q = q.eq('funnel_id',        req.query.funnel_id        as string);
@@ -540,6 +541,23 @@ export function buildCrmLeadsRouter(): Router {
         const s = `%${req.query.search}%`;
         q = q.or(`name.ilike.${s},surname.ilike.${s},phone.ilike.${s},title.ilike.${s}`);
       }
+
+      // Exclude leads of archived clients (but keep leads with no client)
+      const { data: deletedClients } = await supabase.from('crm_clients')
+        .select('id').eq('branch_id', BRANCH_ID).eq('is_deleted', true);
+      const deletedIds = ((deletedClients ?? []) as Record<string,unknown>[]).map(c => c.id as string).filter(Boolean);
+      if (deletedIds.length > 0) {
+        q = q.or(`client_id.is.null,client_id.not.in.(${deletedIds.join(',')})`);
+      }
+
+      // Hide "fail" stages from users without funnel.lost permission
+      if (!can(session, 'funnel.lost', 'view')) {
+        const { data: failStages } = await supabase.from('crm_funnel_stages')
+          .select('id').eq('branch_id', BRANCH_ID).eq('kind', 'fail');
+        const failIds = ((failStages ?? []) as Record<string,unknown>[]).map(s => s.id as string).filter(Boolean);
+        if (failIds.length > 0) q = q.not('stage_id', 'in', `(${failIds.join(',')})`);
+      }
+
       const { data: leads, error } = await q.order('fb_created_at', { ascending: false }).limit(1000);
       if (error) { res.status(500).json({ error: error.message }); return; }
 
@@ -571,6 +589,34 @@ export function buildCrmLeadsRouter(): Router {
         is_overdue: overdueSet.has((l as Record<string, unknown>).id as string),
         qualify_temperature: tempMap.get((l as Record<string, unknown>).id as string) ?? null,
       })));
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // Backfill: archive leads whose clients are archived (admin only)
+  r.post('/kviz/api/crm/leads/backfill-archived-clients', async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const session = getSession(req)!;
+    try {
+      const execute = (req.body as Record<string,unknown>).execute === true;
+      const { data: deletedClients } = await supabase.from('crm_clients')
+        .select('id').eq('branch_id', BRANCH_ID).eq('is_deleted', true);
+      const deletedIds = ((deletedClients ?? []) as Record<string,unknown>[]).map(c => c.id as string).filter(Boolean);
+      if (deletedIds.length === 0) { res.json({ found: 0 }); return; }
+      const { data: activeLeads } = await supabase.from('crm_leads')
+        .select('id,client_id').eq('branch_id', BRANCH_ID).eq('is_archived', false).in('client_id', deletedIds);
+      const leads = (activeLeads ?? []) as Record<string,unknown>[];
+      if (!execute) { res.json({ found: leads.length }); return; }
+      if (leads.length > 0) {
+        const leadIds = leads.map(l => l.id as string);
+        await supabase.from('crm_leads').update({ is_archived: true }).in('id', leadIds).eq('branch_id', BRANCH_ID);
+        const actRows = leadIds.map(lid => ({
+          branch_id: BRANCH_ID, lead_id: lid, kind: 'archive',
+          text: 'Клиент в архиве — заявка архивирована (пакетно)', author: session.display_name, meta: {},
+        }));
+        await supabase.from('crm_lead_activity').insert(actRows);
+        await writeAudit('crm_leads_backfill', BRANCH_ID, 'archive_deleted_clients', session.display_name, { count: leadIds.length });
+      }
+      res.json({ ok: true, archived: leads.length });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

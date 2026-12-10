@@ -5,6 +5,7 @@ import { usePerm, useRole } from '../../lib/permContext';
 import { toast } from '../../lib/toast';
 import { transferDocHtml } from '../../lib/print/transferDocHtml';
 import { writeoffActHtml } from '../../lib/print/writeoffActHtml';
+import { receiptDocHtml } from '../../lib/print/receiptDocHtml';
 
 type Warehouse = { id: string; code: string; kind: string; name: string; sort: number; label: string };
 type Product = { id: string; name: string; barcode: string | null; nomenclature: string | null; unit: string | null; retail_price: number | null; purchase_price: number | null };
@@ -50,6 +51,47 @@ function usePrintDoc() {
   return { printHtml, iframe };
 }
 
+type FullDoc = Record<string, unknown>;
+function buildPrintHtml(full: FullDoc, kind: string, warehouses: Warehouse[]): string {
+  const org = (full.org ?? {}) as Record<string, unknown>;
+  const orgName    = String(org.legal_name ?? '');
+  const orgAddress = String(org.address ?? '');
+  const orgBin     = String(org.bin ?? '');
+  const lines = (full.lines as Record<string, unknown>[] ?? []);
+  if (kind === 'transfer') {
+    const whFrom = warehouses.find(w => w.id === full.wh_from_id);
+    const whTo   = warehouses.find(w => w.id === full.wh_to_id);
+    return transferDocHtml({
+      number: String(full.number), doc_date: String(full.doc_date), created_at: full.created_at as string | undefined,
+      created_by: String(full.created_by ?? ''),
+      wh_from_label: whFrom?.label ?? String(full.wh_from_id ?? ''),
+      wh_to_label:   whTo?.label   ?? String(full.wh_to_id   ?? ''),
+      comment: full.comment as string | null, org_name: orgName, org_address: orgAddress, org_bin: orgBin,
+      lines: lines.map(l => ({ barcode: l.barcode != null ? String(l.barcode) : null, name: String(l.name ?? ''), nomenclature: l.nomenclature != null ? String(l.nomenclature) : null, qty: Number(l.qty), price: l.price_out != null ? Number(l.price_out) : null, unit: l.unit != null ? String(l.unit) : null })),
+      is_draft: full.status !== 'posted',
+    });
+  }
+  if (kind === 'writeoff') {
+    const whLabel = warehouses.find(w => w.code === '0097')?.label ?? 'К списанию';
+    return writeoffActHtml({
+      number: String(full.number), doc_date: String(full.doc_date), created_by: String(full.created_by ?? ''),
+      wh_label: whLabel, reason: String(full.reason ?? full.comment ?? ''),
+      org_name: orgName, org_address: orgAddress, org_bin: orgBin,
+      lines: lines.map(l => ({ barcode: l.barcode != null ? String(l.barcode) : null, name: String(l.name ?? ''), nomenclature: l.nomenclature != null ? String(l.nomenclature) : null, qty: Number(l.qty), cost_sum: l.cost_sum != null ? Number(l.cost_sum) : null, unit: l.unit != null ? String(l.unit) : null })),
+    });
+  }
+  if (kind === 'receipt') {
+    const whLabel = warehouses.find(w => w.code === '0092')?.label ?? 'Запасы';
+    return receiptDocHtml({
+      number: String(full.number), doc_date: String(full.doc_date), created_at: full.created_at as string | undefined,
+      created_by: String(full.created_by ?? ''), wh_label: whLabel, comment: full.comment as string | null,
+      org_name: orgName, org_address: orgAddress, org_bin: orgBin,
+      lines: lines.map(l => ({ barcode: l.barcode != null ? String(l.barcode) : null, name: String(l.name ?? ''), nomenclature: l.nomenclature != null ? String(l.nomenclature) : null, qty: Number(l.qty), price: l.price_in != null ? Number(l.price_in) : null, unit: l.unit != null ? String(l.unit) : null })),
+    });
+  }
+  throw new Error('Печать недоступна для этого типа документа');
+}
+
 function Journal({ kind, warehouses, canPost, canDelete, onNew }: {
   kind: string; warehouses: Warehouse[]; canPost: boolean; canDelete: boolean;
   onNew: () => void;
@@ -73,44 +115,12 @@ function Journal({ kind, warehouses, canPost, canDelete, onNew }: {
     else if (data?.error) toast.error(data.error);
   }, [kind, dateFrom, dateTo, q, showDeleted]);
 
-  const canPrintKind = kind === 'transfer' || kind === 'writeoff';
+  const canPrintKind = kind === 'transfer' || kind === 'writeoff' || kind === 'receipt';
   async function printDoc(docId: string, e: React.MouseEvent) {
     e.stopPropagation();
     const full = await apiGet(`/api/sklad/docs/${docId}`);
     if (full?.error) { toast.error(full.error); return; }
-    const branchRes = await apiGet('/api/crm/branch');
-    const branchName = branchRes?.name ?? '';
-    const branchAddr = branchRes?.address ?? '';
-    const shortCode  = branchRes?.short_code ?? '';
-    if (kind === 'transfer') {
-      const whFrom = warehouses.find(w => w.id === full.wh_from_id);
-      const whTo   = warehouses.find(w => w.id === full.wh_to_id);
-      printHtml(transferDocHtml({
-        number: full.number, doc_date: full.doc_date, created_at: full.created_at,
-        created_by: full.created_by ?? '', wh_from_label: whFrom?.label ?? full.wh_from_id ?? '',
-        wh_to_label: whTo?.label ?? full.wh_to_id ?? '', comment: full.comment,
-        branch_name: branchName, branch_address: branchAddr, branch_short: shortCode,
-        lines: (full.lines ?? []).map((l: Record<string, unknown>) => ({
-          barcode: String(l.barcode ?? ''), name: String(l.product_name ?? ''),
-          nomenclature: l.nomenclature ? String(l.nomenclature) : null,
-          qty: Number(l.qty), price: l.price_out != null ? Number(l.price_out) : null,
-          unit: l.unit ? String(l.unit) : null,
-        })),
-        is_draft: full.status !== 'posted',
-      }));
-    } else {
-      const whLabel = warehouses.find(w => w.code === '0097')?.label ?? 'К списанию';
-      printHtml(writeoffActHtml({
-        number: full.number, doc_date: full.doc_date, created_by: full.created_by ?? '',
-        wh_label: whLabel, reason: full.reason ?? full.comment ?? '',
-        branch_name: branchName,
-        lines: (full.lines ?? []).map((l: Record<string, unknown>) => ({
-          name: String(l.product_name ?? ''), qty: Number(l.qty),
-          cost_sum: l.cost_sum != null ? Number(l.cost_sum) : null,
-          unit: l.unit ? String(l.unit) : null,
-        })),
-      }));
-    }
+    try { printHtml(buildPrintHtml(full, kind, warehouses)); } catch (ex) { toast.error(String(ex)); }
   }
 
   useEffect(() => { load(); }, [load]);
@@ -412,25 +422,14 @@ function DocForm({ docId, kind, warehouses, canPost, canDelete, onClose }: {
         </div>
       )}
 
-      {/* Print button for transfer and writeoff */}
-      {docId && (kind === 'transfer' || kind === 'writeoff') && (
+      {/* Print button for transfer, writeoff, receipt */}
+      {docId && (kind === 'transfer' || kind === 'writeoff' || kind === 'receipt') && (
         <div style={{ paddingTop: 8 }}>
           {printIframe}
           <button onClick={async () => {
             const full = await apiGet(`/api/sklad/docs/${docId}`);
             if (full?.error) { toast.error(full.error); return; }
-            const branchRes = await apiGet('/api/crm/branch');
-            const branchName = branchRes?.name ?? ''; const branchAddr = branchRes?.address ?? ''; const shortCode = branchRes?.short_code ?? '';
-            if (kind === 'transfer') {
-              const whFrom = warehouses.find(w => w.id === full.wh_from_id); const whTo = warehouses.find(w => w.id === full.wh_to_id);
-              printHtml(transferDocHtml({ number: full.number, doc_date: full.doc_date, created_at: full.created_at, created_by: full.created_by ?? '', wh_from_label: whFrom?.label ?? '', wh_to_label: whTo?.label ?? '', comment: full.comment, branch_name: branchName, branch_address: branchAddr, branch_short: shortCode,
-                lines: (full.lines ?? []).map((l: Record<string, unknown>) => ({ barcode: String(l.barcode ?? ''), name: String(l.product_name ?? ''), nomenclature: l.nomenclature ? String(l.nomenclature) : null, qty: Number(l.qty), price: l.price_out != null ? Number(l.price_out) : null, unit: l.unit ? String(l.unit) : null })),
-                is_draft: doc.status !== 'posted' }));
-            } else {
-              const whLabel = warehouses.find(w => w.code === '0097')?.label ?? 'К списанию';
-              printHtml(writeoffActHtml({ number: full.number, doc_date: full.doc_date, created_by: full.created_by ?? '', wh_label: whLabel, reason: full.reason ?? full.comment ?? '', branch_name: branchName,
-                lines: (full.lines ?? []).map((l: Record<string, unknown>) => ({ name: String(l.product_name ?? ''), qty: Number(l.qty), cost_sum: l.cost_sum != null ? Number(l.cost_sum) : null, unit: l.unit ? String(l.unit) : null })) }));
-            }
+            try { printHtml(buildPrintHtml(full, kind, warehouses)); } catch (ex) { toast.error(String(ex)); }
           }} style={btnSecondary}>🖨️ Печать {kind === 'writeoff' ? 'акта' : ''}</button>
         </div>
       )}
@@ -543,23 +542,12 @@ export default function SkladPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--bg)', color: 'var(--text)' }}>
-      {/* Header with dropdown nav */}
-      <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, position: 'relative' }}>
-        <button onClick={() => setOpen(o => !o)}
-          style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: 'var(--text)', fontFamily: 'inherit', display: 'flex', alignItems: 'center', gap: 6 }}>
-          {activeSection?.label ?? 'Выберите раздел'} <span style={{ opacity: 0.6 }}>▾</span>
-        </button>
-        {open && (
-          <div style={{ position: 'absolute', top: '100%', left: 16, zIndex: 200, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '6px 0', boxShadow: 'var(--shadow)', minWidth: 200 }}>
-            {SECTIONS.map(s => (
-              <button key={s.key} onClick={() => { navigate(`/crm/sklad/${s.key}`); setOpen(false); setShowDoc(false); }}
-                style={{ width: '100%', background: activeKey === s.key ? 'var(--primary-soft)' : 'none', border: 'none', padding: '10px 16px', textAlign: 'left', fontSize: 14, fontWeight: 600, cursor: 'pointer', color: activeKey === s.key ? 'var(--primary)' : 'var(--text)', fontFamily: 'inherit' }}>
-                {s.label}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+      {/* Section header — navigation is via shell dropdown */}
+      {activeSection && (
+        <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
+          <span style={{ fontWeight: 700, fontSize: 15, color: 'var(--text)' }}>{activeSection.label}</span>
+        </div>
+      )}
 
       <div style={{ flex: 1, overflowY: 'auto' }}>
         {!activeKey && (

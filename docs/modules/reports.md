@@ -38,6 +38,12 @@
 
 **`kviz/client/src/pages/reports/ReportsPage.tsx`**: заглушки `rko`/`pko` заменены на `<CashDocsJournal kind="rko|pko" />`.
 
+### 10.12.2026 · task 139.1 · Остатки товаров по образцу 1С
+
+**`kviz/client/src/pages/reports/ReportsPage.tsx`** — `StockSection` перестроена: 3-строчная шапка (Организация / Филиал / Номенклатура, Код), колонки per-склад — кол./Закуп/%/Розница + Итого; строки-группировки (org + branch с суммами); инфо-блок «Параметры/Отбор» над таблицей; `%` = (Розница − Закуп) / Закуп × 100; горизонтальный скролл на мобильных. Excel с `!merges` (3-строчная шапка). «Документ для пересчёта» — Учёт/Факт/Разница.
+
+**`src/http/sklad.ts`** — `GET /kviz/api/sklad/stock-at` теперь отдаёт `org` (legal_name, bin, address, city).
+
 ### 09.12.2026 · task 138 · 4 отдела, Остатки товаров, amountInWords
 
 **`kviz/client/src/pages/reports/ReportsPage.tsx`:**

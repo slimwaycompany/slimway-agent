@@ -57,6 +57,7 @@ export const PERM_CATALOG: PermBlock[] = [
     key: 'funnel', label: 'Воронка', icon: '📈',
     rows: [
       { key: 'funnel.leads', label: 'Заявки', kind: 'row', hasSeeAll: true },
+      { key: 'funnel.lost',  label: 'Показывать «Отказ»', kind: 'row' },
     ],
   },
   {
@@ -296,7 +297,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('schedule.main'), e('schedule.book'), e('schedule.reschedule_future'), e('schedule.attend'),
     e('clients.list'), e('clients.phone'), e('clients.documents'), e('clients.export'),
     e('clients.plans'), e('clients.sales'), e('clients.import'),
-    e('funnel.leads', true),
+    e('funnel.leads', true), e('funnel.lost'),
     e('kassa.sale'), e('kassa.shift'), e('kassa.refunds'), e('kassa.discounts'), e('kassa.bonus'), e('kassa.closings'),
     e('bp.refunds'), e('bp.refunds_approve'),
     e('bp.checkin'), e('bp.checkin_approve'), e('bp.z_report'), e('bp.z_report_approve'),
@@ -324,7 +325,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     v('schedule.main'), v('schedule.book'), v('schedule.reschedule_future'), v('schedule.attend'),
     v('clients.list'), v('clients.phone'), v('clients.documents'), v('clients.export'),
     v('clients.plans'), v('clients.sales'), v('clients.import'),
-    v('funnel.leads', true),
+    v('funnel.leads', true), v('funnel.lost'),
     v('kassa.sale'), v('kassa.shift'), v('kassa.refunds'), v('kassa.discounts'), v('kassa.bonus'), v('kassa.closings'),
     v('bp.refunds'), v('bp.refunds_approve'),
     v('bp.checkin'), v('bp.checkin_approve'), v('bp.z_report'), v('bp.z_report_approve'),

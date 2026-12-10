@@ -2047,6 +2047,20 @@ export function buildCrmRouter(): Router {
       const { data, error } = await supabase.from('crm_clients').update(upd).eq('id', req.params.id).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       await writeAudit('client', req.params.id, b.is_deleted === true ? 'archive' : 'update', session.display_name);
+      // Auto-archive active leads when client is archived
+      if (b.is_deleted === true) {
+        const { data: activeLeads } = await supabase.from('crm_leads')
+          .select('id').eq('branch_id', BRANCH_ID).eq('client_id', req.params.id).eq('is_archived', false);
+        const leadIds = ((activeLeads ?? []) as Record<string,unknown>[]).map(l => l.id as string).filter(Boolean);
+        if (leadIds.length > 0) {
+          await supabase.from('crm_leads').update({ is_archived: true }).in('id', leadIds).eq('branch_id', BRANCH_ID);
+          const actRows = leadIds.map(lid => ({
+            branch_id: BRANCH_ID, lead_id: lid, kind: 'archive',
+            text: 'Клиент в архиве — заявка архивирована', author: session.display_name, meta: {},
+          }));
+          await supabase.from('crm_lead_activity').insert(actRows);
+        }
+      }
       if (dietitianChanged) {
         const dietName = b.dietitian_user_id
           ? (await supabase.from('app_users').select('display_name').eq('id', b.dietitian_user_id).single()).data?.display_name ?? '—'

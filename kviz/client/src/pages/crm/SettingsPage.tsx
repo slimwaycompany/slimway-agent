@@ -5984,6 +5984,8 @@ export default function SettingsPage() {
 function BpToolsSection() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<string | null>(null);
+  const [archiveBusy, setArchiveBusy] = useState(false);
+  const [archiveFound, setArchiveFound] = useState<number | null>(null);
 
   async function runBackfill() {
     if (!await showConfirm('Создать Z-карточки для старых закрытий? Существующие не будут дублироваться.')) return;
@@ -5998,17 +6000,70 @@ function BpToolsSection() {
     finally { setBusy(false); }
   }
 
+  async function checkArchive() {
+    setArchiveBusy(true); setArchiveFound(null);
+    try {
+      const r = await fetch('/kviz/api/crm/leads/backfill-archived-clients', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ execute: false }) });
+      const d = await r.json();
+      if (!r.ok) { toast.error(d.error || 'Ошибка'); return; }
+      setArchiveFound(d.found ?? 0);
+    } catch { toast.error('Ошибка сети'); }
+    finally { setArchiveBusy(false); }
+  }
+
+  async function runArchive() {
+    if (archiveFound === 0) return;
+    if (!await showConfirm(`Архивировать ${archiveFound} заявок архивных клиентов? Операция необратима.`)) return;
+    setArchiveBusy(true);
+    try {
+      const r = await fetch('/kviz/api/crm/leads/backfill-archived-clients', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ execute: true }) });
+      const d = await r.json();
+      if (!r.ok) { toast.error(d.error || 'Ошибка'); return; }
+      setArchiveFound(null);
+      toast.success(`Архивировано: ${d.archived ?? 0} заявок`);
+    } catch { toast.error('Ошибка сети'); }
+    finally { setArchiveBusy(false); }
+  }
+
   return (
-    <div style={{ padding: '16px 20px' }}>
-      <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 8 }}>Восстановление Z-карточек</div>
-      <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 16 }}>
-        Создаёт карточки Z-отчётов для закрытий кассы, у которых их нет. Только для старых закрытий, до автоматического создания. Повторный запуск дублей не создаёт.
+    <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 32 }}>
+      <div>
+        <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 8 }}>Восстановление Z-карточек</div>
+        <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 16 }}>
+          Создаёт карточки Z-отчётов для закрытий кассы, у которых их нет. Только для старых закрытий, до автоматического создания. Повторный запуск дублей не создаёт.
+        </div>
+        <button disabled={busy} onClick={runBackfill}
+          style={{ padding: '9px 18px', background: 'var(--primary)', color: 'var(--surface)', border: 'none', borderRadius: 8, fontWeight: 600, fontSize: 14, cursor: busy ? 'not-allowed' : 'pointer', fontFamily: 'inherit', opacity: busy ? 0.7 : 1 }}>
+          {busy ? 'Загрузка…' : 'Создать Z-карточки для старых закрытий'}
+        </button>
+        {result && <div style={{ marginTop: 12, fontSize: 13, color: 'var(--success)', fontWeight: 600 }}>{result}</div>}
       </div>
-      <button disabled={busy} onClick={runBackfill}
-        style={{ padding: '9px 18px', background: 'var(--primary)', color: 'var(--surface)', border: 'none', borderRadius: 8, fontWeight: 600, fontSize: 14, cursor: busy ? 'not-allowed' : 'pointer', fontFamily: 'inherit', opacity: busy ? 0.7 : 1 }}>
-        {busy ? 'Загрузка…' : 'Создать Z-карточки для старых закрытий'}
-      </button>
-      {result && <div style={{ marginTop: 12, fontSize: 13, color: 'var(--success)', fontWeight: 600 }}>{result}</div>}
+
+      <div>
+        <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 8 }}>Архивировать заявки архивных клиентов</div>
+        <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 16 }}>
+          Архивирует активные заявки клиентов, которые уже в архиве. Для разовой очистки накопившихся заявок — новые заявки архивируются автоматически при архивировании клиента.
+        </div>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button disabled={archiveBusy} onClick={checkArchive}
+            style={{ padding: '9px 18px', background: 'var(--surface)', color: 'var(--text)', border: '1.5px solid var(--border)', borderRadius: 8, fontWeight: 600, fontSize: 14, cursor: archiveBusy ? 'not-allowed' : 'pointer', fontFamily: 'inherit', opacity: archiveBusy ? 0.7 : 1 }}>
+            {archiveBusy ? 'Проверка…' : 'Проверить'}
+          </button>
+          {archiveFound !== null && (
+            <>
+              <span style={{ fontSize: 13, color: archiveFound > 0 ? 'var(--warning, #d97706)' : 'var(--success)' }}>
+                {archiveFound > 0 ? `Найдено: ${archiveFound} заявок` : 'Всё в порядке'}
+              </span>
+              {archiveFound > 0 && (
+                <button disabled={archiveBusy} onClick={runArchive}
+                  style={{ padding: '9px 18px', background: '#dc2626', color: '#fff', border: 'none', borderRadius: 8, fontWeight: 600, fontSize: 14, cursor: archiveBusy ? 'not-allowed' : 'pointer', fontFamily: 'inherit', opacity: archiveBusy ? 0.7 : 1 }}>
+                  {archiveBusy ? 'Архивирование…' : `Архивировать ${archiveFound}`}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

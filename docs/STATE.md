@@ -12,20 +12,20 @@
 | Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 05.12.2026 | task 126.2: флаги maintenance/pz1 в app_system_flags, loadFlagsFromDb+setInterval 10 с, честные ошибки АЗ5 через Render |
 | Задачи (канбан) | `modules/tasks.md` | Спроектировать канбан и базу знаний | ⚪ | 04.12.2026 | спроектировано: один канбан, режимы постановщик/исполнитель/наблюдатель, механика и визуал Trello, колонки и метки — в Настройках; ТЗ 130 переписать |
 | База знаний и обучение | `modules/kb.md` | Спроектировать канбан и базу знаний | 🟢 | 05.12.2026 | task 132: 5 вкладок, типы статей, картинки/галерея/вложения, 40+ статей (оборудование, скрипты, обучение Хармози, регламенты/СОП/бланки) |
-| Склад | `modules/sklad.md` | Спроектировать модуль Склад | 🟡 | 09.12.2026 | task 138: печать перемещения (transferDocHtml) и акта списания (writeoffActHtml); cost_sum в docs/:id для writeoff; GET /sklad/stock-at |
+| Склад | `modules/sklad.md` | Спроектировать модуль Склад | 🟡 | 10.12.2026 | task 139.1: печать склада — строки/суммы/org; receiptDocHtml; единая buildPrintHtml; org-блок в docs/:id и stock-at |
 | Агент воронки Fitbase | `modules/agent.md` | Агент и овчарка | 🟢 | 01.12.2026 | task 119: fitbase.disabled — все Fitbase-задачи уважают флаг; fitbaseSalesMirror — зеркало продаж каждые 15 мин |
 | Овчарка (окно уведомлений) | `modules/ovcharka.md` | Агент и овчарка | 🟢 | 19.11.2026 | task 72: sw.js не перехватывает navigate-запросы — FetchEvent network error исправлен |
 | Бизнес-процессы (BP) | `modules/bp.md` | CRM: касса | 🟢 | 10.12.2026 | task 139: кнопка «Создать РКО» в карточке ЗРС (стадия approved + pay_kind=cash) |
 | Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 05.12.2026 | task 131: кнопки смены удалены из ManagerPage, ссылка на /crm/bp/checkin |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 26.11.2026 | task 108Б: интервал замеров из params.days метки, timerLabel(intervalDays) в карточке клиента |
-| Отчёты | `modules/reports.md` | Отчёты | 🟢 | 10.12.2026 | task 139: РКО/ПКО в «Отделе финансов» — журнал CashDocsJournal вместо заглушек |
+| Отчёты | `modules/reports.md` | Отчёты | 🟢 | 10.12.2026 | task 139.1: StockSection в формате 1С — 3-строчная шапка, кол./Закуп/%/Розница, org из API |
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 17.11.2026 | task 64: живой фон (blob-анимация), тени/стекло/покачивание, переходы слайдов, точки, прогресс, блик, вспышка, эффекты в редакторе |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
 | CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 10.12.2026 | task 139: поля director_name и chief_accountant_name в Настройки → Филиал |
 | CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 10.12.2026 | task 139: финансы РКО/ПКО (журнал, документ, проведение в кассу, пометка, печать Excel); Касса без «Внесение/Изъятие» |
 | CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 04.12.2026 | task 128: emitLive на 6 booking-мутаций; SchedulePage stale-cache+prefetch; useLive обновляет открытый день |
-| CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 04.12.2026 | task 128: refCache для funnels/lead-tags/lost-reasons/app-users/ad-sources; FunnelPage stale-while-revalidate + кеш лидов |
+| CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 10.12.2026 | task 139.1: право funnel.lost; фильтр архивных клиентов и fail-этапов на сервере; авто-архив лидов при архиве клиента; BottomDropPanel при DnD |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |
 | Агрегатор мессенджеров | `modules/aggregator.md` | Агрегатор мессенджеров | 🟡 | 30.11.2026 | task 118.2: отправка 404 (fix route), channel_id из чата, реалтайм SSE, инкрементальные сообщения, кнопка «Повторить»; ждёт SQL+env |
 | UX/UI (дизайн-система, оболочка, мобильная) | `modules/ui.md` | UX/UI | 🟡 | 19.11.2026 | task 71: меню кружка поверх iframe (#top-bar stacking context fix) |

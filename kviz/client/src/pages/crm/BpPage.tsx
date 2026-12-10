@@ -555,8 +555,7 @@ const NAV_ITEMS: NavItem[] = [
 export default function BpPage() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const role = useRole();
-  const [mobileOpen, setMobileOpen] = useState(false);
+  useRole();
 
   // Find active section from URL
   const active = NAV_ITEMS.find(n => pathname.startsWith(n.path)) ?? null;
@@ -564,7 +563,6 @@ export default function BpPage() {
   // On first load with no sub-path, pick the first visible nav item
   useEffect(() => {
     if (!pathname.endsWith('/bp') && !pathname.endsWith('/bp/')) return;
-    // navigate to first accessible item
     const first = NAV_ITEMS[0];
     if (first) navigate(first.path, { replace: true });
   }, [pathname, navigate]);
@@ -573,23 +571,12 @@ export default function BpPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--bg)', color: 'var(--text)' }}>
-      {/* Header with dropdown nav */}
-      <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, position: 'relative' }}>
-        <button onClick={() => setMobileOpen(o => !o)}
-          style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: 'var(--text)', fontFamily: 'inherit', display: 'flex', alignItems: 'center', gap: 6 }}>
-          {active?.label ?? 'Выберите раздел'} <span style={{ opacity: 0.6 }}>▾</span>
-        </button>
-        {mobileOpen && (
-          <div style={{ position: 'absolute', top: '100%', left: 16, zIndex: 200, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '6px 0', boxShadow: 'var(--shadow)', minWidth: 200 }}>
-            {NAV_ITEMS.map(n => (
-              <button key={n.key} onClick={() => { navigate(n.path); setMobileOpen(false); }}
-                style={{ width: '100%', background: active?.key === n.key ? 'var(--primary-soft)' : 'none', border: 'none', padding: '10px 16px', textAlign: 'left', fontSize: 14, fontWeight: 600, cursor: 'pointer', color: active?.key === n.key ? 'var(--primary)' : 'var(--text)', fontFamily: 'inherit' }}>
-                {n.label}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+      {/* Section header — navigation is via shell dropdown */}
+      {active && (
+        <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
+          <span style={{ fontWeight: 700, fontSize: 15, color: 'var(--text)' }}>{active.label}</span>
+        </div>
+      )}
 
       {/* Content */}
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>

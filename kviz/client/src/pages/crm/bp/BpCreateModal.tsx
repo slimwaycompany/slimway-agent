@@ -465,7 +465,7 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
   function searchClients(val: string, setter: (r: CrmClient[]) => void) {
     if (val.length < 2) { setter([]); return; }
     apiGet(`/api/crm/clients?search=${encodeURIComponent(val)}&limit=8`).then(r => {
-      if (Array.isArray(r)) setter(r as CrmClient[]);
+      if (r?.items) setter(r.items as CrmClient[]);
     });
   }
 
@@ -492,12 +492,16 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
 
   const clientName = selectedClient ? selectedClient.full_name : clientManual.trim();
 
+  const CLIENT_REQUIRED = ['Возврат средств', 'Передача абонемента', 'Заморозка', 'Жалоба'];
+
   function handleSubmit() {
     if (!stType) { toast.error('Выберите тип заявления'); return; }
+    if (CLIENT_REQUIRED.includes(stType) && !selectedClient) { toast.error('Выберите клиента из базы'); return; }
     if (!clientName) { toast.error('Укажите клиента'); return; }
+    if (stType === 'Передача абонемента' && !selectedRecipient) { toast.error('Выберите получателя из базы'); return; }
     if (stType === 'Передача абонемента' && !planId && plans.length > 0) { toast.error('Выберите абонемент'); return; }
     const selectedPlan = plans.find(p => p.id === planId);
-    const recipientName = selectedRecipient ? selectedRecipient.full_name : recipientManual.trim();
+    const recipientName = selectedRecipient?.full_name ?? null;
     const title = `${stType}: ${clientName}`;
     onSubmit({
       process: 'client_statement',
@@ -598,10 +602,6 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
                 </div>
               )}
             </div>
-          )}
-          {!selectedRecipient && (
-            <input value={recipientManual} onChange={e => setRecipientManual(e.target.value)}
-              placeholder="ФИО + телефон (если нет в базе)" style={{ ...inputStyle, marginTop: 6 }} />
           )}
         </FormField>
         <FormField label="Что передаём">

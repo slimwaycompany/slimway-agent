@@ -52,6 +52,7 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
   const [movingTo, setMovingTo] = useState<BpStage | null>(null);
   const [sending, setSending] = useState(false);
   const [showRko, setShowRko] = useState(false);
+  const [fileKind, setFileKind] = useState<'z' | 'terminal' | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   async function load() {
@@ -91,11 +92,14 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
   async function uploadFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+    const isZReport = cfg.key === 'z_report';
+    if (isZReport && !fileKind) { toast.error('Выберите тип файла: Z-отчёт или Терминал'); return; }
     const mode = ['z_report', 'shift_accept'].includes(cfg.key) ? 'scan' : 'photo';
     const compressed = await compressImage(file, mode);
     const fd = new FormData(); fd.append('file', compressed);
+    const url = isZReport ? `/kviz/api/bp/cards/${cardId}/files?kind=${fileKind}` : `/kviz/api/bp/cards/${cardId}/files`;
     setSending(true);
-    const r = await fetch(`/kviz/api/bp/cards/${cardId}/files`, { method: 'POST', credentials: 'include', body: fd }).then(x => x.json());
+    const r = await fetch(url, { method: 'POST', credentials: 'include', body: fd }).then(x => x.json());
     setSending(false);
     if (r?.error) { toast.error(r.error); return; }
     toast.success('Файл прикреплён');
@@ -128,6 +132,11 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
     download_url: f.download_url ? String(f.download_url) : undefined,
     kind: f.kind ? String(f.kind) : undefined,
   }));
+  const isZReport = cfg.key === 'z_report';
+  const zFiles    = fileEntries.filter(f => !f.kind || f.kind === 'z');
+  const termFiles = fileEntries.filter(f => f.kind === 'terminal');
+  const cardData  = (card?.data as Record<string,unknown>) ?? {};
+  const cashlessIsZero = cardData.cashless_report !== undefined && Number(cardData.cashless_report) === 0;
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', zIndex: 1000, display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end' }}
@@ -186,12 +195,36 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
               {/* Files */}
               <div style={{ padding: '12px 20px', borderBottom: '1px solid var(--border)' }}>
                 <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text)', marginBottom: 8 }}>Файлы ({files.length})</div>
-                <FileThumbs files={fileEntries} canDelete={canEdit} onDelete={deleteFile} />
+                {isZReport ? (
+                  <>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', marginBottom: 4 }}>Z-отчёт</div>
+                    <FileThumbs files={zFiles} canDelete={canEdit} onDelete={i => deleteFile(files.indexOf(files.filter(f => !f.kind || f.kind === 'z')[i]))} />
+                    <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', marginTop: 8, marginBottom: 4 }}>Терминал</div>
+                    <FileThumbs files={termFiles} canDelete={canEdit} onDelete={i => deleteFile(files.indexOf(files.filter(f => f.kind === 'terminal')[i]))} />
+                    {cashlessIsZero && <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 6, fontStyle: 'italic' }}>Терминал не нужен — безналичных операций в смене не было</div>}
+                  </>
+                ) : (
+                  <FileThumbs files={fileEntries} canDelete={canEdit} onDelete={deleteFile} />
+                )}
                 {canEdit && (
-                  <label style={{ display: 'inline-block', marginTop: 8, cursor: 'pointer', color: 'var(--primary)', fontSize: 13, fontWeight: 600 }}>
-                    + Прикрепить файл
-                    <input ref={fileRef} type="file" accept=".jpg,.jpeg,.png,.webp,.heic,.pdf" style={{ display: 'none' }} onChange={uploadFile} />
-                  </label>
+                  <>
+                    {isZReport && (
+                      <div style={{ display: 'flex', gap: 8, marginTop: 10, marginBottom: 4 }}>
+                        <button type="button" onClick={() => setFileKind('z')}
+                          style={{ padding: '5px 12px', borderRadius: 7, border: `2px solid ${fileKind === 'z' ? 'var(--primary)' : 'var(--border)'}`, background: fileKind === 'z' ? 'var(--primary-soft)' : 'var(--surface)', color: fileKind === 'z' ? 'var(--primary)' : 'var(--text)', fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
+                          Z-отчёт
+                        </button>
+                        <button type="button" onClick={() => setFileKind('terminal')}
+                          style={{ padding: '5px 12px', borderRadius: 7, border: `2px solid ${fileKind === 'terminal' ? 'var(--primary)' : 'var(--border)'}`, background: fileKind === 'terminal' ? 'var(--primary-soft)' : 'var(--surface)', color: fileKind === 'terminal' ? 'var(--primary)' : 'var(--text)', fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
+                          Терминал
+                        </button>
+                      </div>
+                    )}
+                    <label style={{ display: 'inline-block', marginTop: isZReport ? 2 : 8, cursor: 'pointer', color: isZReport && !fileKind ? 'var(--text-3)' : 'var(--primary)', fontSize: 13, fontWeight: 600 }}>
+                      + Прикрепить файл{isZReport && fileKind ? ` (${fileKind === 'z' ? 'Z-отчёт' : 'Терминал'})` : ''}
+                      <input ref={fileRef} type="file" accept=".jpg,.jpeg,.png,.webp,.heic,.pdf" style={{ display: 'none' }} onChange={uploadFile} />
+                    </label>
+                  </>
                 )}
               </div>
 
@@ -371,6 +404,25 @@ function BpDataFields({ process, data, card }: { process: string; data: Record<s
     return (
       <>
         {data.statement_type && <Field label="Тип заявления" value={String(data.statement_type)} />}
+        {data.client_name && (
+          <div style={{ display: 'flex', gap: 8, fontSize: 13 }}>
+            <span style={{ color: 'var(--text-2)', minWidth: 120 }}>Клиент</span>
+            {data.client_id ? (
+              <button type="button"
+                onClick={() => window.parent?.postMessage({ type: 'sw-navigate', tab: 'clients', client_id: data.client_id }, '*')}
+                style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--primary)', fontWeight: 500, fontSize: 13, fontFamily: 'inherit', textDecoration: 'underline' }}>
+                {String(data.client_name)}
+              </button>
+            ) : (
+              <span style={{ color: 'var(--text)', fontWeight: 500 }}>{String(data.client_name)}</span>
+            )}
+          </div>
+        )}
+        {data.client_phone && <Field label="Телефон" value={String(data.client_phone)} />}
+        {data.statement_type === 'Передача абонемента' && data.recipient_name && <Field label="Получатель" value={String(data.recipient_name)} />}
+        {data.statement_type === 'Передача абонемента' && data.client_plan_name && <Field label="Абонемент" value={String(data.client_plan_name)} />}
+        {data.statement_type === 'Заморозка' && data.freeze_from && <Field label="Заморозка с" value={String(data.freeze_from)} />}
+        {data.statement_type === 'Заморозка' && data.freeze_days && <Field label="На дней" value={String(data.freeze_days)} />}
         {data.note && <Field label="Примечание" value={String(data.note)} />}
       </>
     );

@@ -6,7 +6,7 @@ import {
 } from '@dnd-kit/core';
 import LeadDrawer from './LeadDrawer';
 import StagePopup, { type PopupStage } from './StagePopup';
-import { useRole, PermContext } from '../../lib/permContext';
+import { useRole, usePerm, PermContext } from '../../lib/permContext';
 import { useCachedApi } from '../../lib/useCachedApi';
 import { useLive } from '../../lib/live';
 
@@ -195,6 +195,30 @@ function MiniDropZone({ stage, leadCount }: { stage: Stage; leadCount: number })
     }}>
       <span style={{ fontSize: 12, fontWeight: 700, color, whiteSpace: 'nowrap' }}>{stage.name}</span>
       {leadCount > 0 && <span style={{ fontSize: 10, color: 'var(--text-3)' }}>{leadCount}</span>}
+    </div>
+  );
+}
+
+function BottomDropZone({ stage }: { stage: Stage }) {
+  const { isOver, setNodeRef } = useDroppable({ id: stage.id });
+  const isSuccess = stage.kind === 'success';
+  const color = isSuccess ? '#16a34a' : '#dc2626';
+  return (
+    <div ref={setNodeRef} style={{
+      flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
+      background: isOver ? (isSuccess ? 'rgba(22,163,74,0.18)' : 'rgba(220,38,38,0.18)') : (isSuccess ? 'rgba(22,163,74,0.07)' : 'rgba(220,38,38,0.07)'),
+      borderLeft: isSuccess ? 'none' : '2px solid rgba(220,38,38,0.3)',
+      transition: 'background 0.15s',
+    }}>
+      <span style={{ fontSize: 14, fontWeight: 700, color, letterSpacing: 0.3 }}>{isOver ? '✓ ' : ''}{stage.name}</span>
+    </div>
+  );
+}
+
+function BottomDropPanel({ stages }: { stages: Stage[] }) {
+  return (
+    <div style={{ position: 'fixed', bottom: 0, left: 0, right: 0, height: 72, display: 'flex', zIndex: 2000, boxShadow: '0 -4px 16px rgba(0,0,0,0.15)' }}>
+      {stages.map(s => <BottomDropZone key={s.id} stage={s} />)}
     </div>
   );
 }
@@ -393,6 +417,7 @@ function CreateLeadModal({ funnels, onCreated, onClose }: { funnels: Funnel[]; o
 export default function FunnelPage() {
   const role = useRole();
   const isAdmin = role === 'admin';
+  const canFunnelLost = usePerm('funnel.lost', 'view');
   const { display_name: userName } = useContext(PermContext);
   const userRef = useRef(userName);
   userRef.current = userName;
@@ -643,7 +668,7 @@ export default function FunnelPage() {
       const dr = rank(a) - rank(b);
       return dr !== 0 ? dr : a.sort - b.sort;
     });
-  const terminalStages  = stages.filter(s => s.kind === 'success' || s.kind === 'fail');
+  const terminalStages  = stages.filter(s => s.kind === 'success' || (s.kind === 'fail' && canFunnelLost));
   const boardStages     = stages.filter(s => s.kind !== 'success' && s.kind !== 'fail' || showKinds.has(s.kind));
   const hiddenTerminal  = terminalStages.filter(s => !showKinds.has(s.kind));
 
@@ -682,11 +707,10 @@ export default function FunnelPage() {
         {!isMobile && terminalStages.map(s => {
           const active = showKinds.has(s.kind);
           const col = s.kind === 'success' ? '#16a34a' : '#dc2626';
-          const count = getStageLeads(s.id).length;
           return (
             <button key={s.id} onClick={() => toggleKind(s.kind)}
               style={{ padding: '5px 10px', border: `1.5px solid ${col}`, borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', flexShrink: 0, background: active ? col : 'var(--surface)', color: active ? '#fff' : col }}>
-              {s.name}{count > 0 ? ` ${count}` : ''}
+              {s.name}
             </button>
           );
         })}
@@ -787,11 +811,9 @@ export default function FunnelPage() {
                 {funnel ? 'Нет этапов в этой воронке' : 'Выберите воронку'}
               </div>
             )}
-            {/* Mini drop zones for hidden terminal stages during drag */}
+            {/* Full-width bottom drop panel for terminal stages during drag */}
             {dragging && hiddenTerminal.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, justifyContent: 'center', padding: '0 4px', flexShrink: 0 }}>
-                {hiddenTerminal.map(s => <MiniDropZone key={s.id} stage={s} leadCount={getStageLeads(s.id).length} />)}
-              </div>
+              <BottomDropPanel stages={hiddenTerminal} />
             )}
           </div>
           <DragOverlay>

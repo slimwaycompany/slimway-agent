@@ -4959,6 +4959,7 @@ function StockSection() {
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
   const [discrepancy, setDiscrepancy] = useState<{ count: number } | null>(null);
+  const [orgData, setOrgData] = useState<{ legal_name: string | null; bin: string | null; address: string | null; city: string | null; short_code: string | null } | null>(null);
 
   useEffect(() => {
     fetch('/kviz/api/sklad/warehouses', { credentials: 'include' })
@@ -4981,6 +4982,7 @@ function StockSection() {
       if (!r.ok) { setErr(d.error ?? 'Ошибка'); setRows(null); return; }
       setRows(d.rows ?? []);
       setDiscrepancy(d.discrepancy ?? null);
+      setOrgData(d.org ?? null);
     } catch (e) { setErr(String(e)); }
     finally { setLoading(false); }
   }
@@ -5004,45 +5006,91 @@ function StockSection() {
 
   const totals = useMemo(() => ({ qty: pivoted.reduce((s, r) => s + r.total_qty, 0), cost: pivoted.reduce((s, r) => s + r.total_cost, 0), retail: pivoted.reduce((s, r) => s + r.total_retail, 0) }), [pivoted]);
 
-  function fmtMon(n: number) { return n.toLocaleString('ru', { maximumFractionDigits: 2 }) + ' ₸'; }
+  function fmtQ(n: number)   { return n.toLocaleString('ru', { maximumFractionDigits: 3 }); }
+  function fmtMon(n: number) { return n.toLocaleString('ru', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function fmtPct(cost: number, retail: number) { return cost === 0 ? '' : ((retail - cost) / cost * 100).toFixed(2); }
+
+  const dateLabel = `${atDate.split('-').reverse().join('.')} ${atTime}:00`;
+  const orgName   = orgData?.legal_name ?? '';
+  const orgBin    = orgData?.bin ?? '';
+  const orgAddr   = orgData?.address ?? '';
+  const shortCode = orgData?.short_code ?? '';
+  const branchLabel = shortCode ? `${shortCode}` : '';
+  const whListStr = selWhList.map(w => w.label).join('; ');
 
   function downloadExcel(forRecount: boolean) {
-    const dateLabel = `${atDate.split('-').reverse().join('.')} ${atTime}`;
     const wb = XLSX.utils.book_new();
+    const nWh = selWhList.length;
+    // Per-wh: 4 cols each (кол./Закуп/%/Розница), Итого: 4 cols, plus 1 name col
+    // For recount: per-wh 3 cols (Учёт/Факт/Разница), Итого omitted
     if (forRecount) {
-      const header = ['№', 'Код', 'Номенклатура', 'Ед.', 'Склад', 'Кол-во по учёту', 'Факт', 'Разница', 'Примечание'];
+      const header = ['Номенклатура, Код', ...selWhList.flatMap(w => [`${w.label} Учёт`, 'Факт', 'Разница'])];
       const data: (string | number | null)[][] = [header];
-      let idx = 1;
       for (const p of pivoted) {
-        for (const w of selWhList) {
-          const qty = p.qty_by_wh[w.id] ?? 0;
-          if (!withZero && qty === 0) continue;
-          data.push([idx++, p.barcode ?? '', p.name, p.unit ?? 'шт', w.label, qty, null, null, null]);
-        }
+        data.push([
+          `${p.name}${p.barcode ? ', ' + p.barcode : ''}`,
+          ...selWhList.flatMap(w => [p.qty_by_wh[w.id] ?? 0, null, null]),
+        ]);
       }
-      data.push(['', '', '', '', '', '', '', '', '']);
-      data.push(['Пересчитал: ____________________', '', '', '', 'Проверил: ____________________', '', '', 'Дата: ____________', '']);
+      data.push([]);
+      data.push(['Пересчитал: ____________________', ...selWhList.flatMap(() => ['', '', '']), 'Дата: ____________']);
       const ws = XLSX.utils.aoa_to_sheet(data);
-      ws['!cols'] = [{ wch: 5 }, { wch: 14 }, { wch: 36 }, { wch: 6 }, { wch: 20 }, { wch: 15 }, { wch: 10 }, { wch: 12 }, { wch: 20 }];
+      ws['!cols'] = [{ wch: 40 }, ...selWhList.flatMap(() => [{ wch: 12 }, { wch: 10 }, { wch: 10 }])];
       ws['!pageSetup'] = { orientation: 'landscape', paperSize: 9, fitToWidth: 1, fitToHeight: 0 };
-      ws['!printTitles'] = { rows: { s: 0, e: 0 } };
-      XLSX.utils.sheet_add_aoa(ws, [[`Остатки товаров на ${dateLabel}`]], { origin: { r: -1, c: 0 } });
       XLSX.utils.book_append_sheet(wb, ws, 'Остатки');
-      XLSX.writeFile(wb, `Остатки_Б2_${atDate.split('-').reverse().join('.')}.xlsx`);
-    } else {
-      const header: (string)[] = ['№', 'Код', 'Номенклатура', 'Ед.', ...selWhList.map(w => w.code), 'Итого кол-во', 'Сумма закуп', 'Сумма розница'];
-      const data: (string | number | null)[][] = [header];
-      pivoted.forEach((p, i) => {
-        data.push([i + 1, p.barcode ?? '', p.name, p.unit ?? 'шт', ...selWhList.map(w => p.qty_by_wh[w.id] ?? 0), p.total_qty, p.total_cost, p.total_retail]);
-      });
-      data.push(['', '', 'Итого', '', ...selWhList.map(w => pivoted.reduce((s, p) => s + (p.qty_by_wh[w.id] ?? 0), 0)), totals.qty, totals.cost, totals.retail]);
-      const ws = XLSX.utils.aoa_to_sheet(data);
-      XLSX.utils.book_append_sheet(wb, ws, 'Остатки');
-      XLSX.writeFile(wb, `Остатки_${atDate}.xlsx`);
+      XLSX.writeFile(wb, `Остатки_пересчёт_${atDate.split('-').reverse().join('.')}.xlsx`);
+      return;
     }
+    // Main report with 3-row header
+    const titleRow = [`Остатки товаров на ${dateLabel}`];
+    const paramRow = [`Параметры: Период: ${dateLabel}`];
+    const filterRow = [`Отбор: Организация Равно "${orgName}" И Склад В списке "${whListStr}"`];
+    const h1 = ['Организация', ...selWhList.flatMap(w => [w.label, '', '', '']), 'Итого', '', '', ''];
+    const h2 = ['Филиал',      ...selWhList.flatMap(() => ['кол.', 'Закуп', '%', 'Розница']), 'кол.', 'Закуп', '%', 'Розница'];
+    const h3 = ['Номенклатура, Код', ...Array(nWh * 4 + 4).fill('')];
+    const data: (string | number | null)[][] = [titleRow, paramRow, filterRow, h1, h2, h3];
+    for (const p of pivoted) {
+      data.push([
+        `${p.name}${p.barcode ? ', ' + p.barcode : ''}`,
+        ...selWhList.flatMap(w => {
+          const q = p.qty_by_wh[w.id] ?? 0;
+          const c = q * p.purchase_price; const r2 = q * p.retail_price;
+          return [q, c, p.purchase_price > 0 ? parseFloat(fmtPct(c, r2)) : null, r2];
+        }),
+        p.total_qty, p.total_cost,
+        p.purchase_price > 0 ? parseFloat(fmtPct(p.total_cost, p.total_retail)) : null,
+        p.total_retail,
+      ]);
+    }
+    data.push(['Итого', ...selWhList.flatMap(w => {
+      const q = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0), 0);
+      const c = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0) * p.purchase_price, 0);
+      const r2 = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0) * p.retail_price, 0);
+      return [q, c, c > 0 ? parseFloat(fmtPct(c, r2)) : null, r2];
+    }), totals.qty, totals.cost, totals.cost > 0 ? parseFloat(fmtPct(totals.cost, totals.retail)) : null, totals.retail]);
+
+    const ws = XLSX.utils.aoa_to_sheet(data);
+    // Merged cells for header
+    const merges: XLSX.Range[] = [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: nWh * 4 + 4 } }, // title spans all
+      { s: { r: 1, c: 0 }, e: { r: 1, c: nWh * 4 + 4 } }, // params
+      { s: { r: 2, c: 0 }, e: { r: 2, c: nWh * 4 + 4 } }, // filter
+    ];
+    // wh group merges in row 3 (index 3)
+    for (let i = 0; i < nWh; i++) {
+      merges.push({ s: { r: 3, c: 1 + i * 4 }, e: { r: 3, c: 1 + i * 4 + 3 } });
+    }
+    merges.push({ s: { r: 3, c: 1 + nWh * 4 }, e: { r: 3, c: 1 + nWh * 4 + 3 } }); // Итого
+    ws['!merges'] = merges;
+    ws['!cols'] = [{ wch: 40 }, ...Array(nWh * 4 + 4).fill({ wch: 11 })];
+    ws['!pageSetup'] = { orientation: 'landscape', paperSize: 9, fitToWidth: 1, fitToHeight: 0 };
+    XLSX.utils.book_append_sheet(wb, ws, 'Остатки');
+    XLSX.writeFile(wb, `Остатки_${atDate}.xlsx`);
   }
 
-  const isMob = typeof window !== 'undefined' && window.innerWidth <= 640;
+  const thSt: React.CSSProperties = { ...s.th8, textAlign: 'center', border: '1px solid var(--border)', whiteSpace: 'nowrap' };
+  const tdR: React.CSSProperties  = { ...s.td8, textAlign: 'right', border: '1px solid var(--border)' };
+  const tdL: React.CSSProperties  = { ...s.td8, border: '1px solid var(--border)' };
 
   return (
     <div style={s.section}>
@@ -5093,60 +5141,105 @@ function StockSection() {
             <button style={s.csvBtn} onClick={() => downloadExcel(false)}>Excel (как на экране)</button>
           </div>
 
-          {!isMob ? (
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-                <thead>
-                  <tr style={{ background: 'var(--surface-2)', borderBottom: '2px solid var(--border)' }}>
-                    <th style={{ ...s.th8, width: 32 }}>№</th>
-                    <th style={s.th8}>Код</th>
-                    <th style={s.th8}>Номенклатура</th>
-                    <th style={s.th8}>Ед.</th>
-                    {selWhList.map(w => <th key={w.id} style={{ ...s.th8, textAlign: 'right' }}>{w.code}</th>)}
-                    <th style={{ ...s.th8, textAlign: 'right' }}>Итого кол-во</th>
-                    <th style={{ ...s.th8, textAlign: 'right' }}>Сумма закуп</th>
-                    <th style={{ ...s.th8, textAlign: 'right' }}>Сумма розница</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {pivoted.map((p, i) => (
-                    <tr key={p.product_id} style={{ borderBottom: '1px solid var(--border)', background: i % 2 ? 'var(--surface-2)' : undefined }}>
-                      <td style={{ ...s.td8, textAlign: 'center' }}>{i + 1}</td>
-                      <td style={s.td8}>{p.barcode ?? '—'}</td>
-                      <td style={s.td8}>{p.name}{p.nomenclature ? <span style={{ color: 'var(--text-3)', fontSize: 11 }}> ({p.nomenclature})</span> : null}</td>
-                      <td style={s.td8}>{p.unit ?? '—'}</td>
-                      {selWhList.map(w => <td key={w.id} style={{ ...s.td8, textAlign: 'right' }}>{p.qty_by_wh[w.id] ?? 0}</td>)}
-                      <td style={{ ...s.td8, textAlign: 'right', fontWeight: 600 }}>{p.total_qty}</td>
-                      <td style={{ ...s.td8, textAlign: 'right' }}>{fmtMon(p.total_cost)}</td>
-                      <td style={{ ...s.td8, textAlign: 'right' }}>{fmtMon(p.total_retail)}</td>
-                    </tr>
-                  ))}
-                  <tr style={{ borderTop: '2px solid var(--border)', fontWeight: 700, background: 'var(--surface-2)' }}>
-                    <td colSpan={4} style={s.td8}>Итого</td>
-                    {selWhList.map(w => <td key={w.id} style={{ ...s.td8, textAlign: 'right' }}>{pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0), 0)}</td>)}
-                    <td style={{ ...s.td8, textAlign: 'right' }}>{totals.qty}</td>
-                    <td style={{ ...s.td8, textAlign: 'right' }}>{fmtMon(totals.cost)}</td>
-                    <td style={{ ...s.td8, textAlign: 'right' }}>{fmtMon(totals.retail)}</td>
-                  </tr>
-                </tbody>
-              </table>
+          {/* 1С-style header block */}
+          <div style={{ marginBottom: 10, fontSize: 12 }}>
+            <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>Остатки товаров</div>
+            <div style={{ color: 'var(--text-2)' }}>Параметры: Период: {dateLabel}</div>
+            <div style={{ color: 'var(--text-2)', marginTop: 2 }}>
+              Отбор: {orgName && <>Организация Равно «{orgName}»{orgBin ? ` БИН ${orgBin}` : ''}{orgAddr ? ` · ${orgAddr}` : ''}</>}
+              {branchLabel && <> · Филиал {branchLabel}</>}
+              {selWhList.length > 0 && <> · Склад В списке «{whListStr}»</>}
             </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {pivoted.map(p => (
-                <div key={p.product_id} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: '10px 12px' }}>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>{p.name}</div>
-                  {p.nomenclature && <div style={{ fontSize: 11, color: 'var(--text-2)' }}>{p.nomenclature}</div>}
-                  <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 4, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                    {selWhList.filter(w => p.qty_by_wh[w.id]).map(w => (
-                      <span key={w.id}>{w.code}: {p.qty_by_wh[w.id]}</span>
-                    ))}
-                  </div>
-                  <div style={{ marginTop: 4, fontSize: 12, fontWeight: 600 }}>Итого: {p.total_qty} {p.unit ?? ''} · {fmtMon(p.total_retail)}</div>
-                </div>
-              ))}
-            </div>
-          )}
+          </div>
+
+          {/* Table with horizontal scroll on mobile */}
+          <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11, minWidth: selWhList.length * 300 + 300 }}>
+              <thead style={{ position: 'sticky', top: 0, zIndex: 2, background: 'var(--surface)' }}>
+                {/* Row 1: Организация + wh group headers + Итого */}
+                <tr style={{ background: 'var(--surface-2)' }}>
+                  <th style={{ ...thSt, textAlign: 'left' }}>Организация</th>
+                  {selWhList.map(w => <th key={w.id} colSpan={4} style={thSt}>{w.label}</th>)}
+                  <th colSpan={4} style={thSt}>Итого</th>
+                </tr>
+                {/* Row 2: Филиал + sub-cols */}
+                <tr style={{ background: 'var(--surface-2)' }}>
+                  <th style={{ ...thSt, textAlign: 'left' }}>Филиал</th>
+                  {selWhList.flatMap(w => ['кол.', 'Закуп', '%', 'Розница'].map(h => <th key={`${w.id}-${h}`} style={thSt}>{h}</th>))}
+                  {['кол.', 'Закуп', '%', 'Розница'].map(h => <th key={`tot-${h}`} style={thSt}>{h}</th>)}
+                </tr>
+                {/* Row 3: Номенклатура, Код */}
+                <tr style={{ background: 'var(--surface-2)' }}>
+                  <th style={{ ...thSt, textAlign: 'left', minWidth: 240 }}>Номенклатура, Код</th>
+                  {selWhList.flatMap((w, i) => Array(4).fill(null).map((_, j) => <th key={`${w.id}-e${j}`} style={thSt} />))}
+                  {Array(4).fill(null).map((_, j) => <th key={`tot-e${j}`} style={thSt} />)}
+                </tr>
+              </thead>
+              <tbody>
+                {/* Org grouping row */}
+                {orgName && (
+                  <tr style={{ background: 'var(--surface-2)', fontWeight: 700 }}>
+                    <td style={tdL}>{orgName}{orgBin ? ` (БИН ${orgBin})` : ''}</td>
+                    {selWhList.flatMap(w => {
+                      const q = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0), 0);
+                      const c = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0) * p.purchase_price, 0);
+                      const r2 = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0) * p.retail_price, 0);
+                      return [<td key={`og-q-${w.id}`} style={tdR}>{fmtQ(q)}</td>, <td key={`og-c-${w.id}`} style={tdR}>{fmtMon(c)}</td>, <td key={`og-pct-${w.id}`} style={tdR}>{fmtPct(c, r2)}</td>, <td key={`og-r-${w.id}`} style={tdR}>{fmtMon(r2)}</td>];
+                    })}
+                    <td style={tdR}>{fmtQ(totals.qty)}</td>
+                    <td style={tdR}>{fmtMon(totals.cost)}</td>
+                    <td style={tdR}>{fmtPct(totals.cost, totals.retail)}</td>
+                    <td style={tdR}>{fmtMon(totals.retail)}</td>
+                  </tr>
+                )}
+                {/* Branch grouping row */}
+                {branchLabel && (
+                  <tr style={{ background: 'rgba(2,189,182,0.06)', fontWeight: 600 }}>
+                    <td style={{ ...tdL, paddingLeft: 16 }}>{orgName} / {branchLabel}</td>
+                    {selWhList.flatMap(w => {
+                      const q = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0), 0);
+                      const c = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0) * p.purchase_price, 0);
+                      const r2 = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0) * p.retail_price, 0);
+                      return [<td key={`br-q-${w.id}`} style={tdR}>{fmtQ(q)}</td>, <td key={`br-c-${w.id}`} style={tdR}>{fmtMon(c)}</td>, <td key={`br-pct-${w.id}`} style={tdR}>{fmtPct(c, r2)}</td>, <td key={`br-r-${w.id}`} style={tdR}>{fmtMon(r2)}</td>];
+                    })}
+                    <td style={tdR}>{fmtQ(totals.qty)}</td>
+                    <td style={tdR}>{fmtMon(totals.cost)}</td>
+                    <td style={tdR}>{fmtPct(totals.cost, totals.retail)}</td>
+                    <td style={tdR}>{fmtMon(totals.retail)}</td>
+                  </tr>
+                )}
+                {/* Product rows */}
+                {pivoted.map((p) => (
+                  <tr key={p.product_id} style={{ borderBottom: '1px solid var(--border)' }}>
+                    <td style={{ ...tdL, paddingLeft: 24 }}>{p.name}{p.barcode ? <span style={{ color: 'var(--text-3)' }}>, {p.barcode}</span> : null}{p.nomenclature ? <span style={{ color: 'var(--text-3)', fontSize: 10 }}> ({p.nomenclature})</span> : null}</td>
+                    {selWhList.flatMap(w => {
+                      const q = p.qty_by_wh[w.id] ?? 0;
+                      const c = q * p.purchase_price; const r2 = q * p.retail_price;
+                      return [<td key={`p-q-${w.id}`} style={tdR}>{fmtQ(q)}</td>, <td key={`p-c-${w.id}`} style={tdR}>{c > 0 ? fmtMon(c) : ''}</td>, <td key={`p-pct-${w.id}`} style={tdR}>{fmtPct(c, r2)}</td>, <td key={`p-r-${w.id}`} style={tdR}>{r2 > 0 ? fmtMon(r2) : ''}</td>];
+                    })}
+                    <td style={{ ...tdR, fontWeight: 600 }}>{fmtQ(p.total_qty)}</td>
+                    <td style={tdR}>{p.total_cost > 0 ? fmtMon(p.total_cost) : ''}</td>
+                    <td style={tdR}>{fmtPct(p.total_cost, p.total_retail)}</td>
+                    <td style={tdR}>{p.total_retail > 0 ? fmtMon(p.total_retail) : ''}</td>
+                  </tr>
+                ))}
+                {/* Totals row */}
+                <tr style={{ borderTop: '2px solid var(--border)', fontWeight: 700, background: 'var(--surface-2)' }}>
+                  <td style={tdL}>Итого</td>
+                  {selWhList.flatMap(w => {
+                    const q = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0), 0);
+                    const c = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0) * p.purchase_price, 0);
+                    const r2 = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0) * p.retail_price, 0);
+                    return [<td key={`t-q-${w.id}`} style={tdR}>{fmtQ(q)}</td>, <td key={`t-c-${w.id}`} style={tdR}>{fmtMon(c)}</td>, <td key={`t-pct-${w.id}`} style={tdR}>{fmtPct(c, r2)}</td>, <td key={`t-r-${w.id}`} style={tdR}>{fmtMon(r2)}</td>];
+                  })}
+                  <td style={tdR}>{fmtQ(totals.qty)}</td>
+                  <td style={tdR}>{fmtMon(totals.cost)}</td>
+                  <td style={tdR}>{fmtPct(totals.cost, totals.retail)}</td>
+                  <td style={tdR}>{fmtMon(totals.retail)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </>
       )}
     </div>

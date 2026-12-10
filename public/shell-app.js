@@ -1771,9 +1771,9 @@
       { label: 'Поиск клиента',   path: '/kviz/measure',               perm: 'measure' },
     ];
 
-    // Inject CSS once
+    // Inject CSS once — menu is in body, position:fixed
     var ddStyle = document.createElement('style');
-    ddStyle.textContent = '.tab-dd{position:relative}.tab-dd-menu{display:none;position:absolute;top:calc(100% + 4px);left:50%;transform:translateX(-50%);z-index:600;min-width:200px;background:var(--surface,#fff);border:1px solid var(--border,#e5e7eb);border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.13);padding:4px 0}.tab-dd-menu.open{display:block}.tab-dd-item{width:100%;text-align:left;border:none;background:none;padding:9px 16px;font-size:13px;font-weight:600;cursor:pointer;color:var(--text,#111);font-family:inherit;white-space:nowrap;display:block}.tab-dd-item:hover{background:var(--primary-soft,rgba(2,189,182,.1));color:var(--primary,#02BDB6)}';
+    ddStyle.textContent = '.tab-dd-menu{display:none;position:fixed;z-index:9000;min-width:200px;background:var(--surface,#fff);border:1px solid var(--border,#e5e7eb);border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.18);padding:4px 0}.tab-dd-menu.open{display:block}.tab-dd-item{width:100%;text-align:left;border:none;background:none;padding:9px 16px;font-size:13px;font-weight:600;cursor:pointer;color:var(--text,#111);font-family:inherit;white-space:nowrap;display:block}.tab-dd-item:hover,.tab-dd-item.active{background:var(--primary-soft,rgba(2,189,182,.1));color:var(--primary,#02BDB6)}';
     document.head.appendChild(ddStyle);
 
     function navToSection(tabName, path) {
@@ -1791,14 +1791,13 @@
 
       // Filter by permission: show if user has at least one related perm
       var perms = window.SW_PERMS || {};
-      var visItems = items.filter(function (it) { return !!perms[it.perm]; });
+      var visItems = items.filter(function (it) { return !it.perm || !!perms[it.perm]; });
       if (visItems.length === 0) return; // no access — no dropdown
 
-      var wrapper = document.createElement('span');
-      wrapper.className = 'tab-dd';
-      btn.parentNode.insertBefore(wrapper, btn);
-      wrapper.appendChild(btn);
+      // Track last active path for this tab
+      var lastPath = visItems[0] ? visItems[0].path : null;
 
+      // Build menu once, attach to body (avoids overflow:hidden clipping)
       var menu = document.createElement('div');
       menu.className = 'tab-dd-menu';
       visItems.forEach(function (item) {
@@ -1806,16 +1805,39 @@
         el.className = 'tab-dd-item';
         el.textContent = item.label;
         el.setAttribute('data-path', item.path);
+        el.setAttribute('data-tab', tabName);
         menu.appendChild(el);
       });
-      wrapper.appendChild(menu);
+      document.body.appendChild(menu);
 
-      // Desktop hover (delay 150ms open, 250ms close)
+      function positionMenu() {
+        var r = btn.getBoundingClientRect();
+        menu.style.top  = (r.bottom + 4) + 'px';
+        // Centre under button, stay within viewport
+        var ml = r.left + r.width / 2 - 100; // half of min-width=200
+        ml = Math.max(4, Math.min(ml, window.innerWidth - 204));
+        menu.style.left = ml + 'px';
+      }
+
+      function openMenu() {
+        // Mark active item
+        menu.querySelectorAll('.tab-dd-item').forEach(function (el) {
+          el.classList.toggle('active', el.getAttribute('data-path') === lastPath);
+        });
+        positionMenu();
+        menu.classList.add('open');
+      }
+      function closeMenu() { menu.classList.remove('open'); }
+
+      // Hover on desktop (>640 or landscape tablet)
       var oTimer = null, cTimer = null;
-      function open() { clearTimeout(cTimer); oTimer = setTimeout(function () { menu.classList.add('open'); }, 150); }
-      function close() { clearTimeout(oTimer); cTimer = setTimeout(function () { menu.classList.remove('open'); }, 250); }
-      wrapper.addEventListener('mouseenter', function () { if (window.innerWidth > 640) open(); });
-      wrapper.addEventListener('mouseleave', function () { if (window.innerWidth > 640) close(); });
+      function scheduleOpen()  { clearTimeout(cTimer); oTimer = setTimeout(openMenu, 80); }
+      function scheduleClose() { clearTimeout(oTimer); cTimer = setTimeout(closeMenu, 250); }
+
+      btn.addEventListener('mouseenter', function () { if (window.innerWidth > 640) scheduleOpen(); });
+      btn.addEventListener('mouseleave', function () { if (window.innerWidth > 640) scheduleClose(); });
+      menu.addEventListener('mouseenter', function () { if (window.innerWidth > 640) clearTimeout(cTimer); });
+      menu.addEventListener('mouseleave', function () { if (window.innerWidth > 640) scheduleClose(); });
 
       // Click on menu items
       menu.addEventListener('click', function (e) {
@@ -1823,39 +1845,40 @@
         while (el2 && !el2.getAttribute('data-path')) el2 = el2.parentElement;
         if (!el2) return;
         e.stopPropagation();
-        menu.classList.remove('open');
-        mobileDropOpen = false;
-        navToSection(tabName, el2.getAttribute('data-path'));
+        lastPath = el2.getAttribute('data-path');
+        closeMenu();
+        navToSection(tabName, lastPath);
       });
 
-      // Mobile/tablet: first tap = open, second tap = close (item tap handled above)
-      var mobileDropOpen = false;
+      // Click on tab button
+      var mobileOpen = false;
       btn.addEventListener('click', function (e) {
+        clearTimeout(oTimer); clearTimeout(cTimer);
         if (window.innerWidth > 640) {
-          // Desktop: toggle or navigate to last/default
-          clearTimeout(oTimer); clearTimeout(cTimer);
-          if (menu.classList.contains('open')) {
-            menu.classList.remove('open');
-          } else {
-            menu.classList.add('open');
-          }
+          if (menu.classList.contains('open')) { closeMenu(); }
+          else { openMenu(); }
         } else {
           e.stopPropagation();
-          if (!mobileDropOpen) {
-            mobileDropOpen = true;
-            menu.classList.add('open');
+          if (!mobileOpen) {
+            mobileOpen = true;
+            openMenu();
           } else {
-            mobileDropOpen = false;
-            menu.classList.remove('open');
-            showTab(tabName);
+            mobileOpen = false;
+            closeMenu();
+            if (lastPath) showTab(tabName);
           }
         }
       });
 
       document.addEventListener('click', function () {
-        mobileDropOpen = false;
-        menu.classList.remove('open');
+        mobileOpen = false;
+        closeMenu();
       });
+
+      // Reposition on scroll/resize
+      window.addEventListener('resize', function () { if (menu.classList.contains('open')) positionMenu(); });
+      var tabsEl = document.querySelector('.tabs');
+      if (tabsEl) tabsEl.addEventListener('scroll', function () { if (menu.classList.contains('open')) positionMenu(); });
     }
 
     setupDropdown('tab-btn-bp', 'bp', BP_ITEMS);

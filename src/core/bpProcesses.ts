@@ -183,8 +183,9 @@ export function bpFileName(params: {
   branchCode: string;
   ext: string;
   existingNames: string[];
+  kind?: string;          // for z_report: 'z' | 'terminal'
 }): string {
-  const { process, cardDate, subjectName, statementType, clientName, branchCode, ext, existingNames } = params;
+  const { process, cardDate, subjectName, statementType, clientName, branchCode, ext, existingNames, kind } = params;
   if (process === 'expense') return ''; // ЗРС keeps original name
 
   const [yyyy, mm, dd] = cardDate.split('-');
@@ -194,7 +195,7 @@ export function bpFileName(params: {
   if (process === 'checkin') {
     prefix = `Отметка_${(subjectName ?? '').trim().replace(/\s+/g, '_')}_${branchCode}_${dateStr}`;
   } else if (process === 'z_report') {
-    prefix = `Z_${branchCode}_${dateStr}`;
+    prefix = kind === 'terminal' ? `Терминал_${branchCode}_${dateStr}` : `Z_${branchCode}_${dateStr}`;
   } else if (process === 'shift_accept') {
     prefix = `Приём_${branchCode}_${dateStr}`;
   } else if (process === 'client_statement') {

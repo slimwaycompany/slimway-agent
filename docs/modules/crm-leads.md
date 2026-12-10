@@ -7,6 +7,18 @@
 
 ## Сделано
 
+### 10.12.2026 · task 139.1 · Право funnel.lost; архивные клиенты; DnD-панель; backfill
+
+**`src/core/permissions.ts`** — новое право `funnel.lost` (view) в блоке `funnel`; добавлено в пресеты `branch_manager` (edit) и `company_manager` (view).
+
+**`src/http/crmLeads.ts`** — `GET /kviz/api/crm/leads` переведён на `getSessionWithPerms`; заявки клиентов с `is_deleted=true` скрываются сервером; заявки в этапах `kind=fail` скрыты, если нет права `funnel.lost`. Новый эндпоинт `POST /kviz/api/crm/leads/backfill-archived-clients` (admin, `execute=false` — превью, `execute=true` — архивирует).
+
+**`src/http/crm.ts`** — при PATCH клиента с `is_deleted=true` автоматически архивируются его активные заявки (`is_archived=true`) с записью в `crm_lead_activity` и `crm_audit_log`.
+
+**`kviz/client/src/pages/crm/FunnelPage.tsx`** — `terminalStages` фильтрует `fail` по `canFunnelLost`; убраны счётчики с кнопок «Успех/Отказ»; `MiniDropZone` заменён на `BottomDropPanel` — полноширинная фиксированная панель снизу при перетаскивании.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`** — `BpToolsSection` дополнена блоком «Архивировать заявки архивных клиентов» (проверка → подтверждение → архивирование).
+
 ### 04.12.2026 · 736f568 · task 128 · refCache справочников; useCachedApi в FunnelPage
 
 **`src/http/crmLeads.ts`** — refCache для `funnels` (middleware-invalidate на non-GET `/crm/(funnels|funnel-stages)`), `lead-tags`, `lost-reasons`, `app-users`.

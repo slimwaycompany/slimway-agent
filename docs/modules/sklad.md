@@ -76,6 +76,18 @@
 
 ## Сделано
 
+### 10.12.2026 · task 139.1 · Печать документов склада — исправление и рефакторинг
+
+**`src/http/sklad.ts`** — `GET /kviz/api/sklad/docs/:id`: строки теперь обогащаются из `crm_products` (name, barcode, nomenclature, unit); себестоимость (cost_sum) для `writeoff` и `transfer` теперь считается правильно — через `sklad_moves.supply_id → crm_product_supplies(product_id, purchase_price)` (ранее ошибочно брался `sklad_moves.product_id`, колонки нет); добавлен блок `org` в ответ из `crm_branches` (legal_name, bin, address, city, short_code); `GET /kviz/api/sklad/stock-at` тоже отдаёт `org`.
+
+**`kviz/client/src/lib/print/transferDocHtml.ts`** — интерфейс обновлён: `org_name/org_address/org_bin` вместо `branch_name/branch_address/branch_short`; добавлена колонка «Ед.»; шапка: «Отпустил / Получил»; выравнивание по левому краю.
+
+**`kviz/client/src/lib/print/writeoffActHtml.ts`** — то же: `org_name/org_address/org_bin`; добавлены колонки Код, Ед., Номенклатура; левый край.
+
+**`kviz/client/src/lib/print/receiptDocHtml.ts`** — новый файл, печать поступления.
+
+**`kviz/client/src/pages/crm/SkladPage.tsx`** — единая функция `buildPrintHtml(full, kind, warehouses)` вместо двух копий; `canPrintKind` расширен до `receipt`; убран лишний запрос `/api/crm/branch` (теперь берётся из `full.org`).
+
 ### 09.12.2026 · task 138 · Печать перемещения и акта списания; остатки на дату
 
 **`kviz/client/src/lib/print/transferDocHtml.ts`** (новый): HTML A4 для печати документа перемещения. Поля: дата, откуда/куда (склады), кто создал, комментарий, таблица (№/Код/Номенклатура/Кол-во/Цена/Сумма), итог прописью, 3 строки подписей. При `is_draft` — водяной знак «ЧЕРНОВИК».

@@ -182,35 +182,62 @@ export function buildSkladRouter(): Router {
       res.status(403).json({ error: 'Нет прав' }); return;
     }
     try {
-      const [docRes, linesRes] = await Promise.all([
+      const [docRes, linesRes, branchRes] = await Promise.all([
         supabase.from('sklad_docs').select('*').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single(),
         supabase.from('sklad_doc_lines').select('*').eq('doc_id', req.params.id).order('sort'),
+        supabase.from('crm_branches').select('legal_name,bin,address,city,short_code').eq('id', BRANCH_ID).maybeSingle(),
       ]);
       if (docRes.error) { res.status(docRes.error.code === 'PGRST116' ? 404 : 500).json({ error: docRes.error.message }); return; }
       if (!docRes.data) { res.status(404).json({ error: 'Документ не найден' }); return; }
       const [wh92, wh97] = await Promise.all([whIdByCode('0092'), whIdByCode('0097')]);
       const kindD = String((docRes.data as Row).kind);
+
+      // Enrich lines with product info
+      const lineRows = (linesRes.data as Row[]) ?? [];
+      const productIds = [...new Set(lineRows.map(l => String(l.product_id)).filter(Boolean))];
+      const productMap = new Map<string, Row>();
+      if (productIds.length > 0) {
+        const { data: products } = await supabase.from('crm_products')
+          .select('id,name,barcode,nomenclature,unit').in('id', productIds);
+        for (const p of (products as Row[] ?? [])) productMap.set(String(p.id), p);
+      }
+
+      // Cost from sklad_moves (supply_id → crm_product_supplies) for posted writeoff/transfer
       let costByProduct: Map<string, number> | null = null;
-      if (kindD === 'writeoff' && (docRes.data as Row).status === 'posted') {
+      if ((kindD === 'writeoff' || kindD === 'transfer') && (docRes.data as Row).status === 'posted') {
         try {
           const { data: moves } = await supabase
-            .from('sklad_moves').select('product_id,qty,supply_id,crm_product_supplies(purchase_price)')
+            .from('sklad_moves').select('qty,supply_id,crm_product_supplies(id,product_id,purchase_price)')
             .eq('doc_id', req.params.id);
           if (moves) {
             costByProduct = new Map<string, number>();
             for (const m of (moves as Row[])) {
-              const pid = String(m.product_id);
-              const pp = Number((m.crm_product_supplies as Row | null)?.purchase_price ?? 0);
+              const sup = m.crm_product_supplies as Row | null;
+              if (!sup) continue;
+              const pid = String(sup.product_id);
+              const pp = Number(sup.purchase_price ?? 0);
               costByProduct.set(pid, (costByProduct.get(pid) ?? 0) + Number(m.qty) * pp);
             }
           }
         } catch { /* graceful — cost_sum stays null */ }
       }
-      const lines = ((linesRes.data as Row[]) ?? []).map(l => ({
-        ...lineOut(l, kindD),
-        cost_sum: costByProduct?.get(String(l.product_id)) ?? null,
-      }));
-      res.json({ ...docOut(docRes.data as Row, wh92, wh97), lines });
+
+      const lines = lineRows.map(l => {
+        const prod = productMap.get(String(l.product_id));
+        return {
+          ...lineOut(l, kindD),
+          name:        prod?.name ?? l.name ?? null,
+          barcode:     prod?.barcode ?? null,
+          nomenclature: prod?.nomenclature ?? null,
+          unit:        prod?.unit ?? null,
+          cost_sum:    costByProduct?.get(String(l.product_id)) ?? null,
+        };
+      });
+
+      const bd = branchRes.data as Row | null;
+      const org = bd ? { legal_name: bd.legal_name ?? null, bin: bd.bin ?? null, address: bd.address ?? null, city: bd.city ?? null, short_code: bd.short_code ?? null } : null;
+
+      res.json({ ...docOut(docRes.data as Row, wh92, wh97), lines, org });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -336,8 +363,9 @@ export function buildSkladRouter(): Router {
         supabase.from('crm_products').select('id,name,barcode,nomenclature,unit,purchase_price,retail_price').eq('branch_id', BRANCH_ID),
         supabase.from('sklad_warehouses').select('id,code,name,sort').eq('branch_id', BRANCH_ID).order('sort'),
       ]);
-      const branchRes = await supabase.from('crm_branches').select('short_code').eq('id', BRANCH_ID).maybeSingle();
-      const shortCode = String((branchRes.data as Row | null)?.short_code ?? '');
+      const branchRes = await supabase.from('crm_branches').select('short_code,legal_name,bin,address,city').eq('id', BRANCH_ID).maybeSingle();
+      const branchData2 = branchRes.data as Row | null;
+      const shortCode = String(branchData2?.short_code ?? '');
       const prefix = shortCode ? `${shortCode}_` : '';
 
       const productMap = new Map<string, Row>((productsRes.data as Row[] ?? []).map(p => [String(p.id), p]));
@@ -412,7 +440,8 @@ export function buildSkladRouter(): Router {
         } catch { /* ignore comparison error */ }
       }
 
-      res.json({ rows, warehouses, discrepancy });
+      const org2 = branchData2 ? { legal_name: branchData2.legal_name ?? null, bin: branchData2.bin ?? null, address: branchData2.address ?? null, city: branchData2.city ?? null } : null;
+      res.json({ rows, warehouses, discrepancy, org: org2 });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

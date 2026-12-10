@@ -11,9 +11,12 @@ type Row = Record<string, unknown>;
 
 const TEMPLATES_DIR = path.resolve(process.cwd(), 'templates', 'kassa-docs');
 
-function tableCheck(err: unknown): boolean {
+function tableCheck(err: unknown): string | null {
   const msg = String((err as Row).message ?? (err as Row).code ?? err);
-  return msg.includes('42P01') || msg.includes('does not exist');
+  const details = String((err as Row).details ?? '');
+  if (msg.includes('42P01') || msg.includes('does not exist')) return 'Не выполнен SQL-139';
+  if (msg.includes('PGRST204') || msg.includes('42703') || msg.includes('Could not find the') || details.includes('Could not find the')) return 'Не выполнен SQL-139.1 (обратитесь к администратору)';
+  return null;
 }
 
 async function writeAudit(entity: string, entityId: string, action: string, by: string) {
@@ -119,7 +122,7 @@ export function buildFinanceRouter(): Router {
 
       const { data, error } = await query;
       if (error) {
-        if (tableCheck(error)) { res.status(503).json({ error: 'Не выполнен SQL-139' }); return; }
+        { const tce = tableCheck(error); if (tce) { res.status(503).json({ error: tce }); return; } }
         res.status(500).json({ error: error.message }); return;
       }
       const rows = (data as Row[]) ?? [];
@@ -137,7 +140,7 @@ export function buildFinanceRouter(): Router {
     try {
       const { data, error } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
       if (error) {
-        if (tableCheck(error)) { res.status(503).json({ error: 'Не выполнен SQL-139' }); return; }
+        { const tce = tableCheck(error); if (tce) { res.status(503).json({ error: tce }); return; } }
         res.status(error.code === 'PGRST116' ? 404 : 500).json({ error: error.message }); return;
       }
       const doc = data as Row;
@@ -193,7 +196,7 @@ export function buildFinanceRouter(): Router {
 
         const { data, error } = await supabase.from('finance_cash_docs').insert(insert).select('*').single();
         if (error) {
-          if (tableCheck(error)) { res.status(503).json({ error: 'Не выполнен SQL-139' }); return; }
+          { const tce = tableCheck(error); if (tce) { res.status(503).json({ error: tce }); return; } }
           if (error.code === '23505' && attempt < 4) continue; // number conflict — retry
           res.status(500).json({ error: error.message }); return;
         }
@@ -248,7 +251,7 @@ export function buildFinanceRouter(): Router {
     try {
       const { data: existing, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
       if (ge) {
-        if (tableCheck(ge)) { res.status(503).json({ error: 'Не выполнен SQL-139' }); return; }
+        { const tce = tableCheck(ge); if (tce) { res.status(503).json({ error: tce }); return; } }
         res.status(ge.code === 'PGRST116' ? 404 : 500).json({ error: ge.message }); return;
       }
       const doc = existing as Row;
@@ -320,7 +323,7 @@ export function buildFinanceRouter(): Router {
     try {
       const { data: existing, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
       if (ge) {
-        if (tableCheck(ge)) { res.status(503).json({ error: 'Не выполнен SQL-139' }); return; }
+        { const tce = tableCheck(ge); if (tce) { res.status(503).json({ error: tce }); return; } }
         res.status(ge.code === 'PGRST116' ? 404 : 500).json({ error: ge.message }); return;
       }
       const doc = existing as Row;
@@ -366,7 +369,7 @@ export function buildFinanceRouter(): Router {
     try {
       const { data, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
       if (ge) {
-        if (tableCheck(ge)) { res.status(503).json({ error: 'Не выполнен SQL-139' }); return; }
+        { const tce = tableCheck(ge); if (tce) { res.status(503).json({ error: tce }); return; } }
         res.status(ge.code === 'PGRST116' ? 404 : 500).json({ error: ge.message }); return;
       }
       const doc = data as Row;
