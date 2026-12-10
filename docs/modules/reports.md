@@ -32,6 +32,10 @@
 
 ## Сделано (верхние записи)
 
+### 10.12.2026 · task 140 · Колонки отчётов по permKey вместо adminOnly
+
+**`kviz/client/src/pages/reports/ReportsPage.tsx`**: убраны флаги `adminOnly` из `REPORT_COLUMNS`; добавлены `permKey` на каждый элемент (например `reports.sales`, `reports.fact_day`, `finance.rko`); фильтр элементов: `isAdmin || (it.permKey && perms[it.permKey])`; `perms` берётся из `PermContext`. Элементы без `permKey` (plan-fact, trial-peak, control2) видны только admin.
+
 ### 10.12.2026 · task 139.2 · Провал в сотрудника в «Работе диетолога»; попап заметок клиента
 
 **`src/http/crm.ts`**:

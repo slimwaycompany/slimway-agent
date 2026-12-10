@@ -760,6 +760,33 @@ buildWebhookRoute(app);
 
 const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
 
+// New system positions added in ТЗ 140 (seed only if not present)
+const NEW_POSITIONS_140: Array<{ code: string; name: string; depts: string[] }> = [
+  { code: 'ceo',              name: 'CEO (директор)',                   depts: ['okk','or','op','om','ot','of','sb','ovn','orv'] },
+  { code: 'rom',              name: 'РОМ (рук. отдела маркетинга)',     depts: ['om'] },
+  { code: 'rop',              name: 'РОП (рук. отдела продаж)',         depts: ['op'] },
+  { code: 'fin_director',     name: 'Финансовый директор',              depts: ['of'] },
+  { code: 'senior_accountant',name: 'Старший бухгалтер',               depts: ['of'] },
+  { code: 'sb_head',          name: 'Руководитель СБ',                  depts: ['sb','ovn'] },
+  { code: 'senior_auditor',   name: 'Старший ревизор',                  depts: ['or'] },
+  { code: 'sysadmin',         name: 'Системный администратор',          depts: ['orv'] },
+  { code: 'assistant',        name: 'Ассистент',                        depts: ['op'] },
+  { code: 'consultant',       name: 'Консультант',                      depts: ['op'] },
+  { code: 'tech_staff',       name: 'Тех. персонал',                    depts: [] },
+  { code: 'call_center',      name: 'Call center',                      depts: ['op'] },
+  { code: 'marketer',         name: 'Маркетолог',                       depts: ['om'] },
+  { code: 'merchandiser',     name: 'Товаровед',                        depts: ['ot'] },
+  { code: 'aho',              name: 'АХО',                              depts: [] },
+  { code: 'company_staff',    name: 'Сотрудник компании',               depts: [] },
+];
+// Default depts for existing positions
+const EXISTING_POSITION_DEPTS: Record<string, string[]> = {
+  okk:            ['okk'],
+  accountant:     ['of'],
+  trainer:        ['op'],
+  branch_manager: ['op'],
+};
+
 // Ensure "ОКК" row exists in app_positions so seedPositionPresets can seed its perms
 async function seedOkkPosition(): Promise<void> {
   try {
@@ -780,21 +807,55 @@ async function seedOkkPosition(): Promise<void> {
 // Seed app_position_permissions from POSITION_PRESETS if a position has no rows yet
 async function seedPositionPresets(): Promise<void> {
   try {
+    // Create new positions from ТЗ 140 if they don't exist
+    for (const np of NEW_POSITIONS_140) {
+      const { data: existing } = await supabase.from('app_positions').select('id').eq('code', np.code).maybeSingle();
+      if (!existing) {
+        await supabase.from('app_positions').insert({ code: np.code, name: np.name });
+        console.log(`[startup] created position ${np.code}: ${np.name}`);
+      }
+    }
+
     const { data: positions } = await supabase
       .from('app_positions')
       .select('id, code')
       .not('code', 'is', null);
     for (const pos of positions || []) {
       const code = pos.code as string;
-      if (!POSITION_PRESETS[code]) continue;
-      const { count } = await supabase
-        .from('app_position_permissions')
-        .select('*', { count: 'exact', head: true })
-        .eq('position_id', pos.id);
-      if (count) continue; // already seeded
-      const rows = POSITION_PRESETS[code].map(p => ({ position_id: pos.id, ...p }));
-      await supabase.from('app_position_permissions').insert(rows);
-      console.log(`[startup] seeded ${rows.length} perms for position ${code}`);
+      if (POSITION_PRESETS[code]) {
+        const { count } = await supabase
+          .from('app_position_permissions')
+          .select('*', { count: 'exact', head: true })
+          .eq('position_id', pos.id);
+        if (!count) {
+          const rows = POSITION_PRESETS[code].map(p => ({
+            position_id: pos.id,
+            perm_key: p.perm_key,
+            level: p.level,
+            see_all: p.see_all,
+            scope: p.scope || (p.see_all ? 'all' : 'branch'),
+          }));
+          await supabase.from('app_position_permissions').insert(rows);
+          console.log(`[startup] seeded ${rows.length} perms for position ${code}`);
+        }
+      }
+      // Seed default departments if position has none
+      const allDepts: Record<string, string[]> = {
+        ...EXISTING_POSITION_DEPTS,
+        ...Object.fromEntries(NEW_POSITIONS_140.map(np => [np.code, np.depts])),
+      };
+      if (allDepts[code]) {
+        const { count: deptCount } = await supabase
+          .from('app_position_departments')
+          .select('*', { count: 'exact', head: true })
+          .eq('position_id', pos.id);
+        if (!deptCount && allDepts[code].length > 0) {
+          await supabase.from('app_position_departments').insert(
+            allDepts[code].map(dc => ({ position_id: pos.id, dept_code: dc })),
+          );
+          console.log(`[startup] seeded depts [${allDepts[code].join(',')}] for position ${code}`);
+        }
+      }
     }
   } catch (e) {
     console.error('[startup] seedPositionPresets error:', (e as Error).message);

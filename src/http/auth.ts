@@ -16,12 +16,15 @@ export interface TokenPayload {
   sid?: string; // app_sessions id — optional, old tokens without sid still work
 }
 
-export interface PermEntry { level: 'view' | 'edit'; see_all: boolean }
+export interface PermEntry { level: 'view' | 'edit'; see_all: boolean; scope?: 'own' | 'branch' | 'all' }
 
 export interface ExtendedSession extends TokenPayload {
   perms: Record<string, PermEntry>; // empty for admin (can() handles admin shortcut)
   branch_id: string | null;
   all_branches: boolean;
+  departments: string[];  // dept codes user belongs to
+  head_of: string[];      // dept codes user heads
+  branches: string[] | 'all'; // branch ids accessible (ТЗ 143 filtering)
 }
 
 export function windowSecret(): string {
@@ -91,7 +94,7 @@ export async function getSessionWithPerms(req: express.Request): Promise<Extende
 
   const { data: user } = await supabase
     .from('app_users')
-    .select('auth_version, is_active, fired_at, position_id, custom_permissions, branch_id, all_branches, is_dietitian')
+    .select('auth_version, is_active, fired_at, position_id, custom_permissions, branch_id, all_branches, is_dietitian, full_name')
     .eq('id', base.id)
     .maybeSingle();
 
@@ -112,46 +115,75 @@ export async function getSessionWithPerms(req: express.Request): Promise<Extende
 
   let perms: Record<string, PermEntry> = {};
   if (base.role !== 'admin') {
-    let rows: Array<{ perm_key: string; level: string; see_all: boolean }> | null = null;
-    if (user.custom_permissions && user.position_id == null) {
-      // custom perms only, no position
+    let rows: Array<{ perm_key: string; level: string; see_all: boolean; scope?: string | null }> | null = null;
+    if (user.custom_permissions) {
       const { data } = await supabase
         .from('app_user_permissions')
-        .select('perm_key, level, see_all')
-        .eq('user_id', base.id);
-      rows = data;
-    } else if (user.custom_permissions) {
-      // custom perms (copied from position + edited)
-      const { data } = await supabase
-        .from('app_user_permissions')
-        .select('perm_key, level, see_all')
+        .select('perm_key, level, see_all, scope')
         .eq('user_id', base.id);
       rows = data;
     } else if (user.position_id) {
-      // use position perms
       const { data } = await supabase
         .from('app_position_permissions')
-        .select('perm_key, level, see_all')
+        .select('perm_key, level, see_all, scope')
         .eq('position_id', user.position_id);
       rows = data;
     }
     for (const r of rows || []) {
-      perms[r.perm_key] = { level: r.level as 'view' | 'edit', see_all: Boolean(r.see_all) };
+      const sc = (r.scope as 'own' | 'branch' | 'all' | null) ?? 'branch';
+      perms[r.perm_key] = { level: r.level as 'view' | 'edit', see_all: Boolean(r.see_all), scope: sc };
     }
     // is_dietitian flag: grant reports.dietitian + chats.main edit if not already at edit level
     if (user.is_dietitian) {
       const rd = perms['reports.dietitian'];
-      if (!rd || rd.level !== 'edit') perms['reports.dietitian'] = { level: 'edit', see_all: rd?.see_all ?? false };
+      if (!rd || rd.level !== 'edit') perms['reports.dietitian'] = { level: 'edit', see_all: rd?.see_all ?? false, scope: rd?.scope ?? 'branch' };
       const cm = perms['chats.main'];
-      if (!cm || cm.level !== 'edit') perms['chats.main'] = { level: 'edit', see_all: cm?.see_all ?? false };
+      if (!cm || cm.level !== 'edit') perms['chats.main'] = { level: 'edit', see_all: cm?.see_all ?? false, scope: cm?.scope ?? 'branch' };
     }
   }
+
+  // Load departments and branches
+  const [deptRows, branchRows] = await Promise.all([
+    supabase.from('app_user_departments').select('dept_code').eq('user_id', base.id),
+    supabase.from('app_user_branches').select('branch_id').eq('user_id', base.id),
+  ]);
+  const departments = (deptRows.data || []).map(r => r.dept_code as string);
+  const userBranchIds = (branchRows.data || []).map(r => r.branch_id as string);
+
+  // Determine head_of: departments where this user is head_user_id
+  const { data: headDepts } = await supabase
+    .from('app_departments')
+    .select('code, perm_blocks')
+    .eq('head_user_id', base.id)
+    .eq('is_archived', false);
+  const head_of = (headDepts || []).map(d => d.code as string);
+
+  // Dept head scope boost: for each dept this user heads, raise scope to 'all' on matching perm_blocks keys
+  if (head_of.length > 0 && base.role !== 'admin') {
+    for (const dept of headDepts || []) {
+      const blocks = (dept.perm_blocks as string[] | null) ?? [];
+      for (const blockKey of blocks) {
+        for (const key of Object.keys(perms)) {
+          if (key === blockKey || key.startsWith(blockKey + '.')) {
+            if (perms[key].scope !== 'all') {
+              perms[key] = { ...perms[key], scope: 'all', see_all: true };
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const branches: string[] | 'all' = Boolean(user.all_branches) ? 'all' : userBranchIds;
 
   const extended: ExtendedSession = {
     ...base,
     perms,
     branch_id: (user.branch_id as string | null) ?? null,
     all_branches: Boolean(user.all_branches),
+    departments,
+    head_of,
+    branches,
   };
   permCache.set(base.id, { session: extended, exp: Date.now() + 30_000 });
   return extended;
@@ -193,6 +225,20 @@ export function seeAll(session: ExtendedSession | null, permKey: string): boolea
   if (!session) return false;
   if (session.role === 'admin') return true;
   return Boolean(session.perms[permKey]?.see_all);
+}
+
+export function scopeOf(session: ExtendedSession | null, permKey: string): 'own' | 'branch' | 'all' {
+  if (!session) return 'own';
+  if (session.role === 'admin') return 'all';
+  return session.perms[permKey]?.scope ?? 'branch';
+}
+
+export function allowedBranches(session: ExtendedSession, permKey: string): string[] | 'all' {
+  if (session.role === 'admin') return 'all';
+  const sc = scopeOf(session, permKey);
+  if (sc === 'all' || session.all_branches) return 'all';
+  // 'branch' or 'own' → return user's branches list
+  return session.branches === 'all' ? 'all' : session.branches;
 }
 
 // ── Auth helpers ──────────────────────────────────────────────────────────────

@@ -42,7 +42,7 @@ interface PromoCode { id: string; code: string; discount_type: string; discount_
 interface PaymentMethod { id: string; name: string; kind: string; is_system: boolean; is_active: boolean; sort: number }
 interface AdSource { id: string; name: string; requires_referrer: boolean; is_active: boolean; sort: number }
 
-type Section = 'profile' | 'appearance' | 'staff' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security';
+type Section = 'profile' | 'appearance' | 'staff' | 'departments' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -5390,6 +5390,7 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
   ]},
   { id: 'team',   label: 'Команда',       sections: [
     { id: 'staff',            label: 'Сотрудники',           Icon: Users,         permKey: 'settings.staff' },
+    { id: 'departments',      label: 'Отделы',               Icon: Building2,     permKey: 'settings.departments' },
     { id: 'control-schedule', label: 'График смен',          Icon: CalendarCheck, permKey: 'settings.control_schedule' },
     { id: 'control',          label: 'Контроль менеджеров',  Icon: BarChart2,     permKey: 'settings.control' },
     { id: 'control-lines',    label: 'Линейки ролей',        Icon: Layers,        permKey: 'settings.control' },
@@ -5940,6 +5941,7 @@ export default function SettingsPage() {
         {section === 'profile'    && <ProfileSection />}
         {section === 'appearance' && <AppearanceSection />}
         {section === 'staff'      && <StaffPage />}
+        {section === 'departments' && <DepartmentsSection />}
         {section === 'devices'    && <DevicesSection />}
         {section === 'abonements' && <PlansSection kind="abonement" />}
         {section === 'services'   && <PlansSection kind="service" />}
@@ -5975,6 +5977,170 @@ export default function SettingsPage() {
         {section === 'vault'            && <VaultSection />}
         {section === 'security'         && <SecuritySection />}
       </div>
+    </div>
+  );
+}
+
+// ── Departments Section ───────────────────────────────────────────────────────
+
+interface DeptInfo {
+  code: string; name: string; short_name: string | null; report_column: string | null;
+  perm_blocks: string[] | null; head_user_id: string | null; sort: number; is_archived: boolean;
+  employee_count: number; head_name: string | null;
+}
+
+function DepartmentsSection() {
+  const { role, perms } = useContext(PermContext);
+  const isAdmin = role === 'admin';
+  const canEdit = isAdmin || perms['settings.departments']?.level === 'edit';
+  const [depts, setDepts] = useState<DeptInfo[]>([]);
+  const [positions, setPositions] = useState<Array<{ id: string; name: string }>>([]);
+  const [grid, setGrid] = useState<Record<string, string[]>>({}); // position_id -> dept_codes[]
+  const [staff, setStaff] = useState<Array<{ id: string; display_name: string; full_name: string | null }>>([]);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState<Partial<DeptInfo>>({});
+  const [err, setErr] = useState('');
+  const [gridSaving, setGridSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    const r = await api('GET', '/api/departments');
+    if (r.ok) setDepts(r.data as DeptInfo[]);
+    if (isAdmin) {
+      const rp = await api('GET', '/api/positions');
+      if (rp.ok) setPositions((rp.data as Array<{ id: string; name: string; is_archived: boolean }>).filter(p => !p.is_archived));
+      const rg = await api('GET', '/api/departments/grid');
+      if (rg.ok) {
+        const m: Record<string, string[]> = {};
+        for (const row of rg.data as Array<{ position_id: string; dept_codes: string[] }>) m[row.position_id] = row.dept_codes;
+        setGrid(m);
+      }
+    }
+    const rs = await api('GET', '/api/staff');
+    if (rs.ok) setStaff((rs.data as Array<{ id: string; display_name: string; full_name: string | null }>));
+  }, [isAdmin]);
+
+  useEffect(() => { load(); }, [load]);
+
+  function startEdit(dept: DeptInfo) {
+    setEditing(dept.code);
+    setEditForm({ name: dept.name, short_name: dept.short_name ?? '', report_column: dept.report_column ?? '', head_user_id: dept.head_user_id ?? '', perm_blocks: dept.perm_blocks ?? [], is_archived: dept.is_archived });
+    setErr('');
+  }
+
+  async function saveDept() {
+    if (!editing) return;
+    setErr('');
+    const body: Record<string, unknown> = {};
+    if (editForm.name !== undefined) body.name = editForm.name;
+    if (editForm.short_name !== undefined) body.short_name = editForm.short_name;
+    if (editForm.report_column !== undefined) body.report_column = editForm.report_column || null;
+    if (editForm.head_user_id !== undefined) body.head_user_id = editForm.head_user_id || null;
+    const r = await api('PATCH', `/api/departments/${editing}`, body);
+    if (!r.ok) { setErr(r.data.error || 'Ошибка'); return; }
+    setEditing(null);
+    load();
+  }
+
+  function toggleGrid(posId: string, deptCode: string, checked: boolean) {
+    setGrid(prev => {
+      const cur = prev[posId] ?? [];
+      return { ...prev, [posId]: checked ? [...cur, deptCode] : cur.filter(c => c !== deptCode) };
+    });
+  }
+
+  async function saveGrid() {
+    setGridSaving(true);
+    const rows = positions.map(p => ({ position_id: p.id, dept_codes: grid[p.id] ?? [] }));
+    const r = await api('PUT', '/api/departments/grid', { rows });
+    setGridSaving(false);
+    if (!r.ok) { toast.error(r.data.error || 'Ошибка сохранения'); return; }
+    toast.success('Сетка сохранена');
+  }
+
+  const activeDepts = depts.filter(d => !d.is_archived);
+
+  return (
+    <div style={{ padding: '20px 24px', maxWidth: 900 }}>
+      <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 20, marginTop: 0 }}>Отделы</h2>
+
+      {/* Department cards */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(220px,1fr))', gap: 12, marginBottom: 32 }}>
+        {activeDepts.map(d => (
+          <div key={d.code} style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 14, background: 'var(--surface)' }}>
+            {editing === d.code ? (
+              <>
+                <div style={{ marginBottom: 8 }}>
+                  <label style={S.label}>Название</label>
+                  <input style={S.input} value={editForm.name ?? ''} onChange={e => setEditForm(f => ({ ...f, name: e.target.value }))} />
+                </div>
+                <div style={{ marginBottom: 8 }}>
+                  <label style={S.label}>Короткое</label>
+                  <input style={S.input} value={editForm.short_name ?? ''} onChange={e => setEditForm(f => ({ ...f, short_name: e.target.value }))} />
+                </div>
+                <div style={{ marginBottom: 8 }}>
+                  <label style={S.label}>Руководитель</label>
+                  <select style={S.select} value={editForm.head_user_id ?? ''} onChange={e => setEditForm(f => ({ ...f, head_user_id: e.target.value }))}>
+                    <option value="">— не задан —</option>
+                    {staff.map(s => <option key={s.id} value={s.id}>{s.full_name || s.display_name}</option>)}
+                  </select>
+                </div>
+                {err && <div style={S.err}>{err}</div>}
+                <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+                  <button style={{ ...S.btn, ...S.btnPrimary, fontSize: 12 }} onClick={saveDept}>Сохранить</button>
+                  <button style={{ ...S.btn, ...S.btnSecondary, fontSize: 12 }} onClick={() => setEditing(null)}>Отмена</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>{d.name}</div>
+                {d.short_name && <div style={{ fontSize: 11, color: 'var(--text-2)', marginBottom: 2 }}>{d.short_name}</div>}
+                <div style={{ fontSize: 11, color: 'var(--text-3)', marginBottom: 6 }}>{d.employee_count} сотр.{d.head_name ? ` · ${d.head_name}` : ''}</div>
+                {canEdit && <button style={{ ...S.btn, ...S.btnSecondary, fontSize: 11 }} onClick={() => startEdit(d)}>Изменить</button>}
+              </>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {/* Position↔Dept grid (admin only) */}
+      {isAdmin && positions.length > 0 && (
+        <>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+            <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0 }}>Должность → Отдел</h3>
+            <button style={{ ...S.btn, ...S.btnPrimary, fontSize: 12 }} disabled={gridSaving} onClick={saveGrid}>
+              {gridSaving ? 'Сохраняю…' : 'Сохранить сетку'}
+            </button>
+          </div>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ borderCollapse: 'collapse', fontSize: 12, minWidth: 400 }}>
+              <thead>
+                <tr>
+                  <th style={{ textAlign: 'left', padding: '6px 10px', borderBottom: '2px solid var(--border)', whiteSpace: 'nowrap' }}>Должность</th>
+                  {activeDepts.map(d => (
+                    <th key={d.code} style={{ padding: '6px 8px', borderBottom: '2px solid var(--border)', textAlign: 'center', whiteSpace: 'nowrap', fontSize: 11 }}>
+                      {d.short_name || d.name}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {positions.map((p, i) => (
+                  <tr key={p.id} style={{ background: i % 2 === 0 ? 'var(--surface)' : 'var(--surface-2)' }}>
+                    <td style={{ padding: '5px 10px', whiteSpace: 'nowrap' }}>{p.name}</td>
+                    {activeDepts.map(d => (
+                      <td key={d.code} style={{ textAlign: 'center', padding: '5px 8px' }}>
+                        <input type="checkbox"
+                          checked={(grid[p.id] ?? []).includes(d.code)}
+                          onChange={e => toggleGrid(p.id, d.code, e.target.checked)} />
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -6101,4 +6267,11 @@ const S: Record<string, React.CSSProperties> = {
   errBox:        { background: 'var(--danger-soft)', color: 'var(--danger)', padding: '8px 12px', borderRadius: 8, fontSize: 13, marginBottom: 12 },
   subNavBtn:     { padding: '6px 14px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit', color: 'var(--text)', fontWeight: 500 },
   subNavActive:  { background: 'var(--primary)', color: 'var(--on-primary)', borderColor: 'var(--primary)' },
+  // shared with DepartmentsSection and other inline-styled sections
+  input:         { width: '100%', padding: '7px 9px', border: '1px solid var(--border)', borderRadius: 7, fontSize: 14, fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box' as const },
+  select:        { width: '100%', padding: '7px 9px', border: '1px solid var(--border)', borderRadius: 7, fontSize: 14, fontFamily: 'inherit', background: 'var(--surface)', outline: 'none', boxSizing: 'border-box' as const },
+  btn:           { padding: '7px 14px', border: 'none', borderRadius: 7, fontWeight: 600, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit', flexShrink: 0 },
+  btnPrimary:    { background: 'var(--primary)', color: 'var(--surface)' },
+  btnSecondary:  { background: 'var(--surface-2)', color: 'var(--text)', border: '1px solid var(--border)' },
+  err:           { fontSize: 12, color: 'var(--danger)', marginTop: 5 },
 };

@@ -1,7 +1,8 @@
 import { KVIZ_TAB_VISIBLE } from './featureFlags';
 
 export type PermLevel = 'view' | 'edit';
-export interface PermEntry { level: PermLevel; see_all: boolean }
+export type PermScope = 'own' | 'branch' | 'all';
+export interface PermEntry { level: PermLevel; see_all: boolean; scope?: PermScope }
 
 export type PermRowKind = 'row' | 'action';
 export interface PermRow {
@@ -158,7 +159,9 @@ export const PERM_CATALOG: PermBlock[] = [
   {
     key: 'settings', label: 'Настройки', icon: '⚙️',
     rows: [
-      { key: 'settings.staff',        label: 'Сотрудники',          kind: 'row' },
+      { key: 'settings.staff',          label: 'Сотрудники',          kind: 'row' },
+      { key: 'settings.departments',   label: 'Отделы',              kind: 'row' },
+      { key: 'settings.staff_passwords', label: 'Просмотр паролей', kind: 'action', parent: 'settings.staff' },
       { key: 'settings.devices',      label: 'Аппараты',            kind: 'row' },
       { key: 'settings.abonements',   label: 'Абонементы',          kind: 'row' },
       { key: 'settings.services',     label: 'Услуги',              kind: 'row' },
@@ -235,10 +238,10 @@ export const TAB_BLOCK: Record<string, string> = {
   ideas:    'ideas',
 };
 
-export type PresetPerm = { perm_key: string; level: 'view' | 'edit'; see_all: boolean };
+export type PresetPerm = { perm_key: string; level: 'view' | 'edit'; see_all: boolean; scope?: PermScope };
 
-function e(k: string, sa = false): PresetPerm { return { perm_key: k, level: 'edit', see_all: sa }; }
-function v(k: string, sa = false): PresetPerm { return { perm_key: k, level: 'view', see_all: sa }; }
+function e(k: string, sa = false, sc?: PermScope): PresetPerm { return { perm_key: k, level: 'edit', see_all: sa, ...(sc ? { scope: sc } : {}) }; }
+function v(k: string, sa = false, sc?: PermScope): PresetPerm { return { perm_key: k, level: 'view', see_all: sa, ...(sc ? { scope: sc } : {}) }; }
 
 export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
   hall_admin: [
@@ -298,7 +301,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('clients.list'), e('clients.phone'), e('clients.documents'), e('clients.export'),
     e('clients.plans'), e('clients.sales'), e('clients.import'),
     e('funnel.leads', true), e('funnel.lost'),
-    e('kassa.sale'), e('kassa.shift'), e('kassa.refunds'), e('kassa.discounts'), e('kassa.bonus'), e('kassa.closings'),
+    e('kassa.sale'), e('kassa.shift'), e('kassa.refunds'), e('kassa.discounts'), e('kassa.bonus'), e('kassa.closings'), e('kassa.refund_negative'),
     e('bp.refunds'), e('bp.refunds_approve'),
     e('bp.checkin'), e('bp.checkin_approve'), e('bp.z_report'), e('bp.z_report_approve'),
     e('bp.shift_accept'), e('bp.shift_accept_approve'), e('bp.expense'), e('bp.expense_approve'),
@@ -348,5 +351,149 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('reports.dietitian', true), v('reports.dietitian_work'), e('clients.dietitian'),
     e('chats.main'),
     e('feed.main'), e('feed.moderate'), e('ideas.main'), e('ideas.manage'),
+  ],
+  // ── New positions (ТЗ 140) ──────────────────────────────────────────────────
+  ceo: (() => {
+    const all: PresetPerm[] = [];
+    for (const block of PERM_CATALOG) {
+      for (const row of block.rows) {
+        all.push({ perm_key: row.key, level: 'edit', see_all: Boolean(row.hasSeeAll), scope: 'all' });
+      }
+    }
+    return all;
+  })(),
+  rop: [
+    e('manager.tasks', true, 'all'), e('manager.shift'), e('manager.cash_closing'), e('manager.templates'),
+    e('schedule.main'), e('schedule.book'), e('schedule.reschedule_future'), e('schedule.attend'),
+    e('clients.list', false, 'all'), e('clients.phone'), e('clients.documents'), e('clients.export'),
+    e('clients.plans'), e('clients.sales'), e('clients.import'),
+    e('funnel.leads', true, 'all'), e('funnel.lost'),
+    e('kassa.sale', false, 'all'), e('kassa.shift'), e('kassa.refunds', false, 'all'), e('kassa.discounts'), e('kassa.bonus'), e('kassa.closings', false, 'all'), e('kassa.refund_negative'),
+    e('bp.refunds'), e('bp.refunds_approve'),
+    e('bp.checkin'), e('bp.checkin_approve'), e('bp.z_report'), e('bp.z_report_approve'),
+    e('bp.shift_accept'), e('bp.shift_accept_approve'), e('bp.expense'), e('bp.expense_approve'),
+    e('bp.client_statement'), e('bp.client_statement_approve'),
+    e('reports.bp_checkin'), e('reports.bp_z_report'), e('reports.bp_shift_accept'),
+    e('reports.bp_expense'), e('reports.bp_client_statement'),
+    e('kviz.new'), e('kviz.history', true, 'all'),
+    e('measure.new'), e('measure.delete'), e('measure.inbody_import'), e('measure.client'),
+    v('agent.window'),
+    v('reports.tasks', true, 'all'), v('reports.shifts', true, 'all'), v('reports.control', true, 'all'),
+    v('reports.sales', false, 'all'), v('reports.renewals', false, 'all'), v('reports.refunds', false, 'all'), v('reports.payroll', false, 'all'), v('reports.tbu'),
+    v('reports.measures'), v('reports.inbody'), v('reports.studio'), v('reports.occupancy', false, 'all'),
+    v('reports.fact_day', false, 'all'), v('reports.day_rhythm', false, 'all'), v('reports.daily_metrics', false, 'all'),
+    e('settings.devices'), e('settings.abonements'), e('settings.services'),
+    e('settings.products'), e('settings.promos'), e('settings.classes'), e('settings.branch'),
+    e('settings.client_tags'), e('settings.kassa_passwords'), e('settings.tv'),
+    e('reports.dietitian', true, 'all'), v('reports.dietitian_work'), e('clients.dietitian'),
+    e('chats.main'),
+    e('feed.main'), e('feed.moderate'), e('ideas.main'), e('ideas.manage'),
+  ],
+  rom: [
+    e('manager.tasks'), e('manager.shift'),
+    v('reports.fact_day', false, 'all'), v('reports.day_rhythm', false, 'all'), v('reports.daily_metrics', false, 'all'), v('reports.occupancy', false, 'all'),
+    v('funnel.leads', true, 'all'),
+    e('settings.sources'),
+    e('feed.main'), e('ideas.main'),
+  ],
+  fin_director: [
+    e('manager.tasks'), e('manager.shift'), e('settings.finance'), e('settings.payments'),
+    v('kassa.sale', false, 'all'), v('kassa.shift'), v('kassa.refunds', false, 'all'), e('kassa.refund_negative'),
+    v('reports.sales', false, 'all'), v('reports.renewals', false, 'all'), v('reports.payroll', false, 'all'), v('reports.tbu', false, 'all'),
+    v('reports.shifts', true, 'all'),
+    v('settings.suppliers'), v('settings.products'),
+    e('finance.rko', false, 'all'), e('finance.rko_post', false, 'all'), e('finance.pko', false, 'all'), e('finance.pko_post', false, 'all'),
+    e('feed.main'), e('ideas.main'),
+  ],
+  senior_accountant: [
+    e('manager.tasks'), e('manager.shift'), e('settings.finance'), e('settings.payments'),
+    v('kassa.sale', false, 'all'), v('kassa.shift'), v('kassa.refunds', false, 'all'),
+    v('reports.sales', false, 'all'), v('reports.renewals', false, 'all'), v('reports.payroll', false, 'all'), v('reports.tbu', false, 'all'),
+    v('reports.shifts', true, 'all'),
+    v('settings.suppliers'), v('settings.products'),
+    e('finance.rko', false, 'all'), e('finance.rko_post', false, 'all'), e('finance.pko', false, 'all'), e('finance.pko_post', false, 'all'),
+    e('feed.main'), e('ideas.main'),
+  ],
+  sb_head: [
+    e('manager.tasks'), e('manager.shift'),
+    v('reports.control', true, 'all'),
+    v('bp.refunds', false, 'all'), v('bp.refunds_approve', false, 'all'),
+    v('bp.checkin', false, 'all'), v('bp.z_report', false, 'all'), v('bp.shift_accept', false, 'all'),
+    v('bp.expense', false, 'all'), v('bp.expense_approve', false, 'all'),
+    v('bp.client_statement', false, 'all'), v('bp.client_statement_approve', false, 'all'),
+    v('kassa.sale', false, 'all'), v('kassa.shift', false, 'all'), v('kassa.refunds', false, 'all'), v('kassa.closings', false, 'all'),
+    e('feed.main'), e('ideas.main'),
+  ],
+  senior_auditor: [
+    e('manager.tasks'), e('manager.shift'),
+    v('sklad.main', false, 'all'),
+    v('reports.stock', false, 'all'),
+    v('bp.z_report', false, 'all'), v('bp.shift_accept', false, 'all'),
+    e('feed.main'), e('ideas.main'),
+  ],
+  sysadmin: [
+    e('manager.tasks'), e('manager.shift'),
+    e('settings.staff'), e('settings.departments'), e('settings.devices'), e('settings.abonements'), e('settings.services'),
+    e('settings.products'), e('settings.expense_items'), e('settings.suppliers'), e('settings.promos'),
+    e('settings.sources'), e('settings.classes'), e('settings.branch'), e('settings.service'),
+    e('settings.funnels'), e('settings.lead_tags'), e('settings.task_types'), e('settings.lost_reasons'),
+    e('settings.fb_users'), e('settings.scriptolog'), e('settings.client_tags'),
+    e('settings.control'), e('settings.control_schedule'), e('settings.control_devices'),
+    e('settings.pbx'), e('settings.tv'), e('settings.automation'), e('settings.fb_sync'), e('settings.aggregator'),
+    e('kb.edit'),
+    e('feed.main'), e('ideas.main'),
+  ],
+  assistant: [
+    e('manager.tasks'), e('manager.shift'), e('manager.cash_closing'),
+    e('schedule.main'), e('schedule.book'), e('schedule.attend'),
+    e('clients.list'), e('clients.phone'), e('clients.plans'), e('clients.sales'),
+    e('funnel.leads'), e('bp.refunds'), e('bp.checkin'), e('bp.z_report'), e('bp.shift_accept'), e('bp.expense'), e('bp.client_statement'),
+    e('kviz.new'), e('kviz.history'), e('measure.new'), e('measure.inbody_import'), e('measure.client'),
+    v('agent.window'),
+    v('reports.tasks'), v('reports.shifts'), v('reports.measures'), v('reports.inbody'), v('reports.studio'),
+    e('chats.main'),
+    e('feed.main'), e('ideas.main'),
+  ],
+  consultant: [
+    e('manager.tasks', false, 'own'), e('manager.shift'), e('manager.cash_closing'),
+    e('schedule.main', false, 'own'), e('schedule.book', false, 'own'), e('schedule.attend', false, 'own'),
+    e('clients.list', false, 'own'), e('clients.phone'), e('clients.plans', false, 'own'), e('clients.sales', false, 'own'),
+    e('funnel.leads', false, 'own'), e('kassa.sale', false, 'own'), e('kassa.shift'),
+    e('bp.refunds'), e('bp.checkin'), e('bp.z_report'), e('bp.shift_accept'), e('bp.expense'), e('bp.client_statement'),
+    e('kviz.new'), e('kviz.history', false, 'own'), e('measure.new'), e('measure.inbody_import'), e('measure.client'),
+    v('agent.window'),
+    v('reports.tasks', false, 'own'), v('reports.shifts', false, 'own'), v('reports.measures'), v('reports.inbody'), v('reports.studio'),
+    e('chats.main'),
+    e('feed.main'), e('ideas.main'),
+  ],
+  tech_staff: [
+    e('manager.tasks'), e('manager.shift'), e('bp.checkin'),
+    e('feed.main'), e('ideas.main'),
+  ],
+  call_center: [
+    e('funnel.leads', false, 'own'), e('chats.main'),
+    e('clients.list'), e('clients.phone'),
+    e('schedule.main'), e('schedule.book'),
+    e('feed.main'), e('ideas.main'),
+  ],
+  marketer: [
+    e('manager.tasks'), e('manager.shift'),
+    v('reports.fact_day', false, 'all'), v('reports.day_rhythm', false, 'all'), v('reports.daily_metrics', false, 'all'), v('reports.occupancy', false, 'all'),
+    v('funnel.leads', true, 'all'),
+    e('feed.main'), e('ideas.main'),
+  ],
+  merchandiser: [
+    e('manager.tasks'), e('manager.shift'),
+    e('sklad.main'), v('reports.stock'), e('settings.products'),
+    e('feed.main'), e('ideas.main'),
+  ],
+  aho: [
+    e('manager.tasks'), e('manager.shift'),
+    v('sklad.main'), e('bp.expense'),
+    e('feed.main'), e('ideas.main'),
+  ],
+  company_staff: [
+    e('manager.tasks'), e('manager.shift'), e('bp.checkin'),
+    e('feed.main'), e('ideas.main'),
   ],
 };

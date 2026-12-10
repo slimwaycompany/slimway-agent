@@ -59,6 +59,10 @@
 
 ## Сделано
 
+### 10.12.2026 · task 140 · Настройки → Отделы
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`**: добавлена `DepartmentsSection` — раздел «Отделы» в группе «Команда» с правом `settings.departments`. Карточки 9 отделов с редактированием (name, short_name, руководитель). Только для admin: таблица сетки должность↔отдел (`GET /api/departments/grid`, `PUT /api/departments/grid`). Добавлены `S.input`, `S.select`, `S.btn`, `S.btnPrimary`, `S.btnSecondary`, `S.err` в глобальный `S`.
+
 ### 10.12.2026 · task 139 · Реквизиты руководителя и бухгалтера в карточке филиала
 
 **`kviz/client/src/pages/crm/SettingsPage.tsx`** (`BranchSection`): добавлены поля «Руководитель (ФИО для документов)» (`director_name`) и «Главный бухгалтер (ФИО)» (`chief_accountant_name`) в форму Настройки → Филиал. Оба поля nullable, включены в allowed-список `PUT /crm/branch`.

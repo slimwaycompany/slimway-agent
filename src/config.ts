@@ -46,6 +46,7 @@ const envSchema = z.object({
   RENDER_API_KEY: z.string().optional(),
   RENDER_SERVICE_ID: z.string().optional(),
   TOTP_ENC_KEY: z.string().optional(),             // 32 bytes hex for AES-256-GCM
+  STAFF_PWD_KEY: z.string().optional(),            // 32 bytes base64 for AES-256-GCM (staff password copy)
   SYS_MAINTENANCE: z.string().transform(v => v === '1').default('0'),
   SYS_AZ5: z.string().transform(v => v === '1').default('0'),
   SYS_PZ1: z.string().transform(v => v === '1').default('0'),

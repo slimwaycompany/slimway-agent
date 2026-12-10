@@ -41,23 +41,40 @@ interface MeResponse {
   display_name?: string;
   role?: string;
   perms?: Record<string, PermEntry>;
+  departments?: string[];
+  head_of?: string[];
+  branches?: string[] | 'all';
+}
+
+interface AuthState {
+  ok: boolean | null;
+  role: string;
+  perms: Record<string, PermEntry>;
+  display_name: string;
+  departments: string[];
+  head_of: string[];
+  branches: string[] | 'all';
 }
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
-  const [state, setState] = useState<{ ok: boolean | null; role: string; perms: Record<string, PermEntry>; display_name: string }>({
-    ok: null, role: '', perms: {}, display_name: '',
+  const [state, setState] = useState<AuthState>({
+    ok: null, role: '', perms: {}, display_name: '', departments: [], head_of: [], branches: [],
   });
 
   useEffect(() => {
     const onFail = () => {
-      if (isEmbedded) { setState({ ok: false, role: '', perms: {} }); }
+      if (isEmbedded) { setState({ ok: false, role: '', perms: {}, display_name: '', departments: [], head_of: [], branches: [] }); }
       else { window.location.href = '/window?returnTo=' + encodeURIComponent('/kviz/'); }
     };
     fetch('/kviz/api/me', { credentials: 'include' })
       .then(r => r.json() as Promise<MeResponse>)
       .then(d => {
-        if (d.authed) setState({ ok: true, role: d.role ?? '', perms: d.perms ?? {}, display_name: d.display_name ?? '' });
+        if (d.authed) setState({
+          ok: true, role: d.role ?? '', perms: d.perms ?? {}, display_name: d.display_name ?? '',
+          departments: d.departments ?? [], head_of: d.head_of ?? [],
+          branches: d.branches ?? [],
+        });
         else onFail();
       })
       .catch(onFail);
@@ -70,7 +87,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
     </div>
   );
   return (
-    <PermContext.Provider value={{ role: state.role, perms: state.perms, display_name: state.display_name }}>
+    <PermContext.Provider value={{ role: state.role, perms: state.perms, display_name: state.display_name, departments: state.departments, head_of: state.head_of, branches: state.branches }}>
       {children}
     </PermContext.Provider>
   );

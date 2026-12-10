@@ -1,8 +1,38 @@
+import crypto from 'crypto';
 import express, { Application } from 'express';
 import { supabase } from '../db/supabase';
 import { getSessionWithPerms, requireAdmin, invalidateUserCache, invalidatePositionCache, can, PermEntry } from './auth';
 import { PERM_CATALOG, POSITION_PRESETS } from '../core/permissions';
+import { env } from '../config';
 import type { ExtendedSession } from './auth';
+
+// AES-256-GCM helpers for staff password copy
+function encryptStaffPwd(plaintext: string): string | null {
+  if (!env.STAFF_PWD_KEY) return null;
+  try {
+    const key = Buffer.from(env.STAFF_PWD_KEY, 'base64');
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const enc = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return `${iv.toString('base64')}:${tag.toString('base64')}:${enc.toString('base64')}`;
+  } catch { return null; }
+}
+
+function decryptStaffPwd(enc: string): string | null {
+  if (!env.STAFF_PWD_KEY) return null;
+  try {
+    const [ivB64, tagB64, dataB64] = enc.split(':');
+    if (!ivB64 || !tagB64 || !dataB64) return null;
+    const key = Buffer.from(env.STAFF_PWD_KEY, 'base64');
+    const iv = Buffer.from(ivB64, 'base64');
+    const tag = Buffer.from(tagB64, 'base64');
+    const data = Buffer.from(dataB64, 'base64');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    return decipher.update(data).toString('utf8') + decipher.final('utf8');
+  } catch { return null; }
+}
 
 type Perms = Record<string, PermEntry>;
 
@@ -43,6 +73,99 @@ export function mountStaffRoutes(app: Application): void {
     const r = await requireStaffAccess(req, res, 'view');
     if (!r) return;
     res.json(PERM_CATALOG);
+  });
+
+  // ── Departments ───────────────────────────────────────────────────────────────
+
+  app.get('/api/departments', async (req, res) => {
+    const r = await requireStaffAccess(req, res, 'view');
+    if (!r) return;
+    const { data, error } = await supabase
+      .from('app_departments')
+      .select('code, name, short_name, report_column, perm_blocks, head_user_id, sort, is_archived')
+      .order('sort', { ascending: true });
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    // Enrich with employee counts and head user names
+    const { data: userDepts } = await supabase.from('app_user_departments').select('dept_code');
+    const countMap: Record<string, number> = {};
+    for (const ud of userDepts || []) countMap[ud.dept_code as string] = (countMap[ud.dept_code as string] || 0) + 1;
+    const headIds = [...new Set((data || []).map(d => d.head_user_id).filter(Boolean))];
+    let headMap: Record<string, string> = {};
+    if (headIds.length > 0) {
+      const { data: heads } = await supabase.from('app_users').select('id, display_name, full_name').in('id', headIds);
+      for (const h of heads || []) headMap[h.id as string] = (h.full_name || h.display_name) as string;
+    }
+    res.json((data || []).map(d => ({
+      ...d,
+      employee_count: countMap[d.code] || 0,
+      head_name: d.head_user_id ? (headMap[d.head_user_id as string] || null) : null,
+    })));
+  });
+
+  app.patch('/api/departments/:code', async (req, res) => {
+    const r = await requireStaffAccess(req, res, 'edit');
+    if (!r) return;
+    if (!r.isAdmin && !can(r.session, 'settings.departments', 'edit')) {
+      res.status(403).json({ error: 'Нет доступа' }); return;
+    }
+    const { code } = req.params;
+    const { name, short_name, report_column, perm_blocks, head_user_id, sort, is_archived } = req.body as Record<string, unknown>;
+    const patch: Record<string, unknown> = {};
+    if (name !== undefined) patch.name = String(name).trim();
+    if (short_name !== undefined) patch.short_name = String(short_name).trim();
+    if (report_column !== undefined) patch.report_column = report_column || null;
+    if (perm_blocks !== undefined) patch.perm_blocks = perm_blocks;
+    if (head_user_id !== undefined) patch.head_user_id = head_user_id || null;
+    if (sort !== undefined) patch.sort = Number(sort);
+    if (is_archived !== undefined) patch.is_archived = Boolean(is_archived);
+    if (Object.keys(patch).length === 0) { res.status(400).json({ error: 'Нет полей' }); return; }
+    const { error } = await supabase.from('app_departments').update(patch).eq('code', code);
+    if (error) { res.status(500).json({ error: 'Не удалось обновить отдел' }); return; }
+    // Invalidate caches for all users in this dept
+    const { data: affected } = await supabase.from('app_user_departments').select('user_id').eq('dept_code', code);
+    for (const u of affected || []) invalidateUserCache(u.user_id as string);
+    // Also invalidate head user (scope boost)
+    if (head_user_id) invalidateUserCache(String(head_user_id));
+    await auditLog(r.session.display_name, 'update_department', code, patch);
+    res.json({ ok: true });
+  });
+
+  // GET /api/departments/grid — load position↔department matrix
+  app.get('/api/departments/grid', async (req, res) => {
+    const r = await requireStaffAccess(req, res, 'view');
+    if (!r) return;
+    const { data, error } = await supabase.from('app_position_departments').select('position_id, dept_code');
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    const map: Record<string, string[]> = {};
+    for (const row of data || []) {
+      if (!map[row.position_id as string]) map[row.position_id as string] = [];
+      map[row.position_id as string].push(row.dept_code as string);
+    }
+    res.json(Object.entries(map).map(([position_id, dept_codes]) => ({ position_id, dept_codes })));
+  });
+
+  // PUT /api/departments/grid — save position↔department matrix
+  app.put('/api/departments/grid', async (req, res) => {
+    const r = await requireStaffAccess(req, res, 'edit');
+    if (!r) return;
+    if (!r.isAdmin && !can(r.session, 'settings.departments', 'edit')) {
+      res.status(403).json({ error: 'Нет доступа' }); return;
+    }
+    // body: { rows: [{ position_id, dept_codes: string[] }] }
+    const { rows } = req.body as { rows?: Array<{ position_id: string; dept_codes: string[] }> };
+    if (!Array.isArray(rows)) { res.status(400).json({ error: 'rows обязателен' }); return; }
+    // Delete all existing position_departments for affected positions
+    const posIds = [...new Set(rows.map(r => r.position_id).filter(Boolean))];
+    if (posIds.length > 0) {
+      await supabase.from('app_position_departments').delete().in('position_id', posIds);
+      const insert = rows.flatMap(r => r.dept_codes.map(dc => ({ position_id: r.position_id, dept_code: dc })));
+      if (insert.length > 0) {
+        const { error } = await supabase.from('app_position_departments').insert(insert);
+        if (error) { res.status(500).json({ error: 'Не удалось сохранить сетку' }); return; }
+      }
+    }
+    await auditLog(r.session.display_name, 'update_departments_grid', 'grid', { positions: posIds.length });
+    res.json({ ok: true });
   });
 
   // ── Positions (admin-only) ───────────────────────────────────────────────────
@@ -129,7 +252,7 @@ export function mountStaffRoutes(app: Application): void {
     if (!requireAdmin(req, res)) return;
     const { data, error } = await supabase
       .from('app_position_permissions')
-      .select('perm_key, level, see_all')
+      .select('perm_key, level, see_all, scope')
       .eq('position_id', req.params.id);
     if (error) { res.status(500).json({ error: error.message }); return; }
     res.json(data || []);
@@ -138,12 +261,12 @@ export function mountStaffRoutes(app: Application): void {
   app.put('/api/positions/:id/permissions', async (req, res) => {
     if (!requireAdmin(req, res)) return;
     const { id } = req.params;
-    const rows = req.body as Array<{ perm_key: string; level: string; see_all?: boolean }>;
+    const rows = req.body as Array<{ perm_key: string; level: string; see_all?: boolean; scope?: string }>;
     if (!Array.isArray(rows)) { res.status(400).json({ error: 'Ожидается массив' }); return; }
     await supabase.from('app_position_permissions').delete().eq('position_id', id);
     const insert = rows
       .filter(r => r.perm_key && ['view', 'edit'].includes(r.level))
-      .map(r => ({ position_id: id, perm_key: r.perm_key, level: r.level, see_all: Boolean(r.see_all) }));
+      .map(r => ({ position_id: id, perm_key: r.perm_key, level: r.level, see_all: Boolean(r.see_all), scope: r.scope || 'branch' }));
     if (insert.length > 0) {
       const { error } = await supabase.from('app_position_permissions').insert(insert);
       if (error) { res.status(500).json({ error: 'Не удалось сохранить права' }); return; }
@@ -161,7 +284,13 @@ export function mountStaffRoutes(app: Application): void {
     }
     const id = req.params.id;
     await supabase.from('app_position_permissions').delete().eq('position_id', id);
-    const rows = POSITION_PRESETS[pos.code as string].map(p => ({ position_id: id, ...p }));
+    const rows = POSITION_PRESETS[pos.code as string].map(p => ({
+      position_id: id,
+      perm_key: p.perm_key,
+      level: p.level,
+      see_all: p.see_all,
+      scope: p.scope || (p.see_all ? 'all' : 'branch'),
+    }));
     await supabase.from('app_position_permissions').insert(rows);
     await invalidatePositionCache(id);
     res.json({ ok: true });
@@ -194,8 +323,8 @@ export function mountStaffRoutes(app: Application): void {
     if (!r) return;
     let q = supabase
       .from('app_users')
-      .select('id, login, display_name, role, phone, is_active, fired_at, last_login_at, created_at, position_id, custom_permissions, branch_id, all_branches, is_dietitian')
-      .order('created_at', { ascending: true });
+      .select('id, login, display_name, full_name, role, phone, iin, is_active, fired_at, last_login_at, created_at, position_id, custom_permissions, branch_id, all_branches, is_dietitian, password_enc')
+      .order('display_name', { ascending: true });
     // Non-admin: only own branch, no admins
     if (!r.isAdmin) {
       if (!r.session.all_branches && r.session.branch_id) q = q.eq('branch_id', r.session.branch_id);
@@ -203,32 +332,56 @@ export function mountStaffRoutes(app: Application): void {
     }
     const { data, error } = await q;
     if (error) { res.status(500).json({ error: error.message }); return; }
-    // Enrich with position names
+    // Enrich with position names, departments
     const posIds = [...new Set((data || []).map(u => u.position_id).filter(Boolean))] as string[];
     let posMap: Record<string, string> = {};
     if (posIds.length > 0) {
       const { data: positions } = await supabase.from('app_positions').select('id, name').in('id', posIds);
       for (const p of positions || []) posMap[p.id as string] = p.name as string;
     }
-    res.json((data || []).map(u => ({ ...u, position_name: u.position_id ? (posMap[u.position_id as string] || null) : null })));
+    const userIds = (data || []).map(u => u.id as string);
+    let deptsByUser: Record<string, string[]> = {};
+    if (userIds.length > 0) {
+      const { data: udRows } = await supabase.from('app_user_departments').select('user_id, dept_code').in('user_id', userIds);
+      for (const ud of udRows || []) {
+        if (!deptsByUser[ud.user_id as string]) deptsByUser[ud.user_id as string] = [];
+        deptsByUser[ud.user_id as string].push(ud.dept_code as string);
+      }
+    }
+    // Mask IIN: show only first 4 and last 2 digits
+    function maskIin(iin: string | null): string | null {
+      if (!iin || iin.length < 6) return iin;
+      return iin.slice(0, 4) + '••••••' + iin.slice(-2);
+    }
+    res.json((data || []).map(u => ({
+      ...u,
+      iin: maskIin(u.iin as string | null),
+      position_name: u.position_id ? (posMap[u.position_id as string] || null) : null,
+      departments: deptsByUser[u.id as string] || [],
+      has_password_enc: Boolean(u.password_enc),
+      password_enc: undefined, // never expose the encrypted value in list
+    })));
   });
 
   app.post('/api/staff', async (req, res) => {
     const r = await requireStaffAccess(req, res, 'edit');
     if (!r) return;
-    const { login, display_name, role, phone, password, position_id, branch_id } = req.body as Record<string, string>;
+    const { login, display_name, full_name, role, phone, iin, password, position_id, branch_id, all_branches, departments } = req.body as Record<string, unknown>;
     if (!login || !display_name || !password) {
       res.status(400).json({ error: 'login, display_name, password обязательны' }); return;
     }
-    const finalRole = role || 'manager';
+    const finalRole = String(role || 'manager');
     if (!['admin', 'manager'].includes(finalRole)) {
       res.status(400).json({ error: 'role должен быть admin или manager' }); return;
     }
     if (!r.isAdmin && finalRole === 'admin') {
-      res.status(403).json({ error: 'Нельзя назначить роль admin' }); return;
+      res.status(403).json({ error: 'Нельзя назначить роль Разработчик' }); return;
     }
     if (!r.isAdmin && finalRole === 'manager' && !position_id) {
       res.status(400).json({ error: 'Должность обязательна' }); return;
+    }
+    if (iin && String(iin).length !== 12) {
+      res.status(400).json({ error: 'ИИН должен содержать 12 цифр' }); return;
     }
     // Non-admin: check position perms are not wider
     if (!r.isAdmin && position_id) {
@@ -239,11 +392,11 @@ export function mountStaffRoutes(app: Application): void {
       }
     }
     const { data, error } = await supabase.rpc('app_create_user', {
-      p_login: login.trim().toLowerCase(),
-      p_display_name: display_name.trim(),
+      p_login: String(login).trim().toLowerCase(),
+      p_display_name: String(display_name).trim(),
       p_role: finalRole,
-      p_phone: phone?.trim() || null,
-      p_password: password,
+      p_phone: phone ? String(phone).trim() : null,
+      p_password: String(password),
     });
     if (error) {
       const msg = error.message;
@@ -258,12 +411,29 @@ export function mountStaffRoutes(app: Application): void {
     // Update additional fields
     const patch: Record<string, unknown> = {};
     if (position_id) patch.position_id = position_id;
-    if (branch_id && r.isAdmin) patch.branch_id = branch_id;
-    else if (!r.isAdmin && r.session.branch_id) patch.branch_id = r.session.branch_id;
+    if (full_name) patch.full_name = String(full_name).trim() || null;
+    if (iin) patch.iin = String(iin).replace(/\D/g, '');
+    if (r.isAdmin) {
+      if (branch_id !== undefined) patch.branch_id = branch_id || null;
+      if (all_branches !== undefined) patch.all_branches = Boolean(all_branches);
+    } else if (r.session.branch_id) {
+      patch.branch_id = r.session.branch_id;
+    }
+    // Store password copy
+    const pwdEnc = encryptStaffPwd(String(password));
+    if (pwdEnc) patch.password_enc = pwdEnc;
     if (Object.keys(patch).length > 0) {
       await supabase.from('app_users').update(patch).eq('id', newId);
     }
-    await auditLog(r.session.display_name, 'create', newId, { login: login.trim().toLowerCase() });
+    // Departments
+    if (Array.isArray(departments) && departments.length > 0) {
+      await supabase.from('app_user_departments').insert(departments.map(dc => ({ user_id: newId, dept_code: dc })));
+    }
+    // Branches
+    if (r.isAdmin && Array.isArray(req.body.branch_ids) && (req.body.branch_ids as string[]).length > 0) {
+      await supabase.from('app_user_branches').insert((req.body.branch_ids as string[]).map(bid => ({ user_id: newId, branch_id: bid })));
+    }
+    await auditLog(r.session.display_name, 'create', newId, { login: String(login).trim().toLowerCase() });
     res.status(201).json({ id: newId });
   });
 
@@ -288,19 +458,44 @@ export function mountStaffRoutes(app: Application): void {
     if (!r.isAdmin && !r.session.all_branches && target.branch_id !== r.session.branch_id) {
       res.status(403).json({ error: 'Сотрудник другого филиала' }); return;
     }
-    const { display_name, phone, login, role, position_id, branch_id, all_branches, is_dietitian } = req.body as Record<string, unknown>;
+    const { display_name, full_name, phone, login, role, position_id, branch_id, all_branches, is_dietitian, iin, is_active, departments, branch_ids } = req.body as Record<string, unknown>;
     const patch: Record<string, unknown> = {};
     if (display_name !== undefined) patch.display_name = String(display_name).trim();
+    if (full_name !== undefined) patch.full_name = full_name ? String(full_name).trim() : null;
     if (phone !== undefined) patch.phone = phone ? String(phone).trim() : null;
     if (login !== undefined) patch.login = String(login).trim().toLowerCase();
+    if (iin !== undefined) {
+      if (iin && String(iin).replace(/\D/g, '').length !== 12) {
+        res.status(400).json({ error: 'ИИН должен содержать 12 цифр' }); return;
+      }
+      patch.iin = iin ? String(iin).replace(/\D/g, '') : null;
+    }
     if (role !== undefined) {
       if (!['admin', 'manager'].includes(String(role))) {
         res.status(400).json({ error: 'role должен быть admin или manager' }); return;
       }
       if (!r.isAdmin && String(role) === 'admin') {
-        res.status(403).json({ error: 'Нельзя назначить роль admin' }); return;
+        res.status(403).json({ error: 'Нельзя назначить роль Разработчик' }); return;
       }
       patch.role = role;
+    }
+    if (is_active !== undefined) {
+      // Can't deactivate yourself or last admin
+      if (id === r.session.id) { res.status(403).json({ error: 'Нельзя деактивировать себя' }); return; }
+      if (!Boolean(is_active)) {
+        const { data: tgt } = await supabase.from('app_users').select('role, auth_version').eq('id', id).maybeSingle();
+        if (tgt?.role === 'admin') {
+          const { count } = await supabase.from('app_users').select('*', { count: 'exact', head: true }).eq('role', 'admin').eq('is_active', true);
+          if ((count ?? 0) <= 1) { res.status(409).json({ error: 'Нельзя деактивировать последнего Разработчика' }); return; }
+        }
+        patch.is_active = false;
+        // Revoke all sessions by bumping auth_version
+        const { data: tgtV } = await supabase.from('app_users').select('auth_version').eq('id', id).maybeSingle();
+        patch.auth_version = ((tgtV?.auth_version as number) || 1) + 1;
+        patch.fired_at = null; // is_active=false doesn't mean fired
+      } else {
+        patch.is_active = true;
+      }
     }
     if (position_id !== undefined) {
       // Non-admin: check new position perms are not wider
@@ -316,17 +511,32 @@ export function mountStaffRoutes(app: Application): void {
     if (branch_id !== undefined && r.isAdmin) patch.branch_id = branch_id || null;
     if (all_branches !== undefined && r.isAdmin) patch.all_branches = Boolean(all_branches);
     if (is_dietitian !== undefined) patch.is_dietitian = Boolean(is_dietitian);
-    if (Object.keys(patch).length === 0) { res.status(400).json({ error: 'Нет полей для обновления' }); return; }
-    patch.updated_at = new Date().toISOString();
-    const { error } = await supabase.from('app_users').update(patch).eq('id', id);
-    if (error) {
-      if (error.message.includes('duplicate') || error.message.includes('unique')) {
-        res.status(409).json({ error: 'Такой логин уже есть' }); return;
+    if (Object.keys(patch).length > 0) {
+      patch.updated_at = new Date().toISOString();
+      const { error } = await supabase.from('app_users').update(patch).eq('id', id);
+      if (error) {
+        if (error.message.includes('duplicate') || error.message.includes('unique')) {
+          res.status(409).json({ error: 'Такой логин уже есть' }); return;
+        }
+        res.status(500).json({ error: 'Не удалось обновить сотрудника' }); return;
       }
-      res.status(500).json({ error: 'Не удалось обновить сотрудника' }); return;
+    }
+    // Handle departments update
+    if (departments !== undefined && Array.isArray(departments)) {
+      await supabase.from('app_user_departments').delete().eq('user_id', id);
+      if (departments.length > 0) {
+        await supabase.from('app_user_departments').insert(departments.map(dc => ({ user_id: id, dept_code: dc })));
+      }
+    }
+    // Handle branch_ids update (admin only)
+    if (r.isAdmin && branch_ids !== undefined && Array.isArray(branch_ids)) {
+      await supabase.from('app_user_branches').delete().eq('user_id', id);
+      if (branch_ids.length > 0) {
+        await supabase.from('app_user_branches').insert(branch_ids.map(bid => ({ user_id: id, branch_id: bid })));
+      }
     }
     invalidateUserCache(id);
-    await auditLog(r.session.display_name, 'update', id, patch);
+    await auditLog(r.session.display_name, 'update', id, { ...patch, departments, branch_ids });
     res.json({ ok: true });
   });
 
@@ -346,8 +556,34 @@ export function mountStaffRoutes(app: Application): void {
       if (error.message.includes('password_too_short')) { res.status(400).json({ error: 'Пароль минимум 6 символов' }); return; }
       res.status(500).json({ error: 'Не удалось сменить пароль' }); return;
     }
+    // Store encrypted copy
+    const pwdEnc = encryptStaffPwd(password);
+    if (pwdEnc) {
+      await supabase.from('app_users').update({ password_enc: pwdEnc }).eq('id', id);
+    }
     invalidateUserCache(id);
+    await auditLog(r.session.display_name, 'set_password', id, {});
     res.json({ ok: true });
+  });
+
+  // GET /api/staff/:id/password — admin only: decrypt and return staff password
+  app.get('/api/staff/:id/password', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin') { res.status(403).json({ error: 'Только для Разработчика' }); return; }
+    const { id } = req.params;
+    const { data: user } = await supabase.from('app_users').select('password_enc').eq('id', id).maybeSingle();
+    if (!user) { res.status(404).json({ error: 'Сотрудник не найден' }); return; }
+    if (!user.password_enc) {
+      res.json({ password: null, note: 'Пароль задан до 10.12, смените, чтобы видеть' }); return;
+    }
+    if (!env.STAFF_PWD_KEY) {
+      res.json({ password: null, note: 'Не задан ключ STAFF_PWD_KEY' }); return;
+    }
+    const pwd = decryptStaffPwd(user.password_enc as string);
+    if (!pwd) { res.json({ password: null, note: 'Не удалось расшифровать пароль' }); return; }
+    await auditLog(session.display_name, 'view_password', id, {});
+    res.json({ password: pwd });
   });
 
   // GET /api/staff/:id/permissions
@@ -356,7 +592,7 @@ export function mountStaffRoutes(app: Application): void {
     if (!r) return;
     const { data, error } = await supabase
       .from('app_user_permissions')
-      .select('perm_key, level, see_all')
+      .select('perm_key, level, see_all, scope')
       .eq('user_id', req.params.id);
     if (error) { res.status(500).json({ error: error.message }); return; }
     res.json(data || []);
@@ -370,7 +606,7 @@ export function mountStaffRoutes(app: Application): void {
     if (!r.isAdmin && id === r.session.id) {
       res.status(403).json({ error: 'Нельзя изменить свою учётную запись' }); return;
     }
-    const rows = req.body as Array<{ perm_key: string; level: string; see_all?: boolean }>;
+    const rows = req.body as Array<{ perm_key: string; level: string; see_all?: boolean; scope?: string }>;
     if (!Array.isArray(rows)) { res.status(400).json({ error: 'Ожидается массив' }); return; }
     // Non-admin: check new perms are not wider
     if (!r.isAdmin && !permsNotWider(r.session.perms, rows as any)) {
@@ -379,7 +615,7 @@ export function mountStaffRoutes(app: Application): void {
     await supabase.from('app_user_permissions').delete().eq('user_id', id);
     const insert = rows
       .filter(rr => rr.perm_key && ['view', 'edit'].includes(rr.level))
-      .map(rr => ({ user_id: id, perm_key: rr.perm_key, level: rr.level, see_all: Boolean(rr.see_all) }));
+      .map(rr => ({ user_id: id, perm_key: rr.perm_key, level: rr.level, see_all: Boolean(rr.see_all), scope: rr.scope || 'branch' }));
     if (insert.length > 0) {
       const { error } = await supabase.from('app_user_permissions').insert(insert);
       if (error) { res.status(500).json({ error: 'Не удалось сохранить права' }); return; }

@@ -609,9 +609,19 @@ export function mountShellRoutes(app: Application): void {
     if (!session) { res.redirect(302, '/login'); return; }
     const isAdmin = session.role === 'admin';
 
-    // Fetch user theme
-    const { data: themeRow } = await supabase.from('app_users').select('ui_theme').eq('id', session.id).maybeSingle();
+    // Fetch user theme + profile for ua-menu
+    const { data: themeRow } = await supabase.from('app_users').select('ui_theme, full_name, position_id').eq('id', session.id).maybeSingle();
     const userTheme = (themeRow?.ui_theme as string) || 'light';
+    // Build ua-menu identity block
+    let positionName = '';
+    if (themeRow?.position_id) {
+      const { data: posRow } = await supabase.from('app_positions').select('name').eq('id', themeRow.position_id as string).maybeSingle();
+      positionName = (posRow?.name as string) || '';
+    }
+    const displayFio = escapeHtml((themeRow?.full_name || session.display_name) as string);
+    const roleLabel = isAdmin ? 'Разработчик' : (positionName || 'Сотрудник');
+    const deptCodes = session.departments || [];
+    const uaMenuName = `<div style="font-weight:700">${displayFio}</div><div style="font-size:11px;color:var(--text-2);margin-top:2px">${escapeHtml(roleLabel)}</div>${deptCodes.length > 0 ? `<div style="font-size:11px;color:var(--text-3);margin-top:2px">${escapeHtml(deptCodes.join(', ').toUpperCase())}</div>` : ''}`;
     const themeAttr  = userTheme === 'dark' ? ' data-theme="dark"' : '';
     const metaColor  = userTheme === 'dark' ? '#0b0f14' : '#02BDB6';
     const initial    = escapeHtml((session.display_name || '?')[0].toUpperCase());
@@ -713,7 +723,7 @@ export function mountShellRoutes(app: Application): void {
       .replace('<!--SHELL_THEME-->', themeAttr)
       .replace('<!--META_COLOR-->', metaColor)
       .replace('<!--INITIAL-->', initial)
-      .replace('<!--DNAME-->', escapeHtml(session.display_name))
+      .replace('<!--DNAME-->', uaMenuName)
       .replace('<!--REPORTS_TAB_BTN-->', `<button class="tab-btn" id="tab-btn-reports">${ICONS.reports} Отчёты</button>`)
       .replace('<!--REPORTS_SIDE_FROM_MEASURE-->', '<button class="side-btn" id="side-to-reports"><span class="side-text">Отчёты</span></button>')
       .replace('<!--REPORTS_PANE-->', reportsPane)
@@ -755,7 +765,15 @@ export function mountShellRoutes(app: Application): void {
   app.get('/api/me', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    res.json({ login: session.login, display_name: session.display_name, role: session.role, perms: session.perms });
+    res.json({
+      login: session.login,
+      display_name: session.display_name,
+      role: session.role,
+      perms: session.perms,
+      departments: session.departments,
+      head_of: session.head_of,
+      branches: session.branches,
+    });
   });
 
   // POST /api/login
@@ -783,8 +801,12 @@ export function mountShellRoutes(app: Application): void {
         .select('is_active, fired_at, totp_enabled, totp_secret_enc')
         .eq('id', userId)
         .maybeSingle();
-      if (!profile?.is_active || profile?.fired_at) {
+      if (!profile?.is_active) {
         await writeLoginLog(userId, login, false, 'account inactive', ip, ua);
+        res.status(401).json({ error: 'Вход закрыт: обратитесь к руководителю' }); return;
+      }
+      if (profile?.fired_at) {
+        await writeLoginLog(userId, login, false, 'account fired', ip, ua);
         res.status(401).json({ error: 'Invalid credentials' }); return;
       }
 

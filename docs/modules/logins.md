@@ -16,11 +16,15 @@
 - `kviz/client/src/pages/crm/StaffPage.tsx` — 2 вкладки: Сотрудники | Должности; `PermTree` (3-сегментный switcher Нет/Просмотр/Изменение); `PositionDetail`; custom_permissions toggle
 
 ## Таблицы
-- `app_users` — добавлены: `position_id` (FK→app_positions), `custom_permissions` bool, `branch_id` uuid, `all_branches` bool, `ui_theme text not null default 'light' check (ui_theme in ('light','dark'))`; **+ `is_dietitian bool not null default false` (task 116.1)**; **+ `totp_secret_enc text, totp_enabled bool not null default false, totp_enabled_at timestamptz` (task 126)**
-- `app_user_permissions` — user_id, perm_key (формат `block.row`), level (`view`/`edit`), see_all
+- `app_users` — добавлены: `position_id` (FK→app_positions), `custom_permissions` bool, `branch_id` uuid, `all_branches` bool, `ui_theme text not null default 'light'`; `is_dietitian bool` (task 116.1); `totp_secret_enc, totp_enabled` (task 126); **+ `full_name text, iin text, password_enc text` (task 140)**
+- `app_user_permissions` — user_id, perm_key, level, see_all, **+ scope `own|branch|all` default 'branch'** (task 140)
 - `app_positions` — id, code (unique nullable), name (unique), description, sort, is_archived
-- `app_position_permissions` — (position_id, perm_key) PK, level, see_all, updated_at
+- `app_position_permissions` — (position_id, perm_key) PK, level, see_all, **+ scope** (task 140)
 - `app_login_log` — id, user_id (nullable), login, success, reason, ip, user_agent, created_at
+- `app_departments` — code PK, name, short_name, report_column, perm_blocks text[], head_user_id FK, sort, is_archived **(новая, task 140)**
+- `app_user_departments` — (user_id, dept_code) **(новая, task 140)**
+- `app_user_branches` — (user_id, branch_id) **(новая, task 140)**
+- `app_position_departments` — (position_id, dept_code) **(новая, task 140)**
 
 ## Ключевые решения
 - **Мобильная версия — сразу в каждой задаче (04.11.2026)**, если у модуля появится интерфейс: новый экран сразу верстается под телефон, планшет и компьютер.
@@ -48,6 +52,32 @@
 - **Пerm-ключи формата `block.row` (task 56):** `manager.tasks`, `clients.phone`, `kassa.sale` и т.д. Для новой вкладки/отчёта/действия — ОБЯЗАТЕЛЬНО добавить в `PERM_CATALOG` (src/core/permissions.ts) и в пресеты нужных должностей. Серверные проверки: `const session = await getSessionWithPerms(req); if (!requirePerm(req, res, 'block.row', 'edit', session)) return;` (тип `session` автоматически сужается до `ExtendedSession` после проверки).
 
 ## Сделано
+
+### 10.12.2026 · task 140 · Отделы, новые должности, охват прав, переработка Сотрудников
+
+**`src/config.ts`**: добавлен `STAFF_PWD_KEY: z.string().optional()` — ключ AES-256-GCM для хранения копии пароля сотрудника.
+
+**`src/core/permissions.ts`**: добавлен `PermScope` (`own|branch|all`), обновлён `PermEntry/PresetPerm` (поле `scope`); хелперы `e()`/`v()` принимают `scope`; добавлены 16 новых должностей (ceo, rom, rop, fin_director, senior_accountant, sb_head, senior_auditor, sysadmin, assistant, consultant, tech_staff, call_center, marketer, merchandiser, aho, company_staff) с `POSITION_PRESETS`; в `branch_manager` добавлено `kassa.refund_negative`; добавлены права `settings.departments`, `settings.staff_passwords`.
+
+**`src/http/auth.ts`**: `PermEntry` + `ExtendedSession` расширены (`scope`, `departments`, `head_of`, `branches`); `getSessionWithPerms` загружает отделы (`app_user_departments`), ветки (`app_user_branches`), `head_of` из `app_departments.head_user_id`; scope-boost для руководителей отделов; новые хелперы `scopeOf`, `allowedBranches`.
+
+**`src/http/staff.ts`**: AES-256-GCM шифрование пароля (`STAFF_PWD_KEY`); `GET/PATCH /api/departments`, `GET/PUT /api/departments/grid` (сетка должность↔отдел); `GET /api/staff` обогащён `full_name`, `iin` (маска `9001••••••12`), `departments`, `has_password_enc`; `POST/PATCH /api/staff` сохраняет `full_name`, `iin`, `departments`, `branch_ids`, `is_active` (деактивация бампит `auth_version`); `GET /api/staff/:id/password` — только admin.
+
+**`src/http/shell.ts`**: ошибка входа при `is_active=false` → `'Вход закрыт: обратитесь к руководителю'`; `/api/me` возвращает `departments, head_of, branches`; ua-меню показывает ФИО, должность, отделы.
+
+**`src/index.ts`**: `seedPositionPresets` создаёт 16 новых должностей, сидирует права с `scope`, сидирует отделы по умолчанию.
+
+**`kviz/client/src/lib/permContext.tsx`**: `PermEntry` + `PermContextValue` + `PermContext` расширены (`scope`, `departments`, `head_of`, `branches`); добавлен `useDepartments()`.
+
+**`kviz/client/src/App.tsx`**: `MeResponse`/`AuthState` расширены; `PermContext.Provider` получает `departments`, `head_of`, `branches`.
+
+**`kviz/client/src/pages/crm/StaffPage.tsx`**: `PermTree` — «Видит всех» заменён на 3-way scope switcher (Своё/Филиал/Все); `StaffDetail` — поля `full_name`, `iin`, `is_active` toggle, просмотр пароля (admin+has_password_enc), чекбоксы отделов; «Администратор» → «Разработчик»; create form: добавлено `full_name`.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`**: раздел «Отделы» (`DepartmentsSection`) в группе «Команда» с правом `settings.departments`; `GET/PATCH /api/departments`, `GET/PUT /api/departments/grid`.
+
+**`kviz/client/src/pages/reports/ReportsPage.tsx`**: убраны `adminOnly`, добавлены `permKey` на каждый отчёт; фильтр: `isAdmin || perms[permKey]`.
+
+SQL-140 уже выполнен Сергеем. `STAFF_PWD_KEY` — 32 байта в base64, Сергей добавляет в Render.
 
 ### 10.12.2026 · task 139 · Блок прав «Финансы»
 

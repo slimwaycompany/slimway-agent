@@ -1,4 +1,5 @@
-﻿import { useState, useCallback, useMemo, useEffect, useRef, Fragment } from 'react';
+﻿import { useState, useCallback, useMemo, useEffect, useRef, Fragment, useContext } from 'react';
+import { PermContext } from '../../lib/permContext';
 import CashDocsJournal from '../finance/CashDocsJournal';
 import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
@@ -92,52 +93,52 @@ const monthStart = today.slice(0, 7) + '-01';
 
 // ── Board definition (columns layout) ────────────────────────────────────────
 
-const REPORT_COLUMNS: { title: string; adminOnly: boolean; items: { id: Section; label: string; desc: string; adminOnly: boolean }[] }[] = [
+const REPORT_COLUMNS: { title: string; items: { id: Section; label: string; desc: string; permKey?: string }[] }[] = [
   {
-    title: 'Отдел продаж', adminOnly: false,
+    title: 'Отдел продаж',
     items: [
-      { id: 'sales',           label: 'Отчёт по продажам',      desc: 'Операции, разбивка по кассиру/менеджеру', adminOnly: true },
-      { id: 'renewals',        label: 'Отчёт по продлениям',    desc: 'Новые, продления, вернулись',             adminOnly: true },
-      { id: 'plan-fact',       label: 'План-факт (срез)',        desc: 'Срез на дату, план по шагам',             adminOnly: true },
-      { id: 'trial-peak',      label: 'Пик пробных',            desc: 'Когда больше всего пробных',              adminOnly: true },
-      { id: 'measures',        label: 'Отчёт по замерам тела',  desc: 'Список замеров, фильтры, Excel',          adminOnly: false },
-      { id: 'inbody',          label: 'Отчёт по InBody',        desc: 'Клиенты с тестами, динамика',             adminOnly: false },
-      { id: 'studio',          label: 'Результаты студии',       desc: 'Счётчики и таблица клиенток',             adminOnly: false },
-      { id: 'dietitian',       label: 'Диетолог — клиенты',     desc: 'Список клиентов, заметки, теги',          adminOnly: false },
+      { id: 'sales',           label: 'Отчёт по продажам',      desc: 'Операции, разбивка по кассиру/менеджеру', permKey: 'reports.sales' },
+      { id: 'renewals',        label: 'Отчёт по продлениям',    desc: 'Новые, продления, вернулись',             permKey: 'reports.renewals' },
+      { id: 'plan-fact',       label: 'План-факт (срез)',        desc: 'Срез на дату, план по шагам' },
+      { id: 'trial-peak',      label: 'Пик пробных',            desc: 'Когда больше всего пробных' },
+      { id: 'measures',        label: 'Отчёт по замерам тела',  desc: 'Список замеров, фильтры, Excel',          permKey: 'reports.measures' },
+      { id: 'inbody',          label: 'Отчёт по InBody',        desc: 'Клиенты с тестами, динамика',             permKey: 'reports.inbody' },
+      { id: 'studio',          label: 'Результаты студии',       desc: 'Счётчики и таблица клиенток',             permKey: 'reports.studio' },
+      { id: 'dietitian',       label: 'Диетолог — клиенты',     desc: 'Список клиентов, заметки, теги',          permKey: 'reports.dietitian' },
     ],
   },
   {
-    title: 'Отдел маркетинга', adminOnly: true,
+    title: 'Отдел маркетинга',
     items: [
-      { id: 'fact-day',      label: 'Факт дня',          desc: 'Что произошло в период',               adminOnly: true },
-      { id: 'day-rhythm',    label: 'Дневной такт',      desc: 'Судьба лидов периода',                 adminOnly: true },
-      { id: 'daily-metrics', label: 'Метрики по дням',   desc: 'Воронка и продажи по дням месяца',     adminOnly: true },
-      { id: 'occupancy',     label: 'Занятия и загруженность', desc: 'Сетка день × час, фильтры',      adminOnly: true },
+      { id: 'fact-day',      label: 'Факт дня',          desc: 'Что произошло в период',               permKey: 'reports.fact_day' },
+      { id: 'day-rhythm',    label: 'Дневной такт',      desc: 'Судьба лидов периода',                 permKey: 'reports.day_rhythm' },
+      { id: 'daily-metrics', label: 'Метрики по дням',   desc: 'Воронка и продажи по дням месяца',     permKey: 'reports.daily_metrics' },
+      { id: 'occupancy',     label: 'Занятия и загруженность', desc: 'Сетка день × час, фильтры',      permKey: 'reports.occupancy' },
     ],
   },
   {
-    title: 'Отдел контроля качества', adminOnly: false,
+    title: 'Отдел контроля качества',
     items: [
-      { id: 'bp-checkin',          label: 'Отметки на смене',     desc: 'Смены, опоздания, ранний уход',          adminOnly: false },
-      { id: 'bp-z-report',         label: 'Z-отчёты',             desc: 'Суммы, расхождения, доработки',          adminOnly: false },
-      { id: 'bp-shift-accept',     label: 'Приём смены',          desc: 'Купюрник, пересчёт, разница',            adminOnly: false },
-      { id: 'bp-client-statement', label: 'Заявления клиентов',   desc: 'От кого, статус, кто разобрал',          adminOnly: false },
-      { id: 'refunds',             label: 'Возвраты',             desc: 'Выполненные и отклонённые заявки',        adminOnly: false },
-      { id: 'tasks',               label: 'Задачи',               desc: 'Выполнение задач по периоду',             adminOnly: false },
-      { id: 'dietitian_work',      label: 'Диетолог — работа',    desc: 'Статистика по диетологам за период',     adminOnly: false },
-      { id: 'control',             label: 'Контроль 5п',          desc: '5 стандартов работы менеджеров',         adminOnly: true },
-      { id: 'control2',            label: 'Контроль 2.0 (тест)',  desc: 'Линейки ролей, пункты, оплата',          adminOnly: true },
-      { id: 'stock',               label: 'Остатки товаров',      desc: 'Остаток на дату и время, Excel',         adminOnly: false },
+      { id: 'bp-checkin',          label: 'Отметки на смене',     desc: 'Смены, опоздания, ранний уход',          permKey: 'reports.bp_checkin' },
+      { id: 'bp-z-report',         label: 'Z-отчёты',             desc: 'Суммы, расхождения, доработки',          permKey: 'reports.bp_z_report' },
+      { id: 'bp-shift-accept',     label: 'Приём смены',          desc: 'Купюрник, пересчёт, разница',            permKey: 'reports.bp_shift_accept' },
+      { id: 'bp-client-statement', label: 'Заявления клиентов',   desc: 'От кого, статус, кто разобрал',          permKey: 'reports.bp_client_statement' },
+      { id: 'refunds',             label: 'Возвраты',             desc: 'Выполненные и отклонённые заявки',        permKey: 'reports.refunds' },
+      { id: 'tasks',               label: 'Задачи',               desc: 'Выполнение задач по периоду',             permKey: 'reports.tasks' },
+      { id: 'dietitian_work',      label: 'Диетолог — работа',    desc: 'Статистика по диетологам за период',     permKey: 'reports.dietitian_work' },
+      { id: 'control',             label: 'Контроль 5п',          desc: '5 стандартов работы менеджеров',         permKey: 'reports.control' },
+      { id: 'control2',            label: 'Контроль 2.0 (тест)',  desc: 'Линейки ролей, пункты, оплата' },
+      { id: 'stock',               label: 'Остатки товаров',      desc: 'Остаток на дату и время, Excel',         permKey: 'reports.stock' },
     ],
   },
   {
-    title: 'Отдел финансов', adminOnly: true,
+    title: 'Отдел финансов',
     items: [
-      { id: 'payroll',    label: 'Зарплата',      desc: 'Расчёт зарплаты сотрудников',    adminOnly: true },
-      { id: 'tbu',        label: 'ТБУ',           desc: 'Точка безубыточности, каскад',   adminOnly: true },
-      { id: 'bp-expense', label: 'ЗРС — расходы', desc: 'Суммы заявок, одобренные',       adminOnly: false },
-      { id: 'rko',        label: 'РКО',           desc: 'Расходные кассовые ордера',      adminOnly: true },
-      { id: 'pko',        label: 'ПКО',           desc: 'Приходные кассовые ордера',      adminOnly: true },
+      { id: 'payroll',    label: 'Зарплата',      desc: 'Расчёт зарплаты сотрудников',    permKey: 'reports.payroll' },
+      { id: 'tbu',        label: 'ТБУ',           desc: 'Точка безубыточности, каскад',   permKey: 'reports.tbu' },
+      { id: 'bp-expense', label: 'ЗРС — расходы', desc: 'Суммы заявок, одобренные',       permKey: 'reports.bp_expense' },
+      { id: 'rko',        label: 'РКО',           desc: 'Расходные кассовые ордера',      permKey: 'finance.rko' },
+      { id: 'pko',        label: 'ПКО',           desc: 'Приходные кассовые ордера',      permKey: 'finance.pko' },
     ],
   },
 ];
@@ -160,6 +161,7 @@ export default function ReportsPage() {
       return null;
     } catch { return null; }
   });
+  const { perms } = useContext(PermContext);
   const [role, setRole] = useState<string>('manager');
   const [openGroups, setOpenGroups] = useState<Set<string>>(() => {
     const NEW_NAMES = new Set(['Отдел продаж', 'Отдел маркетинга', 'Отдел контроля качества', 'Отдел финансов']);
@@ -219,9 +221,8 @@ export default function ReportsPage() {
       {!section && (
         <div className="reports-board" style={s.board}>
           {REPORT_COLUMNS
-            .filter(col => !col.adminOnly || isAdmin)
             .map(col => {
-              const items = col.items.filter(it => !it.adminOnly || isAdmin);
+              const items = col.items.filter(it => isAdmin || (it.permKey && perms[it.permKey]));
               if (!items.length) return null;
               const isOpen = openGroups.has(col.title);
               return (
