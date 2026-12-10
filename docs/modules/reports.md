@@ -32,6 +32,12 @@
 
 ## Сделано (верхние записи)
 
+### 10.12.2026 · task 139 · РКО и ПКО в «Отделе финансов»
+
+**`kviz/client/src/pages/finance/CashDocsJournal.tsx`** (новый): компонент подключён в ReportsPage вместо заглушек ТЗ 139. Секции `rko` и `pko` в «Отделе финансов» теперь показывают полный журнал с формой документа.
+
+**`kviz/client/src/pages/reports/ReportsPage.tsx`**: заглушки `rko`/`pko` заменены на `<CashDocsJournal kind="rko|pko" />`.
+
 ### 09.12.2026 · task 138 · 4 отдела, Остатки товаров, amountInWords
 
 **`kviz/client/src/pages/reports/ReportsPage.tsx`:**

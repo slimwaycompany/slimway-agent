@@ -58,6 +58,13 @@
 - **Дубли аппаратов в составе (task 90, 24.11):** один аппарат не может повторяться ни внутри пула, ни между пулом и обычной строкой. Проверяется и на клиенте (`savePlan`, `SplitDialog`), и на сервере (`validateItems`, `/split`).
 
 ## Сделано
+
+### 10.12.2026 · task 139 · Реквизиты руководителя и бухгалтера в карточке филиала
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`** (`BranchSection`): добавлены поля «Руководитель (ФИО для документов)» (`director_name`) и «Главный бухгалтер (ФИО)» (`chief_accountant_name`) в форму Настройки → Филиал. Оба поля nullable, включены в allowed-список `PUT /crm/branch`.
+
+**`src/http/crm.ts`** (`PUT /kviz/api/crm/branch`): `director_name` и `chief_accountant_name` добавлены в `allowed`.
+
 ### 03.12.2026 · 04e0b2f · task 125 · Заморозка на уровне клиента; бейдж «⏸ Пауза» в PlanWindow
 
 **`src/http/crm.ts`**:

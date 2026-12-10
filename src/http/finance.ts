@@ -1,0 +1,400 @@
+import path from 'path';
+import { Router } from 'express';
+import { supabase } from '../db/supabase';
+import { getSessionWithPerms, can } from './auth';
+import { emitLive } from '../core/liveBus';
+import { cashInShift } from './crm';
+import { fillXlsxTemplate, xlsxToPrintHtml, amountInWords } from '../lib/xlsxTemplate';
+
+const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+type Row = Record<string, unknown>;
+
+const TEMPLATES_DIR = path.resolve(process.cwd(), 'templates', 'kassa-docs');
+
+function tableCheck(err: unknown): boolean {
+  const msg = String((err as Row).message ?? (err as Row).code ?? err);
+  return msg.includes('42P01') || msg.includes('does not exist');
+}
+
+async function writeAudit(entity: string, entityId: string, action: string, by: string) {
+  try { await supabase.from('crm_audit_log').insert({ entity, entity_id: entityId, action, performed_by: by, branch_id: BRANCH_ID }); } catch { /* ignore */ }
+}
+
+/** Returns the currently open shift for the branch, or null. */
+async function openShift(): Promise<Row | null> {
+  const { data } = await supabase.from('crm_cash_shifts').select('id,status').eq('branch_id', BRANCH_ID).eq('status', 'open').maybeSingle();
+  return data as Row | null;
+}
+
+/** Format number with zero-padding to 9 digits. */
+function fmtNo(n: number): string { return String(n).padStart(9, '0'); }
+
+function fmtDate(iso: string): string {
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getDate())}.${pad(d.getMonth()+1)}.${d.getFullYear()}`;
+}
+
+function fmtDateLong(iso: string): string {
+  const d = new Date(iso);
+  const months = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${day} ${months[d.getMonth()]} ${d.getFullYear()} г.`;
+}
+
+function fmtMoney(n: number): string {
+  const int = Math.floor(n), frac = Math.round((n - int) * 100);
+  return int.toLocaleString('ru-RU') + ',' + String(frac).padStart(2, '0');
+}
+
+/** Build template values map for a cash doc + branch info. */
+async function buildValues(doc: Row): Promise<Record<string, string>> {
+  const { data: branch } = await supabase.from('crm_branches').select('legal_name,bin,city,address,short_code,director_name,chief_accountant_name').eq('id', BRANCH_ID).maybeSingle();
+  const br = (branch as Row) ?? {};
+  const amount = Number(doc.amount ?? 0);
+  const city = String(br.city ?? '');
+  const address = String(br.address ?? '');
+  const branchAddress = [city, address].filter(Boolean).join(', ');
+
+  return {
+    org_name:          String(br.legal_name ?? ''),
+    bin:               String(br.bin ?? ''),
+    branch_address:    branchAddress,
+    branch_short:      String(br.short_code ?? ''),
+    doc_no:            fmtNo(Number(doc.number ?? 0)),
+    doc_date:          doc.created_at ? fmtDate(String(doc.created_at)) : '',
+    doc_date_long:     doc.created_at ? fmtDateLong(String(doc.created_at)) : '',
+    amount:            fmtMoney(amount),
+    amount_words:      amountInWords(amount),
+    person_name:       String(doc.person_name ?? ''),
+    person_doc:        String(doc.person_doc ?? ''),
+    basis:             String(doc.basis ?? ''),
+    attachment:        String(doc.attachment ?? ''),
+    corr_account:      String(doc.corr_account ?? ''),
+    purpose_code:      String(doc.purpose_code ?? ''),
+    cash_account:      String(doc.cash_account ?? '1010'),
+    director:          String(br.director_name ?? ''),
+    chief_accountant:  String(br.chief_accountant_name ?? ''),
+    cashier:           String(doc.posted_by ?? doc.created_by ?? ''),
+  };
+}
+
+export function buildFinanceRouter(): Router {
+  const r = Router();
+
+  // ── Journal ───────────────────────────────────────────────────────────────────
+
+  r.get('/kviz/api/finance/cash-docs', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const kind = String(req.query.kind ?? '');
+    const permKey = kind === 'rko' ? 'finance.rko' : kind === 'pko' ? 'finance.pko' : 'finance.rko';
+    if (!can(session, permKey, 'view') && session.role !== 'admin') {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    try {
+      const now = new Date(Date.now() + 5*3600_000);
+      const monthStart = `${now.getUTCFullYear()}-${String(now.getUTCMonth()+1).padStart(2,'0')}-01`;
+      const today      = `${now.getUTCFullYear()}-${String(now.getUTCMonth()+1).padStart(2,'0')}-${String(now.getUTCDate()).padStart(2,'0')}`;
+      const from   = (req.query.from as string) || monthStart;
+      const to     = (req.query.to   as string) || today;
+      const status = req.query.status as string | undefined;
+      const q      = req.query.q as string | undefined;
+
+      let query = supabase.from('finance_cash_docs')
+        .select('id,kind,number,created_at,amount,person_name,basis,status,posted_by,posted_at,created_by,expense_card_id')
+        .eq('branch_id', BRANCH_ID)
+        .gte('created_at', from + 'T00:00:00+05:00')
+        .lte('created_at', to   + 'T23:59:59+05:00')
+        .order('created_at', { ascending: false });
+
+      if (kind) query = query.eq('kind', kind);
+      if (status) query = query.eq('status', status);
+      else query = query.neq('status', 'deleted');
+      if (q) {
+        const digits = q.replace(/\D/g, '');
+        if (digits) query = query.eq('number', Number(digits));
+        else query = query.or(`person_name.ilike.%${q}%,basis.ilike.%${q}%`);
+      }
+
+      const { data, error } = await query;
+      if (error) {
+        if (tableCheck(error)) { res.status(503).json({ error: 'Не выполнен SQL-139' }); return; }
+        res.status(500).json({ error: error.message }); return;
+      }
+      const rows = (data as Row[]) ?? [];
+      const posted = rows.filter(d => d.status === 'posted');
+      const total  = posted.reduce((s, d) => s + Number(d.amount ?? 0), 0);
+      res.json({ docs: rows.map(d => ({ ...d, number: fmtNo(Number(d.number ?? 0)) })), total_posted: total });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Single doc ────────────────────────────────────────────────────────────────
+
+  r.get('/kviz/api/finance/cash-docs/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      const { data, error } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+      if (error) {
+        if (tableCheck(error)) { res.status(503).json({ error: 'Не выполнен SQL-139' }); return; }
+        res.status(error.code === 'PGRST116' ? 404 : 500).json({ error: error.message }); return;
+      }
+      const doc = data as Row;
+      const permKey = String(doc.kind) === 'pko' ? 'finance.pko' : 'finance.rko';
+      if (!can(session, permKey, 'view') && session.role !== 'admin') {
+        res.status(403).json({ error: 'Нет прав' }); return;
+      }
+      res.json({ ...doc, number: fmtNo(Number(doc.number ?? 0)) });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Create draft ──────────────────────────────────────────────────────────────
+
+  r.post('/kviz/api/finance/cash-docs', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const b = req.body as Row;
+    const kind = String(b.kind ?? '');
+    if (!['rko', 'pko'].includes(kind)) { res.status(400).json({ error: 'kind должен быть rko или pko' }); return; }
+    const permKey = kind === 'pko' ? 'finance.pko' : 'finance.rko';
+    if (!can(session, permKey, 'edit') && session.role !== 'admin') {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    if (!b.amount || Number(b.amount) <= 0) { res.status(400).json({ error: 'Укажите сумму > 0' }); return; }
+    if (!b.basis || !String(b.basis).trim()) { res.status(400).json({ error: 'Укажите основание' }); return; }
+    if (!b.person_name || !String(b.person_name).trim()) { res.status(400).json({ error: 'Укажите получателя / плательщика' }); return; }
+
+    // Generate number with retry on conflict
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        const { data: maxRow } = await supabase.from('finance_cash_docs')
+          .select('number').eq('branch_id', BRANCH_ID).eq('kind', kind)
+          .order('number', { ascending: false }).limit(1).maybeSingle();
+        const nextNo = Number((maxRow as Row | null)?.number ?? 0) + 1;
+
+        const insert: Row = {
+          branch_id:        BRANCH_ID,
+          kind,
+          number:           nextNo,
+          status:           'draft',
+          amount:           Number(b.amount),
+          person_name:      String(b.person_name).trim(),
+          person_doc:       b.person_doc ? String(b.person_doc).trim() : null,
+          basis:            String(b.basis).trim(),
+          attachment:       b.attachment ? String(b.attachment).trim() : null,
+          corr_account:     b.corr_account ? String(b.corr_account).trim() : null,
+          purpose_code:     b.purpose_code ? String(b.purpose_code).trim() : null,
+          cash_account:     b.cash_account ? String(b.cash_account).trim() : '1010',
+          comment:          b.comment ? String(b.comment).trim() : null,
+          created_by:       session.display_name,
+          expense_card_id:  b.expense_card_id ? String(b.expense_card_id) : null,
+        };
+
+        const { data, error } = await supabase.from('finance_cash_docs').insert(insert).select('*').single();
+        if (error) {
+          if (tableCheck(error)) { res.status(503).json({ error: 'Не выполнен SQL-139' }); return; }
+          if (error.code === '23505' && attempt < 4) continue; // number conflict — retry
+          res.status(500).json({ error: error.message }); return;
+        }
+        const doc = data as Row;
+        await writeAudit('finance_cash_doc', String(doc.id), 'created', session.display_name);
+        res.status(201).json({ ...doc, number: fmtNo(Number(doc.number ?? 0)) });
+        return;
+      } catch (e) { res.status(500).json({ error: String(e) }); return; }
+    }
+    res.status(500).json({ error: 'Не удалось сгенерировать номер' });
+  });
+
+  // ── Update draft ──────────────────────────────────────────────────────────────
+
+  r.patch('/kviz/api/finance/cash-docs/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      const { data: existing, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+      if (ge) { res.status(ge.code === 'PGRST116' ? 404 : 500).json({ error: ge.message }); return; }
+      const doc = existing as Row;
+      const permKey = String(doc.kind) === 'pko' ? 'finance.pko' : 'finance.rko';
+      if (!can(session, permKey, 'edit') && session.role !== 'admin') {
+        res.status(403).json({ error: 'Нет прав' }); return;
+      }
+      if (doc.status !== 'draft') { res.status(409).json({ error: 'Редактировать можно только черновик' }); return; }
+      const b = req.body as Row;
+      const upd: Row = {};
+      if (b.amount !== undefined && Number(b.amount) > 0) upd.amount = Number(b.amount);
+      if (b.person_name !== undefined) upd.person_name = String(b.person_name).trim() || null;
+      if (b.person_doc  !== undefined) upd.person_doc  = String(b.person_doc).trim()  || null;
+      if (b.basis       !== undefined) upd.basis       = String(b.basis).trim()       || null;
+      if (b.attachment  !== undefined) upd.attachment  = String(b.attachment).trim()  || null;
+      if (b.corr_account !== undefined) upd.corr_account = String(b.corr_account).trim() || null;
+      if (b.purpose_code !== undefined) upd.purpose_code = String(b.purpose_code).trim() || null;
+      if (b.cash_account !== undefined) upd.cash_account = String(b.cash_account).trim() || '1010';
+      if (b.comment     !== undefined) upd.comment     = String(b.comment).trim()     || null;
+
+      const { data: updated, error: ue } = await supabase.from('finance_cash_docs').update(upd).eq('id', req.params.id).select('*').single();
+      if (ue) { res.status(500).json({ error: ue.message }); return; }
+      await writeAudit('finance_cash_doc', req.params.id, 'updated', session.display_name);
+      const updDoc = updated as Row;
+      res.json({ ...updDoc, number: fmtNo(Number(updDoc.number ?? 0)) });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Post (провести) ───────────────────────────────────────────────────────────
+
+  r.post('/kviz/api/finance/cash-docs/:id/post', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      const { data: existing, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+      if (ge) {
+        if (tableCheck(ge)) { res.status(503).json({ error: 'Не выполнен SQL-139' }); return; }
+        res.status(ge.code === 'PGRST116' ? 404 : 500).json({ error: ge.message }); return;
+      }
+      const doc = existing as Row;
+      const kind = String(doc.kind);
+      const postPerm = kind === 'pko' ? 'finance.pko_post' : 'finance.rko_post';
+      if (!can(session, postPerm, 'view') && session.role !== 'admin') {
+        res.status(403).json({ error: 'Нет прав на проведение' }); return;
+      }
+      if (doc.status !== 'draft') { res.status(409).json({ error: 'Провести можно только черновик' }); return; }
+
+      // Need open shift
+      const shift = await openShift();
+      if (!shift) { res.status(409).json({ error: 'Нет открытой смены кассы. Откройте смену в Кассе' }); return; }
+
+      const amount = Number(doc.amount ?? 0);
+
+      // For РКО: check cash balance
+      if (kind === 'rko') {
+        const cashNow = await cashInShift(String(shift.id));
+        if (amount > cashNow) {
+          const allowNeg = (req.body as Row).allow_negative === true;
+          if (!allowNeg || (!can(session, 'kassa.refund_negative', 'view') && session.role !== 'admin')) {
+            res.status(409).json({
+              error: `В кассе ${cashNow.toLocaleString('ru-RU')} ₸, РКО на ${amount.toLocaleString('ru-RU')} ₸`,
+              code:  'INSUFFICIENT_CASH',
+              cash_now: cashNow,
+            }); return;
+          }
+        }
+      }
+
+      // Insert movement
+      const movType = kind === 'pko' ? 'in' : 'out';
+      const movComment = `${kind.toUpperCase()} № ${fmtNo(Number(doc.number ?? 0))}: ${doc.basis}, ${doc.person_name}`;
+      const { data: mov, error: me } = await supabase.from('crm_cash_movements').insert({
+        shift_id:   String(shift.id),
+        type:       movType,
+        amount,
+        comment:    movComment,
+        created_by: session.display_name,
+        doc_id:     req.params.id,
+        doc_kind:   kind,
+      }).select('id').single();
+      if (me) { res.status(500).json({ error: `Ошибка движения: ${me.message}` }); return; }
+
+      // Update doc
+      const { data: updated, error: ue } = await supabase.from('finance_cash_docs').update({
+        status:      'posted',
+        shift_id:    String(shift.id),
+        movement_id: String((mov as Row).id),
+        posted_by:   session.display_name,
+        posted_at:   new Date().toISOString(),
+      }).eq('id', req.params.id).select('*').single();
+      if (ue) { res.status(500).json({ error: ue.message }); return; }
+
+      await writeAudit('finance_cash_doc', req.params.id, 'posted', session.display_name);
+      emitLive({ topic: 'kassa.changed', action: 'POST' });
+
+      const updDoc = updated as Row;
+      res.json({ ...updDoc, number: fmtNo(Number(updDoc.number ?? 0)) });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Delete (пометить на удаление) ─────────────────────────────────────────────
+
+  r.post('/kviz/api/finance/cash-docs/:id/delete', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      const { data: existing, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+      if (ge) {
+        if (tableCheck(ge)) { res.status(503).json({ error: 'Не выполнен SQL-139' }); return; }
+        res.status(ge.code === 'PGRST116' ? 404 : 500).json({ error: ge.message }); return;
+      }
+      const doc = existing as Row;
+      const kind = String(doc.kind);
+      const postPerm = kind === 'pko' ? 'finance.pko_post' : 'finance.rko_post';
+      if (!can(session, postPerm, 'view') && session.role !== 'admin') {
+        res.status(403).json({ error: 'Нет прав на пометку на удаление' }); return;
+      }
+      if (doc.status === 'deleted') { res.status(409).json({ error: 'Уже помечен на удаление' }); return; }
+
+      if (doc.status === 'posted') {
+        // Check shift is still open
+        const { data: shift } = await supabase.from('crm_cash_shifts').select('id,status').eq('id', String(doc.shift_id)).maybeSingle();
+        if (!shift || (shift as Row).status !== 'open') {
+          res.status(409).json({ error: 'Смена уже закрыта (Z-отчёт). Оформите обратный документ' }); return;
+        }
+        // Insert reverse movement
+        const revType = kind === 'pko' ? 'out' : 'in';
+        const revComment = `Отмена ${kind.toUpperCase()} № ${fmtNo(Number(doc.number ?? 0))}`;
+        await supabase.from('crm_cash_movements').insert({
+          shift_id:   String(doc.shift_id),
+          type:       revType,
+          amount:     Number(doc.amount ?? 0),
+          comment:    revComment,
+          created_by: session.display_name,
+          doc_id:     req.params.id,
+          doc_kind:   `${kind}_cancel`,
+        });
+        emitLive({ topic: 'kassa.changed', action: 'POST' });
+      }
+
+      await supabase.from('finance_cash_docs').update({ status: 'deleted', deleted_by: session.display_name, deleted_at: new Date().toISOString() }).eq('id', req.params.id);
+      await writeAudit('finance_cash_doc', req.params.id, 'deleted', session.display_name);
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Print / Download ──────────────────────────────────────────────────────────
+
+  r.get('/kviz/api/finance/cash-docs/:id/print', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      const { data, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+      if (ge) {
+        if (tableCheck(ge)) { res.status(503).json({ error: 'Не выполнен SQL-139' }); return; }
+        res.status(ge.code === 'PGRST116' ? 404 : 500).json({ error: ge.message }); return;
+      }
+      const doc = data as Row;
+      const kind = String(doc.kind);
+      const permKey = kind === 'pko' ? 'finance.pko' : 'finance.rko';
+      if (!can(session, permKey, 'view') && session.role !== 'admin') {
+        res.status(403).json({ error: 'Нет прав' }); return;
+      }
+
+      const values = await buildValues(doc);
+      const templateFile = path.join(TEMPLATES_DIR, `${kind}.xlsx`);
+      const buffer = await fillXlsxTemplate(templateFile, values);
+
+      const format = (req.query.format as string) || 'html';
+      if (format === 'xlsx') {
+        const shortCode = values.branch_short || '';
+        const dateStr = values.doc_date.replace(/\./g, '.');
+        const filename = `${kind.toUpperCase()}_${shortCode}_${fmtNo(Number(doc.number ?? 0))}_${dateStr}.xlsx`;
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(filename)}"`);
+        res.send(buffer);
+      } else {
+        const html = await xlsxToPrintHtml(buffer);
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.send(html);
+      }
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  return r;
+}

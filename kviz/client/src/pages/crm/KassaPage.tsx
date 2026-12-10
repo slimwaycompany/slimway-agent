@@ -4,6 +4,8 @@ import { itemLabel } from '../../utils/planItemLabel';
 import { formatPlanRestriction } from '../../lib/planRestriction';
 import { closingDocHtml } from '../../lib/closingDocHtml';
 import { receiptHtml } from '../../lib/receiptHtml';
+import { usePerm } from '../../lib/permContext';
+import CashDocsJournal from '../finance/CashDocsJournal';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -98,47 +100,6 @@ function KassaAuthOverlay({ onAuth }: { onAuth: (token: string, mode: string) =>
 function cartItemTotal(item: CartItem): number {
   if (item.type === 'product') return item.price * item.qty;
   return item.price;
-}
-
-// ── MovementModal ──────────────────────────────────────────────────────────────
-
-function MovementModal({ shiftId, kassaToken, onDone, onClose }: { shiftId: string; kassaToken: string; onDone: () => void; onClose: () => void }) {
-  const [dir, setDir] = useState<'in' | 'out'>('in');
-  const [amount, setAmount] = useState('');
-  const [comment, setComment] = useState('');
-  const [err, setErr] = useState('');
-  const [saving, setSaving] = useState(false);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault(); setErr(''); setSaving(true);
-    const { ok, data } = await api('POST', `/kviz/api/crm/shifts/${shiftId}/movements`, {
-      type: dir, amount: Number(amount), comment,
-    }, kassaToken);
-    setSaving(false);
-    if (!ok) { setErr(data.error || 'Ошибка'); return; }
-    onDone();
-  }
-
-  return (
-    <div style={S.overlay}>
-      <form style={S.modal} onSubmit={submit}>
-        <h3 style={S.modalTitle}>{dir === 'in' ? 'Внесение наличных' : 'Изъятие / расход'}</h3>
-        <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
-          <button type="button" style={{ ...S.tabBtn, ...(dir === 'in' ? S.tabBtnActive : {}) }} onClick={() => setDir('in')}>Внесение</button>
-          <button type="button" style={{ ...S.tabBtn, ...(dir === 'out' ? S.tabBtnActive : {}) }} onClick={() => setDir('out')}>Изъятие / расход</button>
-        </div>
-        <label style={S.label}>Сумма, ₸ *</label>
-        <input style={S.inp} type="number" min="1" value={amount} onChange={e => setAmount(e.target.value)} required />
-        <label style={S.label}>Комментарий *</label>
-        <input style={S.inp} value={comment} onChange={e => setComment(e.target.value)} required placeholder="Укажите назначение" />
-        {err && <div style={S.err}>{err}</div>}
-        <div style={S.modalBtns}>
-          <button type="button" style={S.cancelBtn} onClick={onClose}>Отмена</button>
-          <button type="submit" style={S.saveBtn} disabled={saving}>{saving ? '…' : 'Сохранить'}</button>
-        </div>
-      </form>
-    </div>
-  );
 }
 
 // ── CloseShiftWithDoc ─────────────────────────────────────────────────────────
@@ -697,9 +658,11 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
   const [movements, setMovements] = useState<Movement[]>([]);
   const [sales, setSales] = useState<SaleRow[]>([]);
   const [approvedRequests, setApprovedRequests] = useState<Record<string, unknown>[]>([]);
-  const [showMovement, setShowMovement] = useState(false);
   const [showClose, setShowClose] = useState(false);
+  const [cashDocKind, setCashDocKind] = useState<'rko' | 'pko' | null>(null);
   const [executingId, setExecutingId] = useState<string | null>(null);
+  const canRko = usePerm('finance.rko', 'edit');
+  const canPko = usePerm('finance.pko', 'edit');
   const historyReceiptRef = useRef<HTMLIFrameElement>(null);
   const isSalesMode = kassaMode === 'sales';
 
@@ -753,7 +716,12 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
         </div>
         <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
           <button style={{ ...S.saveBtn, width: '100%' }} onClick={onNewSale}>+ Новая продажа</button>
-          {!isSalesMode && <button style={{ ...S.outlineBtn, width: '100%' }} onClick={() => setShowMovement(true)}>Внесение / Изъятие</button>}
+          {!isSalesMode && (canRko || canPko) && (
+            <div style={{ display: 'flex', gap: 6 }}>
+              {canPko && <button style={{ ...S.outlineBtn, flex: 1, fontSize: 12 }} onClick={() => setCashDocKind('pko')}>+ ПКО</button>}
+              {canRko && <button style={{ ...S.outlineBtn, flex: 1, fontSize: 12 }} onClick={() => setCashDocKind('rko')}>− РКО</button>}
+            </div>
+          )}
           <button style={{ ...S.outlineBtn, width: '100%', color: 'var(--danger)', borderColor: 'var(--danger)' }} onClick={() => setShowClose(true)}>Закрыть смену</button>
         </div>
         {!isSalesMode && (
@@ -834,7 +802,14 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
         )}
       </div>
 
-      {showMovement && <MovementModal shiftId={shift.id} kassaToken={kassaToken} onDone={() => { setShowMovement(false); load(); }} onClose={() => setShowMovement(false)} />}
+      {cashDocKind && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', zIndex: 200, display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end' }}
+          onClick={e => { if (e.target === e.currentTarget) { setCashDocKind(null); load(); } }}>
+          <div style={{ width: '100%', maxWidth: 520, height: '100%', background: 'var(--surface)', display: 'flex', flexDirection: 'column', boxShadow: '-4px 0 24px rgba(0,0,0,.2)' }}>
+            <CashDocsJournal kind={cashDocKind} />
+          </div>
+        </div>
+      )}
       {showClose && <CloseShiftWithDoc shift={shift} kassaToken={kassaToken} onDone={() => { setShowClose(false); onClosed(); }} onClose={() => setShowClose(false)} />}
       <iframe ref={historyReceiptRef} style={{ display: 'none' }} title="receipt" />
     </div>

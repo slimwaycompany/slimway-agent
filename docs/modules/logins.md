@@ -48,6 +48,11 @@
 - **Пerm-ключи формата `block.row` (task 56):** `manager.tasks`, `clients.phone`, `kassa.sale` и т.д. Для новой вкладки/отчёта/действия — ОБЯЗАТЕЛЬНО добавить в `PERM_CATALOG` (src/core/permissions.ts) и в пресеты нужных должностей. Серверные проверки: `const session = await getSessionWithPerms(req); if (!requirePerm(req, res, 'block.row', 'edit', session)) return;` (тип `session` автоматически сужается до `ExtendedSession` после проверки).
 
 ## Сделано
+
+### 10.12.2026 · task 139 · Блок прав «Финансы»
+
+**`src/core/permissions.ts`**: добавлен блок `finance` (icon 💵): `finance.rko` (view — видеть журнал, edit — создавать черновики), `finance.rko_post` (проводить и удалять РКО), `finance.pko`, `finance.pko_post`. По умолчанию только admin, Сергей выдаёт в Настройках → Сотрудники.
+
 ### 04.12.2026 · task 126 · Трекинг сессий (sid в токене); 2FA (TOTP otplib)
 
 **Трекинг сессий (ч.6):**

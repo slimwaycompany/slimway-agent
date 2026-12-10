@@ -24,6 +24,22 @@
 
 ## Сделано
 
+### 10.12.2026 · task 139 · Финансы РКО/ПКО; убрать «Внесение / Изъятие»
+
+**`src/http/finance.ts`** (новый): 7 эндпоинтов — `GET /kviz/api/finance/cash-docs`, `GET /:id`, `POST /`, `PATCH /:id`, `POST /:id/post`, `POST /:id/delete`, `GET /:id/print?format=html|xlsx`. Механика как у Склада: черновик → провести → пометить на удаление. Проведение вставляет `crm_cash_movements` (type=out/in), `emitLive(kassa.changed)`. Обратное движение при удалении проведённого. Экспортирует `cashInShift` из crm.ts (добавлен export). 503 при отсутствии `finance_cash_docs` (SQL-139 не выполнен).
+
+**`src/lib/xlsxTemplate.ts`** (новый): `fillXlsxTemplate(path, values)` заменяет `{поле}` во всех ячейках xlsx (обычный текст и RichText), стили/объединения/ширины сохраняются; `xlsxToPrintHtml(buffer)` конвертирует первый лист в HTML-таблицу с `@page`, зум-масштабированием на 1 лист. Инлайн-копия `amountInWords`.
+
+**`src/core/permissions.ts`**: новый блок `finance` — `finance.rko`, `finance.rko_post`, `finance.pko`, `finance.pko_post`.
+
+**`src/http/crm.ts`**: `cashInShift` стал экспортированной функцией; `POST /kviz/api/crm/shifts/:id/movements` ограничен только admin (остальным 403 с подсказкой); `PUT /crm/branch` принимает `director_name`, `chief_accountant_name`.
+
+**`kviz/client/src/pages/finance/CashDocsJournal.tsx`** (новый): компонент журнала + формы документа РКО/ПКО; фильтры периода/поиска/статуса; DocForm с полями суммы, получателя, основания (быстрый список + свободный ввод), дополнительными полями; кнопки Записать/Провести/Провести и закрыть/Печать/Скачать Excel/Пометить на удаление; мобильная версия (форма в full-screen overlay ≤640px).
+
+**`kviz/client/src/pages/crm/KassaPage.tsx`**: удалён `MovementModal` и кнопка «Внесение / Изъятие»; добавлены ссылки «+ ПКО» / «− РКО» при наличии прав `finance.pko`/`finance.rko`; клик открывает `CashDocsJournal` в оверлее поверх кассы.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`** (`BranchSection`): поля «Руководитель (ФИО для документов)» (`director_name`) и «Главный бухгалтер (ФИО)» (`chief_accountant_name`).
+
 ### 09.12.2026 · task 134 ч.11 · Товары только со склада 0090
 - `KassaPage.tsx`: загрузка продуктов совместима с новым форматом `{ products }`, `stock = stock_by_wh['0090']`; `activeProducts` фильтрует только `is_active && stock > 0` — товары без витрины не показываются.
 - Checkout `crm.ts`: цена из `crm_products.retail_price` (не из вью `crm_product_stock`); предпроверка 0090 перед RPC → 400 «Недостаточно на витрине».

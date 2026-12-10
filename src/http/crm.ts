@@ -134,7 +134,7 @@ function normSocial(v: unknown): string | null {
 }
 
 // Cash in open shift: opening + cashSales + movIn - cashRefunds - movOut
-async function cashInShift(shiftId: string): Promise<number> {
+export async function cashInShift(shiftId: string): Promise<number> {
   const { data: sh } = await supabase.from('crm_cash_shifts').select('opening_cash').eq('id', shiftId).single();
   const opening = Number((sh as Record<string, unknown> | null)?.opening_cash ?? 0);
 
@@ -2267,6 +2267,9 @@ export function buildCrmRouter(): Router {
     if (!requireAuth(req, res)) return;
     if (!requireKassaToken(req, res, ['full', 'master'])) return;
     const session = getSession(req)!;
+    if (session.role !== 'admin') {
+      res.status(403).json({ error: 'Внесение и изъятие теперь через ПКО/РКО (Отчёты → Отдел финансов)' }); return;
+    }
     try {
       const b = req.body as Record<string, unknown>;
       if (!b.type || !['in', 'out'].includes(String(b.type))) {
@@ -3606,7 +3609,7 @@ export function buildCrmRouter(): Router {
     if (!requirePerm(req, res, 'settings.branch', 'edit', session)) return;
     try {
       const { branch, hours } = req.body as { branch: Record<string, unknown>; hours?: unknown[] };
-      const allowed = ['name','legal_name','bin','country','city','address','phone','timezone','currency','language','socials','short_code'];
+      const allowed = ['name','legal_name','bin','country','city','address','phone','timezone','currency','language','socials','short_code','director_name','chief_accountant_name'];
       const branchUpd: Record<string, unknown> = {};
       for (const k of allowed) if (branch && k in branch) branchUpd[k] = branch[k];
 

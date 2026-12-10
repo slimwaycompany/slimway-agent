@@ -7,6 +7,7 @@ import { type BpProcessConfig, type BpStage, type BpTransition, BP_STAGE_LABELS,
 import { compressImage } from '../../../lib/compressImage';
 import FileThumbs, { type FileEntry } from '../../../components/FileThumbs';
 import { closingDocHtml } from '../../../lib/closingDocHtml';
+import CashDocsJournal from '../../finance/CashDocsJournal';
 
 type Card = Record<string, unknown>;
 type Evt  = Record<string, unknown>;
@@ -42,6 +43,7 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
 }) {
   const role = useRole();
   const canApprove = usePerm(cfg.approvePerm, 'edit');
+  const canRko = usePerm('finance.rko', 'edit');
   const [card, setCard] = useState<Card | null>(initialCard);
   const [events, setEvents] = useState<Evt[]>([]);
   const [loading, setLoading] = useState(true);
@@ -49,6 +51,7 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
   const [result, setResult] = useState<'even' | 'uneven' | null>(null);
   const [movingTo, setMovingTo] = useState<BpStage | null>(null);
   const [sending, setSending] = useState(false);
+  const [showRko, setShowRko] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   async function load() {
@@ -170,6 +173,14 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
                 {card?.decision_comment && <Field label="Комментарий решения" value={String(card.decision_comment)} />}
                 {card?.decided_name && <Field label="Решение принял" value={String(card.decided_name)} />}
                 <BpDataFields process={cfg.key} data={card?.data as Record<string, unknown> ?? {}} card={card ?? {}} />
+                {cfg.key === 'expense' && stage === 'approved' && (card?.data as Record<string,unknown>)?.pay_kind === 'cash' && canRko && (
+                  <div style={{ marginTop: 8 }}>
+                    <button onClick={() => setShowRko(true)}
+                      style={{ background: 'var(--primary)', color: 'var(--surface)', border: 'none', borderRadius: 8, padding: '8px 16px', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
+                      Создать РКО
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Files */}
@@ -240,6 +251,21 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
           .bp-card-panel { max-width: 100% !important; }
         }
       `}</style>
+
+      {showRko && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', zIndex: 1100, display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end' }}
+          onClick={e => { if (e.target === e.currentTarget) setShowRko(false); }}>
+          <div style={{ width: '100%', maxWidth: 520, height: '100%', background: 'var(--surface)', display: 'flex', flexDirection: 'column', boxShadow: '-4px 0 24px rgba(0,0,0,.2)', overflowY: 'auto' }}>
+            <CashDocsJournal kind="rko" initialNew={{
+              kind: 'rko',
+              amount: Number(card?.amount ?? 0),
+              person_name: String((card?.data as Record<string,unknown>)?.subject_name ?? ''),
+              basis: `Расход по ЗРС № ${String(card?.no ?? '')}: ${String((card?.data as Record<string,unknown>)?.purpose ?? '')}`,
+              expense_card_id: String(card?.id ?? ''),
+            }} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

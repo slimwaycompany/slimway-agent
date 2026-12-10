@@ -204,6 +204,15 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'sklad.delete',           label: 'Пометить на удаление',       kind: 'row' },
     ],
   },
+  {
+    key: 'finance', label: 'Финансы', icon: '💵',
+    rows: [
+      { key: 'finance.rko',      label: 'РКО (расходный кассовый ордер)', kind: 'row' },
+      { key: 'finance.rko_post', label: 'РКО: проводить и удалять',       kind: 'row' },
+      { key: 'finance.pko',      label: 'ПКО (приходный кассовый ордер)', kind: 'row' },
+      { key: 'finance.pko_post', label: 'ПКО: проводить и удалять',       kind: 'row' },
+    ],
+  },
 ];
 
 // Shell tab name → PERM_CATALOG block key (cashier tab → kassa block)

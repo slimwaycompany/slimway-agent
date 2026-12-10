@@ -5701,7 +5701,7 @@ function BranchSection() {
     const fd = new FormData(e.currentTarget);
     const branchBody: Record<string, unknown> = {};
     // nullable fields
-    for (const k of ['name', 'legal_name', 'bin', 'country', 'city', 'address', 'phone', 'short_code']) {
+    for (const k of ['name', 'legal_name', 'bin', 'country', 'city', 'address', 'phone', 'short_code', 'director_name', 'chief_accountant_name']) {
       branchBody[k] = fd.get(k) || null;
     }
     // NOT NULL fields — only send if non-empty
@@ -5752,6 +5752,14 @@ function BranchSection() {
             <div style={{ flex: 1, minWidth: 80, maxWidth: 120 }}>
               <label style={S.label}>Сокращение</label>
               <input style={S.inp} name="short_code" defaultValue={sv('short_code')} maxLength={8} placeholder="Б2" />
+            </div>
+            <div style={{ flex: 2, minWidth: 200 }}>
+              <label style={S.label}>Руководитель (ФИО для документов)</label>
+              <input style={S.inp} name="director_name" defaultValue={sv('director_name')} placeholder="Иванов Иван Иванович" />
+            </div>
+            <div style={{ flex: 2, minWidth: 200 }}>
+              <label style={S.label}>Главный бухгалтер (ФИО)</label>
+              <input style={S.inp} name="chief_accountant_name" defaultValue={sv('chief_accountant_name')} placeholder="Петрова Мария Петровна" />
             </div>
           </div>
           <div style={{ display: 'flex', gap: 16, marginTop: 8, flexWrap: 'wrap' }}>

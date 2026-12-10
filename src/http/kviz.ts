@@ -23,6 +23,7 @@ import { buildChatsRouter } from './chats';
 import { buildKbRouter } from './kb';
 import { buildBpRouter } from './bp';
 import { buildSkladRouter } from './sklad';
+import { buildFinanceRouter } from './finance';
 
 const CLIENT_DIST = path.resolve(process.cwd(), 'kviz', 'client', 'dist');
 
@@ -457,6 +458,7 @@ export function mountKvizRoutes(app: Application): void {
     app.use(buildKbRouter());
     app.use(buildBpRouter());
     app.use(buildSkladRouter());
+    app.use(buildFinanceRouter());
   } catch (e) {
     console.warn('[kviz] failed to mount routes:', (e as Error).message);
   }

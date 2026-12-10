@@ -1,4 +1,5 @@
 ﻿import { useState, useCallback, useMemo, useEffect, useRef, Fragment } from 'react';
+import CashDocsJournal from '../finance/CashDocsJournal';
 import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import Modal from '../../components/ui/Modal';
@@ -269,8 +270,8 @@ export default function ReportsPage() {
       {section === 'bp-expense'          && <BpReportSection process="expense" />}
       {section === 'bp-client-statement' && <BpReportSection process="client_statement" />}
       {section === 'stock'               && <StockSection />}
-      {section === 'rko'                 && <div style={s.section}><div style={s.empty}>Раздел появится в ТЗ 139</div></div>}
-      {section === 'pko'                 && <div style={s.section}><div style={s.empty}>Раздел появится в ТЗ 139</div></div>}
+      {section === 'rko'                 && <div style={{ ...s.section, padding: 0, overflow: 'hidden' }}><CashDocsJournal kind="rko" /></div>}
+      {section === 'pko'                 && <div style={{ ...s.section, padding: 0, overflow: 'hidden' }}><CashDocsJournal kind="pko" /></div>}
     </div>
   );
 }
