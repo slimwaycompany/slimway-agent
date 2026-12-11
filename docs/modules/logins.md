@@ -60,6 +60,22 @@
 
 ## Сделано
 
+### 11.12.2026 · task 140.4 · Доступы: особые действия пунктами, 9 колонок, этапы БП, проверки в разделах
+
+**`kviz/client/src/lib/accessLabels.ts`** (новый): `ACTION_COLUMNS` — 9 фиксированных колонок с русскими подписями (Видеть / Создать / Изменить / Провести / Отменить проведение / Удалить / Статус / Печать / Экспорт); `AccessActionKey` = union тип.
+
+**`src/core/permissions.ts`**: `ACCESS_CATALOG` полностью переписан — особые действия стали отдельными пунктами (`clients.freeze`, `clients.main_plan`, `kassa.refund_minus`, `kassa.discount`, `kassa.bonus`, `funnel.assign`, `sklad.writeoff_confirm` и др.); этапы каждого БП-процесса стали подпунктами `bp.<process>.<stage>` (генерируются через `BP_STAGES`); `AccessItemDef` получил поле `parent?: string`; `LEGACY_TO_V3` обновлён под новые ключи; `tpl()` в `src/index.ts` принимает `string[]` вместо `AccessAction[]`.
+
+**`src/http/auth.ts`**: `canDo`, `scopeOfAction`, `accessFilter`, `requireDo` — сигнатура `action: string` (было `AccessAction`) для совместимости с произвольными ключами.
+
+**`kviz/client/src/pages/crm/OrgStructurePage.tsx`** (AccessTab): 9 фиксированных колонок из `ACTION_COLUMNS`; подпункты с отступом 24 px; БП-этапы сворачиваемы; поиск по label/key; кнопки «Всё «Филиал»», «Сбросить», «Скопировать из…» (копирование прав с другого узла через модальное окно); `≡` на строку — выбор охвата для всех действий строки.
+
+**`kviz/client/src/pages/crm/StaffPage.tsx`** (StaffAccessTab): аналогичная таблица — 9 колонок, подпункты, сворачивание БП, поиск.
+
+**`src/http/staff.ts`**: `GET /api/access/migration-report` — отчёт для admin о состоянии переноса прав v2→v3; проверяет наличие таблицы `bak140_4_app_user_permissions`.
+
+**Серверные проверки** (5 файлов): `src/http/crm.ts` — `clients.freeze`, `clients.main_plan`, `kassa.refund_minus`/backward-compat, `bp.refunds.approved`; `src/http/crmLeads.ts` — `funnel.assign`; `src/http/cash.ts` — `reports.sales_cashier`; `src/http/finance.ts` — `kassa.refund_minus` dual-check; `src/http/shifts.ts` — `bp.checkin.review` dual-check; `src/http/bp.ts` — `bp.client_statement.in_work`; `src/http/sklad.ts` — `sklad.writeoff_confirm` для списания.
+
 ### 11.12.2026 · task 140.3.3 · Хотфикс: новые сотрудники в структуре видят только «Настройки»
 
 **Причина:** `getSessionWithPerms` для tree-пользователей строил `perms` из старой таблицы `app_org_unit_permissions` (140.2). Новые сотрудники настраиваются только через v3 UI → строк нет → `perms = {}` → все вкладки скрыты.

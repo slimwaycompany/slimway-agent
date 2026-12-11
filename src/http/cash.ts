@@ -243,7 +243,7 @@ export function buildCashRouter(): Router {
   r.patch('/kviz/api/reports/sales/:id/cashier', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (!canDo(session, 'reports.sales', 'cashier') && session.role !== 'admin') {
+    if (!canDo(session, 'reports.sales_cashier', 'edit') && session.role !== 'admin') {
       res.status(403).json({ error: 'Нет доступа: cashier — reports.sales' }); return;
     }
     const cashier = String(req.body?.cashier ?? '').trim();

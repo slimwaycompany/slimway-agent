@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
 import { usePerm } from '../../lib/permContext';
+import { ACTION_COLUMNS } from '../../lib/accessLabels';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -18,7 +19,7 @@ interface StaffOption { id: string; display_name: string; position_name: string 
 
 type AccessScope = 'none' | 'own' | 'branch' | 'city' | 'network';
 interface AccessBlockDef { key: string; label: string; icon: string }
-interface AccessItemDef { label: string; block: string; actions: Record<string, string> }
+interface AccessItemDef { label: string; block: string; actions: Record<string, string>; parent?: string }
 interface AccessRule { item_key: string; action: string; scope: AccessScope }
 interface AccessTemplate { id: string; name: string }
 
@@ -374,15 +375,6 @@ const SCOPE_OPTS: { value: AccessScope; label: string; color: string }[] = [
 ];
 const SCOPE_RANK: Record<AccessScope, number> = { none: 0, own: 1, branch: 2, city: 3, network: 4 };
 
-const ACTION_SHORT: Record<string, string> = {
-  view: 'Видеть', create: 'Создать', edit: 'Изменить', post: 'Провести', delete: 'Удалить',
-  approve: 'Утвердить', unpost: 'Распровести', stage: 'Статус', print: 'Печать', export: 'Экспорт',
-  money: 'Суммы', contacts: 'Контакты', documents: 'Документы', discount: 'Скидка',
-  bonus: 'Бонус', minus: 'Минус', backdate: 'Задним ч.', reschedule: 'Перенос',
-  attend: 'Отметить', shift: 'Смена', import: 'Импорт', assign: 'Назначить',
-  lost: 'Потерянные', passwords: 'Пароли',
-};
-
 function AccessTab({ node, canEdit }: { node: OrgUnit; canEdit: boolean }) {
   const [blocks, setBlocks] = useState<AccessBlockDef[]>([]);
   const [catalog, setCatalog] = useState<Record<string, AccessItemDef>>({});
@@ -396,6 +388,10 @@ function AccessTab({ node, canEdit }: { node: OrgUnit; canEdit: boolean }) {
   const [showApplyTpl, setShowApplyTpl] = useState(false);
   const [saveTplName, setSaveTplName] = useState('');
   const [showSaveTpl, setShowSaveTpl] = useState(false);
+  const [search, setSearch] = useState('');
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [copyFrom, setCopyFrom] = useState(false);
+  const [allUnits, setAllUnits] = useState<OrgUnit[]>([]);
 
   useEffect(() => {
     const onResize = () => setIsMobile(window.innerWidth <= 640);
@@ -443,6 +439,53 @@ function AccessTab({ node, canEdit }: { node: OrgUnit; canEdit: boolean }) {
       });
     }
     setActiveBlock(key);
+    setSearch('');
+  }
+
+  function setRowAll(itemKey: string, def: AccessItemDef, scope: AccessScope) {
+    setRules(prev => {
+      const next = { ...prev };
+      for (const act of Object.keys(def.actions)) {
+        if (scope === 'none') delete next[`${itemKey}:${act}`];
+        else next[`${itemKey}:${act}`] = scope;
+      }
+      return next;
+    });
+  }
+
+  function setBlockAll(scope: AccessScope) {
+    setRules(prev => {
+      const next = { ...prev };
+      for (const ik of blockItemKeys) {
+        const def = catalog[ik];
+        if (!def) continue;
+        for (const act of Object.keys(def.actions)) {
+          if (scope === 'none') delete next[`${ik}:${act}`]; else next[`${ik}:${act}`] = scope;
+        }
+      }
+      return next;
+    });
+  }
+
+  async function openCopyFrom() {
+    const r = await api('GET', '/api/org/units');
+    if (r.ok) setAllUnits((r.data as OrgUnit[]).filter((u: OrgUnit) => u.id !== node.id));
+    setCopyFrom(true);
+  }
+
+  async function doCopyFrom(sourceId: string) {
+    const r = await api('GET', `/api/org/units/${sourceId}/access`);
+    if (!r.ok) { toast.error('Не удалось загрузить права'); return; }
+    const srcMap: Record<string, AccessScope> = {};
+    for (const row of (r.data as AccessRule[])) srcMap[`${row.item_key}:${row.action}`] = row.scope;
+    setRules(prev => {
+      const next: Record<string, AccessScope> = {};
+      for (const [k, s] of Object.entries(prev)) { if (!isBlockKey(k)) next[k] = s; }
+      for (const [k, s] of Object.entries(srcMap)) { if (isBlockKey(k)) next[k] = s; }
+      return next;
+    });
+    setCopyFrom(false);
+    toast.info(`Скопировано — не забудьте сохранить`);
   }
 
   function setScope(itemKey: string, action: string, scope: AccessScope) {
@@ -511,8 +554,15 @@ function AccessTab({ node, canEdit }: { node: OrgUnit; canEdit: boolean }) {
   }
 
   const blockItems = Object.entries(catalog).filter(([, def]) => def.block === activeBlock);
-  const allActions = [...new Set(blockItems.flatMap(([, def]) => Object.keys(def.actions)))];
-  allActions.sort((a, b) => a === 'view' ? -1 : b === 'view' ? 1 : a.localeCompare(b));
+  const blockActionKeys = new Set(blockItems.flatMap(([, def]) => Object.keys(def.actions)));
+  const visibleCols = ACTION_COLUMNS.filter(col => blockActionKeys.has(col.key));
+  const parentKeySet = new Set(blockItems.map(([, def]) => def.parent).filter(Boolean) as string[]);
+  const searchLow = search.toLowerCase();
+  const displayItems = blockItems.filter(([itemKey, def]) => {
+    if (def.parent && collapsed.has(def.parent)) return false;
+    if (!searchLow) return true;
+    return def.label.toLowerCase().includes(searchLow) || itemKey.toLowerCase().includes(searchLow);
+  });
 
   function blockHasRules(bk: string) {
     return Object.keys(catalog).filter(k => catalog[k]?.block === bk).some(ik => Object.keys(rules).some(r => r.startsWith(ik + ':')));
@@ -539,43 +589,77 @@ function AccessTab({ node, canEdit }: { node: OrgUnit; canEdit: boolean }) {
       )}
 
       <div style={{ flex: 1, overflowX: 'auto', minWidth: 0 }}>
-        {blockItems.length === 0 ? (
+        <div style={{ display: 'flex', gap: 8, marginBottom: 8, alignItems: 'center', flexWrap: 'wrap' as const }}>
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Поиск…"
+            style={{ ...S.input, width: 150, padding: '4px 8px', fontSize: 12 }} />
+          {canEdit && (<>
+            <button style={{ ...S.btn, ...S.btnSecondary, padding: '4px 8px', fontSize: 11 }} onClick={() => setBlockAll('branch')}>Всё «Филиал»</button>
+            <button style={{ ...S.btn, ...S.btnSecondary, padding: '4px 8px', fontSize: 11 }} onClick={() => setBlockAll('none')}>Сбросить</button>
+            <button style={{ ...S.btn, ...S.btnSecondary, padding: '4px 8px', fontSize: 11 }} onClick={openCopyFrom}>Скопировать из…</button>
+          </>)}
+        </div>
+
+        {displayItems.length === 0 ? (
           <div style={{ color: 'var(--text-3)', padding: 16, fontSize: 13 }}>Нет пунктов</div>
         ) : (
           <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 12 }}>
             <thead>
               <tr>
                 <th style={{ textAlign: 'left', padding: '6px 8px', color: 'var(--text-2)', fontWeight: 600, borderBottom: '1px solid var(--border)', minWidth: 160 }}>Пункт</th>
-                {allActions.map(a => (
-                  <th key={a} style={{ padding: '6px 8px', color: 'var(--text-2)', fontWeight: 600, borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' as const, textAlign: 'center' }}>
-                    {ACTION_SHORT[a] ?? a}
+                {visibleCols.map(col => (
+                  <th key={col.key} style={{ padding: '6px 8px', color: 'var(--text-2)', fontWeight: 600, borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' as const, textAlign: 'center' }}>
+                    {col.label}
                   </th>
                 ))}
+                {canEdit && <th style={{ width: 28, borderBottom: '1px solid var(--border)' }} />}
               </tr>
             </thead>
             <tbody>
-              {blockItems.map(([itemKey, def]) => (
-                <tr key={itemKey}>
-                  <td style={{ padding: '5px 8px', color: 'var(--text)', fontWeight: 500, borderBottom: '1px solid var(--border)' }}>{def.label}</td>
-                  {allActions.map(a => {
-                    if (!(a in def.actions)) return <td key={a} style={{ padding: '4px 8px', textAlign: 'center', color: 'var(--text-3)', borderBottom: '1px solid var(--border)' }}>—</td>;
-                    const scope = rules[`${itemKey}:${a}`] ?? 'none';
-                    const colorEntry = SCOPE_OPTS.find(o => o.value === scope)!;
-                    return (
-                      <td key={a} style={{ padding: '4px 8px', textAlign: 'center', borderBottom: '1px solid var(--border)' }}>
-                        {canEdit ? (
-                          <select value={scope} onChange={e => setScope(itemKey, a, e.target.value as AccessScope)}
-                            style={{ padding: '3px 5px', fontSize: 11, border: `1px solid ${scope === 'none' ? 'var(--border)' : colorEntry.color}`, borderRadius: 5, background: scope === 'none' ? 'var(--surface-2)' : colorEntry.color + '22', color: scope === 'none' ? 'var(--text-3)' : colorEntry.color, cursor: 'pointer', outline: 'none', fontFamily: 'inherit', fontWeight: 600 }}>
-                            {SCOPE_OPTS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                          </select>
-                        ) : (
-                          <span style={{ color: scope === 'none' ? 'var(--text-3)' : colorEntry.color, fontWeight: 600 }}>{colorEntry.label}</span>
-                        )}
+              {displayItems.map(([itemKey, def]) => {
+                const isParent = parentKeySet.has(itemKey);
+                const isChild = !!def.parent;
+                const isCollapsed = collapsed.has(itemKey);
+                return (
+                  <tr key={itemKey} style={{ background: isChild ? 'var(--surface-2)' : undefined }}>
+                    <td style={{ padding: '5px 8px', paddingLeft: isChild ? 24 : 8, color: 'var(--text)', fontWeight: isParent ? 600 : 500, borderBottom: '1px solid var(--border)' }}>
+                      {isParent && (
+                        <button onClick={() => setCollapsed(prev => { const s = new Set(prev); s.has(itemKey) ? s.delete(itemKey) : s.add(itemKey); return s; })}
+                          style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0 4px 0 0', fontSize: 10, color: 'var(--text-3)', verticalAlign: 'middle' }}>
+                          {isCollapsed ? '▶' : '▼'}
+                        </button>
+                      )}
+                      {def.label}
+                    </td>
+                    {visibleCols.map(col => {
+                      if (!(col.key in def.actions)) return <td key={col.key} style={{ padding: '4px 8px', textAlign: 'center', color: 'var(--text-3)', borderBottom: '1px solid var(--border)' }}>—</td>;
+                      const scope = rules[`${itemKey}:${col.key}`] ?? 'none';
+                      const colorEntry = SCOPE_OPTS.find(o => o.value === scope)!;
+                      return (
+                        <td key={col.key} style={{ padding: '4px 8px', textAlign: 'center', borderBottom: '1px solid var(--border)' }}>
+                          {canEdit ? (
+                            <select value={scope} onChange={e => setScope(itemKey, col.key, e.target.value as AccessScope)}
+                              style={{ padding: '3px 5px', fontSize: 11, border: `1px solid ${scope === 'none' ? 'var(--border)' : colorEntry.color}`, borderRadius: 5, background: scope === 'none' ? 'var(--surface-2)' : colorEntry.color + '22', color: scope === 'none' ? 'var(--text-3)' : colorEntry.color, cursor: 'pointer', outline: 'none', fontFamily: 'inherit', fontWeight: 600 }}>
+                              {SCOPE_OPTS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                            </select>
+                          ) : (
+                            <span style={{ color: scope === 'none' ? 'var(--text-3)' : colorEntry.color, fontWeight: 600 }}>{colorEntry.label}</span>
+                          )}
+                        </td>
+                      );
+                    })}
+                    {canEdit && (
+                      <td style={{ padding: '4px 2px', textAlign: 'center', borderBottom: '1px solid var(--border)' }}>
+                        <select title="Всю строку"
+                          onChange={e => { if (e.target.value) { setRowAll(itemKey, def, e.target.value as AccessScope); e.target.value = ''; } }}
+                          style={{ padding: '2px', fontSize: 10, border: '1px solid var(--border)', borderRadius: 4, background: 'var(--surface-2)', color: 'var(--text-2)', cursor: 'pointer', outline: 'none', maxWidth: 26 }}>
+                          <option value="">≡</option>
+                          {SCOPE_OPTS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                        </select>
                       </td>
-                    );
-                  })}
-                </tr>
-              ))}
+                    )}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         )}
@@ -622,6 +706,29 @@ function AccessTab({ node, canEdit }: { node: OrgUnit; canEdit: boolean }) {
                 Сохранить как шаблон…
               </button>
             )}
+          </div>
+        )}
+
+        {copyFrom && (
+          <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.4)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            onClick={() => setCopyFrom(false)}>
+            <div style={{ background: 'var(--surface)', borderRadius: 10, padding: 20, minWidth: 280, maxHeight: '70vh', overflowY: 'auto', boxShadow: '0 8px 32px rgba(0,0,0,.2)' }}
+              onClick={e => e.stopPropagation()}>
+              <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--text)', marginBottom: 8 }}>Скопировать блок из узла</div>
+              <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>Правила блока «{blocks.find(b => b.key === activeBlock)?.label}» будут заменены.</div>
+              {allUnits.length === 0
+                ? <div style={{ color: 'var(--text-3)', fontSize: 12 }}>Нет других узлов</div>
+                : allUnits.map(u => (
+                  <div key={u.id} style={{ padding: '7px 10px', cursor: 'pointer', borderRadius: 6, fontSize: 12, color: 'var(--text)', marginBottom: 2 }}
+                    onMouseEnter={e => (e.currentTarget.style.background = 'var(--surface-2)')}
+                    onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+                    onClick={() => doCopyFrom(u.id)}>
+                    {u.name}
+                  </div>
+                ))
+              }
+              <button style={{ ...S.btn, ...S.btnSecondary, marginTop: 10, width: '100%' }} onClick={() => setCopyFrom(false)}>Отмена</button>
+            </div>
           </div>
         )}
       </div>

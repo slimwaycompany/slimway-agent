@@ -1,7 +1,7 @@
 import path from 'path';
 import { Router } from 'express';
 import { supabase } from '../db/supabase';
-import { getSessionWithPerms, can } from './auth';
+import { getSessionWithPerms, can, canDo } from './auth';
 import { emitLive } from '../core/liveBus';
 import { cashInShift } from './crm';
 import { fillXlsxTemplate, xlsxToPrintHtml, amountInWords } from '../lib/xlsxTemplate';
@@ -273,7 +273,7 @@ export function buildFinanceRouter(): Router {
         const cashNow = await cashInShift(String(shift.id));
         if (amount > cashNow) {
           const allowNeg = (req.body as Row).allow_negative === true;
-          if (!allowNeg || (!can(session, 'kassa.refund_negative', 'view') && session.role !== 'admin')) {
+          if (!allowNeg || (!canDo(session, 'kassa.refund_minus', 'create') && !can(session, 'kassa.refund_negative', 'view') && session.role !== 'admin')) {
             res.status(409).json({
               error: `В кассе ${cashNow.toLocaleString('ru-RU')} ₸, РКО на ${amount.toLocaleString('ru-RU')} ₸`,
               code:  'INSUFFICIENT_CASH',

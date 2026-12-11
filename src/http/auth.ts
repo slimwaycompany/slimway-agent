@@ -161,27 +161,27 @@ function mergeAccessEntry(
   access[item][action] = { scope: maxScope, branches: newBranches };
 }
 
-export function canDo(session: ExtendedSession | null, item: string, action: AccessAction, minScope: AccessScope = 'own'): boolean {
+export function canDo(session: ExtendedSession | null, item: string, action: string, minScope: AccessScope = 'own'): boolean {
   if (!session) return false;
   if (session.role === 'admin') return true;
-  const a = session.access[item]?.[action];
+  const a = (session.access[item] as Record<string, { scope: AccessScope; branches: string[] | 'all' } | undefined> | undefined)?.[action];
   if (!a) return false;
   return scopeRank(a.scope) >= scopeRank(minScope);
 }
 
-export function scopeOfAction(session: ExtendedSession | null, item: string, action: AccessAction): AccessScope {
+export function scopeOfAction(session: ExtendedSession | null, item: string, action: string): AccessScope {
   if (!session) return 'none';
   if (session.role === 'admin') return 'network';
-  return (session.access[item]?.[action]?.scope) ?? 'none';
+  return ((session.access[item] as Record<string, { scope: AccessScope } | undefined> | undefined)?.[action]?.scope) ?? 'none';
 }
 
 export function accessFilter(
   session: ExtendedSession,
   item: string,
-  action: AccessAction,
+  action: string,
 ): { all: true } | { branchIds: string[]; ownerIds: string[] | null } {
   if (session.role === 'admin') return { all: true };
-  const a = session.access[item]?.[action];
+  const a = (session.access[item] as Record<string, { scope: AccessScope; branches: string[] | 'all' } | undefined> | undefined)?.[action];
   if (!a || a.scope === 'none') return { branchIds: [], ownerIds: null };
   if (a.scope === 'network' || a.branches === 'all') return { all: true };
   if (a.scope === 'own') return { branchIds: a.branches as string[], ownerIds: [session.id, ...session.subordinates] };
@@ -190,13 +190,13 @@ export function accessFilter(
 
 export function requireDo(
   req: express.Request, res: express.Response,
-  item: string, action: AccessAction,
+  item: string, action: string,
   session: ExtendedSession | null,
 ): session is ExtendedSession {
   if (!session) { res.status(401).json({ error: 'Unauthorized' }); return false; }
   if (canDo(session, item, action)) return true;
   const itemDef = ACCESS_CATALOG[item];
-  const actionLabel = itemDef?.actions[action as AccessAction] ?? action;
+  const actionLabel = (itemDef?.actions as Record<string, string> | undefined)?.[action] ?? action;
   const itemLabel = itemDef?.label ?? item;
   res.status(403).json({ error: `Нет доступа: ${actionLabel} — ${itemLabel}` });
   return false;

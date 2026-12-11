@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { supabase } from '../db/supabase';
-import { getSessionWithPerms, can } from './auth';
+import { getSessionWithPerms, can, canDo } from './auth';
 
 const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
 type Row = Record<string, unknown>;
@@ -316,7 +316,10 @@ export function buildSkladRouter(): Router {
       if (!existing) { res.status(404).json({ error: 'Документ не найден' }); return; }
       const kind = String((existing as Row).kind);
       const approveKey = kind === 'writeoff' ? 'sklad.writeoff_approve' : `sklad.${kind}`;
-      if (!can(session, approveKey, 'edit') && session.role !== 'admin') {
+      const canPost = kind === 'writeoff'
+        ? canDo(session, 'sklad.writeoff_confirm', 'create') || can(session, 'sklad.writeoff_approve', 'edit')
+        : can(session, approveKey, 'edit');
+      if (!canPost && session.role !== 'admin') {
         res.status(403).json({ error: 'Нет прав на проведение' }); return;
       }
       if ((existing as Row).status === 'posted') { res.status(400).json({ error: 'Уже проведён' }); return; }
@@ -448,7 +451,7 @@ export function buildSkladRouter(): Router {
   r.post('/kviz/api/sklad/docs/:id/delete', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (!can(session, 'sklad.delete', 'edit') && session.role !== 'admin') {
+    if (!canDo(session, 'sklad.receipt', 'delete') && !can(session, 'sklad.delete', 'edit') && session.role !== 'admin') {
       res.status(403).json({ error: 'Нет прав на пометку' }); return;
     }
     try {

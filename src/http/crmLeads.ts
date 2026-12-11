@@ -765,7 +765,7 @@ export function buildCrmLeadsRouter(): Router {
       if (b.stage_id        !== undefined) upd.stage_changed_at = new Date().toISOString();
       if (b.ad_source_id    !== undefined) upd.ad_source_id    = b.ad_source_id ?? null;
       if (b.manager_user_id !== undefined) {
-        if (!canDo(session, 'funnel.leads', 'assign') && !can(session, 'funnel.leads', 'edit') && session.role !== 'admin') {
+        if (!canDo(session, 'funnel.assign', 'edit') && !can(session, 'funnel.leads', 'edit') && session.role !== 'admin') {
           res.status(403).json({ error: 'Нет доступа: assign — funnel.leads' }); return;
         }
         upd.manager_user_id = b.manager_user_id ?? null;

@@ -2,6 +2,7 @@
 import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
 import { useRole } from '../../lib/permContext';
+import { ACTION_COLUMNS } from '../../lib/accessLabels';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -30,21 +31,13 @@ type PermMap = Record<string, { level: 'view' | 'edit'; see_all: boolean; scope:
 
 type V3Scope = 'none' | 'own' | 'branch' | 'city' | 'network';
 interface V3BlockDef { key: string; label: string; icon: string }
-interface V3ItemDef { label: string; block: string; actions: Record<string, string> }
+interface V3ItemDef { label: string; block: string; actions: Record<string, string>; parent?: string }
 interface OrgAccessData {
   user: { id: string; display_name: string; role: string };
   in_structure: boolean;
   items: Record<string, Record<string, { structure: { scope: V3Scope; sources: string[] } | null; own: V3Scope | null; effective: V3Scope }>>;
 }
 
-const ACTION_SHORT: Record<string, string> = {
-  view: 'Видеть', create: 'Создать', edit: 'Изменить', post: 'Провести', delete: 'Удалить',
-  approve: 'Утвердить', unpost: 'Распровести', stage: 'Статус', print: 'Печать', export: 'Экспорт',
-  money: 'Суммы', contacts: 'Контакты', documents: 'Документы', discount: 'Скидка',
-  bonus: 'Бонус', minus: 'Минус', backdate: 'Задним ч.', reschedule: 'Перенос',
-  attend: 'Отметить', shift: 'Смена', import: 'Импорт', assign: 'Назначить',
-  lost: 'Потерянные', passwords: 'Пароли',
-};
 
 const V3_SCOPE_OPTS: { value: V3Scope | 'structure'; label: string; color: string }[] = [
   { value: 'structure', label: 'Как в структуре', color: 'var(--text-3)' },
@@ -424,6 +417,8 @@ function StaffAccessTab({ memberId }: { memberId: string }) {
   const [accessData, setAccessData] = useState<OrgAccessData | null>(null);
   const [loading, setLoading] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 640);
+  const [search, setSearch] = useState('');
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     const onResize = () => setIsMobile(window.innerWidth <= 640);
@@ -498,8 +493,15 @@ function StaffAccessTab({ memberId }: { memberId: string }) {
   }).length;
 
   const blockItems = Object.entries(catalog).filter(([, def]) => def.block === activeBlock);
-  const allActions = [...new Set(blockItems.flatMap(([, def]) => Object.keys(def.actions)))];
-  allActions.sort((a, b) => a === 'view' ? -1 : b === 'view' ? 1 : a.localeCompare(b));
+  const blockActionKeys = new Set(blockItems.flatMap(([, def]) => Object.keys(def.actions)));
+  const visibleCols = ACTION_COLUMNS.filter(col => blockActionKeys.has(col.key));
+  const parentKeySet = new Set(blockItems.map(([, def]) => def.parent).filter(Boolean) as string[]);
+  const searchLow = search.toLowerCase();
+  const displayItems = blockItems.filter(([itemKey, def]) => {
+    if (def.parent && collapsed.has(def.parent)) return false;
+    if (!searchLow) return true;
+    return def.label.toLowerCase().includes(searchLow) || itemKey.toLowerCase().includes(searchLow);
+  });
 
   function blockHasOwn(bk: string) {
     return Object.keys(catalog).filter(k => catalog[k]?.block === bk)
@@ -523,7 +525,7 @@ function StaffAccessTab({ memberId }: { memberId: string }) {
             {blocks.map(b => (
               <button key={b.key}
                 style={{ ...S.btn, textAlign: 'left' as const, padding: '6px 10px', fontSize: 12, width: '100%', display: 'flex', alignItems: 'center', gap: 6, ...(b.key === activeBlock ? S.btnPrimary : S.btnSecondary) }}
-                onClick={() => setActiveBlock(b.key)}>
+                onClick={() => { setActiveBlock(b.key); setSearch(''); }}>
                 <span>{b.icon}</span>
                 <span style={{ flex: 1 }}>{b.label}</span>
                 {blockHasOwn(b.key) && <span style={{ width: 6, height: 6, borderRadius: '50%', background: b.key === activeBlock ? '#fff' : '#f97316', flexShrink: 0 }} />}
@@ -533,52 +535,69 @@ function StaffAccessTab({ memberId }: { memberId: string }) {
         )}
 
         <div style={{ flex: 1, overflowX: 'auto', minWidth: 0 }}>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 6, alignItems: 'center' }}>
+            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Поиск…"
+              style={{ ...S.input, width: 150, padding: '4px 8px', fontSize: 12 }} />
+          </div>
           {loading && <div style={{ fontSize: 11, color: 'var(--text-3)', marginBottom: 4 }}>Обновление…</div>}
           <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 12 }}>
             <thead>
               <tr>
                 <th style={{ textAlign: 'left', padding: '5px 8px', color: 'var(--text-2)', fontWeight: 600, borderBottom: '1px solid var(--border)', minWidth: 140 }}>Пункт</th>
-                {allActions.map(a => (
-                  <th key={a} style={{ padding: '5px 8px', color: 'var(--text-2)', fontWeight: 600, borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' as const, textAlign: 'center' }}>
-                    {ACTION_SHORT[a] ?? a}
+                {visibleCols.map(col => (
+                  <th key={col.key} style={{ padding: '5px 8px', color: 'var(--text-2)', fontWeight: 600, borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' as const, textAlign: 'center' }}>
+                    {col.label}
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {blockItems.map(([itemKey, def]) => (
-                <tr key={itemKey}>
-                  <td style={{ padding: '4px 8px', color: 'var(--text)', fontWeight: 500, borderBottom: '1px solid var(--border)', fontSize: 11 }}>{def.label}</td>
-                  {allActions.map(a => {
-                    if (!(a in def.actions)) return <td key={a} style={{ padding: '4px 6px', textAlign: 'center', color: 'var(--text-3)', borderBottom: '1px solid var(--border)' }}>—</td>;
-                    const cell = accessData.items[itemKey]?.[a];
-                    const structScope = cell?.structure?.scope ?? 'none';
-                    const ownScope = cell?.own ?? null;
-                    const sources = cell?.structure?.sources ?? [];
-                    const ownEntry = ownScope !== null ? V3_SCOPE_OPTS.find(o => o.value === ownScope) : null;
-                    return (
-                      <td key={a} style={{ padding: '3px 6px', textAlign: 'center', borderBottom: '1px solid var(--border)' }}>
-                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
-                          <span title={sources.join('\n')} style={{ fontSize: 10, color: 'var(--text-3)', cursor: sources.length > 0 ? 'help' : 'default', fontWeight: 500 }}>
-                            {V3_SCOPE_OPTS.find(o => o.value === structScope)?.label ?? 'Нет'}
-                          </span>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                            <select value={ownScope ?? 'structure'}
-                              onChange={e => setOwnScope(itemKey, a, e.target.value as V3Scope | 'structure')}
-                              style={{ padding: '2px 3px', fontSize: 10, border: `1px solid ${ownScope === null ? 'var(--border)' : (ownEntry?.color ?? 'var(--border)')}`, borderRadius: 4, background: ownScope === null ? 'transparent' : ((ownEntry?.color ?? '') + '22'), color: ownScope === null ? 'var(--text-3)' : (ownEntry?.color ?? 'inherit'), cursor: 'pointer', outline: 'none', fontFamily: 'inherit', fontWeight: 600, maxWidth: 76 }}>
-                              {V3_SCOPE_OPTS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                            </select>
-                            {ownScope !== null && (
-                              <button title="Откатить к структуре" onClick={() => setOwnScope(itemKey, a, 'structure')}
-                                style={{ padding: '1px 3px', fontSize: 10, border: '1px solid var(--border)', borderRadius: 3, background: 'var(--surface-2)', color: 'var(--text-2)', cursor: 'pointer' }}>↺</button>
-                            )}
+              {displayItems.map(([itemKey, def]) => {
+                const isParent = parentKeySet.has(itemKey);
+                const isChild = !!def.parent;
+                const isCollapsed = collapsed.has(itemKey);
+                return (
+                  <tr key={itemKey} style={{ background: isChild ? 'var(--surface-2)' : undefined }}>
+                    <td style={{ padding: '4px 8px', paddingLeft: isChild ? 24 : 8, color: 'var(--text)', fontWeight: isParent ? 600 : 500, borderBottom: '1px solid var(--border)', fontSize: 11 }}>
+                      {isParent && (
+                        <button onClick={() => setCollapsed(prev => { const s = new Set(prev); s.has(itemKey) ? s.delete(itemKey) : s.add(itemKey); return s; })}
+                          style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0 4px 0 0', fontSize: 10, color: 'var(--text-3)', verticalAlign: 'middle' }}>
+                          {isCollapsed ? '▶' : '▼'}
+                        </button>
+                      )}
+                      {def.label}
+                    </td>
+                    {visibleCols.map(col => {
+                      if (!(col.key in def.actions)) return <td key={col.key} style={{ padding: '4px 6px', textAlign: 'center', color: 'var(--text-3)', borderBottom: '1px solid var(--border)' }}>—</td>;
+                      const cell = accessData.items[itemKey]?.[col.key];
+                      const structScope = cell?.structure?.scope ?? 'none';
+                      const ownScope = cell?.own ?? null;
+                      const sources = cell?.structure?.sources ?? [];
+                      const ownEntry = ownScope !== null ? V3_SCOPE_OPTS.find(o => o.value === ownScope) : null;
+                      return (
+                        <td key={col.key} style={{ padding: '3px 6px', textAlign: 'center', borderBottom: '1px solid var(--border)' }}>
+                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
+                            <span title={sources.join('\n')} style={{ fontSize: 10, color: 'var(--text-3)', cursor: sources.length > 0 ? 'help' : 'default', fontWeight: 500 }}>
+                              {V3_SCOPE_OPTS.find(o => o.value === structScope)?.label ?? 'Нет'}
+                            </span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                              <select value={ownScope ?? 'structure'}
+                                onChange={e => setOwnScope(itemKey, col.key, e.target.value as V3Scope | 'structure')}
+                                style={{ padding: '2px 3px', fontSize: 10, border: `1px solid ${ownScope === null ? 'var(--border)' : (ownEntry?.color ?? 'var(--border)')}`, borderRadius: 4, background: ownScope === null ? 'transparent' : ((ownEntry?.color ?? '') + '22'), color: ownScope === null ? 'var(--text-3)' : (ownEntry?.color ?? 'inherit'), cursor: 'pointer', outline: 'none', fontFamily: 'inherit', fontWeight: 600, maxWidth: 76 }}>
+                                {V3_SCOPE_OPTS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                              </select>
+                              {ownScope !== null && (
+                                <button title="Откатить к структуре" onClick={() => setOwnScope(itemKey, col.key, 'structure')}
+                                  style={{ padding: '1px 3px', fontSize: 10, border: '1px solid var(--border)', borderRadius: 3, background: 'var(--surface-2)', color: 'var(--text-2)', cursor: 'pointer' }}>↺</button>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
           <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' as const }}>

@@ -886,8 +886,8 @@ async function cleanLegacyPermKeys(): Promise<void> {
 
 // ── Seed v3 access templates (Part 3, ТЗ 140.3.1) ────────────────────────────
 
-type TplRule = { item: string; action: AccessAction; scope: AccessScope };
-function tpl(item: string, actions: AccessAction[], scope: AccessScope): TplRule[] {
+type TplRule = { item: string; action: string; scope: AccessScope };
+function tpl(item: string, actions: string[], scope: AccessScope): TplRule[] {
   return actions.map(action => ({ item, action, scope }));
 }
 const B: AccessScope = 'branch';

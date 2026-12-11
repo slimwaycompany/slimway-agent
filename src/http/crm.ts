@@ -2501,7 +2501,7 @@ export function buildCrmRouter(): Router {
         if (cashRefundAmt > 0) {
           const have = await cashInShift(String((openShift as Record<string, unknown>).id));
           if (cashRefundAmt > have) {
-            const hasNegPerm = can(session, 'kassa.refund_negative', 'edit');
+            const hasNegPerm = canDo(session, 'kassa.refund_minus', 'create') || can(session, 'kassa.refund_negative', 'edit');
             if (!hasNegPerm) {
               res.status(409).json({ code: 'CASH_NEGATIVE', have, need: cashRefundAmt,
                 error: `В кассе ${have.toLocaleString('ru-KZ')} ₸, возврат наличными ${cashRefundAmt.toLocaleString('ru-KZ')} ₸. Нужно разрешение на возврат в минус` });
@@ -2925,7 +2925,7 @@ export function buildCrmRouter(): Router {
   r.post('/kviz/api/crm/client-plans/:id/freeze', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (!canDo(session, 'clients.plans', 'freeze') && !can(session, 'clients.plans', 'edit')) {
+    if (!canDo(session, 'clients.freeze', 'create') && !can(session, 'clients.plans', 'edit')) {
       res.status(403).json({ error: 'Нет доступа: freeze — clients.plans' }); return;
     }
     try {
@@ -2980,7 +2980,7 @@ export function buildCrmRouter(): Router {
   r.post('/kviz/api/crm/client-plans/:id/unfreeze', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (!canDo(session, 'clients.plans', 'freeze') && !can(session, 'clients.plans', 'edit')) {
+    if (!canDo(session, 'clients.freeze', 'create') && !can(session, 'clients.plans', 'edit')) {
       res.status(403).json({ error: 'Нет доступа: freeze — clients.plans' }); return;
     }
     try {
@@ -4030,7 +4030,7 @@ export function buildCrmRouter(): Router {
   r.patch('/kviz/api/crm/clients/:id/main-plan', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (!canDo(session, 'clients.plans', 'make_main') && !can(session, 'clients.plans', 'edit')) {
+    if (!canDo(session, 'clients.main_plan', 'edit') && !can(session, 'clients.plans', 'edit')) {
       res.status(403).json({ error: 'Нет доступа: make_main — clients.plans' }); return;
     }
     try {
@@ -4062,7 +4062,7 @@ export function buildCrmRouter(): Router {
   r.post('/kviz/api/crm/clients/:id/freeze', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (!canDo(session, 'clients.plans', 'freeze') && !can(session, 'clients.plans', 'edit')) {
+    if (!canDo(session, 'clients.freeze', 'create') && !can(session, 'clients.plans', 'edit')) {
       res.status(403).json({ error: 'Нет доступа: freeze — clients.plans' }); return;
     }
     try {
@@ -4118,7 +4118,7 @@ export function buildCrmRouter(): Router {
   r.post('/kviz/api/crm/clients/:id/unfreeze', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (!canDo(session, 'clients.plans', 'freeze') && !can(session, 'clients.plans', 'edit')) {
+    if (!canDo(session, 'clients.freeze', 'create') && !can(session, 'clients.plans', 'edit')) {
       res.status(403).json({ error: 'Нет доступа: freeze — clients.plans' }); return;
     }
     try {
@@ -5901,7 +5901,7 @@ export function buildCrmRouter(): Router {
       const b = req.body as Record<string, unknown>;
       const newStatus = String(b.status ?? '');
       if (newStatus === 'approved' || newStatus === 'rejected') {
-        if (!can(session, 'bp.refunds_approve', 'edit') && session.role !== 'admin') { res.status(403).json({ error: 'Нет права согласования возвратов' }); return; }
+        if (!canDo(session, 'bp.refunds.approved', 'status') && !can(session, 'bp.refunds_approve', 'edit') && session.role !== 'admin') { res.status(403).json({ error: 'Нет права согласования возвратов' }); return; }
         if ((rq as any).status !== 'new') { res.status(400).json({ error: 'Можно изменить только новую заявку' }); return; }
         const approved_amount = newStatus === 'approved' ? (b.approved_amount !== undefined ? Number(b.approved_amount) : (rq as any).calc_amount) : null;
         await supabase.from('crm_refund_requests').update({
@@ -5991,7 +5991,7 @@ export function buildCrmRouter(): Router {
         if (cashAmt > 0) {
           const have = await cashInShift(String((openShift as Record<string, unknown>).id));
           if (cashAmt > have) {
-            const hasNegPerm = can(session, 'kassa.refund_negative', 'edit');
+            const hasNegPerm = canDo(session, 'kassa.refund_minus', 'create') || can(session, 'kassa.refund_negative', 'edit');
             if (!hasNegPerm) {
               res.status(409).json({ code: 'CASH_NEGATIVE', have, need: cashAmt,
                 error: `В кассе ${have.toLocaleString('ru-KZ')} ₸, возврат наличными ${cashAmt.toLocaleString('ru-KZ')} ₸. Нужно разрешение на возврат в минус` });

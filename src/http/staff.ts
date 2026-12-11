@@ -1487,4 +1487,46 @@ export function mountStaffRoutes(app: Application): void {
     if (error) { res.status(500).json({ error: error.message }); return; }
     res.json({ ok: true });
   });
+
+  // GET /api/access/migration-report — 140.4 before/after diff (admin only)
+  app.get('/api/access/migration-report', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session || session.role !== 'admin') { res.status(403).json({ error: 'Только admin' }); return; }
+    try {
+      // Check if backup table exists
+      const { error: tableCheck } = await supabase.from('bak140_4_app_user_permissions').select('user_id').limit(1);
+      if (tableCheck?.code === '42P01') {
+        return res.json({ status: 'not_run', message: 'SQL-140.4 ещё не выполнен — таблица bak140_4_app_user_permissions не найдена' });
+      }
+      // Load backup (old perms per user)
+      const { data: bakRows } = await supabase.from('bak140_4_app_user_permissions')
+        .select('user_id,perm_key,level,see_all').order('user_id').order('perm_key');
+      // Load current v3 access
+      const { data: newRows } = await supabase.from('app_org_access')
+        .select('unit_id,item_key,action,scope').order('unit_id').order('item_key');
+      // Load users for name lookup
+      const { data: users } = await supabase.from('app_users').select('id,display_name').eq('is_active', true);
+      const userMap: Record<string, string> = {};
+      for (const u of (users ?? []) as Array<{ id: string; display_name: string }>) userMap[u.id] = u.display_name;
+      // Group backup by user
+      const bakByUser: Record<string, Array<{ perm_key: string; level: string; see_all: boolean }>> = {};
+      for (const row of (bakRows ?? []) as Array<{ user_id: string; perm_key: string; level: string; see_all: boolean }>) {
+        (bakByUser[row.user_id] ??= []).push({ perm_key: row.perm_key, level: row.level, see_all: row.see_all });
+      }
+      // Group new by unit (org node)
+      const newByUnit: Record<string, Array<{ item_key: string; action: string; scope: string }>> = {};
+      for (const row of (newRows ?? []) as Array<{ unit_id: string; item_key: string; action: string; scope: string }>) {
+        (newByUnit[row.unit_id] ??= []).push({ item_key: row.item_key, action: row.action, scope: row.scope });
+      }
+      res.json({
+        status: 'ok',
+        old_perms: Object.entries(bakByUser).map(([userId, perms]) => ({
+          user_id: userId, name: userMap[userId] ?? userId, perms,
+        })),
+        new_access_by_unit: Object.entries(newByUnit).map(([unitId, access]) => ({
+          unit_id: unitId, access,
+        })),
+      });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
 }

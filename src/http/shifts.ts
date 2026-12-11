@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { supabase } from '../db/supabase';
-import { getSession, getSessionWithPerms, requireAdmin, can } from './auth';
+import { getSession, getSessionWithPerms, requireAdmin, can, canDo } from './auth';
 import { env } from '../config';
 import { postToControlSheet } from '../jobs/controlSheetSync';
 import { getTrustedDevice, uploadPhoto, getPhotoUrl, getTodaySchedule, getArriveBeforeMinutes } from './checkin';
@@ -448,7 +448,7 @@ export function buildShiftsRouter(): Router {
   r.patch('/kviz/api/shifts/:id', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (session.role !== 'admin' && !can(session, 'bp.checkin_approve', 'edit')) {
+    if (session.role !== 'admin' && !canDo(session, 'bp.checkin.review', 'status') && !can(session, 'bp.checkin_approve', 'edit')) {
       res.status(403).json({ error: 'Нет права редактировать смены' }); return;
     }
     try {

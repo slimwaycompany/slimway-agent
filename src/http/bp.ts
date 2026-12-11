@@ -2,7 +2,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { randomUUID } from 'crypto';
 import { supabase } from '../db/supabase';
-import { getSessionWithPerms, can, seeAll } from './auth';
+import { getSessionWithPerms, can, canDo, seeAll } from './auth';
 import { emitLive } from '../core/liveBus';
 import { notify } from '../lib/notify';
 import { BP_PROCESS_MAP, type BpProcess, type BpStage, bpFileName } from '../core/bpProcesses';
@@ -464,7 +464,7 @@ export function buildBpRouter(): Router {
       if ((card as Row).process === 'client_statement' && toStage === 'success') {
         const cardData = ((card as Row).data ?? {}) as Row;
         if (!cardData.applied_at) {
-          if (!can(session, 'bp.client_statement_approve', 'edit') && session.role !== 'admin') {
+          if (!canDo(session, 'bp.client_statement.in_work', 'status') && !can(session, 'bp.client_statement_approve', 'edit') && session.role !== 'admin') {
             res.status(403).json({ error: 'Нет права bp.client_statement_approve' }); return;
           }
           const stType = String(cardData.statement_type ?? '');
