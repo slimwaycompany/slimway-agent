@@ -4,6 +4,8 @@ export interface PermEntry { level: 'view' | 'edit'; see_all: boolean; scope?: '
 
 export interface OrgUnit { id: string; path: string; is_head: boolean }
 
+export type AccessScope = 'none' | 'own' | 'branch' | 'city' | 'network';
+
 interface PermContextValue {
   role: string;
   perms: Record<string, PermEntry>;
@@ -12,11 +14,14 @@ interface PermContextValue {
   head_of: string[];
   branches: string[] | 'all';
   units: OrgUnit[];
+  access: Record<string, Record<string, { scope: AccessScope }>>;
+  subordinates: string[];
 }
 
 export const PermContext = createContext<PermContextValue>({
   role: '', perms: {}, display_name: '',
   departments: [], head_of: [], branches: [], units: [],
+  access: {}, subordinates: [],
 });
 
 export function usePerm(key: string, level: 'view' | 'edit' = 'view'): boolean {
@@ -39,4 +44,16 @@ export function useRole(): string {
 
 export function useDepartments(): string[] {
   return useContext(PermContext).departments;
+}
+
+export function useCan(item: string, action: string): boolean {
+  const { role, access } = useContext(PermContext);
+  if (role === 'admin') return true;
+  return (access[item]?.[action]?.scope ?? 'none') !== 'none';
+}
+
+export function useScope(item: string, action: string): AccessScope {
+  const { role, access } = useContext(PermContext);
+  if (role === 'admin') return 'network';
+  return access[item]?.[action]?.scope ?? 'none';
 }

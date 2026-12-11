@@ -1,6 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { supabase } from '../db/supabase';
-import { getSession, requireAdmin } from './auth';
+import { getSession, requireAdmin, getSessionWithPerms, canDo } from './auth';
 import { runFitbaseOps } from '../jobs/fitbaseOps';
 import { getStaffMap } from './fin';
 import { acquireLock, releaseLock } from '../core/lock';
@@ -241,8 +241,11 @@ export function buildCashRouter(): Router {
   // Ручная смена кассира продажи (кассир провёл продажу под чужой учёткой Fitbase).
   // fitbase_operations.cashier_manual=true — синк Fitbase эту правку не затрёт.
   r.patch('/kviz/api/reports/sales/:id/cashier', async (req, res) => {
-    const session = getSession(req)!;
-    if (session.role !== 'admin') { res.status(403).json({ error: 'Только admin' }); return; }
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!canDo(session, 'reports.sales', 'cashier') && session.role !== 'admin') {
+      res.status(403).json({ error: 'Нет доступа: cashier — reports.sales' }); return;
+    }
     const cashier = String(req.body?.cashier ?? '').trim();
     const staff = await getStaffMap();
     if (!staff.has(cashier)) { res.status(400).json({ error: 'Выберите кассира из списка сотрудников' }); return; }

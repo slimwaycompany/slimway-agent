@@ -135,7 +135,7 @@ function buildRouter(): Router {
     if (!session) { res.json({ authed: false }); return; }
     const { data: themeRow } = await supabase.from('app_users').select('ui_theme').eq('id', session.id).maybeSingle();
     const ui_theme = (themeRow?.ui_theme as string) || 'light';
-    res.json({ authed: true, login: session.login, display_name: session.display_name, role: session.role, perms: session.perms, ui_theme });
+    res.json({ authed: true, login: session.login, display_name: session.display_name, role: session.role, perms: session.perms, ui_theme, access: session.access ?? {}, subordinates: session.subordinates ?? [] });
   });
 
   // Personal theme preference — no special perm required

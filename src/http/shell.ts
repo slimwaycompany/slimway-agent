@@ -3,8 +3,8 @@ import path  from 'path';
 import crypto from 'crypto';
 import express, { Application } from 'express';
 import { supabase } from '../db/supabase';
-import { makeToken, getSession, getSessionWithPerms, can, COOKIE_NAME, COOKIE_MAX_S, checkLoginRate, writeLoginLog } from './auth';
-import { PERM_CATALOG } from '../core/permissions';
+import { makeToken, getSession, getSessionWithPerms, can, canDo, COOKIE_NAME, COOKIE_MAX_S, checkLoginRate, writeLoginLog } from './auth';
+import { PERM_CATALOG, ACCESS_CATALOG } from '../core/permissions';
 import { KVIZ_TAB_VISIBLE } from '../core/featureFlags';
 import { encryptTotp, decryptTotp } from './vault';
 
@@ -361,7 +361,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
       <button class="tab-btn" id="tab-btn-clients">${ICONS.clients} Клиенты</button>
       <button class="tab-btn" id="tab-btn-funnel">${ICONS.funnel} Воронка</button>
       <!--CHATS_TAB_BTN-->
-      <button class="tab-btn" id="tab-btn-cashier">${ICONS.cashier} Касса</button>
+      <!--CASHIER_TAB_BTN-->
       <!--BP_TAB_BTN-->
       <!--SKLAD_TAB_BTN-->
       <!--KVIZ_TAB_BTN-->
@@ -434,10 +434,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
       <!--CHATS_FN_RIGHT_BTN-->
     </div>
     <!--CHATS_PANE-->
-    <div class="pane hidden" id="cashier-pane">
-      <!--CHATS_CASH_LEFT_BTN-->
-      <!--BP_CASH_RIGHT_BTN-->
-    </div>
+    <!--CASHIER_PANE-->
     <!--BP_PANE-->
     <!--SKLAD_PANE-->
     <!--KVIZ_PANE-->
@@ -499,10 +496,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
         <span class="choice-label">Воронка</span>
       </button>
       <!--CHATS_CHOICE_BTN-->
-      <button class="choice-btn" id="choice-cashier">
-        <span class="choice-icon">${ICONS.cashier}</span>
-        <span class="choice-label">Касса</span>
-      </button>
+      <!--CASHIER_CHOICE_BTN-->
       <!--BP_CHOICE_BTN-->
       <!--SKLAD_CHOICE_BTN-->
       <!--KVIZ_CHOICE_BTN-->
@@ -640,14 +634,30 @@ export function mountShellRoutes(app: Application): void {
       swPerms = JSON.stringify(out);
     }
 
+    // Build SW_ACCESS: v3 access map for client-side permission checks
+    const swAccessMap: Record<string, Record<string, { scope: string }>> = {};
+    if (isAdmin) {
+      for (const [key, def] of Object.entries(ACCESS_CATALOG)) {
+        swAccessMap[key] = {};
+        for (const action of Object.keys(def.actions)) swAccessMap[key][action] = { scope: 'network' };
+      }
+    } else {
+      for (const [item, actions] of Object.entries(session.access)) {
+        swAccessMap[item] = {};
+        for (const [action, val] of Object.entries(actions)) swAccessMap[item][action] = { scope: val.scope };
+      }
+    }
+    const swAccess = JSON.stringify(swAccessMap);
+
     // Settings tab is visible to ALL users; inside the page, users without settings.* see only "Оформление"
     const reportsPane    = `<div class="pane hidden" id="reports-pane"><button class="side-btn left" id="side-to-measure2"><span class="side-text">Замеры</span></button><button class="side-btn" id="side-to-settings"><span class="side-text">Настройки</span></button></div>`;
     const settingsBtn    = `<button class="tab-btn" id="tab-btn-settings">${ICONS.settings} Настройки</button>`;
     const settingsPane   = '<div class="pane hidden" id="settings-pane"><button class="side-btn left" id="side-set-to-reports"><span class="side-text">Отчёты</span></button></div>';
     const settingsCh     = `<button class="choice-btn" id="choice-settings"><span class="choice-icon">${ICONS.settings}</span><span class="choice-label">Настройки</span></button>`;
-    const permsScript    = `<script>window.SW_PERMS=${swPerms};</script>`;
+    const permsScript    = `<script>window.SW_PERMS=${swPerms};window.SW_ACCESS=${swAccess};</script>`;
     const hasFeed  = isAdmin || can(session, 'feed.main', 'view');
     const hasIdeas = isAdmin || can(session, 'ideas.main', 'view');
+    const hasCash  = isAdmin || canDo(session, 'kassa.window', 'view');
 
     const feedTabBtn    = hasFeed ? `<button class="tab-btn" id="tab-btn-feed">${ICONS.feed} Лента</button>` : '';
     const feedPane      = hasFeed ? `<div class="pane hidden" id="feed-pane"><button class="side-btn" id="side-feed-to-manager"><span class="side-text">Менеджер</span></button></div>` : '';
@@ -655,6 +665,9 @@ export function mountShellRoutes(app: Application): void {
     const feedManLeftBtn = hasFeed ? `<button class="side-btn left" id="side-man-to-feed"><span class="side-text">Лента</span></button>` : '';
     const ideasBtn  = hasIdeas ? `<button id="ideas-btn" aria-label="Идеи" title="Идеи" style="width:34px;height:34px;border-radius:8px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text-2);flex-shrink:0;transition:background .15s,color .15s" onmouseover="this.style.background='rgba(2,189,182,0.1)';this.style.color='var(--text)'" onmouseout="this.style.background='none';this.style.color='var(--text-2)'">${ICONS.ideas}</button>` : '';
     const ideasPane = hasIdeas ? `<div class="pane hidden" id="ideas-pane"></div>` : '';
+    const cashierTabBtn    = hasCash ? `<button class="tab-btn" id="tab-btn-cashier">${ICONS.cashier} Касса</button>` : '';
+    const cashierPane      = hasCash ? `<div class="pane hidden" id="cashier-pane"><!--CHATS_CASH_LEFT_BTN--><!--BP_CASH_RIGHT_BTN--></div>` : '';
+    const cashierChoiceBtn = hasCash ? `<button class="choice-btn" id="choice-cashier"><span class="choice-icon">${ICONS.cashier}</span><span class="choice-label">Касса</span></button>` : '';
 
     const hasBp = isAdmin || can(session, 'bp.refunds', 'view') || can(session, 'bp.refunds_approve', 'view');
     const hasSklad = isAdmin || can(session, 'sklad.main', 'view');
@@ -737,8 +750,16 @@ export function mountShellRoutes(app: Application): void {
       .replace('<!--METRICS_TAB_BTN-->', '')
       .replace('<!--METRICS_PANE-->', '')
       .replace('<!--METRICS_CHOICE_BTN-->', '')
-      .replace('<!--BP_TAB_BTN-->',        bpTabBtn)
+      .replace('<!--CHATS_TAB_BTN-->',     chatsTabBtn)
+      .replace('<!--CHATS_FN_RIGHT_BTN-->', chatsFnRight)
+      .replace('<!--CHATS_PANE-->',        chatsPane)
+      .replace('<!--CASHIER_TAB_BTN-->',   cashierTabBtn)
+      .replace('<!--CASHIER_PANE-->',      cashierPane)
+      .replace('<!--CASHIER_CHOICE_BTN-->', cashierChoiceBtn)
+      .replace('<!--CHATS_CASH_LEFT_BTN-->', chatsCashLeft)
+      .replace('<!--CHATS_CHOICE_BTN-->',  chatsChoiceBtn)
       .replace('<!--BP_CASH_RIGHT_BTN-->', bpCashRight)
+      .replace('<!--BP_TAB_BTN-->',        bpTabBtn)
       .replace('<!--BP_PANE-->',           bpPane)
       .replace('<!--BP_CHOICE_BTN-->',     bpChoiceBtn)
       .replace('<!--SKLAD_TAB_BTN-->',     skladTabBtn)
@@ -748,11 +769,6 @@ export function mountShellRoutes(app: Application): void {
       .replace('<!--KVIZ_PANE-->',         kvizPane)
       .replace('<!--KVIZ_MEAS_LEFT_BTN-->', kvizMeasLeft)
       .replace('<!--KVIZ_CHOICE_BTN-->',   kvizChoiceBtn)
-      .replace('<!--CHATS_TAB_BTN-->',     chatsTabBtn)
-      .replace('<!--CHATS_FN_RIGHT_BTN-->', chatsFnRight)
-      .replace('<!--CHATS_PANE-->',        chatsPane)
-      .replace('<!--CHATS_CASH_LEFT_BTN-->', chatsCashLeft)
-      .replace('<!--CHATS_CHOICE_BTN-->',  chatsChoiceBtn)
       .replace('<!--SETTINGS_TAB_BTN-->', settingsBtn)
       .replace('<!--SETTINGS_PANE-->', settingsPane)
       .replace('<!--SETTINGS_CHOICE_BTN-->', settingsCh)

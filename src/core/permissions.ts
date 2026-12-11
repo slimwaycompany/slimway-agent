@@ -506,7 +506,8 @@ export type AccessAction =
   'view' | 'create' | 'edit' | 'post' | 'delete' | 'approve' | 'unpost' |
   'stage' | 'print' | 'export' | 'money' | 'contacts' | 'documents' |
   'discount' | 'bonus' | 'minus' | 'backdate' | 'reschedule' | 'attend' |
-  'shift' | 'import' | 'assign' | 'lost' | 'passwords';
+  'shift' | 'import' | 'assign' | 'lost' | 'passwords' |
+  'status' | 'freeze' | 'extend' | 'transfer' | 'make_main' | 'cashier';
 
 export type AccessScope = 'none' | 'own' | 'branch' | 'city' | 'network';
 
@@ -546,17 +547,17 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
     actions: {
       view: 'Видеть продажи', create: 'Продавать', print: 'Печать чека',
       discount: 'Скидка и смена цены', bonus: 'Списывать бонусы',
-      backdate: 'Продажа задним числом', delete: 'Отменить продажу',
+      backdate: 'Продажа задним числом',
     },
   },
   'kassa.shift': {
     label: 'Смена кассы', block: 'kassa',
-    actions: { view: 'Видеть смену', shift: 'Открыть и закрыть смену', edit: 'Изменить остаток смены' },
+    actions: { view: 'Видеть смену', shift: 'Открыть и закрыть смену' },
   },
   'kassa.refunds': {
     label: 'Возвраты (проведение)', block: 'kassa',
     owner: 'crm_refund_requests.created_by_user_id',
-    actions: { view: 'Видеть возвраты', post: 'Провести возврат', minus: 'Провести возврат в минус кассы' },
+    actions: { view: 'Видеть возвраты', post: 'Провести возврат', minus: 'Разрешить возврат в минус' },
   },
   'kassa.closings': {
     label: 'Закрытия смены', block: 'kassa',
@@ -568,7 +569,7 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
     owner: 'finance_cash_docs.created_by_user_id',
     actions: {
       view: 'Видеть', create: 'Записать', edit: 'Изменить непроведённый',
-      post: 'Провести', delete: 'Удалить', unpost: 'Отменить проведение', print: 'Печать',
+      post: 'Провести', delete: 'Удалить', unpost: 'Отменить проведение', print: 'Печать', export: 'Экспорт в Excel',
     },
   },
   'finance.pko': {
@@ -576,7 +577,7 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
     owner: 'finance_cash_docs.created_by_user_id',
     actions: {
       view: 'Видеть', create: 'Записать', edit: 'Изменить непроведённый',
-      post: 'Провести', delete: 'Удалить', unpost: 'Отменить проведение', print: 'Печать',
+      post: 'Провести', delete: 'Удалить', unpost: 'Отменить проведение', print: 'Печать', export: 'Экспорт в Excel',
     },
   },
   // ── Бизнес-процессы ───────────────────────────────────────────────────────
@@ -585,7 +586,7 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
     owner: 'bp_cards.author_user_id',
     actions: {
       view: 'Видеть карточки', create: 'Создать заявку на возврат', edit: 'Изменить свою новую',
-      approve: 'Согласовать возврат', stage: 'Менять этап вручную', delete: 'Отменить или удалить',
+      status: 'Менять статус (этапы, Успех, Отказ)', delete: 'Отменить или удалить',
     },
   },
   'bp.checkin': {
@@ -593,7 +594,7 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
     owner: 'bp_cards.author_user_id',
     actions: {
       view: 'Видеть карточки', create: 'Отметиться', edit: 'Изменить свою новую',
-      approve: 'Проверить отметку', stage: 'Менять этап вручную', delete: 'Отменить или удалить',
+      status: 'Менять статус (этапы, Успех, Отказ)', delete: 'Отменить или удалить',
     },
   },
   'bp.z_report': {
@@ -601,7 +602,7 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
     owner: 'bp_cards.author_user_id',
     actions: {
       view: 'Видеть карточки', create: 'Сдать смену', edit: 'Изменить свою новую',
-      approve: 'Проверить Z-отчёт', stage: 'Менять этап вручную', delete: 'Отменить или удалить',
+      status: 'Менять статус (этапы, Успех, Отказ)', delete: 'Отменить или удалить',
     },
   },
   'bp.shift_accept': {
@@ -609,7 +610,7 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
     owner: 'bp_cards.author_user_id',
     actions: {
       view: 'Видеть карточки', create: 'Принять смену', edit: 'Изменить свою новую',
-      approve: 'Проверить приём смены', stage: 'Менять этап вручную', delete: 'Отменить или удалить',
+      status: 'Менять статус (этапы, Успех, Отказ)', delete: 'Отменить или удалить',
     },
   },
   'bp.expense': {
@@ -617,7 +618,7 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
     owner: 'bp_cards.author_user_id',
     actions: {
       view: 'Видеть карточки', create: 'Подать заявку', edit: 'Изменить свою новую',
-      approve: 'Согласовать ЗРС', stage: 'Менять этап вручную', delete: 'Отменить или удалить',
+      status: 'Менять статус (этапы, Успех, Отказ)', delete: 'Отменить или удалить',
     },
   },
   'bp.client_statement': {
@@ -625,7 +626,7 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
     owner: 'bp_cards.author_user_id',
     actions: {
       view: 'Видеть карточки', create: 'Подать заявление', edit: 'Изменить свою новую',
-      approve: 'Разобрать заявление', stage: 'Менять этап вручную', delete: 'Отменить или удалить',
+      status: 'Менять статус (этапы, Успех, Отказ)', delete: 'Отменить или удалить',
     },
   },
   // ── Склад ─────────────────────────────────────────────────────────────────
@@ -691,7 +692,13 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   },
   'clients.plans': {
     label: 'Абонементы клиента', block: 'clients',
-    actions: { view: 'Видеть', edit: 'Заморозка, перенос, правка' },
+    actions: {
+      view: 'Видеть',
+      freeze: 'Заморозить',
+      extend: 'Продлить срок / доп. срок',
+      transfer: 'Передать',
+      make_main: 'Сделать основным',
+    },
   },
   'clients.sales': {
     label: 'Продажи клиента', block: 'clients',
@@ -711,8 +718,8 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
     owner: 'crm_leads.manager_user_id',
     actions: {
       view: 'Видеть заявки', create: 'Создать заявку', edit: 'Изменить',
-      stage: 'Двигать по этапам', lost: 'Видеть и ставить «Отказ»',
-      delete: 'Удалить', export: 'Выгрузка',
+      stage: 'Двигать по этапам', lost: 'Потерянные: видеть «Отказ» и «Архив»',
+      assign: 'Назначить ответственного', delete: 'Удалить', export: 'Выгрузка',
     },
   },
   // ── Расписание ────────────────────────────────────────────────────────────
@@ -752,11 +759,11 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'reports.control':            { label: 'Контроль 5п',             block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'reports.control_cc':         { label: 'Контроль call center',    block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'reports.control_consultant': { label: 'Контроль консультант',    block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
-  'reports.sales':              { label: 'Продажи',                 block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка', money: 'Видеть суммы' } },
+  'reports.sales':              { label: 'Продажи',                 block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка', cashier: 'Сменить кассира у продажи' } },
   'reports.renewals':           { label: 'Продления',               block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'reports.refunds':            { label: 'Возвраты',                block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
-  'reports.payroll':            { label: 'Зарплата',                block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка', money: 'Видеть суммы' } },
-  'reports.tbu':                { label: 'ТБУ',                     block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка', money: 'Видеть суммы' } },
+  'reports.payroll':            { label: 'Зарплата',                block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
+  'reports.tbu':                { label: 'ТБУ',                     block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'reports.measures':           { label: 'Замеры тела',             block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'reports.inbody':             { label: 'InBody',                  block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'reports.studio':             { label: 'Результаты студии',       block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
@@ -772,6 +779,9 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'reports.bp_expense':         { label: 'Отч. «ЗРС»',             block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'reports.bp_client_statement':{ label: 'Отч. «Заявления»',        block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'reports.stock':              { label: 'Остатки товаров',         block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
+  'reports.cash_ledger':        { label: 'Кассовая книга',          block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
+  'reports.cash_flow':          { label: 'Движение денег',          block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
+  'reports.cash_docs':          { label: 'Документы кассы',         block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   // ── Настройки ─────────────────────────────────────────────────────────────
   'settings.staff':          { label: 'Сотрудники',              block: 'settings', actions: { view: 'Видеть', edit: 'Изменить', passwords: 'Видеть пароли' } },
   'settings.org':            { label: 'Структура компании',      block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
@@ -832,12 +842,12 @@ export const LEGACY_TO_V3: Record<string, LegacyV3Map> = {
   'kassa.bonus':                 { item: 'kassa.sale',         viewActions: ['bonus'],             editActions: ['bonus'] },
   'kassa.refund_negative':       { item: 'kassa.refunds',      viewActions: ['minus'],             editActions: ['minus'] },
   'measure.delete':              { item: 'measure.new',        viewActions: ['delete'],            editActions: ['delete'] },
-  'bp.refunds_approve':          { item: 'bp.refunds',         viewActions: ['approve'],           editActions: ['approve'] },
-  'bp.checkin_approve':          { item: 'bp.checkin',         viewActions: ['approve'],           editActions: ['approve'] },
-  'bp.z_report_approve':         { item: 'bp.z_report',        viewActions: ['approve'],           editActions: ['approve'] },
-  'bp.shift_accept_approve':     { item: 'bp.shift_accept',    viewActions: ['approve'],           editActions: ['approve'] },
-  'bp.expense_approve':          { item: 'bp.expense',         viewActions: ['approve'],           editActions: ['approve'] },
-  'bp.client_statement_approve': { item: 'bp.client_statement',viewActions: ['approve'],           editActions: ['approve'] },
+  'bp.refunds_approve':          { item: 'bp.refunds',         viewActions: ['status'],            editActions: ['status'] },
+  'bp.checkin_approve':          { item: 'bp.checkin',         viewActions: ['status'],            editActions: ['status'] },
+  'bp.z_report_approve':         { item: 'bp.z_report',        viewActions: ['status'],            editActions: ['status'] },
+  'bp.shift_accept_approve':     { item: 'bp.shift_accept',    viewActions: ['status'],            editActions: ['status'] },
+  'bp.expense_approve':          { item: 'bp.expense',         viewActions: ['status'],            editActions: ['status'] },
+  'bp.client_statement_approve': { item: 'bp.client_statement',viewActions: ['status'],            editActions: ['status'] },
   'sklad.delete':                { item: 'sklad.receipt',      viewActions: ['delete'],            editActions: ['delete'] },
   'sklad.writeoff_approve':      { item: 'sklad.writeoff',     viewActions: ['approve'],           editActions: ['approve'] },
   'finance.rko_post':            { item: 'finance.rko',        viewActions: ['post', 'delete'],    editActions: ['post', 'delete'] },

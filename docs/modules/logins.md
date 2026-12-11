@@ -60,6 +60,33 @@
 
 ## Сделано
 
+### 11.12.2026 · task 140.3.1 · Доступы v3: применить в разделах, шаблоны 9 должностей
+
+**`src/core/permissions.ts`** (ч.1):
+- `AccessAction` расширен до 31 значений: добавлены `status`, `freeze`, `extend`, `transfer`, `make_main`, `cashier`.
+- `kassa.sale` без `delete`; `kassa.shift` только `view+shift`; `kassa.refunds.minus` = «Разрешить возврат в минус».
+- `finance.rko/pko` += `export`; все 6 `bp.*` = `status` вместо `approve+stage`.
+- `clients.plans` = `freeze`, `extend`, `transfer`, `make_main`; `funnel.leads` += `assign`.
+- `reports.sales` = `cashier` вместо `money`; добавлены `reports.cash_ledger`, `reports.cash_flow`, `reports.cash_docs`.
+- `LEGACY_TO_V3` обновлён: все 6 `bp.*_approve` → `['status']`.
+
+**`src/http/shell.ts`** (ч.2):
+- `window.SW_ACCESS` инжектируется рядом с `window.SW_PERMS`; `useCan`/`useScope` на фронте получают охват.
+- Вкладка «Касса» условная: `hasCash = isAdmin || canDo(session, 'kassa.window', 'view')`.
+- Исправлен порядок `.replace()`-цепочки: `<!--CASHIER_PANE-->` вставляется раньше внутренних `<!--CHATS_CASH_LEFT_BTN-->` и `<!--BP_CASH_RIGHT_BTN-->`.
+
+**`kviz/client/src/lib/permContext.tsx` + `App.tsx` + `src/http/kviz.ts`** (ч.3):
+- Новые хуки `useCan(item, action): boolean` и `useScope(item, action): AccessScope`.
+- `access` и `subordinates` добавлены в `PermContext`, состояние `AuthState` и ответ `/kviz/api/me`.
+
+**`src/http/cash.ts`** (ч.4): `PATCH /reports/sales/:id/cashier` проверяет `canDo('reports.sales','cashier')`.
+
+**`src/http/crm.ts`** (ч.5): freeze/unfreeze клиента и плана — `canDo('clients.plans','freeze') || can(...,'edit')`; make_main — `canDo('clients.plans','make_main')`.
+
+**`src/http/crmLeads.ts`** (ч.6): assign manager — `canDo('funnel.leads','assign') || can(...,'edit')`.
+
+**`src/index.ts`** (ч.7): `seedAccessTemplates()` при старте — 9 шаблонов (Кассир, Консультант, Тренер, Управляющий, РОП, ОКК, Бухгалтер, Маркетолог, Товаровед) через `app_access_templates` + `app_access_template_rules`; при 42P01 тихий skip.
+
 ### 11.12.2026 · task 140.3 · Доступы v3: движок, API, UI таблицы прав, города
 
 **`src/core/permissions.ts`** (ч.1):

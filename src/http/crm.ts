@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { supabase } from '../db/supabase';
-import { getSession, requireAuth, requireAdmin, getSessionWithPerms, can, requirePerm, seeAll, windowSecret } from './auth';
+import { getSession, requireAuth, requireAdmin, getSessionWithPerms, can, canDo, requirePerm, seeAll, windowSecret } from './auth';
 import { startHistoryImport, runFitbaseHistoryImport, getHistoryImportJob, linkBodyClients, getLinkStats } from '../jobs/fitbaseHistoryImport';
 import { startBookingsImport, runBookingsImport, getBookingsImportJob, resetBookingsCheckpoint } from '../jobs/fitbaseBookingsImport';
 import { batchAutoLabelsForDay, batchAutoLabelsToday } from '../core/clientAutoLabels';
@@ -2923,8 +2923,11 @@ export function buildCrmRouter(): Router {
   // ── Plan freeze / unfreeze / split ────────────────────────────────────────────
 
   r.post('/kviz/api/crm/client-plans/:id/freeze', async (req, res) => {
-    if (!requireAuth(req, res)) return;
-    const session = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!canDo(session, 'clients.plans', 'freeze') && !can(session, 'clients.plans', 'edit')) {
+      res.status(403).json({ error: 'Нет доступа: freeze — clients.plans' }); return;
+    }
     try {
       const b = req.body as Record<string, unknown>;
       const days = n0(b.days);
@@ -2975,8 +2978,11 @@ export function buildCrmRouter(): Router {
   });
 
   r.post('/kviz/api/crm/client-plans/:id/unfreeze', async (req, res) => {
-    if (!requireAuth(req, res)) return;
-    const session = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!canDo(session, 'clients.plans', 'freeze') && !can(session, 'clients.plans', 'edit')) {
+      res.status(403).json({ error: 'Нет доступа: freeze — clients.plans' }); return;
+    }
     try {
       const b = req.body as Record<string, unknown>;
       const reason = typeof b.reason === 'string' ? b.reason.trim() : '';
@@ -4022,8 +4028,11 @@ export function buildCrmRouter(): Router {
   // ── Main plan ─────────────────────────────────────────────────────────────────
 
   r.patch('/kviz/api/crm/clients/:id/main-plan', async (req, res) => {
-    if (!requireAuth(req, res)) return;
-    const session = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!canDo(session, 'clients.plans', 'make_main') && !can(session, 'clients.plans', 'edit')) {
+      res.status(403).json({ error: 'Нет доступа: make_main — clients.plans' }); return;
+    }
     try {
       const b = req.body as Record<string, unknown>;
       const planId = b.plan_id ? String(b.plan_id) : null;
@@ -4051,8 +4060,11 @@ export function buildCrmRouter(): Router {
   // ── Client-level freeze / unfreeze ───────────────────────────────────────────
 
   r.post('/kviz/api/crm/clients/:id/freeze', async (req, res) => {
-    if (!requireAuth(req, res)) return;
-    const session = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!canDo(session, 'clients.plans', 'freeze') && !can(session, 'clients.plans', 'edit')) {
+      res.status(403).json({ error: 'Нет доступа: freeze — clients.plans' }); return;
+    }
     try {
       const b = req.body as Record<string, unknown>;
       const days = n0(b.days);
@@ -4104,8 +4116,11 @@ export function buildCrmRouter(): Router {
   });
 
   r.post('/kviz/api/crm/clients/:id/unfreeze', async (req, res) => {
-    if (!requireAuth(req, res)) return;
-    const session = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!canDo(session, 'clients.plans', 'freeze') && !can(session, 'clients.plans', 'edit')) {
+      res.status(403).json({ error: 'Нет доступа: freeze — clients.plans' }); return;
+    }
     try {
       const b = req.body as Record<string, unknown>;
       const reason = typeof b.reason === 'string' ? b.reason.trim() : '';

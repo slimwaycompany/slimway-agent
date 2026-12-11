@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { supabase } from '../db/supabase';
-import { getSession, requireAuth, requireAdmin, getSessionWithPerms, can } from './auth';
+import { getSession, requireAuth, requireAdmin, getSessionWithPerms, can, canDo } from './auth';
 import { runCrmLeadsSync, isFitbaseSyncEnabled } from '../jobs/crmLeadsSync';
 import { previewFitbaseLeadsImport, runFitbaseLeadsImportBg, importRunStatus } from '../jobs/fitbaseLeadsImport';
 import { acquireLock, releaseLock } from '../core/lock';
@@ -748,8 +748,8 @@ export function buildCrmLeadsRouter(): Router {
   });
 
   r.patch('/kviz/api/crm/leads/:id', async (req, res) => {
-    if (!requireAuth(req, res)) return;
-    const session = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     try {
       const b = req.body as Record<string, unknown>;
       const upd: Record<string, unknown> = { updated_at: new Date().toISOString() };
@@ -764,7 +764,12 @@ export function buildCrmLeadsRouter(): Router {
       if (b.stage_id        !== undefined) upd.stage_id        = b.stage_id  ?? null;
       if (b.stage_id        !== undefined) upd.stage_changed_at = new Date().toISOString();
       if (b.ad_source_id    !== undefined) upd.ad_source_id    = b.ad_source_id ?? null;
-      if (b.manager_user_id !== undefined) upd.manager_user_id = b.manager_user_id ?? null;
+      if (b.manager_user_id !== undefined) {
+        if (!canDo(session, 'funnel.leads', 'assign') && !can(session, 'funnel.leads', 'edit') && session.role !== 'admin') {
+          res.status(403).json({ error: 'Нет доступа: assign — funnel.leads' }); return;
+        }
+        upd.manager_user_id = b.manager_user_id ?? null;
+      }
       if (b.client_id       !== undefined) upd.client_id       = b.client_id ?? null;
       if (b.lost_reason_id  !== undefined) upd.lost_reason_id  = b.lost_reason_id ?? null;
       if (b.is_archived     !== undefined) upd.is_archived     = Boolean(b.is_archived);

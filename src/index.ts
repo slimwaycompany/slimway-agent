@@ -38,7 +38,7 @@ import { syncControlSheet, shouldSyncSheet } from './jobs/controlSheetSync';
 import { runProbeControl } from './jobs/probeControl';
 import { runProbeClientHistory } from './jobs/probeClientHistory';
 import { runFitbaseHistoryImport, startHistoryImport, getHistoryImportJob } from './jobs/fitbaseHistoryImport';
-import { POSITION_PRESETS } from './core/permissions';
+import { POSITION_PRESETS, AccessScope, AccessAction } from './core/permissions';
 import { mountTelegramRoute } from './http/telegram';
 import { buildCheckinRouter } from './http/checkin';
 import { buildPbxRouter, runPbxSync } from './http/pbx';
@@ -884,6 +884,264 @@ async function cleanLegacyPermKeys(): Promise<void> {
   }
 }
 
+// ── Seed v3 access templates (Part 3, ТЗ 140.3.1) ────────────────────────────
+
+type TplRule = { item: string; action: AccessAction; scope: AccessScope };
+function tpl(item: string, actions: AccessAction[], scope: AccessScope): TplRule[] {
+  return actions.map(action => ({ item, action, scope }));
+}
+const B: AccessScope = 'branch';
+const O: AccessScope = 'own';
+const C: AccessScope = 'city';
+const N: AccessScope = 'network';
+const ALL_TEMPLATES: Array<{ name: string; rules: TplRule[] }> = (() => {
+  const feedAll = (sc: AccessScope) => [
+    ...tpl('feed.main', ['view', 'create'], sc),
+    ...tpl('ideas.main', ['view', 'create'], sc),
+    ...tpl('chats.main', ['view', 'create'], sc),
+  ];
+  return [
+    {
+      name: 'Кассир',
+      rules: [
+        ...tpl('kassa.window', ['view'], B),
+        ...tpl('kassa.sale', ['view', 'create', 'print'], B),
+        ...tpl('kassa.shift', ['view', 'shift'], B),
+        ...tpl('kassa.refunds', ['view', 'post'], B),
+        ...tpl('finance.rko', ['view', 'create', 'edit', 'print'], B),
+        ...tpl('finance.pko', ['view', 'create', 'edit', 'print'], B),
+        ...tpl('bp.refunds', ['view', 'create'], B),
+        ...tpl('bp.z_report', ['view', 'create'], O),
+        ...tpl('bp.shift_accept', ['view', 'create'], O),
+        ...tpl('bp.checkin', ['view', 'create'], O),
+        ...tpl('clients.list', ['view', 'create', 'edit'], B),
+        ...tpl('clients.plans', ['view'], B),
+        ...tpl('schedule.main', ['view'], B),
+        ...tpl('manager.tasks', ['view', 'create', 'edit'], O),
+        ...feedAll(B),
+      ],
+    },
+    {
+      name: 'Консультант',
+      rules: [
+        ...tpl('kassa.window', ['view'], B),
+        ...tpl('kassa.sale', ['view', 'create', 'print'], B),
+        ...tpl('clients.list', ['view', 'create', 'edit', 'assign'], B),
+        ...tpl('clients.plans', ['view', 'freeze'], B),
+        ...tpl('funnel.leads', ['view', 'create', 'edit', 'stage'], O),
+        ...tpl('schedule.main', ['view', 'create', 'edit', 'attend'], B),
+        ...tpl('measure.new', ['view', 'create', 'edit'], B),
+        ...tpl('measure.inbody_import', ['import'], B),
+        ...tpl('bp.checkin', ['view', 'create'], O),
+        ...tpl('bp.refunds', ['view', 'create'], O),
+        ...tpl('bp.client_statement', ['view', 'create'], O),
+        ...tpl('manager.tasks', ['view', 'create', 'edit'], O),
+        ...tpl('reports.tasks', ['view'], O),
+        ...tpl('reports.measures', ['view'], O),
+        ...tpl('reports.inbody', ['view'], O),
+        ...feedAll(B),
+      ],
+    },
+    {
+      name: 'Тренер',
+      rules: [
+        ...tpl('schedule.main', ['view', 'attend'], B),
+        ...tpl('clients.list', ['view'], B),
+        ...tpl('measure.new', ['view', 'create'], B),
+        ...tpl('bp.checkin', ['view', 'create'], O),
+        ...tpl('manager.tasks', ['view', 'create', 'edit'], O),
+        ...feedAll(B),
+      ],
+    },
+    {
+      name: 'Управляющий',
+      rules: [
+        ...tpl('kassa.window', ['view'], B),
+        ...tpl('kassa.sale', ['view', 'create', 'print', 'discount', 'backdate'], B),
+        ...tpl('kassa.shift', ['view', 'shift'], B),
+        ...tpl('kassa.refunds', ['view', 'post', 'minus'], B),
+        ...tpl('kassa.closings', ['view', 'export'], B),
+        ...tpl('finance.rko', ['view', 'create', 'edit', 'post', 'delete', 'unpost', 'print', 'export'], B),
+        ...tpl('finance.pko', ['view', 'create', 'edit', 'post', 'delete', 'unpost', 'print', 'export'], B),
+        ...tpl('bp.refunds', ['view', 'create', 'status'], B),
+        ...tpl('bp.checkin', ['view', 'create', 'status'], B),
+        ...tpl('bp.z_report', ['view', 'create', 'status'], B),
+        ...tpl('bp.shift_accept', ['view', 'create', 'status'], B),
+        ...tpl('bp.client_statement', ['view', 'create', 'status'], B),
+        ...tpl('bp.expense', ['view', 'create'], B),
+        ...tpl('clients.list', ['view', 'create', 'edit', 'assign'], B),
+        ...tpl('clients.plans', ['view', 'freeze', 'extend', 'transfer', 'make_main'], B),
+        ...tpl('funnel.leads', ['view', 'assign', 'lost'], B),
+        ...tpl('schedule.main', ['view', 'create', 'edit', 'attend', 'reschedule', 'delete'], B),
+        ...tpl('sklad.main', ['view', 'money'], B),
+        ...tpl('sklad.receipt', ['view', 'create', 'edit', 'post', 'print', 'money'], B),
+        ...tpl('sklad.transfer', ['view', 'create', 'edit', 'post', 'print', 'money'], B),
+        ...tpl('sklad.surplus', ['view', 'create', 'edit', 'post', 'print', 'money'], B),
+        ...tpl('sklad.writeoff', ['view', 'create', 'edit', 'post', 'print', 'money'], B),
+        ...tpl('sklad.reprice', ['view', 'create', 'edit', 'post', 'print', 'money'], B),
+        ...tpl('reports.sales', ['view', 'export'], B),
+        ...tpl('reports.renewals', ['view', 'export'], B),
+        ...tpl('reports.refunds', ['view', 'export'], B),
+        ...tpl('reports.occupancy', ['view', 'export'], B),
+        ...tpl('reports.fact_day', ['view', 'export'], B),
+        ...tpl('reports.bp_checkin', ['view', 'export'], B),
+        ...tpl('reports.bp_z_report', ['view', 'export'], B),
+        ...tpl('reports.bp_shift_accept', ['view', 'export'], B),
+        ...tpl('reports.stock', ['view', 'export'], B),
+        ...tpl('settings.branch', ['view'], B),
+        ...tpl('manager.tasks', ['view', 'create', 'edit'], B),
+        ...feedAll(B),
+      ],
+    },
+    {
+      name: 'РОП',
+      rules: [
+        ...tpl('funnel.leads', ['view', 'create', 'edit', 'stage', 'lost', 'assign', 'delete', 'export'], C),
+        ...tpl('clients.list', ['view', 'edit', 'assign', 'export'], C),
+        ...tpl('kassa.sale', ['view'], C),
+        ...tpl('reports.sales', ['view', 'export'], C),
+        ...tpl('reports.renewals', ['view', 'export'], C),
+        ...tpl('reports.control', ['view', 'export'], C),
+        ...tpl('reports.control_cc', ['view', 'export'], C),
+        ...tpl('reports.control_consultant', ['view', 'export'], C),
+        ...tpl('reports.tasks', ['view', 'export'], C),
+        ...tpl('manager.tasks', ['view', 'create', 'edit'], C),
+        ...tpl('bp.refunds', ['view'], C),
+        ...tpl('bp.client_statement', ['view'], C),
+        ...feedAll(B),
+      ],
+    },
+    {
+      name: 'ОКК',
+      rules: [
+        ...tpl('kassa.window', ['view'], N),
+        ...tpl('kassa.sale', ['view'], N),
+        ...tpl('kassa.shift', ['view'], N),
+        ...tpl('kassa.refunds', ['view'], N),
+        ...tpl('kassa.closings', ['view'], N),
+        ...tpl('finance.rko', ['view', 'create', 'edit', 'post', 'delete', 'unpost', 'print', 'export'], N),
+        ...tpl('finance.pko', ['view', 'create', 'edit', 'post', 'delete', 'unpost', 'print', 'export'], N),
+        ...tpl('bp.refunds', ['view', 'status'], N),
+        ...tpl('bp.checkin', ['view', 'status'], N),
+        ...tpl('bp.z_report', ['view', 'status'], N),
+        ...tpl('bp.shift_accept', ['view', 'status'], N),
+        ...tpl('bp.expense', ['view', 'status'], N),
+        ...tpl('bp.client_statement', ['view', 'status'], N),
+        ...tpl('sklad.main', ['view'], N),
+        ...tpl('sklad.writeoff', ['view', 'approve'], N),
+        ...tpl('clients.list', ['view'], N),
+        ...tpl('funnel.leads', ['view', 'lost'], N),
+        ...tpl('reports.tasks', ['view', 'export'], N),
+        ...tpl('reports.shifts', ['view', 'export'], N),
+        ...tpl('reports.control', ['view', 'export'], N),
+        ...tpl('reports.control_cc', ['view', 'export'], N),
+        ...tpl('reports.control_consultant', ['view', 'export'], N),
+        ...tpl('reports.sales', ['view', 'export'], N),
+        ...tpl('reports.renewals', ['view', 'export'], N),
+        ...tpl('reports.refunds', ['view', 'export'], N),
+        ...tpl('reports.payroll', ['view', 'export'], N),
+        ...tpl('reports.tbu', ['view', 'export'], N),
+        ...tpl('reports.measures', ['view', 'export'], N),
+        ...tpl('reports.inbody', ['view', 'export'], N),
+        ...tpl('reports.studio', ['view', 'export'], N),
+        ...tpl('reports.occupancy', ['view', 'export'], N),
+        ...tpl('reports.fact_day', ['view', 'export'], N),
+        ...tpl('reports.bp_checkin', ['view', 'export'], N),
+        ...tpl('reports.bp_z_report', ['view', 'export'], N),
+        ...tpl('reports.bp_shift_accept', ['view', 'export'], N),
+        ...tpl('reports.bp_expense', ['view', 'export'], N),
+        ...tpl('reports.bp_client_statement', ['view', 'export'], N),
+        ...tpl('reports.stock', ['view', 'export'], N),
+        ...tpl('settings.control', ['view', 'approve'], N),
+        ...tpl('settings.control_schedule', ['view'], N),
+        ...feedAll(B),
+      ],
+    },
+    {
+      name: 'Бухгалтер',
+      rules: [
+        ...tpl('finance.rko', ['view', 'create', 'edit', 'post', 'delete', 'unpost', 'print', 'export'], N),
+        ...tpl('finance.pko', ['view', 'create', 'edit', 'post', 'delete', 'unpost', 'print', 'export'], N),
+        ...tpl('kassa.refunds', ['view'], N),
+        ...tpl('kassa.closings', ['view', 'export'], N),
+        ...tpl('bp.expense', ['view', 'status'], N),
+        ...tpl('bp.z_report', ['view'], N),
+        ...tpl('sklad.main', ['view', 'money'], N),
+        ...tpl('sklad.receipt', ['view', 'money'], N),
+        ...tpl('sklad.transfer', ['view', 'money'], N),
+        ...tpl('sklad.surplus', ['view', 'money'], N),
+        ...tpl('sklad.writeoff', ['view', 'money'], N),
+        ...tpl('sklad.reprice', ['view', 'money'], N),
+        ...tpl('reports.sales', ['view', 'export'], N),
+        ...tpl('reports.refunds', ['view', 'export'], N),
+        ...tpl('reports.payroll', ['view', 'export'], N),
+        ...tpl('reports.tbu', ['view', 'export'], N),
+        ...tpl('reports.stock', ['view', 'export'], N),
+        ...tpl('reports.cash_ledger', ['view', 'export'], N),
+        ...tpl('reports.cash_flow', ['view', 'export'], N),
+        ...tpl('reports.cash_docs', ['view', 'export'], N),
+        ...tpl('settings.finance', ['view', 'edit'], N),
+        ...tpl('settings.payments', ['view', 'edit'], N),
+        ...tpl('settings.expense_items', ['view', 'edit'], N),
+        ...tpl('settings.suppliers', ['view', 'edit'], N),
+        ...feedAll(B),
+      ],
+    },
+    {
+      name: 'Маркетолог',
+      rules: [
+        ...tpl('funnel.leads', ['view', 'export'], N),
+        ...tpl('clients.list', ['view', 'export'], N),
+        ...tpl('reports.sales', ['view', 'export'], N),
+        ...tpl('reports.renewals', ['view', 'export'], N),
+        ...tpl('reports.daily_metrics', ['view', 'export'], N),
+        ...tpl('reports.occupancy', ['view', 'export'], N),
+        ...tpl('settings.sources', ['view', 'edit'], N),
+        ...tpl('settings.promos', ['view', 'edit'], N),
+        ...tpl('settings.lead_tags', ['view', 'edit'], N),
+        ...feedAll(B),
+      ],
+    },
+    {
+      name: 'Товаровед',
+      rules: [
+        ...tpl('sklad.main', ['view', 'export', 'money'], N),
+        ...tpl('sklad.receipt', ['view', 'create', 'edit', 'post', 'print', 'money'], N),
+        ...tpl('sklad.transfer', ['view', 'create', 'edit', 'post', 'print', 'money'], N),
+        ...tpl('sklad.surplus', ['view', 'create', 'edit', 'post', 'print', 'money'], N),
+        ...tpl('sklad.reprice', ['view', 'create', 'edit', 'post', 'print', 'money'], N),
+        ...tpl('sklad.writeoff', ['view', 'create', 'edit', 'print'], N),
+        ...tpl('reports.stock', ['view', 'export'], N),
+        ...tpl('settings.products', ['view', 'edit'], N),
+        ...tpl('settings.suppliers', ['view', 'edit'], N),
+        ...feedAll(B),
+      ],
+    },
+  ];
+})();
+
+async function seedAccessTemplates(): Promise<void> {
+  try {
+    for (const tplDef of ALL_TEMPLATES) {
+      const { data: existing, error: chkErr } = await supabase
+        .from('app_access_templates').select('id').eq('name', tplDef.name).maybeSingle();
+      if (chkErr?.code === '42P01') return; // SQL-140.3 not executed yet
+      if (chkErr) { console.error(`[startup] seedAccessTemplates check: ${chkErr.message}`); continue; }
+      if (existing) continue;
+      const { data: created, error: insErr } = await supabase
+        .from('app_access_templates').insert({ name: tplDef.name }).select('id').single();
+      if (insErr) { console.error(`[startup] seedAccessTemplates insert ${tplDef.name}: ${insErr.message}`); continue; }
+      const templateId = (created as { id: string }).id;
+      const rows = tplDef.rules.map(r => ({ template_id: templateId, item_key: r.item, action: r.action, scope: r.scope }));
+      const { error: rErr } = await supabase.from('app_access_template_rules').insert(rows);
+      if (rErr) console.error(`[startup] seedAccessTemplates rules ${tplDef.name}: ${rErr.message}`);
+      else console.log(`[startup] seeded template "${tplDef.name}" (${rows.length} rules)`);
+    }
+  } catch (e) {
+    console.error('[startup] seedAccessTemplates error:', (e as Error).message);
+  }
+}
+
 // ── Startup: clear stale locks and orphaned running job_runs ──────────────────
 
 async function clearStaleLocks(): Promise<void> {
@@ -916,7 +1174,7 @@ const _kmph = process.env.KASSA_MASTER_PASSWORD_HASH;
 if (_kmph && !/^\$2[aby]\$\d{2}\$.{53}$/.test(_kmph)) {
   console.warn('[kassa] KASSA_MASTER_PASSWORD_HASH задан, но это не bcrypt-хэш — мастер-пароль отключён');
 }
-seedOkkPosition().then(() => seedPositionPresets()).catch(() => {/* already logged inside */});
+seedOkkPosition().then(() => seedPositionPresets()).then(() => seedAccessTemplates()).catch(() => {/* already logged inside */});
 seedDefaultVersions().catch((e: Error) => console.error('[startup] seedDefaultVersions:', e.message));
 seedKb().catch((e: Error) => console.error('[startup] seedKb:', e.message));
 runFeedAuto().catch((e: Error) => console.error('[startup] runFeedAuto:', e.message));
