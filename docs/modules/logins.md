@@ -60,6 +60,22 @@
 
 ## Сделано
 
+### 11.12.2026 · task 140.3.3 · Хотфикс: новые сотрудники в структуре видят только «Настройки»
+
+**Причина:** `getSessionWithPerms` для tree-пользователей строил `perms` из старой таблицы `app_org_unit_permissions` (140.2). Новые сотрудники настраиваются только через v3 UI → строк нет → `perms = {}` → все вкладки скрыты.
+
+**`src/core/permissions.ts`**: добавлена `legacyPermsFromAccess(access)` — конвертирует v3 access-карту в legacy perms. Итерирует все ключи `ACCESS_CATALOG` (прямое совпадение `item === key`) и все записи `LEGACY_TO_V3` (через `viewActions`/`editActions`). Охват `own→own`, `branch→branch`, `city/network→all`; `see_all = scope !== 'own'`.
+
+**`src/http/auth.ts`**: после расчёта `access` в v3-ветке вызывается `perms = legacyPermsFromAccess(access)` — старая таблица 140.2 для tree/v3-пользователей игнорируется. Добавлен импорт `legacyPermsFromAccess`.
+
+**`public/shell-app.js`**: `canTab()` теперь проверяет `window.SW_ACCESS` как fallback — если `SW_PERMS` не содержит ни одного ключа с префиксом блока, ищет ненулевой scope в `SW_ACCESS`.
+
+**`src/http/shell.ts`**: `hasBp` и `hasSklad` дополнены прямой проверкой `session.access` по префиксу `'bp.'`/`'sklad.'` — на случай если `can()` не нашёл ключ через LEGACY-маппинг.
+
+**`kviz/client/src/lib/permContext.tsx`**: `usePerm` и `useSeeAll` теперь фоллбечат в `access` когда `perms[key]` не определён — работает для старых кешированных сессий до перезахода.
+
+**`src/core/permissions.test.ts`** (новый): 11 тестов через `npx tsx`, проверяет все ветки функции.
+
 ### 11.12.2026 · task 140.3.1 · Доступы v3: применить в разделах, шаблоны 9 должностей
 
 **`src/core/permissions.ts`** (ч.1):

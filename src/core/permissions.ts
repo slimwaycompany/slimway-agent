@@ -859,3 +859,52 @@ export const LEGACY_TO_V3: Record<string, LegacyV3Map> = {
   'control.review':              { item: 'settings.control',   viewActions: ['approve'],           editActions: ['approve'] },
   'settings.staff_passwords':    { item: 'settings.staff',     viewActions: ['passwords'],         editActions: ['passwords'] },
 };
+
+/** Converts v3 access map to legacy perms map so old canTab/can/usePerm paths work for tree users. */
+export function legacyPermsFromAccess(
+  access: Record<string, Record<string, { scope: AccessScope }>>
+): Record<string, PermEntry> {
+  const r: Record<AccessScope, number> = { none: 0, own: 1, branch: 2, city: 3, network: 4 };
+  const rank = (s: AccessScope) => r[s];
+  const result: Record<string, PermEntry> = {};
+
+  const apply = (key: string, viewScope: AccessScope, editScope: AccessScope) => {
+    if (viewScope === 'none' && editScope === 'none') return;
+    const dataScope = viewScope !== 'none' ? viewScope : editScope;
+    result[key] = {
+      level: editScope !== 'none' ? 'edit' : 'view',
+      see_all: dataScope !== 'own',
+      scope: dataScope === 'own' ? 'own' : dataScope === 'branch' ? 'branch' : 'all',
+    };
+  };
+
+  for (const item of Object.keys(ACCESS_CATALOG)) {
+    const ia = access[item];
+    if (!ia) continue;
+    const viewScope: AccessScope = ia['view']?.scope ?? 'none';
+    let editScope: AccessScope = 'none';
+    for (const [action, entry] of Object.entries(ia)) {
+      if (action !== 'view' && rank(entry.scope) > rank(editScope)) editScope = entry.scope;
+    }
+    apply(item, viewScope, editScope);
+  }
+
+  for (const [legacyKey, map] of Object.entries(LEGACY_TO_V3)) {
+    if (result[legacyKey]) continue;
+    const ia = access[map.item];
+    if (!ia) continue;
+    let viewScope: AccessScope = 'none';
+    let editScope: AccessScope = 'none';
+    for (const action of map.viewActions) {
+      const s = ia[action]?.scope ?? 'none';
+      if (rank(s) > rank(viewScope)) viewScope = s;
+    }
+    for (const action of map.editActions) {
+      const s = ia[action]?.scope ?? 'none';
+      if (rank(s) > rank(editScope)) editScope = s;
+    }
+    apply(legacyKey, viewScope, editScope);
+  }
+
+  return result;
+}

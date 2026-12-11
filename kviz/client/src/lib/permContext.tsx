@@ -25,17 +25,24 @@ export const PermContext = createContext<PermContextValue>({
 });
 
 export function usePerm(key: string, level: 'view' | 'edit' = 'view'): boolean {
-  const { role, perms } = useContext(PermContext);
+  const { role, perms, access } = useContext(PermContext);
   if (role === 'admin') return true;
   const p = perms[key];
-  if (!p) return false;
-  return level === 'view' ? true : p.level === 'edit';
+  if (p !== undefined) return level === 'view' ? true : p.level === 'edit';
+  // fallback for v3 tree users: derive from access map
+  const ia = access[key];
+  if (!ia) return false;
+  if (level === 'view') return (ia['view']?.scope ?? 'none') !== 'none';
+  return Object.entries(ia).some(([a, v]) => a !== 'view' && v.scope !== 'none');
 }
 
 export function useSeeAll(key: string): boolean {
-  const { role, perms } = useContext(PermContext);
+  const { role, perms, access } = useContext(PermContext);
   if (role === 'admin') return true;
-  return Boolean(perms[key]?.see_all);
+  if (perms[key] !== undefined) return Boolean(perms[key]?.see_all);
+  // fallback: v3 view scope is non-'own' and non-'none'
+  const viewScope = access[key]?.['view']?.scope ?? 'none';
+  return viewScope !== 'none' && viewScope !== 'own';
 }
 
 export function useRole(): string {

@@ -132,12 +132,20 @@
     reports:'reports', settings:'settings',
   };
   function canTab(name) {
-    var perms = window.SW_PERMS;
-    if (!perms) return true;
     var block = TAB_BLOCK[name];
     if (!block) return false;
     var prefix = block + '.';
-    return Object.keys(perms).some(function(k) { return k.indexOf(prefix) === 0; });
+    var perms = window.SW_PERMS;
+    if (!perms) return true;
+    if (Object.keys(perms).some(function(k) { return k.indexOf(prefix) === 0; })) return true;
+    // fallback: check SW_ACCESS directly (v3 tree users whose perms may be empty)
+    var access = window.SW_ACCESS;
+    if (!access) return false;
+    return Object.keys(access).some(function(item) {
+      if (item.indexOf(prefix) !== 0) return false;
+      var actions = access[item];
+      return Object.keys(actions).some(function(a) { return actions[a].scope !== 'none'; });
+    });
   }
 
   function lazyIframe(paneId, iframeId, src, beforeId) {

@@ -669,8 +669,10 @@ export function mountShellRoutes(app: Application): void {
     const cashierPane      = hasCash ? `<div class="pane hidden" id="cashier-pane"><!--CHATS_CASH_LEFT_BTN--><!--BP_CASH_RIGHT_BTN--></div>` : '';
     const cashierChoiceBtn = hasCash ? `<button class="choice-btn" id="choice-cashier"><span class="choice-icon">${ICONS.cashier}</span><span class="choice-label">Касса</span></button>` : '';
 
-    const hasBp = isAdmin || can(session, 'bp.refunds', 'view') || can(session, 'bp.refunds_approve', 'view');
-    const hasSklad = isAdmin || can(session, 'sklad.main', 'view');
+    const hasBp = isAdmin || can(session, 'bp.refunds', 'view') || can(session, 'bp.refunds_approve', 'view')
+      || Object.keys(session.access).some(k => k.startsWith('bp.') && Object.values(session.access[k]).some(v => v.scope !== 'none'));
+    const hasSklad = isAdmin || can(session, 'sklad.main', 'view')
+      || Object.keys(session.access).some(k => k.startsWith('sklad.') && Object.values(session.access[k]).some(v => v.scope !== 'none'));
     const bpTabBtn    = hasBp ? `<button class="tab-btn" id="tab-btn-bp">${ICONS.bp} Бизнес-процессы<span class="tbadge" id="badge-tab-bp">0</span></button>` : '';
     const bpCashRight = hasBp
       ? `<button class="side-btn" id="side-cash-to-bp"><span class="sbadge" id="badge-side-bp">0</span><span class="side-text">Бизнес-процессы</span></button>`

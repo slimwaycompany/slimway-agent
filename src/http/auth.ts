@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import express from 'express';
 import { supabase } from '../db/supabase';
 import { env } from '../config';
-import { ACCESS_CATALOG, AccessScope, AccessAction, LEGACY_TO_V3 } from '../core/permissions';
+import { ACCESS_CATALOG, AccessScope, AccessAction, LEGACY_TO_V3, legacyPermsFromAccess } from '../core/permissions';
 
 export const COOKIE_NAME  = 'swtoken';
 export const COOKIE_MAX_S = 30 * 86400;
@@ -451,6 +451,10 @@ export async function getSessionWithPerms(req: express.Request): Promise<Extende
           for (const hid of headUnitIds) dfsSubtree(hid);
           subordinates = [...subSet];
         }
+
+        // Derive legacy perms from v3 access so canTab/can/usePerm work for tree users.
+        // Old table app_org_unit_permissions is ignored for v3 users.
+        perms = legacyPermsFromAccess(access) as Record<string, PermEntry>;
       }
 
     } else {
