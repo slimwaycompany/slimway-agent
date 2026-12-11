@@ -112,7 +112,7 @@ interface ClientPlan {
   allowed_weekdays?: number[] | null; time_from?: string | null; time_to?: string | null;
   price?: number | null; sale_id?: string | null; sold_by?: string | null;
   plan: { id: string; name: string; kind: string; freeze_days?: number | null; extra_days?: number | null } | null;
-  crm_client_plan_items: { device_type_code: string | null; device_type_codes?: string[] | null; sessions_total: number; sessions_left: number; phase: string; is_unlimited?: boolean; daily_limit?: number | null }[];
+  crm_client_plan_items?: { device_type_code: string | null; device_type_codes?: string[] | null; sessions_total: number; sessions_left: number; phase: string; is_unlimited?: boolean; daily_limit?: number | null }[];
 }
 
 interface ClientSummary {
@@ -1156,9 +1156,9 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
                           </div>
                           {cp.valid_until && <div style={{ fontSize: 13, color: 'var(--text-2)', marginTop: 2 }}>До: {fmtDate(cp.valid_until)}</div>}
                           {cp.price != null && <div style={{ fontSize: 13, color: 'var(--text-2)' }}>{cp.price.toLocaleString('ru-RU')} ₸{cp.sold_by ? ` · ${cp.sold_by}` : ''}</div>}
-                          {cp.crm_client_plan_items.length > 0 && (
+                          {(cp.crm_client_plan_items ?? []).length > 0 && (
                             <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
-                              {cp.crm_client_plan_items.map((it, i) => (
+                              {(cp.crm_client_plan_items ?? []).map((it, i) => (
                                 <span key={i} style={{ fontSize: 12, background: 'var(--surface-2)', padding: '1px 7px', borderRadius: 4 }}>
                                   {!it.device_type_code && it.device_type_codes?.length
                                     ? `${it.device_type_codes.map(c => dtNameMap[c] ?? c).join('/')}: ${it.is_unlimited ? '∞' : `${it.sessions_left}/${it.sessions_total}`}`
@@ -1383,9 +1383,9 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
                           {cp.valid_until && <span style={{ marginLeft: 8 }}>До: {fmtDate(cp.valid_until)}</span>}
                           {cp.source === 'fitbase' && <span style={{ marginLeft: 8, color: 'var(--accent)', fontSize: 11 }}>Fitbase</span>}
                         </div>
-                        {cp.crm_client_plan_items.length > 0 && (
+                        {(cp.crm_client_plan_items ?? []).length > 0 && (
                           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
-                            {cp.crm_client_plan_items.map((it, i) => (
+                            {(cp.crm_client_plan_items ?? []).map((it, i) => (
                               <span key={i} style={{ fontSize: 11, background: 'var(--surface-2)', padding: '1px 7px', borderRadius: 4 }}>
                                 {!it.device_type_code && it.device_type_codes?.length
                                   ? `${it.device_type_codes.map(c => dtNameMap[c] ?? c).join('/')}: ${it.is_unlimited ? (it.daily_limit ? '1/д' : '∞') : `${it.sessions_left}/${it.sessions_total}`}`
@@ -1397,7 +1397,7 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
                             ))}
                           </div>
                         )}
-                        {cp.source === 'fitbase' && cp.sessions_left != null && cp.crm_client_plan_items.length === 0 && (
+                        {cp.source === 'fitbase' && cp.sessions_left != null && (cp.crm_client_plan_items ?? []).length === 0 && (
                           <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>
                             Остаток: {cp.sessions_left}{cp.sessions_total != null ? `/${cp.sessions_total}` : ''} сеансов
                           </div>

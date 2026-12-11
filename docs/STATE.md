@@ -22,7 +22,7 @@
 | Отчёты | `modules/reports.md` | Отчёты | 🟢 | 10.12.2026 | task 139.2: «Работа диетолога» — провал в сотрудника, попап заметок клиента; fix branch_id/is_deleted в запросе заметок |
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 17.11.2026 | task 64: живой фон (blob-анимация), тени/стекло/покачивание, переходы слайдов, точки, прогресс, блик, вспышка, эффекты в редакторе |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
-| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 10.12.2026 | task 139: поля director_name и chief_accountant_name в Настройки → Филиал |
+| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 11.12.2026 | task 139.2.1: хотфикс карточки клиента — дубль маршрута /clients/:id/plans из 137 |
 | CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 10.12.2026 | task 139: финансы РКО/ПКО (журнал, документ, проведение в кассу, пометка, печать Excel); Касса без «Внесение/Изъятие» |
 | CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 04.12.2026 | task 128: emitLive на 6 booking-мутаций; SchedulePage stale-cache+prefetch; useLive обновляет открытый день |
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 10.12.2026 | task 139.2: заметки и дата следующего касания в списке; фильтр периода (created ИЛИ touch ИЛИ просрочено) |

@@ -1981,19 +1981,6 @@ export function buildCrmRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
-  r.get('/kviz/api/crm/clients/:id/plans', async (req, res) => {
-    const session = await getSessionWithPerms(req);
-    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    try {
-      const { data, error } = await supabase.from('crm_client_plans')
-        .select('id,name,status,sessions_left,sessions_total,valid_until')
-        .eq('client_id', req.params.id).in('status', ['active', 'not_activated'])
-        .order('created_at', { ascending: false });
-      if (error) { res.status(500).json({ error: error.message }); return; }
-      res.json(data ?? []);
-    } catch (e) { res.status(500).json({ error: String(e) }); }
-  });
-
   r.patch('/kviz/api/crm/clients/:id', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }

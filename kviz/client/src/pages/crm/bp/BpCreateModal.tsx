@@ -433,7 +433,7 @@ function ExpenseForm({ onSubmit, sending }: { onSubmit: SubmitFn; sending: boole
 const STATEMENT_TYPES = ['Возврат средств', 'Передача абонемента', 'Заморозка', 'Жалоба', 'Другое'];
 
 type CrmClient = { id: string; full_name: string; phone?: string | null };
-type ClientPlan = { id: string; name: string; sessions_left: number | null; sessions_total: number | null };
+type ClientPlan = { id: string; name: string; status?: string; sessions_left: number | null; sessions_total: number | null; plan?: { name: string } | null };
 
 function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sending: boolean }) {
   const [stType, setStType] = useState('');
@@ -486,7 +486,7 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
   useEffect(() => {
     if (!selectedClient || stType !== 'Передача абонемента') { setPlans([]); setPlanId(''); return; }
     apiGet(`/api/crm/clients/${selectedClient.id}/plans`).then(r => {
-      if (Array.isArray(r)) setPlans(r as ClientPlan[]);
+      if (Array.isArray(r)) setPlans((r as ClientPlan[]).filter(p => ['active', 'not_activated', 'frozen'].includes(p.status ?? '')));
     });
   }, [selectedClient, stType]);
 
@@ -575,7 +575,7 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
         <FormField label="Абонемент">
           <select value={planId} onChange={e => setPlanId(e.target.value)} style={inputStyle}>
             <option value="">— выберите —</option>
-            {plans.map(p => <option key={p.id} value={p.id}>{p.name}{p.sessions_left != null ? ` (осталось ${p.sessions_left})` : ''}</option>)}
+            {plans.map(p => <option key={p.id} value={p.id}>{p.plan?.name ?? p.name ?? '—'}{p.sessions_left != null ? ` (осталось ${p.sessions_left})` : ''}</option>)}
           </select>
           {selectedClient && plans.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 4 }}>Нет активных абонементов</div>}
           {!selectedClient && <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 4 }}>Выберите клиента для списка абонементов</div>}

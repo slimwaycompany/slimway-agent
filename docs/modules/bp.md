@@ -60,6 +60,10 @@
 
 ## Сделано
 
+### 11.12.2026 · task 139.2.1 · Хотфикс: transferred_to_plan_id 'pending'
+
+**`src/http/bp.ts`**: первый update при передаче абонемента писал `transferred_to_plan_id: 'pending'` в uuid-поле → update падал, передача не проходила. Убрано; `transferred_to_plan_id` по-прежнему выставляется вторым update после создания нового плана.
+
 ### 10.12.2026 · task 139.2 · Триггеры заявлений при переходе в «Успех»
 
 **`src/http/bp.ts`** (`PATCH /kviz/api/bp/cards/:id/move`): при переводе `client_statement` → `success` выполняется действие по `statement_type` ровно один раз (guard `!cardData.applied_at`). Требуется право `bp.client_statement_approve`. При ошибке карточка НЕ переводится в `success` (возвращается 400).

@@ -506,7 +506,7 @@ export function buildBpRouter(): Router {
 
               // Deduct from source
               const { error: upd1 } = await supabase.from('crm_client_plans')
-                .update({ sessions_left: sessionsLeft - sessionsToTransfer, transferred_to_plan_id: 'pending' })
+                .update({ sessions_left: sessionsLeft - sessionsToTransfer })
                 .eq('id', planId);
               if (upd1) throw new Error(upd1.message);
 
