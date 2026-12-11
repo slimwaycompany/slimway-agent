@@ -16,9 +16,11 @@ interface CrmBranch { id: string; name: string; short_code: string | null; city:
 
 interface StaffOption { id: string; display_name: string; position_name: string | null }
 
-interface PermRow { key: string; label: string; kind: 'row' | 'action'; hasSeeAll?: boolean; parent?: string }
-interface PermBlock { key: string; label: string; icon: string; rows: PermRow[] }
-interface OrgPermEntry { perm_key: string; level: 'view' | 'edit'; scope: 'own' | 'unit'; for_role?: string }
+type AccessScope = 'none' | 'own' | 'branch' | 'city' | 'network';
+interface AccessBlockDef { key: string; label: string; icon: string }
+interface AccessItemDef { label: string; block: string; actions: Record<string, string> }
+interface AccessRule { item_key: string; action: string; scope: AccessScope }
+interface AccessTemplate { id: string; name: string }
 
 async function api(method: string, url: string, body?: unknown) {
   const opts: RequestInit = { method, credentials: 'include' };
@@ -361,114 +363,268 @@ function MembersTab({ node, canEdit, onRefresh }: { node: OrgUnit; canEdit: bool
   );
 }
 
-// ── Permissions tab ───────────────────────────────────────────────────────────
+// ── Access v3 tab ─────────────────────────────────────────────────────────────
 
-function PermsTab({ node, canEdit }: { node: OrgUnit; canEdit: boolean }) {
-  const [catalog, setCatalog] = useState<PermBlock[]>([]);
-  const [headPerms, setHeadPerms] = useState<OrgPermEntry[]>([]);
-  const [memberPerms, setMemberPerms] = useState<OrgPermEntry[]>([]);
-  const [saving, setSaving] = useState<'head' | 'member' | null>(null);
+const SCOPE_OPTS: { value: AccessScope; label: string; color: string }[] = [
+  { value: 'none', label: 'Нет', color: 'var(--text-3)' },
+  { value: 'own', label: 'Личное', color: '#3b82f6' },
+  { value: 'branch', label: 'Филиал', color: '#22c55e' },
+  { value: 'city', label: 'Город', color: '#8b5cf6' },
+  { value: 'network', label: 'Сеть', color: '#f97316' },
+];
+const SCOPE_RANK: Record<AccessScope, number> = { none: 0, own: 1, branch: 2, city: 3, network: 4 };
+
+const ACTION_SHORT: Record<string, string> = {
+  view: 'Видеть', create: 'Создать', edit: 'Изменить', post: 'Провести', delete: 'Удалить',
+  approve: 'Утвердить', unpost: 'Распровести', stage: 'Статус', print: 'Печать', export: 'Экспорт',
+  money: 'Суммы', contacts: 'Контакты', documents: 'Документы', discount: 'Скидка',
+  bonus: 'Бонус', minus: 'Минус', backdate: 'Задним ч.', reschedule: 'Перенос',
+  attend: 'Отметить', shift: 'Смена', import: 'Импорт', assign: 'Назначить',
+  lost: 'Потерянные', passwords: 'Пароли',
+};
+
+function AccessTab({ node, canEdit }: { node: OrgUnit; canEdit: boolean }) {
+  const [blocks, setBlocks] = useState<AccessBlockDef[]>([]);
+  const [catalog, setCatalog] = useState<Record<string, AccessItemDef>>({});
+  const [activeBlock, setActiveBlock] = useState('');
+  const [rules, setRules] = useState<Record<string, AccessScope>>({});
+  const [savedRules, setSavedRules] = useState<Record<string, AccessScope>>({});
+  const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
-  const [role, setRole] = useState<'head' | 'member'>('member');
-  const [search, setSearch] = useState('');
+  const [isMobile, setIsMobile] = useState(window.innerWidth <= 640);
+  const [templates, setTemplates] = useState<AccessTemplate[]>([]);
+  const [showApplyTpl, setShowApplyTpl] = useState(false);
+  const [saveTplName, setSaveTplName] = useState('');
+  const [showSaveTpl, setShowSaveTpl] = useState(false);
 
   useEffect(() => {
-    api('GET', '/kviz/api/permissions/catalog').then(r => { if (r.ok) setCatalog(r.data as PermBlock[]); });
+    const onResize = () => setIsMobile(window.innerWidth <= 640);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  const load = useCallback(async () => {
-    const r = await api('GET', `/api/org/units/${node.id}/permissions`);
+  useEffect(() => {
+    api('GET', '/api/access/catalog').then(r => {
+      if (r.ok) {
+        setBlocks(r.data.blocks);
+        setCatalog(r.data.items);
+        if (r.data.blocks.length > 0) setActiveBlock(r.data.blocks[0].key);
+      }
+    });
+    api('GET', '/api/access/templates').then(r => { if (r.ok) setTemplates(r.data); });
+  }, []);
+
+  const loadAll = useCallback(async () => {
+    const r = await api('GET', `/api/org/units/${node.id}/access`);
     if (r.ok) {
-      const all = r.data as OrgPermEntry[];
-      setHeadPerms(all.filter(p => p.for_role === 'head'));
-      setMemberPerms(all.filter(p => p.for_role === 'member'));
+      const ruleMap: Record<string, AccessScope> = {};
+      for (const row of (r.data as AccessRule[])) ruleMap[`${row.item_key}:${row.action}`] = row.scope;
+      setRules(ruleMap);
+      setSavedRules(ruleMap);
     }
   }, [node.id]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadAll(); }, [loadAll]);
 
-  const perms = role === 'head' ? headPerms : memberPerms;
-  const setPerms = role === 'head' ? setHeadPerms : setMemberPerms;
+  const blockItemKeys = Object.keys(catalog).filter(k => catalog[k]?.block === activeBlock);
+  const isBlockKey = (k: string) => blockItemKeys.some(ik => k.startsWith(ik + ':'));
+  const isDirty = [...new Set([...Object.keys(rules), ...Object.keys(savedRules)])]
+    .filter(isBlockKey)
+    .some(k => (rules[k] ?? 'none') !== (savedRules[k] ?? 'none'));
 
-  function toggle(key: string, level: 'view' | 'edit') {
-    const existing = perms.find(p => p.perm_key === key);
-    if (existing && existing.level === level) {
-      setPerms(prev => prev.filter(p => p.perm_key !== key));
-    } else if (existing) {
-      setPerms(prev => prev.map(p => p.perm_key === key ? { ...p, level } : p));
-    } else {
-      setPerms(prev => [...prev, { perm_key: key, level, scope: role === 'head' ? 'unit' : 'own' }]);
+  async function switchBlock(key: string) {
+    if (isDirty) {
+      const ok = await showConfirm('Переключить блок без сохранения изменений?', { danger: false });
+      if (!ok) return;
+      setRules(prev => {
+        const next = { ...prev };
+        for (const k of blockItemKeys.flatMap(ik => Object.keys(prev).filter(r => r.startsWith(ik + ':')))) delete next[k];
+        return { ...next, ...Object.fromEntries(Object.entries(savedRules).filter(([k]) => isBlockKey(k))) };
+      });
     }
+    setActiveBlock(key);
   }
 
-  function toggleScope(key: string) {
-    setPerms(prev => prev.map(p => p.perm_key === key ? { ...p, scope: p.scope === 'own' ? 'unit' : 'own' } : p));
+  function setScope(itemKey: string, action: string, scope: AccessScope) {
+    setRules(prev => {
+      const next = { ...prev };
+      const viewKey = `${itemKey}:view`;
+      const viewScope = next[viewKey] ?? 'none';
+      if (scope === 'none') { delete next[`${itemKey}:${action}`]; } else { next[`${itemKey}:${action}`] = scope; }
+      if (action !== 'view') {
+        if (scope !== 'none' && SCOPE_RANK[scope] > SCOPE_RANK[viewScope]) {
+          next[viewKey] = scope;
+          toast.info(`«Видеть» поднято до «${SCOPE_OPTS.find(o => o.value === scope)?.label}»`);
+        }
+      } else {
+        const itemDef = catalog[itemKey];
+        if (itemDef) {
+          for (const act of Object.keys(itemDef.actions)) {
+            if (act === 'view') continue;
+            const actKey = `${itemKey}:${act}`;
+            const actScope = next[actKey] ?? 'none';
+            if (actScope !== 'none' && SCOPE_RANK[actScope] > SCOPE_RANK[scope]) {
+              if (scope === 'none') { delete next[actKey]; } else { next[actKey] = scope; }
+            }
+          }
+        }
+      }
+      return next;
+    });
   }
 
-  async function savePerms() {
-    setSaving(role); setErr('');
-    const r = await api('PUT', `/api/org/units/${node.id}/permissions`, { for_role: role, perms });
-    setSaving(null);
-    if (!r.ok) { setErr(r.data.error || 'Ошибка'); return; }
-    toast.success('Права сохранены'); load();
+  async function save() {
+    setSaving(true); setErr('');
+    const ruleArr: AccessRule[] = Object.entries(rules)
+      .filter(([k]) => isBlockKey(k))
+      .map(([k, scope]) => { const [item_key, action] = k.split(':'); return { item_key, action, scope }; });
+    const r = await api('PUT', `/api/org/units/${node.id}/access`, { block: activeBlock, rules: ruleArr });
+    setSaving(false);
+    if (!r.ok) { setErr(r.data?.error || 'Ошибка'); return; }
+    toast.success('Права сохранены');
+    setSavedRules(prev => {
+      const next = Object.fromEntries(Object.entries(prev).filter(([k]) => !isBlockKey(k)));
+      return { ...next, ...Object.fromEntries(Object.entries(rules).filter(([k]) => isBlockKey(k))) };
+    });
   }
 
-  const permMap = new Map(perms.map(p => [p.perm_key, p]));
-  const q = search.toLowerCase();
-  const filtered = catalog.filter(b => !q || b.label.toLowerCase().includes(q) || b.rows.some(r => r.label.toLowerCase().includes(q)));
+  async function applyTemplate(tplId: string) {
+    const ok = await showConfirm('Права узла будут заменены правами из шаблона. Продолжить?', { danger: false });
+    if (!ok) return;
+    const r = await api('POST', `/api/access/templates/${tplId}/apply`, { unit_id: node.id });
+    if (!r.ok) { toast.error(r.data?.error || 'Ошибка'); return; }
+    toast.success('Шаблон применён'); setShowApplyTpl(false); loadAll();
+  }
+
+  async function saveAsTemplate() {
+    if (!saveTplName.trim()) return;
+    const r1 = await api('POST', '/api/access/templates', { name: saveTplName.trim() });
+    if (!r1.ok) { toast.error(r1.data?.error || 'Ошибка'); return; }
+    const tplId = r1.data.id;
+    const ruleArr = Object.entries(rules).map(([k, scope]) => { const [item_key, action] = k.split(':'); return { item_key, action, scope }; });
+    if (ruleArr.length > 0) {
+      const r2 = await api('PUT', `/api/access/templates/${tplId}`, { rules: ruleArr });
+      if (!r2.ok) { toast.error('Шаблон создан, но не удалось сохранить правила'); return; }
+    }
+    toast.success('Шаблон создан'); setShowSaveTpl(false); setSaveTplName('');
+    api('GET', '/api/access/templates').then(r2 => { if (r2.ok) setTemplates(r2.data); });
+  }
+
+  const blockItems = Object.entries(catalog).filter(([, def]) => def.block === activeBlock);
+  const allActions = [...new Set(blockItems.flatMap(([, def]) => Object.keys(def.actions)))];
+  allActions.sort((a, b) => a === 'view' ? -1 : b === 'view' ? 1 : a.localeCompare(b));
+
+  function blockHasRules(bk: string) {
+    return Object.keys(catalog).filter(k => catalog[k]?.block === bk).some(ik => Object.keys(rules).some(r => r.startsWith(ik + ':')));
+  }
 
   return (
-    <div>
-      <div style={{ display: 'flex', gap: 8, marginBottom: 12, alignItems: 'center' }}>
-        <button style={{ ...S.btn, ...(role === 'member' ? S.btnPrimary : S.btnSecondary) }} onClick={() => setRole('member')}>Участники</button>
-        <button style={{ ...S.btn, ...(role === 'head' ? S.btnPrimary : S.btnSecondary) }} onClick={() => setRole('head')}>Руководитель</button>
-        {role === 'head' && <span style={{ fontSize: 11, color: 'var(--text-2)' }}>Руководитель всегда получает scope=unit</span>}
-      </div>
-      <input style={{ ...S.input, marginBottom: 12 }} placeholder="Поиск прав…" value={search} onChange={e => setSearch(e.target.value)} />
-      {filtered.map(block => {
-        const blockRows = block.rows.filter(r => !q || r.label.toLowerCase().includes(q));
-        if (blockRows.length === 0) return null;
-        return (
-          <div key={block.key} style={{ marginBottom: 16 }}>
-            <div style={S.sectionTitle}>{block.icon} {block.label}</div>
-            {blockRows.map(row => {
-              if (row.kind === 'action') return null;
-              const entry = permMap.get(row.key);
-              const hasView = !!entry;
-              const hasEdit = entry?.level === 'edit';
-              const scope = entry?.scope ?? 'own';
-              return (
-                <div key={row.key} style={{ ...S.permRow, background: hasView ? 'rgba(2,189,182,0.06)' : undefined }}>
-                  <span style={{ flex: 1, fontSize: 12, color: hasView ? 'var(--text)' : 'var(--text-3)' }}>{row.label}</span>
-                  {canEdit && (
-                    <>
-                      <button style={{ ...S.btn, padding: '2px 8px', fontSize: 11, ...(hasView ? S.btnPrimary : S.btnSecondary) }}
-                        onClick={() => toggle(row.key, 'view')}>Просмотр</button>
-                      <button style={{ ...S.btn, padding: '2px 8px', fontSize: 11, ...(hasEdit ? S.btnPrimary : S.btnSecondary) }}
-                        onClick={() => toggle(row.key, 'edit')}>Редакт.</button>
-                      {hasView && role === 'member' && (
-                        <button style={{ ...S.btn, padding: '2px 8px', fontSize: 11, ...(scope === 'unit' ? { background: '#6366f1', color: '#fff' } : S.btnSecondary) }}
-                          onClick={() => toggleScope(row.key)} title={scope === 'unit' ? 'Видит весь узел' : 'Только своё'}>
-                          {scope === 'unit' ? 'Узел' : 'Своё'}
-                        </button>
-                      )}
-                    </>
-                  )}
-                  {!canEdit && entry && (
-                    <span style={{ fontSize: 11, color: 'var(--text-2)' }}>{entry.level === 'edit' ? 'Редакт.' : 'Просмотр'} · {entry.scope === 'unit' ? 'узел' : 'своё'}</span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        );
-      })}
-      {err && <div style={S.err}>{err}</div>}
-      {canEdit && (
-        <button style={{ ...S.btn, ...S.btnPrimary, marginTop: 8 }} onClick={savePerms} disabled={!!saving}>
-          {saving ? 'Сохраняем…' : 'Сохранить права'}
-        </button>
+    <div style={{ display: 'flex', gap: 16, minHeight: 300, flexDirection: isMobile ? 'column' : 'row' }}>
+      {isMobile ? (
+        <select value={activeBlock} onChange={e => switchBlock(e.target.value)} style={S.select}>
+          {blocks.map(b => <option key={b.key} value={b.key}>{b.icon} {b.label}</option>)}
+        </select>
+      ) : (
+        <div style={{ width: 150, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+          {blocks.map(b => (
+            <button key={b.key}
+              style={{ ...S.btn, textAlign: 'left' as const, padding: '6px 10px', fontSize: 12, width: '100%', display: 'flex', alignItems: 'center', gap: 6, ...(b.key === activeBlock ? S.btnPrimary : S.btnSecondary) }}
+              onClick={() => switchBlock(b.key)}>
+              <span>{b.icon}</span>
+              <span style={{ flex: 1 }}>{b.label}</span>
+              {blockHasRules(b.key) && <span style={{ width: 6, height: 6, borderRadius: '50%', background: b.key === activeBlock ? '#fff' : '#02BDB6', flexShrink: 0 }} />}
+            </button>
+          ))}
+        </div>
       )}
+
+      <div style={{ flex: 1, overflowX: 'auto', minWidth: 0 }}>
+        {blockItems.length === 0 ? (
+          <div style={{ color: 'var(--text-3)', padding: 16, fontSize: 13 }}>Нет пунктов</div>
+        ) : (
+          <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 12 }}>
+            <thead>
+              <tr>
+                <th style={{ textAlign: 'left', padding: '6px 8px', color: 'var(--text-2)', fontWeight: 600, borderBottom: '1px solid var(--border)', minWidth: 160 }}>Пункт</th>
+                {allActions.map(a => (
+                  <th key={a} style={{ padding: '6px 8px', color: 'var(--text-2)', fontWeight: 600, borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' as const, textAlign: 'center' }}>
+                    {ACTION_SHORT[a] ?? a}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {blockItems.map(([itemKey, def]) => (
+                <tr key={itemKey}>
+                  <td style={{ padding: '5px 8px', color: 'var(--text)', fontWeight: 500, borderBottom: '1px solid var(--border)' }}>{def.label}</td>
+                  {allActions.map(a => {
+                    if (!(a in def.actions)) return <td key={a} style={{ padding: '4px 8px', textAlign: 'center', color: 'var(--text-3)', borderBottom: '1px solid var(--border)' }}>—</td>;
+                    const scope = rules[`${itemKey}:${a}`] ?? 'none';
+                    const colorEntry = SCOPE_OPTS.find(o => o.value === scope)!;
+                    return (
+                      <td key={a} style={{ padding: '4px 8px', textAlign: 'center', borderBottom: '1px solid var(--border)' }}>
+                        {canEdit ? (
+                          <select value={scope} onChange={e => setScope(itemKey, a, e.target.value as AccessScope)}
+                            style={{ padding: '3px 5px', fontSize: 11, border: `1px solid ${scope === 'none' ? 'var(--border)' : colorEntry.color}`, borderRadius: 5, background: scope === 'none' ? 'var(--surface-2)' : colorEntry.color + '22', color: scope === 'none' ? 'var(--text-3)' : colorEntry.color, cursor: 'pointer', outline: 'none', fontFamily: 'inherit', fontWeight: 600 }}>
+                            {SCOPE_OPTS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                          </select>
+                        ) : (
+                          <span style={{ color: scope === 'none' ? 'var(--text-3)' : colorEntry.color, fontWeight: 600 }}>{colorEntry.label}</span>
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+
+        {err && <div style={S.err}>{err}</div>}
+
+        {canEdit && (
+          <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' as const, alignItems: 'center' }}>
+            <button style={{ ...S.btn, ...S.btnPrimary }} onClick={save} disabled={saving || !isDirty}>
+              {saving ? 'Сохраняем…' : 'Сохранить'}
+            </button>
+            <div style={{ position: 'relative' }}>
+              <button style={{ ...S.btn, ...S.btnSecondary }} onClick={() => { setShowApplyTpl(v => !v); setShowSaveTpl(false); }}>
+                Применить шаблон…
+              </button>
+              {showApplyTpl && (
+                <div style={{ position: 'absolute', top: '100%', left: 0, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 7, padding: 8, zIndex: 100, minWidth: 200, boxShadow: '0 4px 16px rgba(0,0,0,.12)', marginTop: 2 }}>
+                  {templates.length === 0
+                    ? <div style={{ color: 'var(--text-3)', fontSize: 12, padding: '4px 8px' }}>Шаблонов нет</div>
+                    : templates.map(t => (
+                      <div key={t.id} style={{ padding: '6px 8px', cursor: 'pointer', borderRadius: 5, fontSize: 12, color: 'var(--text)' }}
+                        onMouseEnter={e => (e.currentTarget.style.background = 'var(--surface-2)')}
+                        onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+                        onClick={() => applyTemplate(t.id)}>
+                        {t.name}
+                      </div>
+                    ))
+                  }
+                </div>
+              )}
+            </div>
+            {showSaveTpl ? (
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <input style={{ ...S.input, width: 180, padding: '5px 8px', fontSize: 12 }}
+                  placeholder="Название шаблона…" value={saveTplName}
+                  onChange={e => setSaveTplName(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter') saveAsTemplate(); if (e.key === 'Escape') { setShowSaveTpl(false); setSaveTplName(''); } }}
+                  autoFocus />
+                <button style={{ ...S.btn, ...S.btnPrimary, padding: '5px 10px' }} onClick={saveAsTemplate}>OK</button>
+                <button style={{ ...S.btn, ...S.btnSecondary, padding: '5px 10px' }} onClick={() => { setShowSaveTpl(false); setSaveTplName(''); }}>✕</button>
+              </div>
+            ) : (
+              <button style={{ ...S.btn, ...S.btnSecondary }} onClick={() => { setShowSaveTpl(true); setShowApplyTpl(false); }}>
+                Сохранить как шаблон…
+              </button>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -667,7 +823,7 @@ export default function OrgStructurePage() {
             <MembersTab key={selectedNode.id + '-members'} node={selectedNode} canEdit={canEdit} onRefresh={load} />
           )}
           {activeTab === 'perms' && (
-            <PermsTab key={selectedNode.id + '-perms'} node={selectedNode} canEdit={canEdit} />
+            <AccessTab key={selectedNode.id + '-perms'} node={selectedNode} canEdit={canEdit} />
           )}
         </div>
       ) : (

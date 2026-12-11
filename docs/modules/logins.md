@@ -6,9 +6,9 @@
 Вход сотрудников, личные логины, роли и права, данные сотрудников. Сейчас — вход в рабочее окно; дальше — окно сотрудников для CRM (консультанты в расписании, кассиры, менеджеры).
 
 ## Где код
-- `src/http/auth.ts` — `makeToken`, `getSession`, `requireAuth`, `requireAdmin`; `getSessionWithPerms` (кэш 30 с); `requirePerm` (type predicate); `can`, `seeAll`; `invalidatePositionCache`; cookie `swtoken`; Bearer для iframe
-- `src/http/staff.ts` — CRUD сотрудников + должностей + логи входов; `/api/staff/*` и `/api/positions/*`; `requireStaffAccess` (settings.staff для не-админа); `permsNotWider`, `auditLog`
-- `src/core/permissions.ts` — `PERM_CATALOG` (10 блоков, формат `block.row`); `POSITION_PRESETS` (7 должностей); `TAB_BLOCK`; хелперы `e()`/`v()`
+- `src/http/auth.ts` — `makeToken`, `getSession`, `requireAuth`, `requireAdmin`; `getSessionWithPerms` (кэш 30 с); `requirePerm` (type predicate); `can`, `seeAll`; `invalidatePositionCache`; cookie `swtoken`; Bearer для iframe; **v3**: `checkV3Available`, `canDo`, `scopeOfAction`, `accessFilter`, `requireDo`, `session.access/subordinates` **(task 140.3)**
+- `src/http/staff.ts` — CRUD сотрудников + должностей + логи входов; `/api/staff/*` и `/api/positions/*`; `requireStaffAccess` (settings.staff для не-админа); `permsNotWider`, `auditLog`; **v3**: `/api/access/catalog`, `/api/org/units/:id/access`, `/api/staff/:id/access`, `/api/access/templates`, `/api/settings/cities`, `/api/org/access/:userId` **(task 140.3)**
+- `src/core/permissions.ts` — `PERM_CATALOG` (10 блоков, формат `block.row`); `POSITION_PRESETS` (7 должностей); `TAB_BLOCK`; хелперы `e()`/`v()`; **v3**: `ACCESS_CATALOG` (25 действий), `ACCESS_BLOCKS` (12 блоков), `AccessAction`, `AccessScope`, `LEGACY_TO_V3` **(task 140.3)**
 - `src/index.ts` — `seedPositionPresets()` при старте; `cleanLegacyPermKeys()` убирает старые `tab:*`/`cashier:*`
 - `src/http/shell.ts` — `/login`; вход→`app_login_log`/`last_login_at`; `window.SW_PERMS`; вкладка «Настройки» видна если есть `settings.*`
 - `public/shell-app.js` — `TAB_BLOCK`, `canTab()` (префиксный поиск по блоку), `applyPermissions()`
@@ -28,6 +28,10 @@
 - `app_org_units` — id, parent_id, kind (root/department/branch/group), name, short_name, branch_id, head_user_id, is_archived **(task 140.2)**
 - `app_org_unit_members` — (unit_id, user_id) **(task 140.2)**
 - `app_org_unit_permissions` — (unit_id, for_role, perm_key, level, scope) **(task 140.2)**
+- `app_org_unit_access` — (unit_id, item_key, action, scope) — права узла структуры v3 **(task 140.3, SQL-140.3)**
+- `app_user_access` — (user_id, item_key, action, scope) — личные переопределения v3 **(task 140.3, SQL-140.3)**
+- `app_access_templates` / `app_access_template_rules` — шаблоны доступов v3 **(task 140.3, SQL-140.3)**
+- `crm_cities` — id, name — справочник городов **(task 140.3, SQL-140.3)**
 
 ## Ключевые решения
 - **Мобильная версия — сразу в каждой задаче (04.11.2026)**, если у модуля появится интерфейс: новый экран сразу верстается под телефон, планшет и компьютер.
@@ -55,6 +59,48 @@
 - **Пerm-ключи формата `block.row` (task 56):** `manager.tasks`, `clients.phone`, `kassa.sale` и т.д. Для новой вкладки/отчёта/действия — ОБЯЗАТЕЛЬНО добавить в `PERM_CATALOG` (src/core/permissions.ts) и в пресеты нужных должностей. Серверные проверки: `const session = await getSessionWithPerms(req); if (!requirePerm(req, res, 'block.row', 'edit', session)) return;` (тип `session` автоматически сужается до `ExtendedSession` после проверки).
 
 ## Сделано
+
+### 11.12.2026 · task 140.3 · Доступы v3: движок, API, UI таблицы прав, города
+
+**`src/core/permissions.ts`** (ч.1):
+- `AccessAction` (25 значений: view, create, edit, post, delete, approve, unpost, stage, print, export, money, contacts, documents, discount, bonus, minus, backdate, reschedule, attend, shift, import, assign, lost, passwords).
+- `AccessScope` = `'none'|'own'|'branch'|'city'|'network'`.
+- `ACCESS_BLOCKS` (12 блоков: kassa, finance, bp, sklad, clients, funnel, schedule, measure, manager, reports, settings, other).
+- `ACCESS_CATALOG` — полный справочник пунктов; каждый пункт: `{label, block, actions: Partial<Record<AccessAction,string>>, owner?}`.
+- `LEGACY_TO_V3` — маппинг 29 старых `perm_key` → новые `{item, action}` для обратной совместимости.
+
+**`src/http/auth.ts`** (ч.2):
+- `checkV3Available()` — runtime-детектор выполнения SQL-140.3 (ловит pg error 42P01).
+- `canDo(session, item, action)`, `scopeOfAction(session, item, action)`, `accessFilter(session, item)`, `requireDo(req, res, item, action)`.
+- `session.access` — карта `{item_key → {action → AccessScope}}` из `app_org_unit_access` + `app_user_access`; заполняется в `getSessionWithPerms` если SQL-140.3 выполнен.
+- `session.subordinates` — список user_id подчинённых через `app_org_unit_members`.
+- `can()` сохраняет старый путь (session.perms) + fallback через `LEGACY_TO_V3` для 191 существующего вызова.
+
+**`src/http/staff.ts`** (ч.3) — новые эндпоинты:
+- `GET /api/access/catalog` → `{blocks, items}`.
+- `GET/PUT /api/org/units/:id/access` — правила узла (PUT заменяет весь блок).
+- `GET/PUT/DELETE /api/staff/:id/access` — личные переопределения (PUT = upsert, DELETE без body = все).
+- `GET/POST/PUT/DELETE /api/access/templates` + `POST /api/access/templates/:id/apply`.
+- `GET/POST/PUT/DELETE /api/settings/cities`.
+- `GET /api/org/access/:userId` → `{user, in_structure, items}` (structure+own+effective на каждое действие).
+
+**`kviz/client/src/pages/crm/OrgStructurePage.tsx`** (ч.4):
+- Старый `PermsTab` заменён на `AccessTab`: загружает все правила узла, левая колонка 12 блоков, правая — таблица пункт × действие × охват.
+- «Не шире просмотра»: при изменении охвата автоматически поднимает view или зажимает остальные.
+- Грязный флаг на блок, `switchBlock()` со `showConfirm`; «Сохранить блок», «Сохранить как шаблон», «Применить шаблон».
+- На телефоне блок-селектор становится `<select>`.
+
+**`kviz/client/src/pages/crm/StaffPage.tsx`** (ч.5):
+- Новый `StaffAccessTab`: два источника (структурный + личный); немедленное сохранение при смене dropdown.
+- Структурный охват показан серым; личное переопределение — цветным + кнопка ↺ откат.
+- «Как в структуре» = DELETE личного переопределения.
+- В `StaffDetail` кнопки «Доступ v3» / «Права» (legacy); по умолчанию v3 если сотрудник есть в структуре.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`** (ч.8):
+- `CitiesSection` — CRUD справочника городов (`GET/POST/PUT/DELETE /api/settings/cities`).
+- Пункт «Города» в группе «studio» меню Настроек (permKey `settings.cities`, Icon MapPin).
+
+⚠️ **Перед деплоем необходим SQL-140.3** (таблицы `app_org_unit_access`, `app_user_access`, `app_access_templates`, `app_access_template_rules`, `crm_cities`). До его выполнения все v3-эндпоинты отвечают 503; `can()` и оболочка работают на старых правах.
 
 ### 11.12.2026 · task 140.2.2 · Структура компании: удаление, архив, выбор филиала
 

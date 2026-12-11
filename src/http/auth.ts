@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import express from 'express';
 import { supabase } from '../db/supabase';
 import { env } from '../config';
+import { ACCESS_CATALOG, AccessScope, AccessAction, LEGACY_TO_V3 } from '../core/permissions';
 
 export const COOKIE_NAME  = 'swtoken';
 export const COOKIE_MAX_S = 30 * 86400;
@@ -31,6 +32,9 @@ export interface ExtendedSession extends TokenPayload {
   head_of: string[];      // legacy dept heads (kept for transitional compat)
   branches: string[] | 'all'; // branch ids accessible
   units: Array<{ id: string; path: string; is_head: boolean }>; // org tree units
+  // v3 access (populated when SQL-140.3 is executed and user is in org tree)
+  access: Record<string, Record<string, { scope: AccessScope; branches: string[] | 'all' }>>;
+  subordinates: string[]; // user IDs of subordinates (all subtree members when user is head)
 }
 
 // ── Org tree cache ──────────────────────────────────────────────────────────────
@@ -81,6 +85,121 @@ function unitBranches(unitId: string, nodes: Map<string, OrgNode>): string[] | '
     cur = p.parent_id;
   }
   return 'all';
+}
+
+// ── v3 access helpers ──────────────────────────────────────────────────────────
+
+let _v3Available: boolean | null = null;
+
+export async function checkV3Available(): Promise<boolean> {
+  if (_v3Available !== null) return _v3Available;
+  try {
+    const { error } = await supabase.from('app_org_unit_access').select('unit_id').limit(0);
+    if (error?.code === '42P01') {
+      console.warn('[auth] SQL-140.3 не выполнен, работаем по правам 140.2');
+      _v3Available = false;
+    } else {
+      _v3Available = true;
+    }
+  } catch { _v3Available = false; }
+  return _v3Available;
+}
+
+export function resetV3Cache(): void { _v3Available = null; _cityExpanded = null; }
+
+let _cityExpanded: { map: Map<string, string[]>; exp: number } | null = null;
+
+async function cityExpandBranches(branchIds: string[] | 'all'): Promise<string[] | 'all'> {
+  if (branchIds === 'all') return 'all';
+  if (branchIds.length === 0) return [];
+  if (!_cityExpanded || Date.now() >= _cityExpanded.exp) {
+    const { data } = await supabase.from('crm_branches').select('id, city_id').not('city_id', 'is', null);
+    const byCity = new Map<string, string[]>();
+    const branchToCity = new Map<string, string>();
+    for (const r of (data || []) as any[]) {
+      if (!r.city_id) continue;
+      branchToCity.set(r.id as string, r.city_id as string);
+      if (!byCity.has(r.city_id)) byCity.set(r.city_id, []);
+      byCity.get(r.city_id)!.push(r.id as string);
+    }
+    const expanded = new Map<string, string[]>();
+    for (const [bid, cid] of branchToCity) expanded.set(bid, byCity.get(cid) ?? [bid]);
+    _cityExpanded = { map: expanded, exp: Date.now() + 60_000 };
+  }
+  const result = new Set<string>();
+  for (const bid of branchIds) {
+    const city = _cityExpanded.map.get(bid);
+    if (city) city.forEach(b => result.add(b));
+    else result.add(bid);
+  }
+  return [...result];
+}
+
+export function scopeRank(scope: AccessScope): number {
+  switch (scope) {
+    case 'none':    return 0;
+    case 'own':     return 1;
+    case 'branch':  return 2;
+    case 'city':    return 3;
+    case 'network': return 4;
+    default:        return 0;
+  }
+}
+
+function mergeAccessEntry(
+  access: Record<string, Record<string, { scope: AccessScope; branches: string[] | 'all' }>>,
+  item: string, action: string,
+  scope: AccessScope, branches: string[] | 'all',
+): void {
+  if (!access[item]) access[item] = {};
+  const ex = access[item][action];
+  if (!ex) { access[item][action] = { scope, branches }; return; }
+  const maxScope = scopeRank(scope) > scopeRank(ex.scope) ? scope : ex.scope;
+  let newBranches: string[] | 'all';
+  if (branches === 'all' || ex.branches === 'all') newBranches = 'all';
+  else newBranches = [...new Set([...ex.branches, ...branches])];
+  access[item][action] = { scope: maxScope, branches: newBranches };
+}
+
+export function canDo(session: ExtendedSession | null, item: string, action: AccessAction, minScope: AccessScope = 'own'): boolean {
+  if (!session) return false;
+  if (session.role === 'admin') return true;
+  const a = session.access[item]?.[action];
+  if (!a) return false;
+  return scopeRank(a.scope) >= scopeRank(minScope);
+}
+
+export function scopeOfAction(session: ExtendedSession | null, item: string, action: AccessAction): AccessScope {
+  if (!session) return 'none';
+  if (session.role === 'admin') return 'network';
+  return (session.access[item]?.[action]?.scope) ?? 'none';
+}
+
+export function accessFilter(
+  session: ExtendedSession,
+  item: string,
+  action: AccessAction,
+): { all: true } | { branchIds: string[]; ownerIds: string[] | null } {
+  if (session.role === 'admin') return { all: true };
+  const a = session.access[item]?.[action];
+  if (!a || a.scope === 'none') return { branchIds: [], ownerIds: null };
+  if (a.scope === 'network' || a.branches === 'all') return { all: true };
+  if (a.scope === 'own') return { branchIds: a.branches as string[], ownerIds: [session.id, ...session.subordinates] };
+  return { branchIds: a.branches as string[], ownerIds: null };
+}
+
+export function requireDo(
+  req: express.Request, res: express.Response,
+  item: string, action: AccessAction,
+  session: ExtendedSession | null,
+): session is ExtendedSession {
+  if (!session) { res.status(401).json({ error: 'Unauthorized' }); return false; }
+  if (canDo(session, item, action)) return true;
+  const itemDef = ACCESS_CATALOG[item];
+  const actionLabel = itemDef?.actions[action as AccessAction] ?? action;
+  const itemLabel = itemDef?.label ?? item;
+  res.status(403).json({ error: `Нет доступа: ${actionLabel} — ${itemLabel}` });
+  return false;
 }
 
 export function buildUnitPath(unitId: string, nodes: Map<string, OrgNode>): string {
@@ -203,6 +322,8 @@ export async function getSessionWithPerms(req: express.Request): Promise<Extende
   let head_of: string[] = [];
   let branches: string[] | 'all' = Boolean(user.all_branches) ? 'all' : [];
   let units: Array<{ id: string; path: string; is_head: boolean }> = [];
+  let access: Record<string, Record<string, { scope: AccessScope; branches: string[] | 'all' }>> = {};
+  let subordinates: string[] = [];
 
   if (base.role !== 'admin') {
     // Load org tree and check if user is in it
@@ -264,6 +385,74 @@ export async function getSessionWithPerms(req: express.Request): Promise<Extende
       }
       branches = allBranchesFlag ? 'all' : allOwnBranches;
 
+      // ── v3 access ─────────────────────────────────────────────────────────
+      if (await checkV3Available()) {
+        const [v3Res, memberAllRes] = await Promise.all([
+          supabase.from('app_org_unit_access').select('unit_id, item_key, action, scope').in('unit_id', allUnitIds),
+          headUnitIds.length > 0
+            ? supabase.from('app_org_unit_members').select('unit_id, user_id')
+            : Promise.resolve({ data: [] }),
+        ]);
+
+        // Build access from unit rules
+        for (const rule of (v3Res.data || []) as any[]) {
+          const ruleScope = rule.scope as AccessScope;
+          const ub = unitBranches(rule.unit_id as string, orgNodes);
+          let ruleBranches: string[] | 'all';
+          if (ruleScope === 'network') ruleBranches = 'all';
+          else if (ruleScope === 'city') ruleBranches = await cityExpandBranches(ub === 'all' ? 'all' : ub);
+          else ruleBranches = ub;
+          mergeAccessEntry(access, rule.item_key as string, rule.action as string, ruleScope, ruleBranches);
+        }
+
+        // Apply "not wider than view" rule
+        for (const item of Object.keys(access)) {
+          const viewScope = access[item]['view']?.scope;
+          if (!viewScope || viewScope === 'network') continue;
+          for (const action of Object.keys(access[item])) {
+            if (action === 'view') continue;
+            const a = access[item][action];
+            if (a && scopeRank(a.scope) > scopeRank(viewScope)) {
+              access[item][action] = { ...a, scope: viewScope };
+            }
+          }
+        }
+
+        // Apply personal overrides
+        const { data: personalRules } = await supabase
+          .from('app_user_access').select('item_key, action, scope').eq('user_id', base.id);
+        const userOwnBranches: string[] | 'all' = Boolean(user.all_branches) ? 'all' : userBranchIds;
+        for (const rule of (personalRules || []) as any[]) {
+          const pScope = rule.scope as AccessScope;
+          if (!access[rule.item_key]) access[rule.item_key] = {};
+          let pBranches: string[] | 'all';
+          if (pScope === 'none') pBranches = [];
+          else if (pScope === 'network') pBranches = 'all';
+          else if (pScope === 'city') pBranches = await cityExpandBranches(userOwnBranches === 'all' ? 'all' : userOwnBranches);
+          else pBranches = userOwnBranches === 'all' ? 'all' : userOwnBranches;
+          access[rule.item_key as string][rule.action as string] = { scope: pScope, branches: pBranches };
+        }
+
+        // Compute subordinates (members of entire subtree of head units)
+        if (headUnitIds.length > 0) {
+          const membersByUnit = new Map<string, string[]>();
+          for (const r of (memberAllRes.data || []) as any[]) {
+            if (!membersByUnit.has(r.unit_id)) membersByUnit.set(r.unit_id, []);
+            membersByUnit.get(r.unit_id)!.push(r.user_id as string);
+          }
+          const subSet = new Set<string>();
+          const dfsSubtree = (nodeId: string) => {
+            const node = orgNodes.get(nodeId);
+            if (!node || node.is_archived) return;
+            for (const m of (membersByUnit.get(nodeId) ?? [])) { if (m !== base.id) subSet.add(m); }
+            if (node.head_user_id && node.head_user_id !== base.id) subSet.add(node.head_user_id);
+            for (const childId of node.children) dfsSubtree(childId);
+          };
+          for (const hid of headUnitIds) dfsSubtree(hid);
+          subordinates = [...subSet];
+        }
+      }
+
     } else {
       // ── Transitional mode: position/dept-based (old system) ───────────────────
       let rows: Array<{ perm_key: string; level: string; see_all: boolean; scope?: string | null }> | null = null;
@@ -316,6 +505,8 @@ export async function getSessionWithPerms(req: express.Request): Promise<Extende
     head_of,
     branches,
     units,
+    access,
+    subordinates,
   };
   permCache.set(base.id, { session: extended, exp: Date.now() + 30_000 });
   return extended;
@@ -348,21 +539,46 @@ export function requirePerm(
 export function can(session: ExtendedSession | null, permKey: string, level: 'view' | 'edit' = 'view'): boolean {
   if (!session) return false;
   if (session.role === 'admin') return true;
+  // Fast path: old perms (transitional mode users have session.perms populated)
   const p = session.perms[permKey];
-  if (!p) return false;
-  return level === 'view' ? true : p.level === 'edit';
+  if (p) return level === 'view' ? true : p.level === 'edit';
+  // v3 fallback for new-system users
+  if (Object.keys(session.access).length === 0) return false;
+  const direct = session.access[permKey];
+  if (direct) {
+    if (level === 'view') return !!(direct['view'] && direct['view'].scope !== 'none');
+    return ['create', 'edit', 'post'].some(a => { const e = direct[a]; return e && e.scope !== 'none'; });
+  }
+  const mapping = LEGACY_TO_V3[permKey];
+  if (!mapping) return false;
+  const itemAccess = session.access[mapping.item];
+  if (!itemAccess) return false;
+  const actions = level === 'view' ? mapping.viewActions : mapping.editActions;
+  return actions.some(a => { const e = itemAccess[a]; return e && e.scope !== 'none'; });
 }
 
 export function seeAll(session: ExtendedSession | null, permKey: string): boolean {
   if (!session) return false;
   if (session.role === 'admin') return true;
-  return Boolean(session.perms[permKey]?.see_all);
+  if (session.perms[permKey]) return Boolean(session.perms[permKey].see_all);
+  if (Object.keys(session.access).length === 0) return false;
+  const item = ACCESS_CATALOG[permKey] ? permKey : LEGACY_TO_V3[permKey]?.item;
+  if (!item) return false;
+  const sc = scopeOfAction(session, item, 'view');
+  return sc === 'branch' || sc === 'city' || sc === 'network';
 }
 
 export function scopeOf(session: ExtendedSession | null, permKey: string): 'own' | 'branch' | 'all' | 'unit' {
   if (!session) return 'own';
   if (session.role === 'admin') return 'all';
-  return session.perms[permKey]?.scope ?? 'branch';
+  if (session.perms[permKey]) return session.perms[permKey].scope ?? 'branch';
+  if (Object.keys(session.access).length === 0) return 'own';
+  const item = ACCESS_CATALOG[permKey] ? permKey : LEGACY_TO_V3[permKey]?.item;
+  if (!item) return 'own';
+  const sc = scopeOfAction(session, item, 'view');
+  if (sc === 'network' || sc === 'city') return 'all';
+  if (sc === 'branch') return 'branch';
+  return 'own';
 }
 
 export function allowedBranches(session: ExtendedSession, permKey: string): string[] | 'all' {

@@ -26,7 +26,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   Palette, Cpu, CalendarDays, Monitor, Ticket, Sparkles, Tag, Package, Truck,
   CreditCard, Banknote, Filter, Megaphone, XCircle, Hash, CheckSquare,
-  MessageSquare, Users, CalendarCheck, BarChart2, Layers, Laptop, Link, Phone, Activity, User, Building2, Lock, RefreshCw, Shield, Receipt, Wrench,
+  MessageSquare, Users, CalendarCheck, BarChart2, Layers, Laptop, Link, Phone, Activity, User, Building2, Lock, RefreshCw, Shield, Receipt, Wrench, MapPin,
 } from 'lucide-react';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -43,7 +43,7 @@ interface PromoCode { id: string; code: string; discount_type: string; discount_
 interface PaymentMethod { id: string; name: string; kind: string; is_system: boolean; is_active: boolean; sort: number }
 interface AdSource { id: string; name: string; requires_referrer: boolean; is_active: boolean; sort: number }
 
-type Section = 'profile' | 'appearance' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security';
+type Section = 'profile' | 'appearance' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -5359,6 +5359,7 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
   ]},
   { id: 'studio', label: 'Студия',        sections: [
     { id: 'branch',   label: 'Филиал',                 Icon: Building2,    permKey: 'settings.branch' },
+    { id: 'cities',   label: 'Города',                 Icon: MapPin,       permKey: 'settings.cities' },
     { id: 'devices',  label: 'Аппараты',               Icon: Cpu,          permKey: 'settings.devices' },
     { id: 'classes',  label: 'Занятия и расписание',   Icon: CalendarDays, permKey: 'settings.classes' },
     { id: 'tv',       label: 'ТВ-экран',               Icon: Monitor,      permKey: 'settings.tv' },
@@ -5647,6 +5648,84 @@ const TZ_OPTIONS = [
   { value: 'Asia/Oral',          label: 'UTC+5 · Уральск (Asia/Oral)' },
   { value: 'Asia/Qostanay',      label: 'UTC+5 · Костанай (Asia/Qostanay)' },
 ];
+
+// ── Cities Section ─────────────────────────────────────────────────────────────
+
+interface City { id: string; name: string }
+
+function CitiesSection() {
+  const [cities, setCities] = useState<City[]>([]);
+  const [err, setErr] = useState('');
+  const [newName, setNewName] = useState('');
+  const [editing, setEditing] = useState<City | null>(null);
+  const [editName, setEditName] = useState('');
+
+  async function load() {
+    const { ok, data } = await api('GET', '/api/settings/cities');
+    if (ok && Array.isArray(data)) setCities(data);
+  }
+  useEffect(() => { load(); }, []);
+
+  async function create() {
+    if (!newName.trim()) return;
+    const { ok, data } = await api('POST', '/api/settings/cities', { name: newName.trim() });
+    if (!ok) { setErr((data as { error?: string })?.error ?? 'Ошибка'); return; }
+    setNewName(''); load();
+  }
+
+  async function save() {
+    if (!editing) return;
+    const { ok, data } = await api('PUT', `/api/settings/cities/${editing.id}`, { name: editName.trim() });
+    if (!ok) { setErr((data as { error?: string })?.error ?? 'Ошибка'); return; }
+    setEditing(null); load();
+  }
+
+  async function del(id: string, name: string) {
+    if (!await showConfirm(`Удалить город «${name}»?`)) return;
+    const { ok, data } = await api('DELETE', `/api/settings/cities/${id}`);
+    if (!ok) { setErr((data as { error?: string })?.error ?? 'Нельзя удалить: город используется в филиалах'); return; }
+    load();
+  }
+
+  return (
+    <div style={S.section}>
+      <p style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 12 }}>
+        Города используются для расширения прав по городу: сотрудник с охватом «Город» видит данные всех филиалов своего города.
+      </p>
+      {err && <div style={S.errBox}>{err}<button style={{ marginLeft: 8, background: 'none', border: 'none', cursor: 'pointer' }} onClick={() => setErr('')}>✕</button></div>}
+      <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+        <input style={{ ...S.inp, flex: 1 }} placeholder="Название города" value={newName}
+          onChange={e => setNewName(e.target.value)} onKeyDown={e => e.key === 'Enter' && create()} />
+        <button style={S.addBtn} onClick={create}>+ Город</button>
+      </div>
+      <div style={S.list}>
+        {cities.map(c => (
+          <div key={c.id} style={S.row}>
+            {editing?.id === c.id ? (
+              <>
+                <input style={{ ...S.inp, flex: 1 }} value={editName} onChange={e => setEditName(e.target.value)}
+                  autoFocus onKeyDown={e => e.key === 'Enter' && save()} />
+                <div style={S.rowActions}>
+                  <button style={S.editBtn} onClick={save}>Сохранить</button>
+                  <button style={S.editBtn} onClick={() => setEditing(null)}>Отмена</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <span style={{ fontSize: 13, color: 'var(--text)' }}>{c.name}</span>
+                <div style={S.rowActions}>
+                  <button style={S.editBtn} onClick={() => { setEditing(c); setEditName(c.name); }}>Изменить</button>
+                  <button style={S.delBtn} onClick={() => del(c.id, c.name)}>Удалить</button>
+                </div>
+              </>
+            )}
+          </div>
+        ))}
+        {cities.length === 0 && <div style={S.empty}>Города не заданы</div>}
+      </div>
+    </div>
+  );
+}
 
 function BranchSection() {
   const [branch, setBranch]   = useState<Record<string, unknown>>({});
@@ -5956,6 +6035,7 @@ export default function SettingsPage() {
         {section === 'sources'    && <AdSourcesSection />}
         {section === 'classes'    && <ClassesSection />}
         {section === 'branch'     && <BranchSection />}
+        {section === 'cities'     && <CitiesSection />}
         {section === 'service'    && <ServiceSection />}
         {section === 'finance'    && <FinanceSection />}
         {section === 'funnels'    && <FunnelsSection />}

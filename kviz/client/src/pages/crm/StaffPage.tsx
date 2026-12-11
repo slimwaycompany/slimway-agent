@@ -1,5 +1,6 @@
 ﻿import { useState, useEffect, useCallback, useMemo } from 'react';
 import { toast } from '../../lib/toast';
+import { showConfirm } from '../../lib/confirm';
 import { useRole } from '../../lib/permContext';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -26,6 +27,34 @@ interface PermBlock { key: string; label: string; icon: string; rows: PermRow[] 
 interface LoginLogEntry { id: string; ok: boolean; reason: string | null; ip: string; user_agent: string; created_at: string }
 
 type PermMap = Record<string, { level: 'view' | 'edit'; see_all: boolean; scope: 'own' | 'branch' | 'all' } | undefined>;
+
+type V3Scope = 'none' | 'own' | 'branch' | 'city' | 'network';
+interface V3BlockDef { key: string; label: string; icon: string }
+interface V3ItemDef { label: string; block: string; actions: Record<string, string> }
+interface OrgAccessData {
+  user: { id: string; display_name: string; role: string };
+  in_structure: boolean;
+  items: Record<string, Record<string, { structure: { scope: V3Scope; sources: string[] } | null; own: V3Scope | null; effective: V3Scope }>>;
+}
+
+const ACTION_SHORT: Record<string, string> = {
+  view: 'Видеть', create: 'Создать', edit: 'Изменить', post: 'Провести', delete: 'Удалить',
+  approve: 'Утвердить', unpost: 'Распровести', stage: 'Статус', print: 'Печать', export: 'Экспорт',
+  money: 'Суммы', contacts: 'Контакты', documents: 'Документы', discount: 'Скидка',
+  bonus: 'Бонус', minus: 'Минус', backdate: 'Задним ч.', reschedule: 'Перенос',
+  attend: 'Отметить', shift: 'Смена', import: 'Импорт', assign: 'Назначить',
+  lost: 'Потерянные', passwords: 'Пароли',
+};
+
+const V3_SCOPE_OPTS: { value: V3Scope | 'structure'; label: string; color: string }[] = [
+  { value: 'structure', label: 'Как в структуре', color: 'var(--text-3)' },
+  { value: 'none', label: 'Нет — запрещено', color: '#ef4444' },
+  { value: 'own', label: 'Личное', color: '#3b82f6' },
+  { value: 'branch', label: 'Филиал', color: '#22c55e' },
+  { value: 'city', label: 'Город', color: '#8b5cf6' },
+  { value: 'network', label: 'Сеть', color: '#f97316' },
+];
+const V3_SCOPE_RANK: Record<V3Scope, number> = { none: 0, own: 1, branch: 2, city: 3, network: 4 };
 
 async function api(method: string, url: string, body?: unknown) {
   const opts: RequestInit = { method, credentials: 'include' };
@@ -386,6 +415,182 @@ function PositionDetail({ pos, catalog, allPositions, onRefresh, onClose }: {
   );
 }
 
+// ── Staff v3 access tab ────────────────────────────────────────────────────────
+
+function StaffAccessTab({ memberId }: { memberId: string }) {
+  const [blocks, setBlocks] = useState<V3BlockDef[]>([]);
+  const [catalog, setCatalog] = useState<Record<string, V3ItemDef>>({});
+  const [activeBlock, setActiveBlock] = useState('');
+  const [accessData, setAccessData] = useState<OrgAccessData | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [isMobile, setIsMobile] = useState(window.innerWidth <= 640);
+
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth <= 640);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const loadAccess = useCallback(async () => {
+    setLoading(true);
+    const r = await api('GET', `/api/org/access/${memberId}`);
+    setLoading(false);
+    if (r.ok) setAccessData(r.data as OrgAccessData);
+  }, [memberId]);
+
+  useEffect(() => {
+    api('GET', '/api/access/catalog').then(r => {
+      if (r.ok) {
+        setBlocks(r.data.blocks);
+        setCatalog(r.data.items);
+        if (r.data.blocks.length > 0) setActiveBlock(r.data.blocks[0].key);
+      }
+    });
+    loadAccess();
+  }, [loadAccess]);
+
+  async function setOwnScope(itemKey: string, action: string, scope: V3Scope | 'structure') {
+    if (scope === 'structure') {
+      await api('DELETE', `/api/staff/${memberId}/access`, { item_key: itemKey, action });
+    } else {
+      await api('PUT', `/api/staff/${memberId}/access`, { item_key: itemKey, action, scope });
+    }
+    loadAccess();
+  }
+
+  async function rollbackBlock() {
+    const blockLabel = blocks.find(b => b.key === activeBlock)?.label ?? activeBlock;
+    const ok = await showConfirm(`Откатить все личные права блока «${blockLabel}» к структуре?`, { danger: true });
+    if (!ok) return;
+    const bItems = Object.keys(catalog).filter(k => catalog[k]?.block === activeBlock);
+    for (const ik of bItems) await api('DELETE', `/api/staff/${memberId}/access`, { item_key: ik });
+    loadAccess();
+  }
+
+  async function rollbackAll() {
+    const ok = await showConfirm('Откатить все личные права к структуре?', { danger: true });
+    if (!ok) return;
+    await api('DELETE', `/api/staff/${memberId}/access`);
+    loadAccess();
+  }
+
+  if (!accessData) return <div style={{ color: 'var(--text-3)', padding: 12, fontSize: 13 }}>Загрузка…</div>;
+
+  if (!accessData.in_structure) {
+    return <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 8, padding: '10px 14px', fontSize: 13, color: '#92400e' }}>
+      Сотрудник не добавлен ни в один узел структуры — права задаются вручную во вкладке «Права».
+    </div>;
+  }
+
+  // Counter
+  const ownEntries = Object.entries(accessData.items).flatMap(([ik, actions]) =>
+    Object.entries(actions).filter(([, v]) => v.own !== null).map(([action, v]) => ({ ik, action, v }))
+  );
+  const expanded = ownEntries.filter(({ v }) => {
+    const ss = v.structure?.scope ?? 'none';
+    const os = v.own!;
+    return V3_SCOPE_RANK[os] > V3_SCOPE_RANK[ss] && os !== 'none';
+  }).length;
+  const restricted = ownEntries.filter(({ v }) => {
+    const ss = v.structure?.scope ?? 'none';
+    const os = v.own!;
+    return V3_SCOPE_RANK[os] < V3_SCOPE_RANK[ss] || (os === 'none' && ss !== 'none');
+  }).length;
+
+  const blockItems = Object.entries(catalog).filter(([, def]) => def.block === activeBlock);
+  const allActions = [...new Set(blockItems.flatMap(([, def]) => Object.keys(def.actions)))];
+  allActions.sort((a, b) => a === 'view' ? -1 : b === 'view' ? 1 : a.localeCompare(b));
+
+  function blockHasOwn(bk: string) {
+    return Object.keys(catalog).filter(k => catalog[k]?.block === bk)
+      .some(ik => Object.values(accessData.items[ik] ?? {}).some(v => v.own !== null));
+  }
+
+  return (
+    <div>
+      {ownEntries.length > 0 && (
+        <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10, padding: '6px 10px', background: 'var(--surface-2)', borderRadius: 6 }}>
+          Своих прав: {ownEntries.length}{(expanded > 0 || restricted > 0) ? ` (${[expanded > 0 ? `${expanded} расширяют` : '', restricted > 0 ? `${restricted} сужают` : ''].filter(Boolean).join(', ')})` : ''}
+        </div>
+      )}
+      <div style={{ display: 'flex', gap: 16, minHeight: 200, flexDirection: isMobile ? 'column' : 'row' }}>
+        {isMobile ? (
+          <select value={activeBlock} onChange={e => setActiveBlock(e.target.value)} style={S.select}>
+            {blocks.map(b => <option key={b.key} value={b.key}>{b.icon} {b.label}</option>)}
+          </select>
+        ) : (
+          <div style={{ width: 150, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+            {blocks.map(b => (
+              <button key={b.key}
+                style={{ ...S.btn, textAlign: 'left' as const, padding: '6px 10px', fontSize: 12, width: '100%', display: 'flex', alignItems: 'center', gap: 6, ...(b.key === activeBlock ? S.btnPrimary : S.btnSecondary) }}
+                onClick={() => setActiveBlock(b.key)}>
+                <span>{b.icon}</span>
+                <span style={{ flex: 1 }}>{b.label}</span>
+                {blockHasOwn(b.key) && <span style={{ width: 6, height: 6, borderRadius: '50%', background: b.key === activeBlock ? '#fff' : '#f97316', flexShrink: 0 }} />}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div style={{ flex: 1, overflowX: 'auto', minWidth: 0 }}>
+          {loading && <div style={{ fontSize: 11, color: 'var(--text-3)', marginBottom: 4 }}>Обновление…</div>}
+          <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 12 }}>
+            <thead>
+              <tr>
+                <th style={{ textAlign: 'left', padding: '5px 8px', color: 'var(--text-2)', fontWeight: 600, borderBottom: '1px solid var(--border)', minWidth: 140 }}>Пункт</th>
+                {allActions.map(a => (
+                  <th key={a} style={{ padding: '5px 8px', color: 'var(--text-2)', fontWeight: 600, borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' as const, textAlign: 'center' }}>
+                    {ACTION_SHORT[a] ?? a}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {blockItems.map(([itemKey, def]) => (
+                <tr key={itemKey}>
+                  <td style={{ padding: '4px 8px', color: 'var(--text)', fontWeight: 500, borderBottom: '1px solid var(--border)', fontSize: 11 }}>{def.label}</td>
+                  {allActions.map(a => {
+                    if (!(a in def.actions)) return <td key={a} style={{ padding: '4px 6px', textAlign: 'center', color: 'var(--text-3)', borderBottom: '1px solid var(--border)' }}>—</td>;
+                    const cell = accessData.items[itemKey]?.[a];
+                    const structScope = cell?.structure?.scope ?? 'none';
+                    const ownScope = cell?.own ?? null;
+                    const sources = cell?.structure?.sources ?? [];
+                    const ownEntry = ownScope !== null ? V3_SCOPE_OPTS.find(o => o.value === ownScope) : null;
+                    return (
+                      <td key={a} style={{ padding: '3px 6px', textAlign: 'center', borderBottom: '1px solid var(--border)' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
+                          <span title={sources.join('\n')} style={{ fontSize: 10, color: 'var(--text-3)', cursor: sources.length > 0 ? 'help' : 'default', fontWeight: 500 }}>
+                            {V3_SCOPE_OPTS.find(o => o.value === structScope)?.label ?? 'Нет'}
+                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                            <select value={ownScope ?? 'structure'}
+                              onChange={e => setOwnScope(itemKey, a, e.target.value as V3Scope | 'structure')}
+                              style={{ padding: '2px 3px', fontSize: 10, border: `1px solid ${ownScope === null ? 'var(--border)' : (ownEntry?.color ?? 'var(--border)')}`, borderRadius: 4, background: ownScope === null ? 'transparent' : ((ownEntry?.color ?? '') + '22'), color: ownScope === null ? 'var(--text-3)' : (ownEntry?.color ?? 'inherit'), cursor: 'pointer', outline: 'none', fontFamily: 'inherit', fontWeight: 600, maxWidth: 76 }}>
+                              {V3_SCOPE_OPTS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                            </select>
+                            {ownScope !== null && (
+                              <button title="Откатить к структуре" onClick={() => setOwnScope(itemKey, a, 'structure')}
+                                style={{ padding: '1px 3px', fontSize: 10, border: '1px solid var(--border)', borderRadius: 3, background: 'var(--surface-2)', color: 'var(--text-2)', cursor: 'pointer' }}>↺</button>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' as const }}>
+            <button style={{ ...S.btn, ...S.btnDanger, fontSize: 12 }} onClick={rollbackBlock}>Откатить блок</button>
+            <button style={{ ...S.btn, ...S.btnDanger, fontSize: 12 }} onClick={rollbackAll}>Откатить всё к структуре</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── Staff detail ───────────────────────────────────────────────────────────────
 
 
@@ -410,6 +615,7 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
   const [copyFrom, setCopyFrom] = useState('');
   const [permSearch, setPermSearch] = useState('');
   const [confirm, setConfirm] = useState<string | null>(null);
+  const [permView, setPermView] = useState<'legacy' | 'v3'>(() => member.units.length > 0 ? 'v3' : 'legacy');
 
   const loadPerms = useCallback(async () => {
     // Load user's custom perms
@@ -428,6 +634,7 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
     setForm({ display_name: member.display_name, full_name: member.full_name ?? '', iin: member.iin ?? '', phone: member.phone ?? '', login: member.login, role: member.role, position_id: member.position_id ?? '', is_dietitian: member.is_dietitian, is_active: member.is_active });
     setCustomPerms(member.custom_permissions);
     setNewPw(''); setPwErr(''); setEditErr(''); setShowLog(false); setLogEntries(null); setConfirm(null); setVisiblePw(null);
+    setPermView(member.units.length > 0 ? 'v3' : 'legacy');
     loadPerms();
   }, [member.id, loadPerms]);
 
@@ -708,52 +915,68 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
       {!isAdminMember ? (
         <div style={S.section}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap' as const, gap: 8 }}>
-            <div style={S.sectionTitle}>Права доступа</div>
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' as const }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer', userSelect: 'none' as const }}>
-                <input type="checkbox" checked={customPerms}
-                  onChange={e => toggleCustomPerms(e.target.checked)} style={{ width: 14, height: 14 }} />
-                Свои права
-              </label>
-              {customPerms && (
-                <>
-                  <select style={{ ...S.select, width: 150, fontSize: 12, padding: '5px 8px' }}
-                    value={copyFrom} onChange={e => setCopyFrom(e.target.value)}>
-                    <option value="">Скопировать с…</option>
-                    {allStaff.filter(s => s.id !== member.id && s.role === 'manager').map(s => (
-                      <option key={s.id} value={s.id}>{s.display_name}</option>
-                    ))}
-                  </select>
-                  {copyFrom && <button style={{ ...S.btn, ...S.btnSecondary, fontSize: 12 }} onClick={doCopyPerms}>Скопировать</button>}
-                  <button style={{ ...S.btn, ...S.btnPrimary, fontSize: 12 }} disabled={permsSaving || isFired} onClick={savePerms}>
-                    {permsSaving ? 'Сохраняю…' : 'Сохранить'}
-                  </button>
-                </>
+            <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+              <div style={S.sectionTitle}>Права доступа</div>
+              {member.units.length > 0 && (
+                <div style={{ display: 'flex', gap: 2, marginLeft: 8 }}>
+                  <button style={{ ...S.btn, padding: '3px 8px', fontSize: 11, ...(permView === 'v3' ? S.btnPrimary : S.btnSecondary) }} onClick={() => setPermView('v3')}>Доступ v3</button>
+                  <button style={{ ...S.btn, padding: '3px 8px', fontSize: 11, ...(permView === 'legacy' ? S.btnPrimary : S.btnSecondary) }} onClick={() => setPermView('legacy')}>Права</button>
+                </div>
               )}
             </div>
-          </div>
-          {confirm === 'disable-custom' && (
-            <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 8, padding: 10, marginBottom: 10, fontSize: 13 }}>
-              Индивидуальные права будут удалены, сотрудник получит права должности.
-              <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
-                <button style={{ ...S.btn, ...S.btnDanger, fontSize: 12 }} onClick={() => toggleCustomPerms(false)}>Да, отключить</button>
-                <button style={{ ...S.btn, ...S.btnSecondary, fontSize: 12 }} onClick={() => setConfirm(null)}>Отмена</button>
+            {permView === 'legacy' && (
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' as const }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer', userSelect: 'none' as const }}>
+                  <input type="checkbox" checked={customPerms}
+                    onChange={e => toggleCustomPerms(e.target.checked)} style={{ width: 14, height: 14 }} />
+                  Свои права
+                </label>
+                {customPerms && (
+                  <>
+                    <select style={{ ...S.select, width: 150, fontSize: 12, padding: '5px 8px' }}
+                      value={copyFrom} onChange={e => setCopyFrom(e.target.value)}>
+                      <option value="">Скопировать с…</option>
+                      {allStaff.filter(s => s.id !== member.id && s.role === 'manager').map(s => (
+                        <option key={s.id} value={s.id}>{s.display_name}</option>
+                      ))}
+                    </select>
+                    {copyFrom && <button style={{ ...S.btn, ...S.btnSecondary, fontSize: 12 }} onClick={doCopyPerms}>Скопировать</button>}
+                    <button style={{ ...S.btn, ...S.btnPrimary, fontSize: 12 }} disabled={permsSaving || isFired} onClick={savePerms}>
+                      {permsSaving ? 'Сохраняю…' : 'Сохранить'}
+                    </button>
+                  </>
+                )}
               </div>
-            </div>
+            )}
+          </div>
+          {permView === 'v3' ? (
+            <StaffAccessTab key={member.id} memberId={member.id} />
+          ) : (
+            <>
+              {confirm === 'disable-custom' && (
+                <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 8, padding: 10, marginBottom: 10, fontSize: 13 }}>
+                  Индивидуальные права будут удалены, сотрудник получит права должности.
+                  <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
+                    <button style={{ ...S.btn, ...S.btnDanger, fontSize: 12 }} onClick={() => toggleCustomPerms(false)}>Да, отключить</button>
+                    <button style={{ ...S.btn, ...S.btnSecondary, fontSize: 12 }} onClick={() => setConfirm(null)}>Отмена</button>
+                  </div>
+                </div>
+              )}
+              {!customPerms && posObj && (
+                <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 8, padding: '6px 10px', background: 'var(--surface-2)', borderRadius: 6 }}>
+                  Права должности «{posObj.name}». Изменить — в Должностях или включите «Свои права».
+                </div>
+              )}
+              {!customPerms && !posObj && (!form.position_id || positionsLoaded) && (
+                <div style={{ fontSize: 12, color: 'var(--danger)', marginBottom: 8 }}>Должность не задана — нет доступа ни к чему.</div>
+              )}
+              {!customPerms && !posObj && form.position_id && !positionsLoaded && (
+                <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 8 }}>Загрузка…</div>
+              )}
+              <input style={{ ...S.search, marginBottom: 8 }} placeholder="Поиск…" value={permSearch} onChange={e => setPermSearch(e.target.value)} />
+              <PermTree catalog={catalog} perms={displayPerms} onChange={customPerms ? setPerms : () => {}} disabled={permsDisabled} search={permSearch} />
+            </>
           )}
-          {!customPerms && posObj && (
-            <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 8, padding: '6px 10px', background: 'var(--surface-2)', borderRadius: 6 }}>
-              Права должности «{posObj.name}». Изменить — в Должностях или включите «Свои права».
-            </div>
-          )}
-          {!customPerms && !posObj && (!form.position_id || positionsLoaded) && (
-            <div style={{ fontSize: 12, color: 'var(--danger)', marginBottom: 8 }}>Должность не задана — нет доступа ни к чему.</div>
-          )}
-          {!customPerms && !posObj && form.position_id && !positionsLoaded && (
-            <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 8 }}>Загрузка…</div>
-          )}
-          <input style={{ ...S.search, marginBottom: 8 }} placeholder="Поиск…" value={permSearch} onChange={e => setPermSearch(e.target.value)} />
-          <PermTree catalog={catalog} perms={displayPerms} onChange={customPerms ? setPerms : () => {}} disabled={permsDisabled} search={permSearch} />
         </div>
       ) : (
         <div style={{ color: 'var(--text-2)', fontSize: 13, fontStyle: 'italic', marginBottom: 16 }}>Разработчик — полный доступ ко всему.</div>

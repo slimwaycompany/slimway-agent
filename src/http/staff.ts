@@ -1,8 +1,8 @@
 import crypto from 'crypto';
 import express, { Application } from 'express';
 import { supabase } from '../db/supabase';
-import { getSessionWithPerms, requireAdmin, invalidateUserCache, invalidatePositionCache, invalidateOrgCache, invalidateUnitCache, can, loadOrgTree, buildUnitPath, PermEntry } from './auth';
-import { PERM_CATALOG, POSITION_PRESETS } from '../core/permissions';
+import { getSessionWithPerms, requireAdmin, invalidateUserCache, invalidatePositionCache, invalidateOrgCache, invalidateUnitCache, can, loadOrgTree, buildUnitPath, PermEntry, scopeRank } from './auth';
+import { PERM_CATALOG, POSITION_PRESETS, ACCESS_CATALOG, ACCESS_BLOCKS, AccessScope, AccessAction } from '../core/permissions';
 import { env } from '../config';
 import type { ExtendedSession, OrgNode } from './auth';
 
@@ -1015,108 +1015,68 @@ export function mountStaffRoutes(app: Application): void {
     res.json({ ok: true });
   });
 
-  // GET /api/org/access/:userId — compute permissions with sources for access check UI
+  // GET /api/org/access/:userId — v3: effective access with sources for staff card + access-check UI
   app.get('/api/org/access/:userId', async (req, res) => {
     const r = await requireOrgAccess(req, res, 'view');
     if (!r) return;
     const { userId } = req.params;
-    // Reuse logic from getSessionWithPerms but return sources
     const { data: user } = await supabase.from('app_users')
       .select('position_id, custom_permissions, is_dietitian, branch_id, all_branches, is_active, role, display_name, full_name')
       .eq('id', userId).maybeSingle();
     if (!user || !user.is_active) { res.status(404).json({ error: 'Сотрудник не найден или неактивен' }); return; }
 
     // Load org membership
-    const { data: memberRows } = await supabase.from('app_org_unit_members').select('unit_id').eq('user_id', userId);
-    const { data: headRows }   = await supabase.from('app_org_units').select('id').eq('head_user_id', userId).eq('is_archived', false);
-    const memberUnitIds = (memberRows || []).map((m: any) => m.unit_id as string);
-    const headUnitIds   = (headRows   || []).map((h: any) => h.id as string);
-    const allUnitIds = [...new Set([...memberUnitIds, ...headUnitIds])];
-
-    interface AccessRow {
-      perm_key: string; level: string; scope: string; branches: string[] | 'all';
-      sources: string[];
+    const orgNodes = await loadOrgTree();
+    const [memberRes2, headRes2] = await Promise.all([
+      supabase.from('app_org_unit_members').select('unit_id').eq('user_id', userId),
+      supabase.from('app_org_units').select('id').eq('head_user_id', userId).eq('is_archived', false),
+    ]);
+    const memberUnitIds2 = (memberRes2.data || []).map((m: any) => m.unit_id as string);
+    const headUnitIds2   = (headRes2.data   || []).map((h: any) => h.id as string);
+    const allUnitIds2 = [...new Set([...memberUnitIds2, ...headUnitIds2])];
+    if (allUnitIds2.length === 0) {
+      res.json({ user: { id: userId, display_name: user.full_name || (user as any).display_name, role: user.role }, in_structure: false, items: {} });
+      return;
     }
-    const result: Record<string, AccessRow> = {};
-
-    function addSource(key: string, level: string, scope: string, branches: string[] | 'all', source: string) {
-      const ex = result[key];
-      if (!ex) {
-        result[key] = { perm_key: key, level, scope, branches, sources: [source] };
+    const { data: rules2, error: rulesErr2 } = await supabase
+      .from('app_org_unit_access').select('unit_id, item_key, action, scope').in('unit_id', allUnitIds2);
+    if (rulesErr2?.code === '42P01') {
+      res.json({ user: { id: userId, display_name: user.full_name || (user as any).display_name, role: user.role }, in_structure: true, items: {} });
+      return;
+    }
+    const { data: personal2 } = await supabase.from('app_user_access')
+      .select('item_key, action, scope').eq('user_id', userId);
+    // Build result: item → action → { structure: {scope, sources}, own: scope|null, effective: scope }
+    const structureMap2: Record<string, Record<string, { scope: AccessScope; sources: string[] }>> = {};
+    for (const rule of (rules2 || []) as any[]) {
+      const src2 = buildUnitPath(rule.unit_id as string, orgNodes) + (headUnitIds2.includes(rule.unit_id as string) ? ' (руководитель)' : '');
+      if (!structureMap2[rule.item_key]) structureMap2[rule.item_key] = {};
+      const ex2 = structureMap2[rule.item_key][rule.action as string];
+      if (!ex2) {
+        structureMap2[rule.item_key][rule.action as string] = { scope: rule.scope as AccessScope, sources: [src2] };
       } else {
-        const newLevel = (ex.level === 'edit' || level === 'edit') ? 'edit' : 'view';
-        const newScope = (ex.scope === 'unit' || scope === 'unit') ? 'unit' : scope;
-        let newBranches: string[] | 'all';
-        if (ex.branches === 'all' || branches === 'all') newBranches = 'all';
-        else newBranches = [...new Set([...ex.branches, ...branches])];
-        result[key] = { perm_key: key, level: newLevel, scope: newScope, branches: newBranches, sources: [...ex.sources, source] };
+        const maxScope2: AccessScope = scopeRank(rule.scope as AccessScope) > scopeRank(ex2.scope) ? rule.scope as AccessScope : ex2.scope;
+        structureMap2[rule.item_key][rule.action as string] = { scope: maxScope2, sources: [...ex2.sources, src2] };
       }
     }
-
-    if (allUnitIds.length > 0) {
-      // Tree-based
-      const { data: orgAll } = await supabase.from('app_org_units')
-        .select('id, parent_id, branch_id, head_user_id, kind, is_archived, name, short_name');
-      const orgNodes = new Map<string, any>();
-      for (const n of orgAll || []) orgNodes.set(n.id, { ...n, children: [] });
-      for (const [, n] of orgNodes) {
-        if (n.parent_id && orgNodes.has(n.parent_id)) orgNodes.get(n.parent_id).children.push(n.id);
-      }
-      const getPath = (unitId: string): string => {
-        const parts: string[] = [];
-        let cur: string | null = unitId;
-        while (cur) { const n = orgNodes.get(cur); if (!n) break; if (n.kind !== 'root') parts.unshift(n.short_name || n.name); cur = n.parent_id; }
-        return parts.join(' › ');
-      };
-      const getBranches = (unitId: string): string[] | 'all' => {
-        const set = new Set<string>();
-        const dfs = (id: string) => { const n = orgNodes.get(id); if (!n || n.is_archived) return; if (n.branch_id) set.add(n.branch_id); for (const c of n.children) dfs(c); };
-        dfs(unitId);
-        if (set.size > 0) return [...set];
-        let cur = orgNodes.get(unitId)?.parent_id ?? null;
-        while (cur) { const p = orgNodes.get(cur); if (!p) break; if (p.branch_id) return [p.branch_id]; cur = p.parent_id; }
-        return 'all';
-      };
-      const { data: unitPerms } = await supabase.from('app_org_unit_permissions')
-        .select('unit_id, for_role, perm_key, level, scope').in('unit_id', allUnitIds);
-      for (const uid of allUnitIds) {
-        const isHead = headUnitIds.includes(uid);
-        const isMember = memberUnitIds.includes(uid);
-        const path = getPath(uid);
-        const ub = getBranches(uid);
-        for (const perm of (unitPerms || []) as any[]) {
-          if (perm.unit_id !== uid) continue;
-          if (perm.for_role === 'head' && !isHead) continue;
-          if (perm.for_role === 'member' && !isMember) continue;
-          const scope = (perm.for_role === 'head' || perm.scope === 'unit') ? 'unit' : 'own';
-          const sourceLabel = `${path} — ${perm.for_role === 'head' ? 'руководитель' : 'сотрудник'}`;
-          addSource(perm.perm_key, perm.level, scope, ub, sourceLabel);
-        }
-      }
-      // Personal exceptions
-      if (user.custom_permissions) {
-        const { data: custom } = await supabase.from('app_user_permissions').select('perm_key, level, see_all, scope').eq('user_id', userId);
-        for (const p of (custom || []) as any[]) addSource(p.perm_key, p.level, p.scope === 'unit' ? 'unit' : p.scope, 'all', 'личное исключение');
-      }
-    } else if (user.role !== 'admin') {
-      // Legacy: position-based
-      const src = user.custom_permissions ? 'личные права' : 'должность (не в структуре)';
-      let rows: any[] = [];
-      if (user.custom_permissions) {
-        const { data } = await supabase.from('app_user_permissions').select('perm_key, level, see_all, scope').eq('user_id', userId);
-        rows = data || [];
-      } else if (user.position_id) {
-        const { data } = await supabase.from('app_position_permissions').select('perm_key, level, see_all, scope').eq('position_id', user.position_id);
-        rows = data || [];
-      }
-      for (const r of rows) addSource(r.perm_key, r.level, r.scope || 'branch', 'all', src);
+    const personalMap2: Record<string, Record<string, AccessScope>> = {};
+    for (const p of (personal2 || []) as any[]) {
+      if (!personalMap2[p.item_key]) personalMap2[p.item_key] = {};
+      personalMap2[p.item_key][p.action as string] = p.scope as AccessScope;
     }
-
-    res.json({
-      user: { id: userId, display_name: user.full_name || user.display_name, role: user.role },
-      in_tree: allUnitIds.length > 0,
-      perms: Object.values(result).sort((a, b) => a.perm_key.localeCompare(b.perm_key)),
-    });
+    const allItemKeys = new Set([...Object.keys(structureMap2), ...Object.keys(personalMap2)]);
+    const items2: Record<string, Record<string, { structure: { scope: AccessScope; sources: string[] } | null; own: AccessScope | null; effective: AccessScope }>> = {};
+    for (const ik of allItemKeys) {
+      items2[ik] = {};
+      const allActions2 = new Set([...Object.keys(structureMap2[ik] ?? {}), ...Object.keys(personalMap2[ik] ?? {})]);
+      for (const action of allActions2) {
+        const structure2 = structureMap2[ik]?.[action] ?? null;
+        const own2 = personalMap2[ik]?.[action] ?? null;
+        const effective2: AccessScope = own2 !== null ? own2 : (structure2?.scope ?? 'none');
+        items2[ik][action] = { structure: structure2, own: own2, effective: effective2 };
+      }
+    }
+    res.json({ user: { id: userId, display_name: user.full_name || (user as any).display_name, role: user.role }, in_structure: true, items: items2 });
   });
 
   // GET /api/org/staff — list staff excluding admins (for member picker)
@@ -1256,6 +1216,275 @@ export function mountStaffRoutes(app: Application): void {
     if (error) { res.status(500).json({ error: 'Не удалось восстановить узел' }); return; }
     await invalidateUnitCache(id);
     await auditLog(r.session.display_name, 'restore_org_unit', id, {});
+    res.json({ ok: true });
+  });
+
+  // ── Access v3 API ──────────────────────────────────────────────────────────────
+
+  // GET /api/access/catalog — full ACCESS_CATALOG with blocks
+  app.get('/api/access/catalog', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'view');
+    if (!r) return;
+    res.json({ blocks: ACCESS_BLOCKS, items: ACCESS_CATALOG });
+  });
+
+  // GET /api/org/units/:id/access?block=<key> — load unit's v3 rules for one block
+  app.get('/api/org/units/:id/access', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'view');
+    if (!r) return;
+    const { id } = req.params;
+    const block = req.query.block as string | undefined;
+    let query = supabase.from('app_org_unit_access').select('item_key, action, scope').eq('unit_id', id);
+    if (block) {
+      const itemKeys = Object.keys(ACCESS_CATALOG).filter(k => ACCESS_CATALOG[k].block === block);
+      if (itemKeys.length > 0) query = query.in('item_key', itemKeys);
+    }
+    const { data, error } = await query;
+    if (error?.code === '42P01') { res.json([]); return; } // SQL not executed yet
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    res.json(data || []);
+  });
+
+  // PUT /api/org/units/:id/access — replace unit's v3 rules for one block
+  app.put('/api/org/units/:id/access', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'edit');
+    if (!r) return;
+    const { id } = req.params;
+    const { block, rules } = req.body as { block?: string; rules?: Array<{ item_key: string; action: string; scope: AccessScope }> };
+    if (!block || !Array.isArray(rules)) { res.status(400).json({ error: 'block и rules обязательны' }); return; }
+    const blockItems = Object.keys(ACCESS_CATALOG).filter(k => ACCESS_CATALOG[k].block === block);
+    // Validate and filter to only known items/actions in this block; enforce not-wider-than-view
+    const byItem: Record<string, Record<string, AccessScope>> = {};
+    for (const rule of rules) {
+      const item = ACCESS_CATALOG[rule.item_key];
+      if (!item || item.block !== block) continue;
+      if (!item.actions[rule.action as AccessAction]) continue;
+      const sc = rule.scope as AccessScope;
+      if (!['own', 'branch', 'city', 'network'].includes(sc)) continue;
+      if (!byItem[rule.item_key]) byItem[rule.item_key] = {};
+      byItem[rule.item_key][rule.action] = sc;
+    }
+    // Enforce not-wider-than-view per item
+    for (const itemKey of Object.keys(byItem)) {
+      const viewScope = byItem[itemKey]['view'];
+      if (!viewScope) continue;
+      for (const action of Object.keys(byItem[itemKey])) {
+        if (action === 'view') continue;
+        if (scopeRank(byItem[itemKey][action as AccessAction]) > scopeRank(viewScope)) {
+          byItem[itemKey][action as AccessAction] = viewScope;
+        }
+      }
+    }
+    // Delete existing rules for this block's items
+    const { error: delErr } = await supabase.from('app_org_unit_access')
+      .delete().eq('unit_id', id).in('item_key', blockItems);
+    if (delErr?.code === '42P01') { res.status(503).json({ error: 'SQL-140.3 не выполнен' }); return; }
+    if (delErr) { res.status(500).json({ error: delErr.message }); return; }
+    // Insert new rules (only scope != absent)
+    const toInsert = [];
+    for (const [ik, actions] of Object.entries(byItem)) {
+      for (const [action, scope] of Object.entries(actions)) {
+        toInsert.push({ unit_id: id, item_key: ik, action, scope });
+      }
+    }
+    if (toInsert.length > 0) {
+      const { error: insErr } = await supabase.from('app_org_unit_access').insert(toInsert);
+      if (insErr) { res.status(500).json({ error: insErr.message }); return; }
+    }
+    await invalidateUnitCache(id);
+    await auditLog(r.session.display_name, 'set_unit_access', id, { block, rules_count: toInsert.length });
+    res.json({ ok: true });
+  });
+
+  // PUT /api/org/units/:id/permissions (write) → 410 Gone
+  // Note: GET remains functional for backward compat (see existing handler above)
+
+  // PUT /api/staff/:id/access — set personal access override
+  app.put('/api/staff/:id/access', async (req, res) => {
+    const r = await requireStaffAccess(req, res, 'edit');
+    if (!r) return;
+    const { id } = req.params;
+    const { item_key, action, scope } = req.body as { item_key?: string; action?: string; scope?: string };
+    if (!item_key || !action || !scope) { res.status(400).json({ error: 'item_key, action, scope обязательны' }); return; }
+    if (!ACCESS_CATALOG[item_key]) { res.status(400).json({ error: 'Неизвестный item_key' }); return; }
+    const validScopes: AccessScope[] = ['none', 'own', 'branch', 'city', 'network'];
+    if (!validScopes.includes(scope as AccessScope)) { res.status(400).json({ error: 'Неверный scope' }); return; }
+    const { error } = await supabase.from('app_user_access')
+      .upsert({ user_id: id, item_key, action, scope }, { onConflict: 'user_id,item_key,action' });
+    if (error?.code === '42P01') { res.status(503).json({ error: 'SQL-140.3 не выполнен' }); return; }
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    invalidateUserCache(id);
+    await auditLog(r.session.display_name, 'set_user_access', id, { item_key, action, scope });
+    res.json({ ok: true });
+  });
+
+  // DELETE /api/staff/:id/access — rollback personal overrides (item+action, item, or all)
+  app.delete('/api/staff/:id/access', async (req, res) => {
+    const r = await requireStaffAccess(req, res, 'edit');
+    if (!r) return;
+    const { id } = req.params;
+    const { item_key, action } = req.body ?? {} as { item_key?: string; action?: string };
+    let query = supabase.from('app_user_access').delete().eq('user_id', id);
+    if (item_key && action) query = query.eq('item_key', item_key).eq('action', action);
+    else if (item_key) query = query.eq('item_key', item_key);
+    const { error } = await query;
+    if (error?.code === '42P01') { res.status(503).json({ error: 'SQL-140.3 не выполнен' }); return; }
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    invalidateUserCache(id);
+    await auditLog(r.session.display_name, 'rollback_user_access', id, { item_key, action });
+    res.json({ ok: true });
+  });
+
+  // ── Access templates ───────────────────────────────────────────────────────────
+
+  // GET /api/access/templates
+  app.get('/api/access/templates', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'view');
+    if (!r) return;
+    const { data, error } = await supabase.from('app_access_templates').select('id, name, description').order('name');
+    if (error?.code === '42P01') { res.json([]); return; }
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    res.json(data || []);
+  });
+
+  // POST /api/access/templates
+  app.post('/api/access/templates', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'edit');
+    if (!r) return;
+    const { name, description } = req.body as { name?: string; description?: string };
+    if (!name?.trim()) { res.status(400).json({ error: 'name обязателен' }); return; }
+    const { data, error } = await supabase.from('app_access_templates').insert({ name: name.trim(), description: description ?? null }).select('id').single();
+    if (error?.code === '42P01') { res.status(503).json({ error: 'SQL-140.3 не выполнен' }); return; }
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    res.json({ id: (data as any).id });
+  });
+
+  // GET /api/access/templates/:id — with rules
+  app.get('/api/access/templates/:id', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'view');
+    if (!r) return;
+    const { id } = req.params;
+    const [tplRes, rulesRes] = await Promise.all([
+      supabase.from('app_access_templates').select('id, name, description').eq('id', id).single(),
+      supabase.from('app_access_template_rules').select('item_key, action, scope').eq('template_id', id),
+    ]);
+    if (tplRes.error) { res.status(404).json({ error: 'Шаблон не найден' }); return; }
+    res.json({ ...tplRes.data, rules: rulesRes.data || [] });
+  });
+
+  // PUT /api/access/templates/:id — replace rules
+  app.put('/api/access/templates/:id', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'edit');
+    if (!r) return;
+    const { id } = req.params;
+    const { name, description, rules } = req.body as { name?: string; description?: string; rules?: Array<{ item_key: string; action: string; scope: AccessScope }> };
+    if (name !== undefined) {
+      await supabase.from('app_access_templates').update({ name: name.trim(), description: description ?? null }).eq('id', id);
+    }
+    if (Array.isArray(rules)) {
+      await supabase.from('app_access_template_rules').delete().eq('template_id', id);
+      const toInsert = rules
+        .filter(r => ACCESS_CATALOG[r.item_key] && ['own','branch','city','network'].includes(r.scope))
+        .map(r => ({ template_id: id, item_key: r.item_key, action: r.action, scope: r.scope }));
+      if (toInsert.length > 0) await supabase.from('app_access_template_rules').insert(toInsert);
+    }
+    res.json({ ok: true });
+  });
+
+  // DELETE /api/access/templates/:id
+  app.delete('/api/access/templates/:id', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'edit');
+    if (!r) return;
+    const { id } = req.params;
+    const { error } = await supabase.from('app_access_templates').delete().eq('id', id);
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    res.json({ ok: true });
+  });
+
+  // POST /api/access/templates/:id/apply — apply template rules to unit or user (one-time copy)
+  app.post('/api/access/templates/:id/apply', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'edit');
+    if (!r) return;
+    const { id } = req.params;
+    const { unit_id, user_id } = req.body as { unit_id?: string; user_id?: string };
+    if (!unit_id && !user_id) { res.status(400).json({ error: 'unit_id или user_id обязателен' }); return; }
+    const { data: rules } = await supabase.from('app_access_template_rules')
+      .select('item_key, action, scope').eq('template_id', id);
+    if (!rules || rules.length === 0) { res.json({ ok: true, applied: 0 }); return; }
+    if (unit_id) {
+      // Group by block and replace each block's rules
+      const byBlock = new Map<string, typeof rules>();
+      for (const rule of rules as any[]) {
+        const block = ACCESS_CATALOG[rule.item_key as string]?.block;
+        if (!block) continue;
+        if (!byBlock.has(block)) byBlock.set(block, []);
+        byBlock.get(block)!.push(rule);
+      }
+      for (const [block, blockRules] of byBlock) {
+        const blockItems = Object.keys(ACCESS_CATALOG).filter(k => ACCESS_CATALOG[k].block === block);
+        await supabase.from('app_org_unit_access').delete().eq('unit_id', unit_id).in('item_key', blockItems);
+        await supabase.from('app_org_unit_access').insert(blockRules.map((r: any) => ({ unit_id, item_key: r.item_key, action: r.action, scope: r.scope })));
+      }
+      await invalidateUnitCache(unit_id);
+    } else if (user_id) {
+      await supabase.from('app_user_access').delete().eq('user_id', user_id);
+      await supabase.from('app_user_access').insert((rules as any[]).map(r => ({ user_id, item_key: r.item_key, action: r.action, scope: r.scope })));
+      invalidateUserCache(user_id);
+    }
+    res.json({ ok: true, applied: rules.length });
+  });
+
+  // ── Cities ─────────────────────────────────────────────────────────────────────
+
+  // GET /api/settings/cities
+  app.get('/api/settings/cities', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const { data, error } = await supabase.from('crm_cities').select('id, name, is_archived').order('name');
+    if (error?.code === '42P01') { res.json([]); return; }
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    res.json(data || []);
+  });
+
+  // POST /api/settings/cities
+  app.post('/api/settings/cities', async (req, res) => {
+    const r = await requireStaffAccess(req, res, 'edit');
+    if (!r) return;
+    if (!can(r.session, 'settings.cities', 'edit')) { res.status(403).json({ error: 'Нет доступа' }); return; }
+    const { name } = req.body as { name?: string };
+    if (!name?.trim()) { res.status(400).json({ error: 'name обязателен' }); return; }
+    const { data, error } = await supabase.from('crm_cities').insert({ name: name.trim() }).select('id').single();
+    if (error?.code === '42P01') { res.status(503).json({ error: 'SQL-140.3 не выполнен' }); return; }
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    res.json({ id: (data as any).id });
+  });
+
+  // PUT /api/settings/cities/:id
+  app.put('/api/settings/cities/:id', async (req, res) => {
+    const r = await requireStaffAccess(req, res, 'edit');
+    if (!r) return;
+    if (!can(r.session, 'settings.cities', 'edit')) { res.status(403).json({ error: 'Нет доступа' }); return; }
+    const { id } = req.params;
+    const { name, is_archived } = req.body as { name?: string; is_archived?: boolean };
+    const upd: Record<string, unknown> = {};
+    if (name !== undefined) upd.name = name.trim();
+    if (is_archived !== undefined) upd.is_archived = is_archived;
+    if (Object.keys(upd).length === 0) { res.status(400).json({ error: 'Нечего обновлять' }); return; }
+    const { error } = await supabase.from('crm_cities').update(upd).eq('id', id);
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    res.json({ ok: true });
+  });
+
+  // DELETE /api/settings/cities/:id — only if no branch references it
+  app.delete('/api/settings/cities/:id', async (req, res) => {
+    const r = await requireStaffAccess(req, res, 'edit');
+    if (!r) return;
+    if (!can(r.session, 'settings.cities', 'edit')) { res.status(403).json({ error: 'Нет доступа' }); return; }
+    const { id } = req.params;
+    const { count } = await supabase.from('crm_branches').select('*', { count: 'exact', head: true }).eq('city_id', id);
+    if ((count ?? 0) > 0) { res.status(409).json({ error: 'На этот город ссылаются филиалы — сначала смените город в каждом' }); return; }
+    const { error } = await supabase.from('crm_cities').delete().eq('id', id);
+    if (error) { res.status(500).json({ error: error.message }); return; }
     res.json({ ok: true });
   });
 }
