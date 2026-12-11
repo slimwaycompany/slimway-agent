@@ -56,6 +56,18 @@
 
 ## Сделано
 
+### 11.12.2026 · task 140.2.1 · Хотфикс: дерево org/tree и loadClient
+
+**`src/http/staff.ts`**: `GET /api/org/tree` переработан — теперь возвращает вложенное дерево (строит `nodeMap`, наполняет `children[]` у каждого узла, возвращает массив корней). Раньше отдавал плоский список без `children` → `OrgStructurePage` падала с «e is not iterable» в `flattenTree`.
+
+**`kviz/client/src/pages/crm/OrgStructurePage.tsx`**: `flattenTree` защищена `if (!Array.isArray(nodes)) return []` и `n.children ?? []`; `TreeNode` защищён `(node.children ?? []).length` и `.map`; основная загрузка защищена `if (!Array.isArray(r.data))`.
+
+**`kviz/client/src/pages/crm/ClientsPage.tsx`**: функция загрузки клиента вынесена в `const loadClient = useCallback(...)` — `setMainPlan()` вызывал `loadClient()`, которая была объявлена внутри `useEffect` и недоступна из обработчика.
+
+**`kviz/client/src/pages/measure/ClientPage.tsx`**: добавлен `import type { InBodyData }` из `../../utils/inbody` — единственная TS2304 «Cannot find name» в сборке.
+
+**`kviz/client/package.json`**: добавлен скрипт `"typecheck": "tsc --noEmit"` — отдельно от build (87 старых ошибок в 25 файлах, все не TS2304). `npm run build` — без ошибок.
+
 ### 11.12.2026 · task 140.2 · Структура компании — дерево узлов, права по узлам
 
 **`src/http/auth.ts`**: экспортированы `OrgNode`, `loadOrgTree`, `buildUnitPath`; исправлен TS-флаг ветки (`allBranchesFlag`); добавлены в-памяти кэш дерева (60 с), `invalidateOrgCache`, `invalidateUnitCache`; `getSessionWithPerms` — два режима: tree-mode (есть узлы в `app_org_unit_members`) и transitional (старый dept/position); `PermEntry.scope` теперь включает `'unit'`; `ExtendedSession` получил `units: [{id, path, is_head}]`; `scopeOf`, `allowedBranches` обновлены.

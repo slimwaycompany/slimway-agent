@@ -794,15 +794,31 @@ export function mountStaffRoutes(app: Application): void {
       for (const h of heads || []) headMap[h.id as string] = ((h.full_name || h.display_name) as string);
     }
     // Load branch names
-    const { data: branchRows } = await supabase.from('crm_branches').select('id, name');
+    const { data: branchRows } = await supabase.from('crm_branches').select('id, name, short_code');
     const branchMap: Record<string, string> = {};
-    for (const b of branchRows || []) branchMap[b.id as string] = b.name as string;
-    res.json((data || []).map((n: any) => ({
-      ...n,
-      member_count: countMap[n.id] || 0,
-      head_name: n.head_user_id ? (headMap[n.head_user_id] || null) : null,
-      branch_name: n.branch_id ? (branchMap[n.branch_id] || null) : null,
-    })));
+    for (const b of branchRows || []) branchMap[b.id as string] = ((b.name || b.short_code) as string) || '';
+    // Build tree: id → node with children
+    const nodeMap: Record<string, any> = {};
+    const rows = (data || []) as any[];
+    for (const n of rows) {
+      nodeMap[n.id] = {
+        ...n,
+        member_count: countMap[n.id] || 0,
+        head_name: n.head_user_id ? (headMap[n.head_user_id] || null) : null,
+        branch_name: n.branch_id ? (branchMap[n.branch_id] || null) : null,
+        children: [],
+      };
+    }
+    const roots: any[] = [];
+    for (const n of rows) {
+      if (n.parent_id && nodeMap[n.parent_id]) {
+        nodeMap[n.parent_id].children.push(nodeMap[n.id]);
+      } else {
+        if (n.parent_id) console.warn('[org/tree] orphan node', n.id, 'parent', n.parent_id);
+        roots.push(nodeMap[n.id]);
+      }
+    }
+    res.json(roots);
   });
 
   // POST /api/org/units — create node

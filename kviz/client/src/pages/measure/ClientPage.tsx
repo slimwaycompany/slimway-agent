@@ -4,6 +4,7 @@ import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { apiGet, apiPost } from '../../api';
 import { MeasureLayout } from './MeasureLayout';
 import { parseInBody } from '../../utils/inbody';
+import type { InBodyData } from '../../utils/inbody';
 import { extractIBData, qrFromImage } from '../../lib/qrFromImage';
 import { useQrCamera } from '../../lib/useQrCamera';
 import { compressImage } from '../../lib/compressImage';

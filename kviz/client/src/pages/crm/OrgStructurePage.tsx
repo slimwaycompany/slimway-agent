@@ -84,7 +84,7 @@ function TreeNode({ node, depth, selectedId, onSelect }: {
   node: OrgUnit; depth: number; selectedId: string | null; onSelect: (id: string) => void;
 }) {
   const [expanded, setExpanded] = useState(depth < 2);
-  const hasChildren = node.children.length > 0;
+  const hasChildren = (node.children ?? []).length > 0;
   return (
     <div>
       <div style={{ ...S.treeItem, ...(selectedId === node.id ? S.treeItemActive : {}), ...(node.is_archived ? S.treeItemArchived : {}), paddingLeft: 10 + depth * 16 }}
@@ -102,7 +102,7 @@ function TreeNode({ node, depth, selectedId, onSelect }: {
         </span>
         {node.member_count > 0 && <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{node.member_count}</span>}
       </div>
-      {expanded && node.children.map(c => (
+      {expanded && (node.children ?? []).map(c => (
         <TreeNode key={c.id} node={c} depth={depth + 1} selectedId={selectedId} onSelect={onSelect} />
       ))}
     </div>
@@ -483,11 +483,12 @@ function CreateNodeForm({ parentId, onDone, onCancel }: { parentId: string | nul
 // ── Flatten tree for move picker ──────────────────────────────────────────────
 
 function flattenTree(nodes: OrgUnit[], parentPath = ''): OrgUnit[] {
+  if (!Array.isArray(nodes)) return [];
   const result: OrgUnit[] = [];
   for (const n of nodes) {
     const path = parentPath ? `${parentPath} › ${n.short_name || n.name}` : (n.short_name || n.name);
     result.push({ ...n, path });
-    result.push(...flattenTree(n.children, path));
+    result.push(...flattenTree(n.children ?? [], path));
   }
   return result;
 }
@@ -509,6 +510,7 @@ export default function OrgStructurePage() {
     const r = await api('GET', '/api/org/tree');
     setLoading(false);
     if (!r.ok) { setErr(r.data.error || 'Ошибка загрузки'); return; }
+    if (!Array.isArray(r.data)) { setErr('Не удалось загрузить структуру'); return; }
     setTree(r.data as OrgUnit[]);
   }, []);
 

@@ -787,7 +787,7 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
     setBookingsLoading(false);
   }, [clientId]);
 
-  useEffect(() => {
+  const loadClient = useCallback(() => {
     setLoading(true);
     Promise.all([
       fetch(`/kviz/api/crm/clients/${clientId}`, { credentials: 'include' }).then(r => r.json()),
@@ -824,6 +824,10 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
       });
       setLoading(false);
     }).catch(() => setLoading(false));
+  }, [clientId]);
+
+  useEffect(() => {
+    loadClient();
     loadSummary();
     reloadPlans();
     fetch(`/kviz/api/crm/clients/${clientId}/lead`, { credentials: 'include' })
@@ -834,7 +838,6 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
       .then(r => r.json()).then(d => { if (Array.isArray(d)) setDeviceTypes(d); }).catch(() => {});
     fetch('/kviz/api/crm/users', { credentials: 'include' })
       .then(r => r.json()).then(d => { if (Array.isArray(d)) setAllUsers(d); }).catch(() => {});
-    // dietitian users loaded after client data arrives (see Promise.all.then below)
     fetch('/kviz/api/crm/client-auto-labels', { credentials: 'include' })
       .then(r => r.json()).then((d: unknown[]) => {
         if (!Array.isArray(d)) return;
@@ -843,7 +846,7 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
         if (ib && typeof (ib as { params?: { days?: number } }).params?.days === 'number') setInbodyInterval((ib as { params: { days: number } }).params.days);
         if (mb && typeof (mb as { params?: { days?: number } }).params?.days === 'number') setBodyInterval((mb as { params: { days: number } }).params.days);
       }).catch(() => {});
-  }, [clientId, loadSummary, reloadPlans]);
+  }, [clientId, loadClient, loadSummary, reloadPlans]);
 
   useEffect(() => { loadFeed(); }, [loadFeed]);
 
