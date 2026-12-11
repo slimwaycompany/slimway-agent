@@ -56,6 +56,23 @@
 
 ## Сделано
 
+### 11.12.2026 · task 140.2.2 · Структура компании: удаление, архив, выбор филиала
+
+**`src/http/staff.ts`**:
+- `POST /api/org/units` — добавлена проверка `kind=branch`: `branch_id` обязателен; уникальность под одним родителем (409 «Б2 уже есть в этом отделе»).
+- `PATCH /api/org/units/:id` — добавлены `kind` в body (обновляется в patch) и та же branch-уникальность; `kind` теперь сохраняется (раньше игнорировался).
+- `GET /api/org/branches` — список CRM-филиалов (`id, name, short_code, city`) для picker'а.
+- `GET /api/org/units/:id/delete-info` — считает `child_count`, `member_count`, `perm_count` по поддереву (BFS), `has_department_code` (есть ли `report_column`).
+- `DELETE /api/org/units/:id` — собирает поддерево BFS, строит post-order DFS, удаляет снизу вверх (безопасно с `ON DELETE RESTRICT`); сбрасывает кэш прав затронутых сотрудников; запрет на удаление корня.
+- `POST /api/org/units/:id/restore` — снимает `is_archived`; отказывает если родитель тоже в архиве.
+
+**`kviz/client/src/pages/crm/OrgStructurePage.tsx`**:
+- `CrmBranch` интерфейс добавлен.
+- `TreeNode` — новый проп `showArchived`; дочерние узлы фильтруются если архив скрыт.
+- `BasicTab` — новые пропы `crmBranches`, `onDeleted`; добавлены `branch_id` в форму, picker филиала (только при `kind=branch`), автозаполнение `name`/`short_name` из выбранного филиала; кнопки «В архив» / «Вернуть из архива» / «Удалить узел»; `deleteNode` запрашивает `delete-info` → `showConfirm(danger)` → `DELETE`.
+- `CreateNodeForm` — проп `crmBranches`; picker филиала; кнопка «Создать» неактивна без выбора при `kind=branch`.
+- `OrgStructurePage` — загружает CRM-филиалы при монтировании; галочка «Показывать архив» (выкл по умолчанию); `handleDeleted` переключает выделение на родителя.
+
 ### 11.12.2026 · task 140.2.1 · Хотфикс: дерево org/tree и loadClient
 
 **`src/http/staff.ts`**: `GET /api/org/tree` переработан — теперь возвращает вложенное дерево (строит `nodeMap`, наполняет `children[]` у каждого узла, возвращает массив корней). Раньше отдавал плоский список без `children` → `OrgStructurePage` падала с «e is not iterable» в `flattenTree`.

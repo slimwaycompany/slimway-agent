@@ -12,6 +12,8 @@ interface OrgUnit {
   path?: string;
 }
 
+interface CrmBranch { id: string; name: string; short_code: string | null; city: string | null }
+
 interface StaffOption { id: string; display_name: string; position_name: string | null }
 
 interface PermRow { key: string; label: string; kind: 'row' | 'action'; hasSeeAll?: boolean; parent?: string }
@@ -80,11 +82,12 @@ const KIND_COLORS: Record<string, string> = {
 
 // ── Tree node component ───────────────────────────────────────────────────────
 
-function TreeNode({ node, depth, selectedId, onSelect }: {
-  node: OrgUnit; depth: number; selectedId: string | null; onSelect: (id: string) => void;
+function TreeNode({ node, depth, selectedId, onSelect, showArchived }: {
+  node: OrgUnit; depth: number; selectedId: string | null; onSelect: (id: string) => void; showArchived: boolean;
 }) {
   const [expanded, setExpanded] = useState(depth < 2);
-  const hasChildren = (node.children ?? []).length > 0;
+  const visibleChildren = (node.children ?? []).filter(c => showArchived || !c.is_archived);
+  const hasChildren = visibleChildren.length > 0;
   return (
     <div>
       <div style={{ ...S.treeItem, ...(selectedId === node.id ? S.treeItemActive : {}), ...(node.is_archived ? S.treeItemArchived : {}), paddingLeft: 10 + depth * 16 }}
@@ -102,8 +105,8 @@ function TreeNode({ node, depth, selectedId, onSelect }: {
         </span>
         {node.member_count > 0 && <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{node.member_count}</span>}
       </div>
-      {expanded && (node.children ?? []).map(c => (
-        <TreeNode key={c.id} node={c} depth={depth + 1} selectedId={selectedId} onSelect={onSelect} />
+      {expanded && visibleChildren.map(c => (
+        <TreeNode key={c.id} node={c} depth={depth + 1} selectedId={selectedId} onSelect={onSelect} showArchived={showArchived} />
       ))}
     </div>
   );
@@ -111,16 +114,20 @@ function TreeNode({ node, depth, selectedId, onSelect }: {
 
 // ── Basic tab ─────────────────────────────────────────────────────────────────
 
-function BasicTab({ node, canEdit, allUnits, onRefresh }: {
-  node: OrgUnit; canEdit: boolean; allUnits: OrgUnit[]; onRefresh: () => void;
+function BasicTab({ node, canEdit, allUnits, crmBranches, onRefresh, onDeleted }: {
+  node: OrgUnit; canEdit: boolean; allUnits: OrgUnit[]; crmBranches: CrmBranch[];
+  onRefresh: () => void; onDeleted: (parentId: string | null) => void;
 }) {
-  const [form, setForm] = useState({ name: node.name, short_name: node.short_name ?? '', kind: node.kind, head_user_id: node.head_user_id ?? '' });
+  const [form, setForm] = useState({
+    name: node.name, short_name: node.short_name ?? '',
+    kind: node.kind, head_user_id: node.head_user_id ?? '', branch_id: node.branch_id ?? '',
+  });
   const [staff, setStaff] = useState<StaffOption[]>([]);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
 
   useEffect(() => {
-    setForm({ name: node.name, short_name: node.short_name ?? '', kind: node.kind, head_user_id: node.head_user_id ?? '' });
+    setForm({ name: node.name, short_name: node.short_name ?? '', kind: node.kind, head_user_id: node.head_user_id ?? '', branch_id: node.branch_id ?? '' });
   }, [node.id]);
 
   useEffect(() => {
@@ -131,7 +138,7 @@ function BasicTab({ node, canEdit, allUnits, onRefresh }: {
     setSaving(true); setErr('');
     const r = await api('PATCH', `/api/org/units/${node.id}`, {
       name: form.name.trim(), short_name: form.short_name.trim() || null,
-      kind: form.kind, head_user_id: form.head_user_id || null,
+      kind: form.kind, head_user_id: form.head_user_id || null, branch_id: form.branch_id || null,
     });
     setSaving(false);
     if (!r.ok) { setErr(r.data.error || 'Ошибка'); return; }
@@ -145,7 +152,35 @@ function BasicTab({ node, canEdit, allUnits, onRefresh }: {
     toast.success('В архиве'); onRefresh();
   }
 
+  async function restore() {
+    const r = await api('POST', `/api/org/units/${node.id}/restore`);
+    if (!r.ok) { toast.error(r.data.error || 'Нельзя восстановить'); return; }
+    toast.success('Восстановлен'); onRefresh();
+  }
+
+  async function deleteNode() {
+    const infoR = await api('GET', `/api/org/units/${node.id}/delete-info`);
+    if (!infoR.ok) { toast.error('Не удалось получить информацию об узле'); return; }
+    const info = infoR.data as { name: string; child_count: number; member_count: number; perm_count: number; has_department_code: boolean };
+    const parts = [`Удалить узел «${info.name}»? Вместе с ним:`];
+    if (info.child_count > 0) parts.push(`подузлов — ${info.child_count}`);
+    parts.push(`сотрудников в узлах — ${info.member_count} (учётки сотрудников останутся)`);
+    if (info.perm_count > 0) parts.push(`наборов прав — ${info.perm_count}`);
+    if (info.has_department_code) parts.push('Это отдел ОП: колонка отчётов отдела перестанет подсвечиваться.');
+    parts.push('Отменить нельзя.');
+    if (!await showConfirm(parts.join('\n'), { okText: 'Удалить', danger: true })) return;
+    const r = await api('DELETE', `/api/org/units/${node.id}`);
+    if (!r.ok) { toast.error(r.data.error || 'Нельзя удалить'); return; }
+    toast.success('Удалено'); onDeleted(node.parent_id);
+  }
+
   const isRoot = node.kind === 'root';
+  const showBranchPicker = form.kind === 'branch' && crmBranches.length > 0;
+
+  function handleBranchChange(branchId: string) {
+    const br = crmBranches.find(b => b.id === branchId);
+    setForm(f => ({ ...f, branch_id: branchId, name: br ? br.name : f.name, short_name: br ? (br.short_code ?? '') : f.short_name }));
+  }
 
   return (
     <div>
@@ -167,7 +202,17 @@ function BasicTab({ node, canEdit, allUnits, onRefresh }: {
             <label style={S.label}>Тип узла</label>
             <select style={S.select} value={form.kind} disabled={!canEdit}
               onChange={e => setForm(f => ({ ...f, kind: e.target.value }))}>
-              {KIND_OPTS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+              {KIND_OPTS.filter(o => o.value !== 'branch' || crmBranches.length > 0).map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </div>
+        )}
+        {showBranchPicker && (
+          <div style={{ marginBottom: 10 }}>
+            <label style={S.label}>Филиал CRM *</label>
+            <select style={S.select} value={form.branch_id} disabled={!canEdit}
+              onChange={e => handleBranchChange(e.target.value)}>
+              <option value="">— выбрать филиал —</option>
+              {crmBranches.map(b => <option key={b.id} value={b.id}>{b.short_code ? `${b.short_code} — ` : ''}{b.name}{b.city ? ` (${b.city})` : ''}</option>)}
             </select>
           </div>
         )}
@@ -179,12 +224,6 @@ function BasicTab({ node, canEdit, allUnits, onRefresh }: {
             {staff.map(s => <option key={s.id} value={s.id}>{s.display_name}{s.position_name ? ` (${s.position_name})` : ''}</option>)}
           </select>
         </div>
-        {!isRoot && node.branch_name && (
-          <div style={{ marginBottom: 10 }}>
-            <label style={S.label}>Филиал</label>
-            <div style={{ fontSize: 13, color: 'var(--text-2)', padding: '6px 0' }}>{node.branch_name}</div>
-          </div>
-        )}
         {err && <div style={S.err}>{err}</div>}
         {canEdit && <button style={{ ...S.btn, ...S.btnPrimary }} onClick={save} disabled={saving}>{saving ? 'Сохраняем…' : 'Сохранить'}</button>}
       </div>
@@ -196,12 +235,15 @@ function BasicTab({ node, canEdit, allUnits, onRefresh }: {
             <div style={S.sectionTitle}>Перемещение</div>
             <MoveNodeForm node={node} allUnits={allUnits} onRefresh={onRefresh} />
           </div>
-          {!node.is_archived && (
-            <>
-              <div style={S.divider} />
-              <button style={{ ...S.btn, ...S.btnDanger }} onClick={archive}>В архив</button>
-            </>
-          )}
+          <div style={S.divider} />
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' as const }}>
+            {node.is_archived ? (
+              <button style={{ ...S.btn, ...S.btnSecondary }} onClick={restore}>Вернуть из архива</button>
+            ) : (
+              <button style={{ ...S.btn, ...S.btnSecondary }} onClick={archive}>В архив</button>
+            )}
+            <button style={{ ...S.btn, ...S.btnDanger }} onClick={deleteNode}>Удалить узел</button>
+          </div>
         </>
       )}
     </div>
@@ -433,22 +475,34 @@ function PermsTab({ node, canEdit }: { node: OrgUnit; canEdit: boolean }) {
 
 // ── Create node form ──────────────────────────────────────────────────────────
 
-function CreateNodeForm({ parentId, onDone, onCancel }: { parentId: string | null; onDone: () => void; onCancel: () => void }) {
-  const [form, setForm] = useState({ name: '', short_name: '', kind: 'department' });
+function CreateNodeForm({ parentId, crmBranches, onDone, onCancel }: {
+  parentId: string | null; crmBranches: CrmBranch[]; onDone: () => void; onCancel: () => void;
+}) {
+  const [form, setForm] = useState({ name: '', short_name: '', kind: 'department', branch_id: '' });
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
 
   async function save() {
     if (!form.name.trim()) { setErr('Название обязательно'); return; }
+    if (form.kind === 'branch' && !form.branch_id) { setErr('Выберите филиал CRM'); return; }
     setSaving(true); setErr('');
     const r = await api('POST', '/api/org/units', {
       name: form.name.trim(), short_name: form.short_name.trim() || null,
-      kind: form.kind, parent_id: parentId,
+      kind: form.kind, parent_id: parentId, branch_id: form.branch_id || null,
     });
     setSaving(false);
     if (!r.ok) { setErr(r.data.error || 'Ошибка'); return; }
     toast.success('Узел создан'); onDone();
   }
+
+  function handleBranchChange(branchId: string) {
+    const br = crmBranches.find(b => b.id === branchId);
+    setForm(f => ({ ...f, branch_id: branchId, name: br ? br.name : f.name, short_name: br ? (br.short_code ?? '') : f.short_name }));
+  }
+
+  const opts = KIND_OPTS.filter(o => o.value !== 'branch' || crmBranches.length > 0);
+  const showBranch = form.kind === 'branch' && crmBranches.length > 0;
+  const canSave = !!form.name.trim() && (form.kind !== 'branch' || !!form.branch_id);
 
   return (
     <div style={{ padding: '12px 14px', background: 'var(--surface-2)', borderRadius: 8, margin: '8px 8px 0' }}>
@@ -466,14 +520,24 @@ function CreateNodeForm({ parentId, onDone, onCancel }: { parentId: string | nul
       {parentId && (
         <div style={{ marginBottom: 8 }}>
           <label style={S.label}>Тип</label>
-          <select style={{ ...S.select, fontSize: 13 }} value={form.kind} onChange={e => setForm(f => ({ ...f, kind: e.target.value }))}>
-            {KIND_OPTS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          <select style={{ ...S.select, fontSize: 13 }} value={form.kind}
+            onChange={e => setForm(f => ({ ...f, kind: e.target.value, branch_id: '' }))}>
+            {opts.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </div>
+      )}
+      {showBranch && (
+        <div style={{ marginBottom: 8 }}>
+          <label style={S.label}>Филиал CRM *</label>
+          <select style={{ ...S.select, fontSize: 13 }} value={form.branch_id} onChange={e => handleBranchChange(e.target.value)}>
+            <option value="">— выбрать —</option>
+            {crmBranches.map(b => <option key={b.id} value={b.id}>{b.short_code ? `${b.short_code} — ` : ''}{b.name}{b.city ? ` (${b.city})` : ''}</option>)}
           </select>
         </div>
       )}
       {err && <div style={S.err}>{err}</div>}
       <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
-        <button style={{ ...S.btn, ...S.btnPrimary, fontSize: 12 }} onClick={save} disabled={saving}>{saving ? '…' : 'Создать'}</button>
+        <button style={{ ...S.btn, ...S.btnPrimary, fontSize: 12 }} onClick={save} disabled={saving || !canSave}>{saving ? '…' : 'Создать'}</button>
         <button style={{ ...S.btn, ...S.btnSecondary, fontSize: 12 }} onClick={onCancel}>Отмена</button>
       </div>
     </div>
@@ -502,6 +566,8 @@ export default function OrgStructurePage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'basic' | 'members' | 'perms'>('basic');
   const [showCreate, setShowCreate] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+  const [crmBranches, setCrmBranches] = useState<CrmBranch[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
 
@@ -515,9 +581,17 @@ export default function OrgStructurePage() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    api('GET', '/api/org/branches').then(r => { if (r.ok) setCrmBranches(r.data as CrmBranch[]); });
+  }, []);
 
   const allFlat = flattenTree(tree);
   const selectedNode = allFlat.find(n => n.id === selectedId) ?? null;
+
+  function handleDeleted(parentId: string | null) {
+    setSelectedId(parentId);
+    load();
+  }
 
   if (!canView) {
     return <div style={{ padding: 24, color: 'var(--text-2)' }}>Нет доступа к разделу «Структура компании»</div>;
@@ -539,16 +613,23 @@ export default function OrgStructurePage() {
           )}
         </div>
         {showCreate && (
-          <CreateNodeForm parentId={selectedId} onDone={() => { setShowCreate(false); load(); }} onCancel={() => setShowCreate(false)} />
+          <CreateNodeForm parentId={selectedId} crmBranches={crmBranches} onDone={() => { setShowCreate(false); load(); }} onCancel={() => setShowCreate(false)} />
         )}
+        <div style={{ padding: '6px 14px', borderBottom: '1px solid var(--border)' }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-2)', cursor: 'pointer' }}>
+            <input type="checkbox" checked={showArchived} onChange={e => setShowArchived(e.target.checked)} />
+            Показывать архив
+          </label>
+        </div>
         <div style={S.treeScroll}>
           {tree.length === 0 && (
             <div style={{ padding: '16px 14px', color: 'var(--text-3)', fontSize: 12 }}>
               {canEdit ? 'Нажмите «+ Узел», чтобы создать корень структуры' : 'Структура не настроена'}
             </div>
           )}
-          {tree.map(n => (
-            <TreeNode key={n.id} node={n} depth={0} selectedId={selectedId} onSelect={id => { setSelectedId(id); setActiveTab('basic'); }} />
+          {tree.filter(n => showArchived || !n.is_archived).map(n => (
+            <TreeNode key={n.id} node={n} depth={0} selectedId={selectedId}
+              onSelect={id => { setSelectedId(id); setActiveTab('basic'); }} showArchived={showArchived} />
           ))}
         </div>
       </div>
@@ -579,7 +660,8 @@ export default function OrgStructurePage() {
           </div>
 
           {activeTab === 'basic' && (
-            <BasicTab key={selectedNode.id + '-basic'} node={selectedNode} canEdit={canEdit} allUnits={allFlat} onRefresh={load} />
+            <BasicTab key={selectedNode.id + '-basic'} node={selectedNode} canEdit={canEdit}
+              allUnits={allFlat} crmBranches={crmBranches} onRefresh={load} onDeleted={handleDeleted} />
           )}
           {activeTab === 'members' && (
             <MembersTab key={selectedNode.id + '-members'} node={selectedNode} canEdit={canEdit} onRefresh={load} />

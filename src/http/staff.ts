@@ -829,6 +829,18 @@ export function mountStaffRoutes(app: Application): void {
     if (!name || !kind) { res.status(400).json({ error: 'name и kind обязательны' }); return; }
     const validKinds = ['root', 'department', 'branch', 'group'];
     if (!validKinds.includes(String(kind))) { res.status(400).json({ error: 'kind: root/department/branch/group' }); return; }
+    if (String(kind) === 'branch') {
+      if (!branch_id) { res.status(400).json({ error: 'Для узла типа «Филиал» необходимо выбрать филиал CRM' }); return; }
+      if (parent_id) {
+        const { count } = await supabase.from('app_org_units').select('*', { count: 'exact', head: true })
+          .eq('parent_id', String(parent_id)).eq('branch_id', String(branch_id)).eq('kind', 'branch');
+        if ((count ?? 0) > 0) {
+          const { data: brRow } = await supabase.from('crm_branches').select('short_code, name').eq('id', String(branch_id)).maybeSingle();
+          const bn = ((brRow as any)?.short_code || (brRow as any)?.name || 'Этот филиал') as string;
+          res.status(409).json({ error: `${bn} уже есть в этом отделе` }); return;
+        }
+      }
+    }
     // Only one root allowed
     if (kind === 'root') {
       const { count } = await supabase.from('app_org_units').select('*', { count: 'exact', head: true }).eq('kind', 'root');
@@ -851,12 +863,27 @@ export function mountStaffRoutes(app: Application): void {
     const r = await requireOrgAccess(req, res, 'edit');
     if (!r) return;
     const { id } = req.params;
-    const { name, short_name, branch_id, head_user_id, report_column, sort } = req.body as Record<string, unknown>;
+    const { name, short_name, branch_id, head_user_id, kind, report_column, sort } = req.body as Record<string, unknown>;
+    // Branch uniqueness check when setting branch_id on a branch-type node
+    if (branch_id !== undefined && branch_id) {
+      const { data: cur } = await supabase.from('app_org_units').select('kind, parent_id').eq('id', id).maybeSingle();
+      const effectiveKind = kind ? String(kind) : ((cur as any)?.kind ?? '');
+      if (effectiveKind === 'branch' && (cur as any)?.parent_id) {
+        const { count } = await supabase.from('app_org_units').select('*', { count: 'exact', head: true })
+          .eq('parent_id', (cur as any).parent_id).eq('branch_id', String(branch_id)).eq('kind', 'branch').neq('id', id);
+        if ((count ?? 0) > 0) {
+          const { data: brRow } = await supabase.from('crm_branches').select('short_code, name').eq('id', String(branch_id)).maybeSingle();
+          const bn = ((brRow as any)?.short_code || (brRow as any)?.name || 'Этот филиал') as string;
+          res.status(409).json({ error: `${bn} уже есть в этом отделе` }); return;
+        }
+      }
+    }
     const patch: Record<string, unknown> = {};
     if (name !== undefined) patch.name = String(name).trim();
     if (short_name !== undefined) patch.short_name = short_name ? String(short_name).trim() : null;
     if (branch_id !== undefined) patch.branch_id = branch_id || null;
     if (head_user_id !== undefined) patch.head_user_id = head_user_id || null;
+    if (kind !== undefined && ['department', 'branch', 'group'].includes(String(kind))) patch.kind = String(kind);
     if (report_column !== undefined) patch.report_column = report_column || null;
     if (sort !== undefined) patch.sort = Number(sort);
     if (Object.keys(patch).length === 0) { res.status(400).json({ error: 'Нет полей' }); return; }
@@ -1132,5 +1159,103 @@ export function mountStaffRoutes(app: Application): void {
     } else {
       res.status(400).json({ error: 'from_position_code или from_unit_id обязателен' });
     }
+  });
+
+  // GET /api/org/branches — list CRM branches for org-unit branch picker
+  app.get('/api/org/branches', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'view');
+    if (!r) return;
+    const { data, error } = await supabase.from('crm_branches').select('id, name, short_code, city').order('name');
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    res.json(data || []);
+  });
+
+  // GET /api/org/units/:id/delete-info — counts for delete confirmation dialog
+  app.get('/api/org/units/:id/delete-info', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'edit');
+    if (!r) return;
+    const { id } = req.params;
+    const { data: unit } = await supabase.from('app_org_units').select('id, name, report_column').eq('id', id).maybeSingle();
+    if (!unit) { res.status(404).json({ error: 'Узел не найден' }); return; }
+    const { data: all } = await supabase.from('app_org_units').select('id, parent_id');
+    const inSubtree = new Set<string>([id]);
+    const queue = [id];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      for (const n of (all || []) as any[]) {
+        if (n.parent_id === cur && !inSubtree.has(n.id)) { inSubtree.add(n.id); queue.push(n.id); }
+      }
+    }
+    const subtreeArr = [...inSubtree];
+    const [{ count: memberCount }, { count: permCount }] = await Promise.all([
+      supabase.from('app_org_unit_members').select('*', { count: 'exact', head: true }).in('unit_id', subtreeArr),
+      supabase.from('app_org_unit_permissions').select('*', { count: 'exact', head: true }).in('unit_id', subtreeArr),
+    ]);
+    res.json({
+      name: (unit as any).name,
+      child_count: inSubtree.size - 1,
+      member_count: memberCount ?? 0,
+      perm_count: permCount ?? 0,
+      has_department_code: !!((unit as any).report_column),
+    });
+  });
+
+  // DELETE /api/org/units/:id — delete node and subtree bottom-up (parent_id ON DELETE RESTRICT)
+  app.delete('/api/org/units/:id', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'edit');
+    if (!r) return;
+    const { id } = req.params;
+    const { data: unit } = await supabase.from('app_org_units').select('id, name, kind').eq('id', id).maybeSingle();
+    if (!unit) { res.status(404).json({ error: 'Узел не найден' }); return; }
+    if ((unit as any).kind === 'root') { res.status(400).json({ error: 'Корневой узел нельзя удалить' }); return; }
+    const { data: all } = await supabase.from('app_org_units').select('id, parent_id, head_user_id');
+    // Build child map, then collect subtree and affected users
+    const childMap: Record<string, string[]> = {};
+    for (const n of (all || []) as any[]) {
+      if (!childMap[n.id]) childMap[n.id] = [];
+      if (n.parent_id) { if (!childMap[n.parent_id]) childMap[n.parent_id] = []; childMap[n.parent_id].push(n.id); }
+    }
+    const inSubtree = new Set<string>();
+    const bfsQ = [id];
+    while (bfsQ.length > 0) { const cur = bfsQ.shift()!; inSubtree.add(cur); for (const c of childMap[cur] || []) bfsQ.push(c); }
+    const subtreeArr = [...inSubtree];
+    const { data: members } = await supabase.from('app_org_unit_members').select('user_id').in('unit_id', subtreeArr);
+    const affectedUsers = new Set<string>();
+    for (const m of members || []) affectedUsers.add((m as any).user_id);
+    for (const n of (all || []) as any[]) { if (inSubtree.has(n.id) && n.head_user_id) affectedUsers.add(n.head_user_id); }
+    // Post-order DFS: children before parent
+    const postOrder: string[] = [];
+    function dfs(nid: string) {
+      for (const c of (childMap[nid] || []).filter(c => inSubtree.has(c))) dfs(c);
+      postOrder.push(nid);
+    }
+    dfs(id);
+    for (const nid of postOrder) {
+      const { error } = await supabase.from('app_org_units').delete().eq('id', nid);
+      if (error) { res.status(500).json({ error: `Не удалось удалить узел: ${error.message}` }); return; }
+    }
+    for (const uid of affectedUsers) invalidateUserCache(uid);
+    invalidateOrgCache();
+    await auditLog(r.session.display_name, 'delete_org_unit', id, { name: (unit as any).name, subtree_count: postOrder.length });
+    res.json({ ok: true });
+  });
+
+  // POST /api/org/units/:id/restore — restore archived node (parent must not be archived)
+  app.post('/api/org/units/:id/restore', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'edit');
+    if (!r) return;
+    const { id } = req.params;
+    const { data: unit } = await supabase.from('app_org_units').select('id, name, parent_id, is_archived').eq('id', id).maybeSingle();
+    if (!unit) { res.status(404).json({ error: 'Узел не найден' }); return; }
+    if (!(unit as any).is_archived) { res.status(400).json({ error: 'Узел не в архиве' }); return; }
+    if ((unit as any).parent_id) {
+      const { data: parent } = await supabase.from('app_org_units').select('is_archived').eq('id', (unit as any).parent_id).maybeSingle();
+      if ((parent as any)?.is_archived) { res.status(409).json({ error: 'Сначала верните родительский узел' }); return; }
+    }
+    const { error } = await supabase.from('app_org_units').update({ is_archived: false }).eq('id', id);
+    if (error) { res.status(500).json({ error: 'Не удалось восстановить узел' }); return; }
+    await invalidateUnitCache(id);
+    await auditLog(r.session.display_name, 'restore_org_unit', id, {});
+    res.json({ ok: true });
   });
 }
