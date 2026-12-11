@@ -13,6 +13,7 @@ import { parseLookinBodyCSV } from '../../utils/parseLookinBodyCSV';
 import { GroupedNav } from '../../components/ui/GroupedNav';
 import type { GroupedNavGroup } from '../../components/ui/GroupedNav';
 import StaffPage from './StaffPage';
+import OrgStructurePage from './OrgStructurePage';
 import FreeSlide from '../../components/tv/FreeSlide';
 import TvBackground from '../../components/tv/TvBackground';
 import TvScreenEditor from '../../components/tv/TvScreenEditor';
@@ -42,7 +43,7 @@ interface PromoCode { id: string; code: string; discount_type: string; discount_
 interface PaymentMethod { id: string; name: string; kind: string; is_system: boolean; is_active: boolean; sort: number }
 interface AdSource { id: string; name: string; requires_referrer: boolean; is_active: boolean; sort: number }
 
-type Section = 'profile' | 'appearance' | 'staff' | 'departments' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security';
+type Section = 'profile' | 'appearance' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -5390,7 +5391,7 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
   ]},
   { id: 'team',   label: 'Команда',       sections: [
     { id: 'staff',            label: 'Сотрудники',           Icon: Users,         permKey: 'settings.staff' },
-    { id: 'departments',      label: 'Отделы',               Icon: Building2,     permKey: 'settings.departments' },
+    { id: 'org',              label: 'Структура компании',   Icon: Building2,     permKey: 'settings.org' },
     { id: 'control-schedule', label: 'График смен',          Icon: CalendarCheck, permKey: 'settings.control_schedule' },
     { id: 'control',          label: 'Контроль менеджеров',  Icon: BarChart2,     permKey: 'settings.control' },
     { id: 'control-lines',    label: 'Линейки ролей',        Icon: Layers,        permKey: 'settings.control' },
@@ -5423,6 +5424,8 @@ const SYNONYMS: [string, string][] = [
   ['сейф',          'vault'],      ['экстренный', 'vault'],
   ['безопасность',  'security'],   ['2fa',        'security'],
   ['totp',          'security'],   ['аутентификация', 'security'],
+  ['структура',     'org'],        ['узлы',       'org'],
+  ['отделы',        'org'],        ['дерево',     'org'],
 ];
 
 // All sections flat (for label lookup)
@@ -5941,7 +5944,8 @@ export default function SettingsPage() {
         {section === 'profile'    && <ProfileSection />}
         {section === 'appearance' && <AppearanceSection />}
         {section === 'staff'      && <StaffPage />}
-        {section === 'departments' && <DepartmentsSection />}
+        {section === 'org'        && <OrgStructurePage />}
+        {section === 'departments' && <OrgStructurePage />}
         {section === 'devices'    && <DevicesSection />}
         {section === 'abonements' && <PlansSection kind="abonement" />}
         {section === 'services'   && <PlansSection kind="service" />}

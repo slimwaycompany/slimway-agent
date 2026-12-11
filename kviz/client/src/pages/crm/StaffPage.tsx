@@ -10,7 +10,7 @@ interface StaffMember {
   last_login_at: string | null; created_at: string;
   position_id: string | null; position_name: string | null;
   custom_permissions: boolean; branch_id: string | null; all_branches: boolean;
-  is_dietitian: boolean; departments: string[]; has_password_enc: boolean;
+  is_dietitian: boolean; departments: string[]; units: Array<{ id: string; path: string }>; has_password_enc: boolean;
 }
 
 interface Position {
@@ -388,7 +388,6 @@ function PositionDetail({ pos, catalog, allPositions, onRefresh, onClose }: {
 
 // ── Staff detail ───────────────────────────────────────────────────────────────
 
-interface Department { code: string; name: string; short_name: string | null }
 
 function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, onRefresh, isAdmin }: {
   member: StaffMember; catalog: PermBlock[]; allStaff: StaffMember[];
@@ -397,7 +396,6 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
   const isAdminMember = member.role === 'admin';
   const isFired = !member.is_active;
   const [form, setForm] = useState({ display_name: member.display_name, full_name: member.full_name ?? '', iin: member.iin ?? '', phone: member.phone ?? '', login: member.login, role: member.role, position_id: member.position_id ?? '', is_dietitian: member.is_dietitian, is_active: member.is_active });
-  const [depts, setDepts] = useState<string[]>(member.departments);
   const [customPerms, setCustomPerms] = useState(member.custom_permissions);
   const [perms, setPerms] = useState<PermMap>({});
   const [posPerms, setPosPerms] = useState<PermMap>({});
@@ -412,7 +410,6 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
   const [copyFrom, setCopyFrom] = useState('');
   const [permSearch, setPermSearch] = useState('');
   const [confirm, setConfirm] = useState<string | null>(null);
-  const [allDepts, setAllDepts] = useState<Department[]>([]);
 
   const loadPerms = useCallback(async () => {
     // Load user's custom perms
@@ -429,15 +426,11 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
 
   useEffect(() => {
     setForm({ display_name: member.display_name, full_name: member.full_name ?? '', iin: member.iin ?? '', phone: member.phone ?? '', login: member.login, role: member.role, position_id: member.position_id ?? '', is_dietitian: member.is_dietitian, is_active: member.is_active });
-    setDepts(member.departments);
     setCustomPerms(member.custom_permissions);
     setNewPw(''); setPwErr(''); setEditErr(''); setShowLog(false); setLogEntries(null); setConfirm(null); setVisiblePw(null);
     loadPerms();
   }, [member.id, loadPerms]);
 
-  useEffect(() => {
-    api('GET', '/api/departments').then(r => { if (r.ok) setAllDepts(r.data as Department[]); });
-  }, []);
 
   async function saveProfile() {
     setEditErr('');
@@ -447,7 +440,6 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
       iin: form.iin.replace(/\D/g, '') || null,
       phone: form.phone || null,
       login: form.login,
-      departments: depts,
     };
     if (isAdmin) body.role = form.role;
     if (form.role !== 'admin' && positionsLoaded) body.position_id = form.position_id || null;
@@ -668,21 +660,18 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
             </label>
           );
         })()}
-        {allDepts.length > 0 && (
-          <div style={{ marginTop: 10 }}>
-            <label style={S.label}>Отделы</label>
-            <div style={{ display: 'flex', flexWrap: 'wrap' as const, gap: 6 }}>
-              {allDepts.map(d => (
-                <label key={d.code} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer', padding: '4px 8px', border: '1px solid var(--border)', borderRadius: 6, background: depts.includes(d.code) ? 'var(--primary-soft,rgba(2,189,182,0.1))' : 'var(--surface)' }}>
-                  <input type="checkbox" checked={depts.includes(d.code)}
-                    onChange={e => setDepts(prev => e.target.checked ? [...prev, d.code] : prev.filter(c => c !== d.code))}
-                    style={{ width: 13, height: 13 }} />
-                  {d.short_name || d.name}
-                </label>
-              ))}
-            </div>
-          </div>
-        )}
+        <div style={{ marginTop: 10 }}>
+          <label style={S.label}>Узлы структуры</label>
+          {member.units.length === 0
+            ? <span style={{ display: 'inline-block', padding: '3px 8px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 6, fontSize: 12, color: 'var(--text-2)' }}>Не в структуре</span>
+            : <div style={{ display: 'flex', flexWrap: 'wrap' as const, gap: 6 }}>
+                {member.units.map(u => (
+                  <span key={u.id} style={{ padding: '3px 8px', background: 'var(--primary-soft,rgba(2,189,182,0.1))', border: '1px solid var(--primary)', borderRadius: 6, fontSize: 12, color: 'var(--text)' }}>{u.path || '—'}</span>
+                ))}
+              </div>
+          }
+          <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 4 }}>Управляется в «Настройки → Структура компании»</div>
+        </div>
         {editErr && <div style={S.err}>{editErr}</div>}
         <button style={{ ...S.btn, ...S.btnPrimary, marginTop: 10 }} onClick={saveProfile}>Сохранить</button>
         <div style={{ color: 'var(--text-3)', fontSize: 11, marginTop: 6 }}>Последний вход: {fmtDate(member.last_login_at)}</div>
@@ -880,6 +869,9 @@ export default function StaffPage() {
               <div style={{ overflow: 'hidden', flex: 1 }}>
                 <div style={S.itemName}>{s.display_name}</div>
                 <div style={S.itemSub}>{s.position_name || (s.role === 'admin' ? '⭐ Разработчик' : 'нет должности')}</div>
+                {s.role !== 'admin' && s.units.length === 0 && (
+                  <span style={{ fontSize: 10, background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 4, padding: '1px 5px', color: 'var(--text-3)' }}>Не в структуре</span>
+                )}
               </div>
             </div>
           ))}

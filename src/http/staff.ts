@@ -1,10 +1,10 @@
 import crypto from 'crypto';
 import express, { Application } from 'express';
 import { supabase } from '../db/supabase';
-import { getSessionWithPerms, requireAdmin, invalidateUserCache, invalidatePositionCache, can, PermEntry } from './auth';
+import { getSessionWithPerms, requireAdmin, invalidateUserCache, invalidatePositionCache, invalidateOrgCache, invalidateUnitCache, can, loadOrgTree, buildUnitPath, PermEntry } from './auth';
 import { PERM_CATALOG, POSITION_PRESETS } from '../core/permissions';
 import { env } from '../config';
-import type { ExtendedSession } from './auth';
+import type { ExtendedSession, OrgNode } from './auth';
 
 // AES-256-GCM helpers for staff password copy
 function encryptStaffPwd(plaintext: string): string | null {
@@ -130,41 +130,17 @@ export function mountStaffRoutes(app: Application): void {
     res.json({ ok: true });
   });
 
-  // GET /api/departments/grid — load position↔department matrix
+  // GET /api/departments/grid — stub (replaced by org structure in 140.2)
   app.get('/api/departments/grid', async (req, res) => {
     const r = await requireStaffAccess(req, res, 'view');
     if (!r) return;
-    const { data, error } = await supabase.from('app_position_departments').select('position_id, dept_code');
-    if (error) { res.status(500).json({ error: error.message }); return; }
-    const map: Record<string, string[]> = {};
-    for (const row of data || []) {
-      if (!map[row.position_id as string]) map[row.position_id as string] = [];
-      map[row.position_id as string].push(row.dept_code as string);
-    }
-    res.json(Object.entries(map).map(([position_id, dept_codes]) => ({ position_id, dept_codes })));
+    res.json([]);
   });
 
-  // PUT /api/departments/grid — save position↔department matrix
+  // PUT /api/departments/grid — stub (replaced by org structure in 140.2)
   app.put('/api/departments/grid', async (req, res) => {
     const r = await requireStaffAccess(req, res, 'edit');
     if (!r) return;
-    if (!r.isAdmin && !can(r.session, 'settings.departments', 'edit')) {
-      res.status(403).json({ error: 'Нет доступа' }); return;
-    }
-    // body: { rows: [{ position_id, dept_codes: string[] }] }
-    const { rows } = req.body as { rows?: Array<{ position_id: string; dept_codes: string[] }> };
-    if (!Array.isArray(rows)) { res.status(400).json({ error: 'rows обязателен' }); return; }
-    // Delete all existing position_departments for affected positions
-    const posIds = [...new Set(rows.map(r => r.position_id).filter(Boolean))];
-    if (posIds.length > 0) {
-      await supabase.from('app_position_departments').delete().in('position_id', posIds);
-      const insert = rows.flatMap(r => r.dept_codes.map(dc => ({ position_id: r.position_id, dept_code: dc })));
-      if (insert.length > 0) {
-        const { error } = await supabase.from('app_position_departments').insert(insert);
-        if (error) { res.status(500).json({ error: 'Не удалось сохранить сетку' }); return; }
-      }
-    }
-    await auditLog(r.session.display_name, 'update_departments_grid', 'grid', { positions: posIds.length });
     res.json({ ok: true });
   });
 
@@ -340,12 +316,16 @@ export function mountStaffRoutes(app: Application): void {
       for (const p of positions || []) posMap[p.id as string] = p.name as string;
     }
     const userIds = (data || []).map(u => u.id as string);
-    let deptsByUser: Record<string, string[]> = {};
+    // Load org units for all users
+    let unitsByUser: Record<string, Array<{ id: string; path: string }>> = {};
     if (userIds.length > 0) {
-      const { data: udRows } = await supabase.from('app_user_departments').select('user_id, dept_code').in('user_id', userIds);
-      for (const ud of udRows || []) {
-        if (!deptsByUser[ud.user_id as string]) deptsByUser[ud.user_id as string] = [];
-        deptsByUser[ud.user_id as string].push(ud.dept_code as string);
+      const [{ data: memberRows }, orgNodes] = await Promise.all([
+        supabase.from('app_org_unit_members').select('user_id, unit_id').in('user_id', userIds),
+        loadOrgTree(),
+      ]);
+      for (const row of (memberRows || []) as Array<{ user_id: string; unit_id: string }>) {
+        if (!unitsByUser[row.user_id]) unitsByUser[row.user_id] = [];
+        unitsByUser[row.user_id].push({ id: row.unit_id, path: buildUnitPath(row.unit_id, orgNodes) });
       }
     }
     // Mask IIN: show only first 4 and last 2 digits
@@ -357,7 +337,8 @@ export function mountStaffRoutes(app: Application): void {
       ...u,
       iin: maskIin(u.iin as string | null),
       position_name: u.position_id ? (posMap[u.position_id as string] || null) : null,
-      departments: deptsByUser[u.id as string] || [],
+      departments: [],  // legacy field kept for compat
+      units: unitsByUser[u.id as string] || [],
       has_password_enc: Boolean(u.password_enc),
       password_enc: undefined, // never expose the encrypted value in list
     })));
@@ -366,7 +347,7 @@ export function mountStaffRoutes(app: Application): void {
   app.post('/api/staff', async (req, res) => {
     const r = await requireStaffAccess(req, res, 'edit');
     if (!r) return;
-    const { login, display_name, full_name, role, phone, iin, password, position_id, branch_id, all_branches, departments } = req.body as Record<string, unknown>;
+    const { login, display_name, full_name, role, phone, iin, password, position_id, branch_id, all_branches } = req.body as Record<string, unknown>;
     if (!login || !display_name || !password) {
       res.status(400).json({ error: 'login, display_name, password обязательны' }); return;
     }
@@ -425,10 +406,6 @@ export function mountStaffRoutes(app: Application): void {
     if (Object.keys(patch).length > 0) {
       await supabase.from('app_users').update(patch).eq('id', newId);
     }
-    // Departments
-    if (Array.isArray(departments) && departments.length > 0) {
-      await supabase.from('app_user_departments').insert(departments.map(dc => ({ user_id: newId, dept_code: dc })));
-    }
     // Branches
     if (r.isAdmin && Array.isArray(req.body.branch_ids) && (req.body.branch_ids as string[]).length > 0) {
       await supabase.from('app_user_branches').insert((req.body.branch_ids as string[]).map(bid => ({ user_id: newId, branch_id: bid })));
@@ -458,7 +435,7 @@ export function mountStaffRoutes(app: Application): void {
     if (!r.isAdmin && !r.session.all_branches && target.branch_id !== r.session.branch_id) {
       res.status(403).json({ error: 'Сотрудник другого филиала' }); return;
     }
-    const { display_name, full_name, phone, login, role, position_id, branch_id, all_branches, is_dietitian, iin, is_active, departments, branch_ids } = req.body as Record<string, unknown>;
+    const { display_name, full_name, phone, login, role, position_id, branch_id, all_branches, is_dietitian, iin, is_active, branch_ids } = req.body as Record<string, unknown>;
     const patch: Record<string, unknown> = {};
     if (display_name !== undefined) patch.display_name = String(display_name).trim();
     if (full_name !== undefined) patch.full_name = full_name ? String(full_name).trim() : null;
@@ -521,13 +498,6 @@ export function mountStaffRoutes(app: Application): void {
         res.status(500).json({ error: 'Не удалось обновить сотрудника' }); return;
       }
     }
-    // Handle departments update
-    if (departments !== undefined && Array.isArray(departments)) {
-      await supabase.from('app_user_departments').delete().eq('user_id', id);
-      if (departments.length > 0) {
-        await supabase.from('app_user_departments').insert(departments.map(dc => ({ user_id: id, dept_code: dc })));
-      }
-    }
     // Handle branch_ids update (admin only)
     if (r.isAdmin && branch_ids !== undefined && Array.isArray(branch_ids)) {
       await supabase.from('app_user_branches').delete().eq('user_id', id);
@@ -536,7 +506,7 @@ export function mountStaffRoutes(app: Application): void {
       }
     }
     invalidateUserCache(id);
-    await auditLog(r.session.display_name, 'update', id, { ...patch, departments, branch_ids });
+    await auditLog(r.session.display_name, 'update', id, { ...patch, branch_ids });
     res.json({ ok: true });
   });
 
@@ -790,5 +760,361 @@ export function mountStaffRoutes(app: Application): void {
       .limit(30);
     if (error) { res.status(500).json({ error: error.message }); return; }
     res.json(data || []);
+  });
+
+  // ── Org Structure ─────────────────────────────────────────────────────────────
+
+  async function requireOrgAccess(
+    req: express.Request, res: express.Response, level: 'view' | 'edit' = 'view',
+  ): Promise<{ session: ExtendedSession; isAdmin: boolean } | null> {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return null; }
+    if (session.role === 'admin') return { session, isAdmin: true };
+    if (!can(session, 'settings.org', level)) { res.status(403).json({ error: 'Нет доступа' }); return null; }
+    return { session, isAdmin: false };
+  }
+
+  // GET /api/org/tree — full tree with member counts
+  app.get('/api/org/tree', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'view');
+    if (!r) return;
+    const { data, error } = await supabase
+      .from('app_org_units')
+      .select('id, parent_id, name, short_name, kind, branch_id, head_user_id, report_column, sort, is_archived')
+      .order('sort', { ascending: true });
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    // Enrich with member counts and head names
+    const { data: members } = await supabase.from('app_org_unit_members').select('unit_id');
+    const countMap: Record<string, number> = {};
+    for (const m of members || []) countMap[m.unit_id as string] = (countMap[m.unit_id as string] || 0) + 1;
+    const headIds = [...new Set((data || []).map((n: any) => n.head_user_id).filter(Boolean))];
+    let headMap: Record<string, string> = {};
+    if (headIds.length > 0) {
+      const { data: heads } = await supabase.from('app_users').select('id, display_name, full_name').in('id', headIds).neq('role', 'admin');
+      for (const h of heads || []) headMap[h.id as string] = ((h.full_name || h.display_name) as string);
+    }
+    // Load branch names
+    const { data: branchRows } = await supabase.from('crm_branches').select('id, name');
+    const branchMap: Record<string, string> = {};
+    for (const b of branchRows || []) branchMap[b.id as string] = b.name as string;
+    res.json((data || []).map((n: any) => ({
+      ...n,
+      member_count: countMap[n.id] || 0,
+      head_name: n.head_user_id ? (headMap[n.head_user_id] || null) : null,
+      branch_name: n.branch_id ? (branchMap[n.branch_id] || null) : null,
+    })));
+  });
+
+  // POST /api/org/units — create node
+  app.post('/api/org/units', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'edit');
+    if (!r) return;
+    const { parent_id, name, short_name, kind, branch_id, report_column, sort } = req.body as Record<string, unknown>;
+    if (!name || !kind) { res.status(400).json({ error: 'name и kind обязательны' }); return; }
+    const validKinds = ['root', 'department', 'branch', 'group'];
+    if (!validKinds.includes(String(kind))) { res.status(400).json({ error: 'kind: root/department/branch/group' }); return; }
+    // Only one root allowed
+    if (kind === 'root') {
+      const { count } = await supabase.from('app_org_units').select('*', { count: 'exact', head: true }).eq('kind', 'root');
+      if ((count ?? 0) > 0) { res.status(409).json({ error: 'Корневой узел уже существует' }); return; }
+    }
+    const { data, error } = await supabase.from('app_org_units').insert({
+      parent_id: parent_id || null, name: String(name).trim(),
+      short_name: short_name ? String(short_name).trim() : null,
+      kind, branch_id: branch_id || null,
+      report_column: report_column || null, sort: Number(sort ?? 0),
+    }).select('id').single();
+    if (error) { res.status(500).json({ error: 'Не удалось создать узел' }); return; }
+    invalidateOrgCache();
+    await auditLog(r.session.display_name, 'create_org_unit', (data as any).id, { name, kind });
+    res.status(201).json({ id: (data as any).id });
+  });
+
+  // PATCH /api/org/units/:id — update node
+  app.patch('/api/org/units/:id', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'edit');
+    if (!r) return;
+    const { id } = req.params;
+    const { name, short_name, branch_id, head_user_id, report_column, sort } = req.body as Record<string, unknown>;
+    const patch: Record<string, unknown> = {};
+    if (name !== undefined) patch.name = String(name).trim();
+    if (short_name !== undefined) patch.short_name = short_name ? String(short_name).trim() : null;
+    if (branch_id !== undefined) patch.branch_id = branch_id || null;
+    if (head_user_id !== undefined) patch.head_user_id = head_user_id || null;
+    if (report_column !== undefined) patch.report_column = report_column || null;
+    if (sort !== undefined) patch.sort = Number(sort);
+    if (Object.keys(patch).length === 0) { res.status(400).json({ error: 'Нет полей' }); return; }
+    const { error } = await supabase.from('app_org_units').update(patch).eq('id', id);
+    if (error) { res.status(500).json({ error: 'Не удалось обновить узел' }); return; }
+    await invalidateUnitCache(id);
+    await auditLog(r.session.display_name, 'update_org_unit', id, patch);
+    res.json({ ok: true });
+  });
+
+  // POST /api/org/units/:id/move — change parent (no cycles allowed)
+  app.post('/api/org/units/:id/move', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'edit');
+    if (!r) return;
+    const { id } = req.params;
+    const { parent_id } = req.body as { parent_id: string | null };
+    // Check no cycle: parent_id must not be a descendant of id
+    if (parent_id) {
+      const { data: all } = await supabase.from('app_org_units').select('id, parent_id');
+      const nodes: Record<string, string | null> = {};
+      for (const n of all || []) nodes[n.id as string] = n.parent_id as string | null;
+      let cur: string | null = parent_id;
+      while (cur) {
+        if (cur === id) { res.status(400).json({ error: 'Нельзя переместить узел под его потомка' }); return; }
+        cur = nodes[cur] ?? null;
+      }
+    }
+    const { error } = await supabase.from('app_org_units').update({ parent_id: parent_id || null }).eq('id', id);
+    if (error) { res.status(500).json({ error: 'Не удалось переместить узел' }); return; }
+    invalidateOrgCache();
+    await auditLog(r.session.display_name, 'move_org_unit', id, { parent_id });
+    res.json({ ok: true });
+  });
+
+  // POST /api/org/units/:id/archive — archive node (only if no active members or children)
+  app.post('/api/org/units/:id/archive', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'edit');
+    if (!r) return;
+    const { id } = req.params;
+    const [{ count: memberCount }, { count: childCount }] = await Promise.all([
+      supabase.from('app_org_unit_members').select('*', { count: 'exact', head: true }).eq('unit_id', id),
+      supabase.from('app_org_units').select('*', { count: 'exact', head: true }).eq('parent_id', id).eq('is_archived', false),
+    ]);
+    if ((memberCount ?? 0) > 0) {
+      res.status(409).json({ error: `Нельзя архивировать: в узле ${memberCount} сотрудников. Убери их сначала.` }); return;
+    }
+    if ((childCount ?? 0) > 0) {
+      res.status(409).json({ error: `Нельзя архивировать: есть ${childCount} активных подузлов.` }); return;
+    }
+    const { error } = await supabase.from('app_org_units').update({ is_archived: true }).eq('id', id);
+    if (error) { res.status(500).json({ error: 'Не удалось архивировать узел' }); return; }
+    await invalidateUnitCache(id);
+    await auditLog(r.session.display_name, 'archive_org_unit', id, {});
+    res.json({ ok: true });
+  });
+
+  // PUT /api/org/units/:id/members — replace member list
+  app.put('/api/org/units/:id/members', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'edit');
+    if (!r) return;
+    const { id } = req.params;
+    const { user_ids } = req.body as { user_ids: string[] };
+    if (!Array.isArray(user_ids)) { res.status(400).json({ error: 'user_ids обязателен' }); return; }
+    await supabase.from('app_org_unit_members').delete().eq('unit_id', id);
+    if (user_ids.length > 0) {
+      const { error } = await supabase.from('app_org_unit_members')
+        .insert(user_ids.map(uid => ({ unit_id: id, user_id: uid })));
+      if (error) { res.status(500).json({ error: 'Не удалось обновить список сотрудников' }); return; }
+    }
+    // Invalidate cache for all affected users
+    const { data: prevMembers } = await supabase.from('app_org_unit_members').select('user_id').eq('unit_id', id);
+    for (const m of prevMembers || []) invalidateUserCache(m.user_id as string);
+    for (const uid of user_ids) invalidateUserCache(uid);
+    invalidateOrgCache();
+    await auditLog(r.session.display_name, 'update_org_unit_members', id, { count: user_ids.length });
+    res.json({ ok: true });
+  });
+
+  // GET /api/org/units/:id/members — list members of a node
+  app.get('/api/org/units/:id/members', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'view');
+    if (!r) return;
+    const { id } = req.params;
+    const { data, error } = await supabase.from('app_org_unit_members').select('user_id').eq('unit_id', id);
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    const userIds = (data || []).map((m: any) => m.user_id as string);
+    if (userIds.length === 0) { res.json([]); return; }
+    const { data: users } = await supabase.from('app_users')
+      .select('id, display_name, full_name, position_id')
+      .in('id', userIds).eq('is_active', true);
+    res.json(users || []);
+  });
+
+  // GET /api/org/units/:id/permissions — get permissions for a node
+  app.get('/api/org/units/:id/permissions', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'view');
+    if (!r) return;
+    const { data, error } = await supabase
+      .from('app_org_unit_permissions').select('for_role, perm_key, level, scope').eq('unit_id', req.params.id);
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    res.json(data || []);
+  });
+
+  // PUT /api/org/units/:id/permissions — replace permissions for a node+role
+  app.put('/api/org/units/:id/permissions', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'edit');
+    if (!r) return;
+    const { id } = req.params;
+    const { for_role, perms: permRows } = req.body as {
+      for_role: 'head' | 'member';
+      perms: Array<{ perm_key: string; level: string; scope: string }>;
+    };
+    if (!['head', 'member'].includes(for_role)) { res.status(400).json({ error: 'for_role: head/member' }); return; }
+    if (!Array.isArray(permRows)) { res.status(400).json({ error: 'perms обязателен' }); return; }
+    await supabase.from('app_org_unit_permissions').delete().eq('unit_id', id).eq('for_role', for_role);
+    const insert = permRows
+      .filter(p => p.perm_key && ['view', 'edit'].includes(p.level))
+      .map(p => ({
+        unit_id: id, for_role,
+        perm_key: p.perm_key, level: p.level,
+        scope: for_role === 'head' ? 'unit' : (p.scope === 'unit' ? 'unit' : 'own'),
+      }));
+    if (insert.length > 0) {
+      const { error } = await supabase.from('app_org_unit_permissions').insert(insert);
+      if (error) { res.status(500).json({ error: 'Не удалось сохранить права' }); return; }
+    }
+    await invalidateUnitCache(id);
+    await auditLog(r.session.display_name, 'update_org_unit_permissions', id, { for_role, count: insert.length });
+    res.json({ ok: true });
+  });
+
+  // GET /api/org/access/:userId — compute permissions with sources for access check UI
+  app.get('/api/org/access/:userId', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'view');
+    if (!r) return;
+    const { userId } = req.params;
+    // Reuse logic from getSessionWithPerms but return sources
+    const { data: user } = await supabase.from('app_users')
+      .select('position_id, custom_permissions, is_dietitian, branch_id, all_branches, is_active, role, display_name, full_name')
+      .eq('id', userId).maybeSingle();
+    if (!user || !user.is_active) { res.status(404).json({ error: 'Сотрудник не найден или неактивен' }); return; }
+
+    // Load org membership
+    const { data: memberRows } = await supabase.from('app_org_unit_members').select('unit_id').eq('user_id', userId);
+    const { data: headRows }   = await supabase.from('app_org_units').select('id').eq('head_user_id', userId).eq('is_archived', false);
+    const memberUnitIds = (memberRows || []).map((m: any) => m.unit_id as string);
+    const headUnitIds   = (headRows   || []).map((h: any) => h.id as string);
+    const allUnitIds = [...new Set([...memberUnitIds, ...headUnitIds])];
+
+    interface AccessRow {
+      perm_key: string; level: string; scope: string; branches: string[] | 'all';
+      sources: string[];
+    }
+    const result: Record<string, AccessRow> = {};
+
+    function addSource(key: string, level: string, scope: string, branches: string[] | 'all', source: string) {
+      const ex = result[key];
+      if (!ex) {
+        result[key] = { perm_key: key, level, scope, branches, sources: [source] };
+      } else {
+        const newLevel = (ex.level === 'edit' || level === 'edit') ? 'edit' : 'view';
+        const newScope = (ex.scope === 'unit' || scope === 'unit') ? 'unit' : scope;
+        let newBranches: string[] | 'all';
+        if (ex.branches === 'all' || branches === 'all') newBranches = 'all';
+        else newBranches = [...new Set([...ex.branches, ...branches])];
+        result[key] = { perm_key: key, level: newLevel, scope: newScope, branches: newBranches, sources: [...ex.sources, source] };
+      }
+    }
+
+    if (allUnitIds.length > 0) {
+      // Tree-based
+      const { data: orgAll } = await supabase.from('app_org_units')
+        .select('id, parent_id, branch_id, head_user_id, kind, is_archived, name, short_name');
+      const orgNodes = new Map<string, any>();
+      for (const n of orgAll || []) orgNodes.set(n.id, { ...n, children: [] });
+      for (const [, n] of orgNodes) {
+        if (n.parent_id && orgNodes.has(n.parent_id)) orgNodes.get(n.parent_id).children.push(n.id);
+      }
+      const getPath = (unitId: string): string => {
+        const parts: string[] = [];
+        let cur: string | null = unitId;
+        while (cur) { const n = orgNodes.get(cur); if (!n) break; if (n.kind !== 'root') parts.unshift(n.short_name || n.name); cur = n.parent_id; }
+        return parts.join(' › ');
+      };
+      const getBranches = (unitId: string): string[] | 'all' => {
+        const set = new Set<string>();
+        const dfs = (id: string) => { const n = orgNodes.get(id); if (!n || n.is_archived) return; if (n.branch_id) set.add(n.branch_id); for (const c of n.children) dfs(c); };
+        dfs(unitId);
+        if (set.size > 0) return [...set];
+        let cur = orgNodes.get(unitId)?.parent_id ?? null;
+        while (cur) { const p = orgNodes.get(cur); if (!p) break; if (p.branch_id) return [p.branch_id]; cur = p.parent_id; }
+        return 'all';
+      };
+      const { data: unitPerms } = await supabase.from('app_org_unit_permissions')
+        .select('unit_id, for_role, perm_key, level, scope').in('unit_id', allUnitIds);
+      for (const uid of allUnitIds) {
+        const isHead = headUnitIds.includes(uid);
+        const isMember = memberUnitIds.includes(uid);
+        const path = getPath(uid);
+        const ub = getBranches(uid);
+        for (const perm of (unitPerms || []) as any[]) {
+          if (perm.unit_id !== uid) continue;
+          if (perm.for_role === 'head' && !isHead) continue;
+          if (perm.for_role === 'member' && !isMember) continue;
+          const scope = (perm.for_role === 'head' || perm.scope === 'unit') ? 'unit' : 'own';
+          const sourceLabel = `${path} — ${perm.for_role === 'head' ? 'руководитель' : 'сотрудник'}`;
+          addSource(perm.perm_key, perm.level, scope, ub, sourceLabel);
+        }
+      }
+      // Personal exceptions
+      if (user.custom_permissions) {
+        const { data: custom } = await supabase.from('app_user_permissions').select('perm_key, level, see_all, scope').eq('user_id', userId);
+        for (const p of (custom || []) as any[]) addSource(p.perm_key, p.level, p.scope === 'unit' ? 'unit' : p.scope, 'all', 'личное исключение');
+      }
+    } else if (user.role !== 'admin') {
+      // Legacy: position-based
+      const src = user.custom_permissions ? 'личные права' : 'должность (не в структуре)';
+      let rows: any[] = [];
+      if (user.custom_permissions) {
+        const { data } = await supabase.from('app_user_permissions').select('perm_key, level, see_all, scope').eq('user_id', userId);
+        rows = data || [];
+      } else if (user.position_id) {
+        const { data } = await supabase.from('app_position_permissions').select('perm_key, level, see_all, scope').eq('position_id', user.position_id);
+        rows = data || [];
+      }
+      for (const r of rows) addSource(r.perm_key, r.level, r.scope || 'branch', 'all', src);
+    }
+
+    res.json({
+      user: { id: userId, display_name: user.full_name || user.display_name, role: user.role },
+      in_tree: allUnitIds.length > 0,
+      perms: Object.values(result).sort((a, b) => a.perm_key.localeCompare(b.perm_key)),
+    });
+  });
+
+  // GET /api/org/staff — list staff excluding admins (for member picker)
+  app.get('/api/org/staff', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'view');
+    if (!r) return;
+    const { data, error } = await supabase.from('app_users')
+      .select('id, display_name, full_name, position_id')
+      .eq('is_active', true).eq('role', 'manager')
+      .order('display_name', { ascending: true });
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    // Enrich with position names
+    const posIds = [...new Set((data || []).map((u: any) => u.position_id).filter(Boolean))] as string[];
+    let posMap: Record<string, string> = {};
+    if (posIds.length > 0) {
+      const { data: positions } = await supabase.from('app_positions').select('id, name').in('id', posIds);
+      for (const p of positions || []) posMap[p.id as string] = p.name as string;
+    }
+    res.json((data || []).map((u: any) => ({
+      ...u, position_name: u.position_id ? (posMap[u.position_id] || null) : null,
+    })));
+  });
+
+  // GET /api/org/units/:id/perm-presets — load from position preset or another unit
+  app.get('/api/org/units/:id/perm-presets', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'view');
+    if (!r) return;
+    const { from_position_code, from_unit_id, for_role } = req.query as Record<string, string>;
+    if (!['head', 'member'].includes(for_role || '')) { res.status(400).json({ error: 'for_role обязателен' }); return; }
+    if (from_position_code) {
+      const preset = POSITION_PRESETS[from_position_code] ?? [];
+      res.json(preset.map(p => ({
+        perm_key: p.perm_key, level: p.level,
+        scope: for_role === 'head' ? 'unit' : (p.scope === 'all' || p.see_all ? 'unit' : 'own'),
+      })));
+    } else if (from_unit_id) {
+      const { data } = await supabase.from('app_org_unit_permissions')
+        .select('perm_key, level, scope').eq('unit_id', from_unit_id).eq('for_role', for_role);
+      res.json(data || []);
+    } else {
+      res.status(400).json({ error: 'from_position_code или from_unit_id обязателен' });
+    }
   });
 }

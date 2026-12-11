@@ -21,10 +21,13 @@
 - `app_positions` — id, code (unique nullable), name (unique), description, sort, is_archived
 - `app_position_permissions` — (position_id, perm_key) PK, level, see_all, **+ scope** (task 140)
 - `app_login_log` — id, user_id (nullable), login, success, reason, ip, user_agent, created_at
-- `app_departments` — code PK, name, short_name, report_column, perm_blocks text[], head_user_id FK, sort, is_archived **(новая, task 140)**
-- `app_user_departments` — (user_id, dept_code) **(новая, task 140)**
-- `app_user_branches` — (user_id, branch_id) **(новая, task 140)**
-- `app_position_departments` — (position_id, dept_code) **(новая, task 140)**
+- `app_departments` — code PK, name, short_name, report_column, perm_blocks text[], head_user_id FK, sort, is_archived **(legacy, task 140, заменяется деревом 140.2)**
+- `app_user_departments` — legacy, больше не используется в коде (удалена запись dept_code)
+- `app_user_branches` — (user_id, branch_id) **(task 140)**
+- `app_position_departments` — legacy, больше не используется
+- `app_org_units` — id, parent_id, kind (root/department/branch/group), name, short_name, branch_id, head_user_id, is_archived **(task 140.2)**
+- `app_org_unit_members` — (unit_id, user_id) **(task 140.2)**
+- `app_org_unit_permissions` — (unit_id, for_role, perm_key, level, scope) **(task 140.2)**
 
 ## Ключевые решения
 - **Мобильная версия — сразу в каждой задаче (04.11.2026)**, если у модуля появится интерфейс: новый экран сразу верстается под телефон, планшет и компьютер.
@@ -52,6 +55,28 @@
 - **Пerm-ключи формата `block.row` (task 56):** `manager.tasks`, `clients.phone`, `kassa.sale` и т.д. Для новой вкладки/отчёта/действия — ОБЯЗАТЕЛЬНО добавить в `PERM_CATALOG` (src/core/permissions.ts) и в пресеты нужных должностей. Серверные проверки: `const session = await getSessionWithPerms(req); if (!requirePerm(req, res, 'block.row', 'edit', session)) return;` (тип `session` автоматически сужается до `ExtendedSession` после проверки).
 
 ## Сделано
+
+### 11.12.2026 · task 140.2 · Структура компании — дерево узлов, права по узлам
+
+**`src/http/auth.ts`**: экспортированы `OrgNode`, `loadOrgTree`, `buildUnitPath`; исправлен TS-флаг ветки (`allBranchesFlag`); добавлены в-памяти кэш дерева (60 с), `invalidateOrgCache`, `invalidateUnitCache`; `getSessionWithPerms` — два режима: tree-mode (есть узлы в `app_org_unit_members`) и transitional (старый dept/position); `PermEntry.scope` теперь включает `'unit'`; `ExtendedSession` получил `units: [{id, path, is_head}]`; `scopeOf`, `allowedBranches` обновлены.
+
+**`src/http/staff.ts`**: импортированы `loadOrgTree`, `buildUnitPath`, `OrgNode`; `GET /api/staff` — удалён сломанный `dept_code` запрос, добавлен `units: [{id, path}]` через `app_org_unit_members` + `loadOrgTree`; `POST/PATCH /api/staff` — удалено управление отделами (теперь через org tree); добавлены все `/api/org/*` эндпоинты: `/tree`, `/units` CRUD, `/units/:id/move`, `/units/:id/archive`, `/units/:id/members`, `/units/:id/permissions`, `/access/:userId`, `/staff`, `/units/:id/perm-presets`.
+
+**`src/http/shell.ts`**: `/api/me` добавил `units` в ответ.
+
+**`src/core/permissions.ts`**: `settings.departments` → `settings.org` (Структура компании).
+
+**`kviz/client/src/lib/permContext.tsx`**: `PermEntry.scope` + `'unit'`; добавлен тип `OrgUnit`, поле `units` в `PermContextValue`.
+
+**`kviz/client/src/App.tsx`**: `MeResponse`/`AuthState` + `units`; `PermContext.Provider` получает `units`.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`**: nav-запись `departments` → `org` (permKey `settings.org`); импорт `OrgStructurePage`; синонимы `структура`, `узлы`, `отделы`, `дерево`.
+
+**`kviz/client/src/pages/crm/OrgStructurePage.tsx`**: новый файл — дерево узлов (TreeNode рекурсивно), карточка с 3 вкладками: Основное (name/kind/head/move/archive), Участники (chip-список + добавление), Права (catalog из `/kviz/api/permissions/catalog`, toggle view/edit, scope own/unit, сохранение по роли head/member).
+
+**`kviz/client/src/pages/crm/StaffPage.tsx`**: `StaffMember.units: [{id, path}]`; блок «Отделы» → «Узлы структуры» (read-only chips с путём, badge «Не в структуре»); удалены `depts`/`allDepts` state, `GET /api/departments` call, сохранение `departments` в `saveProfile`.
+
+SQL-140.2 должен быть выполнен Сергеем до деплоя (таблицы `app_org_units`, `app_org_unit_members`, `app_org_unit_permissions`).
 
 ### 10.12.2026 · task 140 · Отделы, новые должности, охват прав, переработка Сотрудников
 

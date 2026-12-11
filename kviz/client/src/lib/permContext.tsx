@@ -1,6 +1,8 @@
 import { createContext, useContext } from 'react';
 
-export interface PermEntry { level: 'view' | 'edit'; see_all: boolean; scope?: 'own' | 'branch' | 'all' }
+export interface PermEntry { level: 'view' | 'edit'; see_all: boolean; scope?: 'own' | 'branch' | 'all' | 'unit' }
+
+export interface OrgUnit { id: string; path: string; is_head: boolean }
 
 interface PermContextValue {
   role: string;
@@ -9,11 +11,12 @@ interface PermContextValue {
   departments: string[];
   head_of: string[];
   branches: string[] | 'all';
+  units: OrgUnit[];
 }
 
 export const PermContext = createContext<PermContextValue>({
   role: '', perms: {}, display_name: '',
-  departments: [], head_of: [], branches: [],
+  departments: [], head_of: [], branches: [], units: [],
 });
 
 export function usePerm(key: string, level: 'view' | 'edit' = 'view'): boolean {

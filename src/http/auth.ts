@@ -16,15 +16,100 @@ export interface TokenPayload {
   sid?: string; // app_sessions id — optional, old tokens without sid still work
 }
 
-export interface PermEntry { level: 'view' | 'edit'; see_all: boolean; scope?: 'own' | 'branch' | 'all' }
+export interface PermEntry {
+  level: 'view' | 'edit';
+  see_all: boolean;
+  scope?: 'own' | 'branch' | 'all' | 'unit';
+  branches?: string[] | 'all'; // only for tree-based users: which branches this perm covers
+}
 
 export interface ExtendedSession extends TokenPayload {
-  perms: Record<string, PermEntry>; // empty for admin (can() handles admin shortcut)
+  perms: Record<string, PermEntry>;
   branch_id: string | null;
   all_branches: boolean;
-  departments: string[];  // dept codes user belongs to
-  head_of: string[];      // dept codes user heads
-  branches: string[] | 'all'; // branch ids accessible (ТЗ 143 filtering)
+  departments: string[];  // legacy dept codes (kept for transitional compat)
+  head_of: string[];      // legacy dept heads (kept for transitional compat)
+  branches: string[] | 'all'; // branch ids accessible
+  units: Array<{ id: string; path: string; is_head: boolean }>; // org tree units
+}
+
+// ── Org tree cache ──────────────────────────────────────────────────────────────
+
+export interface OrgNode {
+  id: string; parent_id: string | null; branch_id: string | null;
+  head_user_id: string | null; kind: string; is_archived: boolean;
+  name: string; short_name: string | null;
+  children: string[];
+}
+
+let _orgTree: { nodes: Map<string, OrgNode>; exp: number } | null = null;
+
+export async function loadOrgTree(): Promise<Map<string, OrgNode>> {
+  if (_orgTree && Date.now() < _orgTree.exp) return _orgTree.nodes;
+  const { data } = await supabase.from('app_org_units')
+    .select('id, parent_id, branch_id, head_user_id, kind, is_archived, name, short_name');
+  const nodes = new Map<string, OrgNode>();
+  for (const r of (data || []) as any[]) {
+    nodes.set(r.id, {
+      id: r.id, parent_id: r.parent_id, branch_id: r.branch_id,
+      head_user_id: r.head_user_id, kind: r.kind, is_archived: Boolean(r.is_archived),
+      name: r.name || '', short_name: r.short_name || null, children: [],
+    });
+  }
+  for (const [, n] of nodes) {
+    if (n.parent_id && nodes.has(n.parent_id)) nodes.get(n.parent_id)!.children.push(n.id);
+  }
+  _orgTree = { nodes, exp: Date.now() + 60_000 };
+  return nodes;
+}
+
+export function invalidateOrgCache(): void { _orgTree = null; }
+
+function unitBranches(unitId: string, nodes: Map<string, OrgNode>): string[] | 'all' {
+  const set = new Set<string>();
+  const dfs = (id: string) => {
+    const n = nodes.get(id); if (!n || n.is_archived) return;
+    if (n.branch_id) set.add(n.branch_id);
+    for (const c of n.children) dfs(c);
+  };
+  dfs(unitId);
+  if (set.size > 0) return [...set];
+  let cur = nodes.get(unitId)?.parent_id ?? null;
+  while (cur) {
+    const p = nodes.get(cur); if (!p) break;
+    if (p.branch_id) return [p.branch_id];
+    cur = p.parent_id;
+  }
+  return 'all';
+}
+
+export function buildUnitPath(unitId: string, nodes: Map<string, OrgNode>): string {
+  const parts: string[] = [];
+  let cur: string | null = unitId;
+  while (cur) {
+    const n = nodes.get(cur); if (!n) break;
+    if (n.kind !== 'root') parts.unshift(n.short_name || n.name);
+    cur = n.parent_id;
+  }
+  return parts.join(' › ');
+}
+
+function mergePermEntry(
+  perms: Record<string, PermEntry>, key: string,
+  level: string, scope: 'own' | 'unit', branches: string[] | 'all',
+): void {
+  const ex = perms[key];
+  if (!ex) {
+    perms[key] = { level: level as 'view' | 'edit', see_all: scope === 'unit', scope, branches };
+    return;
+  }
+  const newLevel = (ex.level === 'edit' || level === 'edit') ? 'edit' : 'view';
+  const newScope: 'own' | 'unit' = (ex.scope === 'unit' || scope === 'unit') ? 'unit' : 'own';
+  let newBranches: string[] | 'all';
+  const a = ex.branches, b = branches;
+  if (a === 'all' || b === 'all') newBranches = 'all';
+  else newBranches = [...new Set([...(a ?? []), ...(b ?? [])])];
+  perms[key] = { level: newLevel, see_all: newScope === 'unit', scope: newScope, branches: newBranches };
 }
 
 export function windowSecret(): string {
@@ -114,67 +199,113 @@ export async function getSessionWithPerms(req: express.Request): Promise<Extende
   }
 
   let perms: Record<string, PermEntry> = {};
+  let departments: string[] = [];
+  let head_of: string[] = [];
+  let branches: string[] | 'all' = Boolean(user.all_branches) ? 'all' : [];
+  let units: Array<{ id: string; path: string; is_head: boolean }> = [];
+
   if (base.role !== 'admin') {
-    let rows: Array<{ perm_key: string; level: string; see_all: boolean; scope?: string | null }> | null = null;
-    if (user.custom_permissions) {
-      const { data } = await supabase
-        .from('app_user_permissions')
-        .select('perm_key, level, see_all, scope')
-        .eq('user_id', base.id);
-      rows = data;
-    } else if (user.position_id) {
-      const { data } = await supabase
-        .from('app_position_permissions')
-        .select('perm_key, level, see_all, scope')
-        .eq('position_id', user.position_id);
-      rows = data;
-    }
-    for (const r of rows || []) {
-      const sc = (r.scope as 'own' | 'branch' | 'all' | null) ?? 'branch';
-      perms[r.perm_key] = { level: r.level as 'view' | 'edit', see_all: Boolean(r.see_all), scope: sc };
-    }
-    // is_dietitian flag: grant reports.dietitian + chats.main edit if not already at edit level
-    if (user.is_dietitian) {
-      const rd = perms['reports.dietitian'];
-      if (!rd || rd.level !== 'edit') perms['reports.dietitian'] = { level: 'edit', see_all: rd?.see_all ?? false, scope: rd?.scope ?? 'branch' };
-      const cm = perms['chats.main'];
-      if (!cm || cm.level !== 'edit') perms['chats.main'] = { level: 'edit', see_all: cm?.see_all ?? false, scope: cm?.scope ?? 'branch' };
-    }
-  }
+    // Load org tree and check if user is in it
+    const orgNodes = await loadOrgTree();
+    const [memberRes, headRes, branchRows] = await Promise.all([
+      supabase.from('app_org_unit_members').select('unit_id').eq('user_id', base.id),
+      supabase.from('app_org_units').select('id').eq('head_user_id', base.id).eq('is_archived', false),
+      supabase.from('app_user_branches').select('branch_id').eq('user_id', base.id),
+    ]);
+    const memberUnitIds = (memberRes.data || []).map((r: any) => r.unit_id as string);
+    const headUnitIds   = (headRes.data  || []).map((r: any) => r.id as string);
+    const userBranchIds = (branchRows.data || []).map((r: any) => r.branch_id as string);
+    const inTree = memberUnitIds.length > 0 || headUnitIds.length > 0;
 
-  // Load departments and branches
-  const [deptRows, branchRows] = await Promise.all([
-    supabase.from('app_user_departments').select('dept_code').eq('user_id', base.id),
-    supabase.from('app_user_branches').select('branch_id').eq('user_id', base.id),
-  ]);
-  const departments = (deptRows.data || []).map(r => r.dept_code as string);
-  const userBranchIds = (branchRows.data || []).map(r => r.branch_id as string);
+    if (inTree) {
+      // ── Tree-based permission calculation ──────────────────────────────────────
+      const allUnitIds = [...new Set([...memberUnitIds, ...headUnitIds])];
+      const { data: unitPerms } = await supabase
+        .from('app_org_unit_permissions')
+        .select('unit_id, for_role, perm_key, level, scope')
+        .in('unit_id', allUnitIds);
 
-  // Determine head_of: departments where this user is head_user_id
-  const { data: headDepts } = await supabase
-    .from('app_departments')
-    .select('code, perm_blocks')
-    .eq('head_user_id', base.id)
-    .eq('is_archived', false);
-  const head_of = (headDepts || []).map(d => d.code as string);
+      for (const unitId of allUnitIds) {
+        const isHead   = headUnitIds.includes(unitId);
+        const isMember = memberUnitIds.includes(unitId);
+        const ub = unitBranches(unitId, orgNodes);
 
-  // Dept head scope boost: for each dept this user heads, raise scope to 'all' on matching perm_blocks keys
-  if (head_of.length > 0 && base.role !== 'admin') {
-    for (const dept of headDepts || []) {
-      const blocks = (dept.perm_blocks as string[] | null) ?? [];
-      for (const blockKey of blocks) {
-        for (const key of Object.keys(perms)) {
-          if (key === blockKey || key.startsWith(blockKey + '.')) {
-            if (perms[key].scope !== 'all') {
-              perms[key] = { ...perms[key], scope: 'all', see_all: true };
+        for (const perm of (unitPerms || []) as any[]) {
+          if (perm.unit_id !== unitId) continue;
+          const role = perm.for_role as string;
+          if (role === 'head' && !isHead) continue;
+          if (role === 'member' && !isMember) continue;
+          // head: scope always 'unit'; member: use stored scope
+          const scope: 'own' | 'unit' = (role === 'head' || perm.scope === 'unit') ? 'unit' : 'own';
+          mergePermEntry(perms, perm.perm_key, perm.level, scope, ub);
+        }
+
+        units.push({ id: unitId, path: buildUnitPath(unitId, orgNodes), is_head: isHead });
+      }
+
+      // Personal exceptions on top (additive only)
+      if (user.custom_permissions) {
+        const { data: custom } = await supabase
+          .from('app_user_permissions').select('perm_key, level, see_all, scope').eq('user_id', base.id);
+        for (const r of (custom || []) as any[]) {
+          const sc = r.scope as 'own' | 'branch' | 'all' | undefined;
+          const mapped: 'own' | 'unit' = (sc === 'all' || sc === 'branch') ? 'unit' : 'own';
+          mergePermEntry(perms, r.perm_key, r.level, mapped, 'all');
+        }
+      }
+
+      // Compute session branches = union of all unit branches (for 'own' scope filtering)
+      let allOwnBranches: string[] = [];
+      let allBranchesFlag = false;
+      for (const uid of allUnitIds) {
+        const ub = unitBranches(uid, orgNodes);
+        if (ub === 'all') { allBranchesFlag = true; break; }
+        allOwnBranches = [...new Set([...allOwnBranches, ...ub])];
+      }
+      branches = allBranchesFlag ? 'all' : allOwnBranches;
+
+    } else {
+      // ── Transitional mode: position/dept-based (old system) ───────────────────
+      let rows: Array<{ perm_key: string; level: string; see_all: boolean; scope?: string | null }> | null = null;
+      if (user.custom_permissions) {
+        const { data } = await supabase
+          .from('app_user_permissions').select('perm_key, level, see_all, scope').eq('user_id', base.id);
+        rows = data;
+      } else if (user.position_id) {
+        const { data } = await supabase
+          .from('app_position_permissions').select('perm_key, level, see_all, scope').eq('position_id', user.position_id);
+        rows = data;
+      }
+      for (const r of rows || []) {
+        const sc = (r.scope as 'own' | 'branch' | 'all' | null) ?? 'branch';
+        perms[r.perm_key] = { level: r.level as 'view' | 'edit', see_all: Boolean(r.see_all), scope: sc };
+      }
+      // is_dietitian: only grants rights to non-tree users
+      if (user.is_dietitian) {
+        const rd = perms['reports.dietitian'];
+        if (!rd || rd.level !== 'edit') perms['reports.dietitian'] = { level: 'edit', see_all: rd?.see_all ?? false, scope: rd?.scope ?? 'branch' };
+        const cm = perms['chats.main'];
+        if (!cm || cm.level !== 'edit') perms['chats.main'] = { level: 'edit', see_all: cm?.see_all ?? false, scope: cm?.scope ?? 'branch' };
+      }
+      // Legacy dept head scope boost
+      const { data: headDepts } = await supabase
+        .from('app_departments').select('code, perm_blocks').eq('head_user_id', base.id).eq('is_archived', false);
+      head_of = (headDepts || []).map((d: any) => d.code as string);
+      if (head_of.length > 0) {
+        for (const dept of headDepts || []) {
+          const blocks = ((dept as any).perm_blocks as string[] | null) ?? [];
+          for (const blockKey of blocks) {
+            for (const key of Object.keys(perms)) {
+              if (key === blockKey || key.startsWith(blockKey + '.')) {
+                if (perms[key].scope !== 'all') perms[key] = { ...perms[key], scope: 'all', see_all: true };
+              }
             }
           }
         }
       }
+      branches = Boolean(user.all_branches) ? 'all' : userBranchIds;
     }
   }
-
-  const branches: string[] | 'all' = Boolean(user.all_branches) ? 'all' : userBranchIds;
 
   const extended: ExtendedSession = {
     ...base,
@@ -184,6 +315,7 @@ export async function getSessionWithPerms(req: express.Request): Promise<Extende
     departments,
     head_of,
     branches,
+    units,
   };
   permCache.set(base.id, { session: extended, exp: Date.now() + 30_000 });
   return extended;
@@ -227,7 +359,7 @@ export function seeAll(session: ExtendedSession | null, permKey: string): boolea
   return Boolean(session.perms[permKey]?.see_all);
 }
 
-export function scopeOf(session: ExtendedSession | null, permKey: string): 'own' | 'branch' | 'all' {
+export function scopeOf(session: ExtendedSession | null, permKey: string): 'own' | 'branch' | 'all' | 'unit' {
   if (!session) return 'own';
   if (session.role === 'admin') return 'all';
   return session.perms[permKey]?.scope ?? 'branch';
@@ -235,10 +367,23 @@ export function scopeOf(session: ExtendedSession | null, permKey: string): 'own'
 
 export function allowedBranches(session: ExtendedSession, permKey: string): string[] | 'all' {
   if (session.role === 'admin') return 'all';
-  const sc = scopeOf(session, permKey);
-  if (sc === 'all' || session.all_branches) return 'all';
-  // 'branch' or 'own' → return user's branches list
-  return session.branches === 'all' ? 'all' : session.branches;
+  const perm = session.perms[permKey];
+  if (!perm) return session.branches === 'all' ? 'all' : (session.branches as string[]);
+  // Tree-based: 'unit' scope has pre-computed branches per perm
+  if (perm.scope === 'unit' && perm.branches !== undefined) return perm.branches;
+  if (perm.scope === 'all' || session.all_branches) return 'all';
+  return session.branches === 'all' ? 'all' : (session.branches as string[]);
+}
+
+/** Invalidate all permission caches for users who are members or heads of an org unit. */
+export async function invalidateUnitCache(unitId: string): Promise<void> {
+  const [members, heads] = await Promise.all([
+    supabase.from('app_org_unit_members').select('user_id').eq('unit_id', unitId),
+    supabase.from('app_org_units').select('head_user_id').eq('id', unitId).maybeSingle(),
+  ]);
+  for (const m of (members.data || []) as any[]) invalidateUserCache(m.user_id as string);
+  if (heads.data?.head_user_id) invalidateUserCache(heads.data.head_user_id as string);
+  invalidateOrgCache();
 }
 
 // ── Auth helpers ──────────────────────────────────────────────────────────────

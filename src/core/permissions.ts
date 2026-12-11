@@ -160,7 +160,7 @@ export const PERM_CATALOG: PermBlock[] = [
     key: 'settings', label: 'Настройки', icon: '⚙️',
     rows: [
       { key: 'settings.staff',          label: 'Сотрудники',          kind: 'row' },
-      { key: 'settings.departments',   label: 'Отделы',              kind: 'row' },
+      { key: 'settings.org',            label: 'Структура компании',  kind: 'row' },
       { key: 'settings.staff_passwords', label: 'Просмотр паролей', kind: 'action', parent: 'settings.staff' },
       { key: 'settings.devices',      label: 'Аппараты',            kind: 'row' },
       { key: 'settings.abonements',   label: 'Абонементы',          kind: 'row' },

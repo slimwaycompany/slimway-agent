@@ -773,6 +773,7 @@ export function mountShellRoutes(app: Application): void {
       departments: session.departments,
       head_of: session.head_of,
       branches: session.branches,
+      units: session.units ?? [],
     });
   });
 

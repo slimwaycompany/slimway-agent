@@ -29,7 +29,7 @@ import FeedPage from './pages/crm/FeedPage';
 import IdeasPage from './pages/crm/IdeasPage';
 import { isEmbedded } from './utils/iframe';
 import { PermContext } from './lib/permContext';
-import type { PermEntry } from './lib/permContext';
+import type { PermEntry, OrgUnit } from './lib/permContext';
 import { Toaster } from './components/ui/Toaster';
 import { ConfirmProvider } from './components/ui/ConfirmProvider';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
@@ -44,6 +44,7 @@ interface MeResponse {
   departments?: string[];
   head_of?: string[];
   branches?: string[] | 'all';
+  units?: OrgUnit[];
 }
 
 interface AuthState {
@@ -54,17 +55,18 @@ interface AuthState {
   departments: string[];
   head_of: string[];
   branches: string[] | 'all';
+  units: OrgUnit[];
 }
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
   const [state, setState] = useState<AuthState>({
-    ok: null, role: '', perms: {}, display_name: '', departments: [], head_of: [], branches: [],
+    ok: null, role: '', perms: {}, display_name: '', departments: [], head_of: [], branches: [], units: [],
   });
 
   useEffect(() => {
     const onFail = () => {
-      if (isEmbedded) { setState({ ok: false, role: '', perms: {}, display_name: '', departments: [], head_of: [], branches: [] }); }
+      if (isEmbedded) { setState({ ok: false, role: '', perms: {}, display_name: '', departments: [], head_of: [], branches: [], units: [] }); }
       else { window.location.href = '/window?returnTo=' + encodeURIComponent('/kviz/'); }
     };
     fetch('/kviz/api/me', { credentials: 'include' })
@@ -73,7 +75,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
         if (d.authed) setState({
           ok: true, role: d.role ?? '', perms: d.perms ?? {}, display_name: d.display_name ?? '',
           departments: d.departments ?? [], head_of: d.head_of ?? [],
-          branches: d.branches ?? [],
+          branches: d.branches ?? [], units: d.units ?? [],
         });
         else onFail();
       })
@@ -87,7 +89,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
     </div>
   );
   return (
-    <PermContext.Provider value={{ role: state.role, perms: state.perms, display_name: state.display_name, departments: state.departments, head_of: state.head_of, branches: state.branches }}>
+    <PermContext.Provider value={{ role: state.role, perms: state.perms, display_name: state.display_name, departments: state.departments, head_of: state.head_of, branches: state.branches, units: state.units }}>
       {children}
     </PermContext.Provider>
   );
