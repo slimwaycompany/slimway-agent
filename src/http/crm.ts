@@ -102,6 +102,54 @@ async function writeAudit(entity_type: string, entity_id: string, action: string
   try { await supabase.from('crm_audit_log').insert({ entity_type, entity_id, action, actor, details: {} }); } catch {}
 }
 
+export type CreateCrmClientResult =
+  | { ok: true; data: Record<string, unknown> }
+  | { ok: false; status: number; error: string; client_id?: string; client_full_name?: string };
+
+export async function createCrmClient(
+  b: Record<string, unknown>,
+  session: { display_name: string; id: string },
+): Promise<CreateCrmClientResult> {
+  if (!b.full_name) return { ok: false, status: 400, error: 'Укажите ФИО клиента' };
+  let phone: string | null = null;
+  if (b.phone) {
+    phone = normalizePhone(String(b.phone));
+    if (!phone) return { ok: false, status: 400, error: 'Неверный формат телефона' };
+    const { data: dup } = await supabase.from('crm_clients')
+      .select('id,full_name').eq('phone', phone).eq('is_deleted', false).maybeSingle();
+    if (dup) {
+      const d = dup as Record<string, unknown>;
+      return { ok: false, status: 409, error: 'client_exists', client_id: d.id as string, client_full_name: d.full_name as string };
+    }
+  }
+  const iin = b.iin ? String(b.iin).replace(/\D/g, '') : null;
+  if (iin && iin.length !== 12) return { ok: false, status: 400, error: 'ИИН должен содержать 12 цифр' };
+  let birth_date = b.birth_date ?? null;
+  if (iin && !birth_date) birth_date = iinToDob(iin);
+  const mergedForProfile = { full_name: b.full_name, phone, birth_date, iin,
+    id_issued_by: b.id_issued_by, id_valid_until: b.id_valid_until,
+    ad_source_id: b.ad_source_id, referrer_client_id: b.referrer_client_id };
+  const profile_complete = await computeProfileComplete(mergedForProfile);
+  const { data, error } = await supabase.from('crm_clients').insert({
+    branch_id: BRANCH_ID, full_name: String(b.full_name).trim(), phone, iin,
+    birth_date: birth_date ?? null, ad_source_id: b.ad_source_id ?? null,
+    referrer_client_id: b.referrer_client_id ?? null,
+    id_issued_by: b.id_issued_by ?? null, id_valid_until: b.id_valid_until ?? null,
+    contraindications: b.contraindications ?? null, notes: b.notes ?? null,
+    gender: (b.gender === 'male' ? 'male' : 'female'),
+    instagram: normSocial(b.instagram), tiktok: normSocial(b.tiktok),
+    email: !b.email ? null : String(b.email).trim().toLowerCase() || null,
+    profile_complete, source: 'manual',
+    status: 'active', is_deleted: false, created_by: session.display_name,
+    manager_user_id: (b.manager_user_id as string | undefined) ?? session.id,
+  }).select().single();
+  if (error) return { ok: false, status: 500, error: error.message };
+  const row = data as Record<string, unknown>;
+  await writeAudit('client', row.id as string, 'create', session.display_name);
+  ensureBodyClientForCrm(row.id as string).catch(e => console.error('[crm] ensureBodyClient on create:', e));
+  return { ok: true, data: row };
+}
+
 async function inChunks<T>(
   ids: string[],
   fn: (chunk: string[]) => Promise<{ data: T[] | null; error: { message: string } | null }>
@@ -2011,41 +2059,13 @@ export function buildCrmRouter(): Router {
     if (!requireAuth(req, res)) return;
     const session = getSession(req)!;
     try {
-      const b = req.body as Record<string, unknown>;
-      if (!b.full_name) { res.status(400).json({ error: 'Укажите ФИО клиента' }); return; }
-      let phone: string | null = null;
-      if (b.phone) {
-        phone = normalizePhone(String(b.phone));
-        if (!phone) { res.status(400).json({ error: 'Неверный формат телефона' }); return; }
-        const { data: dup } = await supabase.from('crm_clients').select('id').eq('phone', phone).eq('is_deleted', false).maybeSingle();
-        if (dup) { res.status(409).json({ error: 'Клиент с таким телефоном уже существует' }); return; }
+      const result = await createCrmClient(req.body as Record<string, unknown>, session);
+      if (!result.ok) {
+        const msg = result.error === 'client_exists' ? 'Клиент с таким телефоном уже существует' : result.error;
+        res.status(result.status).json({ error: msg });
+        return;
       }
-      const iin = b.iin ? String(b.iin).replace(/\D/g, '') : null;
-      if (iin && iin.length !== 12) { res.status(400).json({ error: 'ИИН должен содержать 12 цифр' }); return; }
-      let birth_date = b.birth_date ?? null;
-      if (iin && !birth_date) birth_date = iinToDob(iin);
-      const mergedForProfile = { full_name: b.full_name, phone, birth_date, iin,
-        id_issued_by: b.id_issued_by, id_valid_until: b.id_valid_until,
-        ad_source_id: b.ad_source_id, referrer_client_id: b.referrer_client_id };
-      const profile_complete = await computeProfileComplete(mergedForProfile);
-      const { data, error } = await supabase.from('crm_clients').insert({
-        branch_id: BRANCH_ID, full_name: String(b.full_name).trim(), phone, iin,
-        birth_date: birth_date ?? null, ad_source_id: b.ad_source_id ?? null,
-        referrer_client_id: b.referrer_client_id ?? null,
-        id_issued_by: b.id_issued_by ?? null, id_valid_until: b.id_valid_until ?? null,
-        contraindications: b.contraindications ?? null, notes: b.notes ?? null,
-        gender: (b.gender === 'male' ? 'male' : 'female'),
-        instagram: normSocial(b.instagram), tiktok: normSocial(b.tiktok),
-        email: !b.email ? null : String(b.email).trim().toLowerCase() || null,
-        profile_complete, source: 'manual',
-        status: 'active', is_deleted: false, created_by: session.display_name,
-        manager_user_id: session.id,
-      }).select().single();
-      if (error) { res.status(500).json({ error: error.message }); return; }
-      await writeAudit('client', data.id, 'create', session.display_name);
-      res.json(data);
-      // Fire-and-forget: create body_clients pair for new CRM client
-      ensureBodyClientForCrm(data.id).catch(e => console.error('[crm] ensureBodyClient on create:', e));
+      res.json(result.data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

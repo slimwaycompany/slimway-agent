@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { supabase } from '../db/supabase';
 import { getSession, requireAuth, requireAdmin, getSessionWithPerms, can, canDo } from './auth';
+import { createCrmClient } from './crm';
 import { runCrmLeadsSync, isFitbaseSyncEnabled } from '../jobs/crmLeadsSync';
 import { previewFitbaseLeadsImport, runFitbaseLeadsImportBg, importRunStatus } from '../jobs/fitbaseLeadsImport';
 import { acquireLock, releaseLock } from '../core/lock';
@@ -601,10 +602,24 @@ export function buildCrmLeadsRouter(): Router {
         }
       }
 
+      // Batch-load client names for board icons
+      const clientIds = [...new Set((leads || [])
+        .map(l => (l as Record<string, unknown>).client_id as string | null)
+        .filter((id): id is string => !!id))];
+      const clientNameMap = new Map<string, string>();
+      if (clientIds.length) {
+        const { data: clientRows } = await supabase.from('crm_clients')
+          .select('id,full_name').in('id', clientIds);
+        for (const c of (clientRows ?? []) as Record<string, unknown>[]) {
+          clientNameMap.set(c.id as string, c.full_name as string);
+        }
+      }
+
       res.json((leads || []).map(l => ({
         ...l,
         is_overdue: overdueSet.has((l as Record<string, unknown>).id as string),
         qualify_temperature: tempMap.get((l as Record<string, unknown>).id as string) ?? null,
+        client_name: clientNameMap.get((l as Record<string, unknown>).client_id as string ?? '') ?? null,
       })));
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -743,7 +758,14 @@ export function buildCrmLeadsRouter(): Router {
         const qr = computeResult(qa);
         qualify = { score: qr.score, temperature: qr.temperature, warnings: qr.warnings, flags: qr.flags };
       }
-      res.json({ ...data, qualify });
+      const clientId = (data as Record<string, unknown>).client_id as string | null;
+      let client: Record<string, unknown> | null = null;
+      if (clientId) {
+        const { data: cl } = await supabase.from('crm_clients')
+          .select('id,full_name,phone,status').eq('id', clientId).maybeSingle();
+        if (cl) client = cl as Record<string, unknown>;
+      }
+      res.json({ ...data, qualify, client });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -795,6 +817,14 @@ export function buildCrmLeadsRouter(): Router {
       if (b.notes !== undefined) {
         await writeAudit('crm_lead', req.params.id, 'notes_updated', session.display_name, { text: String(b.notes ?? '').slice(0, 100) });
       }
+      if (b.client_id !== undefined) {
+        if (b.client_id) {
+          const { data: cl } = await supabase.from('crm_clients').select('full_name').eq('id', b.client_id as string).maybeSingle();
+          await writeActivity(req.params.id, 'system', `Связана с карточкой клиента: ${(cl as Record<string,unknown> | null)?.full_name ?? 'Клиент'}`, session.display_name);
+        } else {
+          await writeActivity(req.params.id, 'system', 'Отвязана от карточки клиента', session.display_name);
+        }
+      }
 
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -807,6 +837,116 @@ export function buildCrmLeadsRouter(): Router {
         .delete().eq('id', req.params.id).eq('branch_id', BRANCH_ID);
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Lead client link/unlink/create ────────────────────────────────────────────
+
+  function maskLeadPhone(p: string): string { return `+7 7•• ••• •• ${p.slice(-2)}`; }
+
+  r.post('/kviz/api/crm/leads/:id/link-client', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'funnel.leads', 'edit') && session.role !== 'admin') {
+      res.status(403).json({ error: 'Нет права изменять заявки' }); return;
+    }
+    try {
+      const b = req.body as Record<string, unknown>;
+      const clientId = b.client_id ? String(b.client_id) : null;
+      if (!clientId) { res.status(400).json({ error: 'client_id обязателен' }); return; }
+      const { data: cl } = await supabase.from('crm_clients')
+        .select('id,full_name,phone,status').eq('id', clientId).eq('branch_id', BRANCH_ID).eq('is_deleted', false).maybeSingle();
+      if (!cl) { res.status(400).json({ error: 'Клиент не найден' }); return; }
+      const clRow = cl as Record<string, unknown>;
+      // Check if client already has another active lead (unless force)
+      if (!b.force) {
+        const { data: existing } = await supabase.from('crm_leads')
+          .select('id,title,name,surname,stage_id').eq('branch_id', BRANCH_ID)
+          .eq('client_id', clientId).eq('is_archived', false)
+          .neq('id', req.params.id).maybeSingle();
+        if (existing) {
+          const el = existing as Record<string, unknown>;
+          const { data: stage } = await supabase.from('crm_funnel_stages').select('name').eq('id', el.stage_id as string).maybeSingle();
+          const title = (el.title ?? [el.name, el.surname].filter(Boolean).join(' ') ?? 'Заявка') as string;
+          res.status(409).json({ error: 'client_has_lead', lead_id: el.id, title, stage_name: (stage as Record<string, unknown> | null)?.name ?? null });
+          return;
+        }
+      }
+      const upd: Record<string, unknown> = { client_id: clientId };
+      // Copy phone from client if lead has none
+      const { data: lead } = await supabase.from('crm_leads').select('phone').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+      if (lead && !(lead as Record<string, unknown>).phone && clRow.phone) upd.phone = clRow.phone;
+      const { data: updated, error } = await supabase.from('crm_leads')
+        .update(upd).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      await writeActivity(req.params.id, 'system', `Связана с карточкой клиента: ${clRow.full_name}`, session.display_name);
+      await writeAudit('crm_lead', req.params.id, 'client_linked', session.display_name, { client_id: clientId });
+      const showPhone = can(session, 'clients.phone', 'view');
+      const clientInfo = { id: clRow.id, full_name: clRow.full_name, phone: clRow.phone ? (showPhone ? clRow.phone : maskLeadPhone(clRow.phone as string)) : null, status: clRow.status };
+      res.json({ ...updated, client: clientInfo });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.post('/kviz/api/crm/leads/:id/unlink-client', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'funnel.leads', 'edit') && session.role !== 'admin') {
+      res.status(403).json({ error: 'Нет права изменять заявки' }); return;
+    }
+    try {
+      const { data: lead } = await supabase.from('crm_leads').select('client_id').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+      const prevClientId = (lead as Record<string, unknown> | null)?.client_id as string | null;
+      let prevName = 'Клиент';
+      if (prevClientId) {
+        const { data: cl } = await supabase.from('crm_clients').select('full_name').eq('id', prevClientId).maybeSingle();
+        if (cl) prevName = (cl as Record<string, unknown>).full_name as string;
+      }
+      const { data: updated, error } = await supabase.from('crm_leads')
+        .update({ client_id: null }).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      await writeActivity(req.params.id, 'system', `Отвязана от карточки клиента: ${prevName}`, session.display_name);
+      await writeAudit('crm_lead', req.params.id, 'client_unlinked', session.display_name);
+      res.json({ ...updated, client: null });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.post('/kviz/api/crm/leads/:id/create-client', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'funnel.leads', 'edit') && session.role !== 'admin') {
+      res.status(403).json({ error: 'Нет права изменять заявки' }); return;
+    }
+    try {
+      const b = req.body as Record<string, unknown>;
+      // Defaults from lead
+      const { data: lead } = await supabase.from('crm_leads')
+        .select('name,surname,phone,ad_source_id,manager_user_id').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+      if (!lead) { res.status(404).json({ error: 'Заявка не найдена' }); return; }
+      const lr = lead as Record<string, unknown>;
+      const full_name = b.full_name ?? ([lr.name, lr.surname].filter(Boolean).join(' ') || null);
+      if (!full_name) { res.status(400).json({ error: 'Укажите ФИО клиента' }); return; }
+      const phone = b.phone ?? normPhone(lr.phone);
+      const ad_source_id = b.ad_source_id ?? lr.ad_source_id;
+      const manager_user_id = (lr.manager_user_id as string | null) ?? session.id;
+      const result = await createCrmClient({ full_name, phone, gender: b.gender ?? 'female', ad_source_id, manager_user_id }, session);
+      if (!result.ok) {
+        if (result.error === 'client_exists') {
+          res.status(409).json({ error: 'client_exists', client_id: result.client_id, full_name: result.client_full_name });
+          return;
+        }
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      const newClientId = result.data.id as string;
+      const { data: updated, error } = await supabase.from('crm_leads')
+        .update({ client_id: newClientId }).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      await writeActivity(req.params.id, 'system', `Создана карточка клиента: ${result.data.full_name}`, session.display_name);
+      await writeAudit('crm_lead', req.params.id, 'client_created_linked', session.display_name, { client_id: newClientId });
+      const showPhone = can(session, 'clients.phone', 'view');
+      const phone2 = result.data.phone as string | null;
+      const clientInfo = { id: newClientId, full_name: result.data.full_name, phone: phone2 ? (showPhone ? phone2 : maskLeadPhone(phone2)) : null, status: 'active' };
+      res.json({ ...updated, client: clientInfo });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

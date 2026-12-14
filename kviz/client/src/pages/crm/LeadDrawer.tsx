@@ -1,7 +1,9 @@
 ﻿import { useState, useEffect, useRef } from 'react';
 import { postToParent } from '../../utils/iframe';
 import { showConfirm } from '../../lib/confirm';
+import { toast } from '../../lib/toast';
 import StagePopup, { type PopupStage } from './StagePopup';
+import ClientPickerModal from './ClientPickerModal';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -14,6 +16,8 @@ interface Stage {
 }
 interface Funnel { id: string; name: string; is_active: boolean; stages: Stage[] }
 
+interface LeadClient { id: string; full_name: string; phone: string | null; status: string; }
+
 interface Lead {
   id: string; title: string | null; name: string | null; surname: string | null;
   patronymic: string | null; phone: string | null; email: string | null;
@@ -25,6 +29,7 @@ interface Lead {
   utm_campaign: string | null; utm_source: string | null; utm_medium: string | null;
   utm_term: string | null; utm_content: string | null;
   fb_created_at: string | null; fb_updated_at: string | null; origin: string;
+  client_id: string | null; client: LeadClient | null;
 }
 
 interface Activity {
@@ -47,8 +52,9 @@ interface Props {
   leadId: string;
   funnels: Funnel[];
   onClose: () => void;
-  onSaved:   (lead: Lead) => void;
-  onDeleted: (id: string) => void;
+  onSaved:    (lead: Lead) => void;
+  onUpdated?: (lead: Lead) => void;
+  onDeleted:  (id: string) => void;
   showStageHelper?: boolean;
 }
 
@@ -60,7 +66,7 @@ async function api(method: string, url: string, body?: unknown) {
   const r = await fetch(url, opts);
   if (r.status === 401) { window.parent?.postMessage({ type: 'auth-required' }, '*'); throw new Error('401'); }
   const d = await r.json().catch(() => ({}));
-  return { ok: r.ok, data: d };
+  return { ok: r.ok, status: r.status, data: d };
 }
 
 function fmtDate(iso: string | null) {
@@ -106,7 +112,7 @@ function TaskItem({ task, onToggle, onDelete }: { task: LeadTask; onToggle: () =
 
 // ── Main drawer ────────────────────────────────────────────────────────────────
 
-export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onDeleted, showStageHelper = true }: Props) {
+export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onUpdated, onDeleted, showStageHelper = true }: Props) {
   const [lead, setLead]           = useState<Lead | null>(null);
   const [activity, setActivity]   = useState<Activity[]>([]);
   const [tasks, setTasks]         = useState<LeadTask[]>([]);
@@ -122,8 +128,16 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onDelete
   const [taskTypeId, setTaskTypeId] = useState('');
   const [isAdmin, setIsAdmin]     = useState(false);
   const [origin, setOrigin]       = useState('');
-  const [toast, setToast]         = useState('');
+  const [toastMsg, setToastMsg]   = useState('');
   const [memoStage, setMemoStage] = useState<Stage | null>(null);
+  // Client block state
+  const [showPicker, setShowPicker]       = useState(false);
+  const [showCreateClient, setShowCreateClient] = useState(false);
+  const [createName, setCreateName]       = useState('');
+  const [createPhone, setCreatePhone]     = useState('');
+  const [createGender, setCreateGender]   = useState<'female' | 'male'>('female');
+  const [createAdSourceId, setCreateAdSourceId] = useState('');
+  const [clientLoading, setClientLoading] = useState(false);
   const drawerRef = useRef<HTMLDivElement>(null);
 
   // form fields (controlled)
@@ -168,6 +182,9 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onDelete
         setStageId(l.stage_id ?? '');
         setAdSourceId(l.ad_source_id ?? '');
         setManagerUserId(l.manager_user_id ?? '');
+        setCreateName([l.name, l.surname].filter(Boolean).join(' '));
+        setCreatePhone(l.phone ?? '');
+        setCreateAdSourceId(l.ad_source_id ?? '');
         // Show memo popup once per lead open if current stage has memo
         if (l.stage_id) {
           const allStages = funnels.flatMap(f => f.stages);
@@ -220,6 +237,70 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onDelete
     onSaved({ ...lead, ...data });
   }
 
+  async function reloadActivity() {
+    if (!lead) return;
+    const { ok, data } = await api('GET', `/kviz/api/crm/leads/${lead.id}/activity`);
+    if (ok && Array.isArray(data)) setActivity(data);
+  }
+
+  function applyClientUpdate(d: Record<string, unknown>) {
+    const updated = { ...lead!, ...(d as unknown as Lead) };
+    setLead(updated);
+    onUpdated?.(updated);
+    reloadActivity();
+  }
+
+  async function handleLinkClient(clientId: string, force?: boolean) {
+    if (!lead) return;
+    setClientLoading(true);
+    const { ok, status, data } = await api('POST', `/kviz/api/crm/leads/${lead.id}/link-client`, { client_id: clientId, ...(force ? { force: true } : {}) });
+    setClientLoading(false);
+    if (!ok) {
+      if (status === 409 && (data as Record<string,unknown>).error === 'client_has_lead') {
+        const d = data as { error: string; lead_id: string; title: string; stage_name: string | null };
+        const confirmed = await showConfirm(`У клиента уже есть заявка «${d.title}»${d.stage_name ? ` (этап «${d.stage_name}»)` : ''}. Всё равно связать?`);
+        if (confirmed) { handleLinkClient(clientId, true); }
+        return;
+      }
+      toast.error((data as Record<string,unknown>).error as string || 'Ошибка привязки');
+      return;
+    }
+    setShowPicker(false);
+    applyClientUpdate(data as Record<string,unknown>);
+  }
+
+  async function handleUnlink() {
+    if (!lead) return;
+    const confirmed = await showConfirm('Отвязать карточку клиента от заявки?');
+    if (!confirmed) return;
+    setClientLoading(true);
+    const { ok, data } = await api('POST', `/kviz/api/crm/leads/${lead.id}/unlink-client`, {});
+    setClientLoading(false);
+    if (!ok) { toast.error((data as Record<string,unknown>).error as string || 'Ошибка'); return; }
+    applyClientUpdate(data as Record<string,unknown>);
+  }
+
+  async function handleCreateClient() {
+    if (!lead || !createName.trim()) return;
+    setClientLoading(true);
+    const { ok, status, data } = await api('POST', `/kviz/api/crm/leads/${lead.id}/create-client`, {
+      full_name: createName.trim(), phone: createPhone.trim() || undefined,
+      gender: createGender, ad_source_id: createAdSourceId || undefined,
+    });
+    setClientLoading(false);
+    if (!ok) {
+      if (status === 409 && (data as Record<string,unknown>).error === 'client_exists') {
+        const d = data as { error: string; client_id: string; full_name: string };
+        toast.error(`Клиент с таким телефоном уже есть: ${d.full_name}`);
+        return;
+      }
+      toast.error((data as Record<string,unknown>).error as string || 'Ошибка создания');
+      return;
+    }
+    setShowCreateClient(false);
+    applyClientUpdate(data as Record<string,unknown>);
+  }
+
   async function handleArchive() {
     if (!lead) return;
     setSaving(true); setErr('');
@@ -268,6 +349,15 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onDelete
 
   return (
     <>
+      {/* Client picker modal */}
+      {showPicker && lead && (
+        <ClientPickerModal
+          initialPhone={lead.phone}
+          onSelect={c => handleLinkClient(c.id)}
+          onClose={() => setShowPicker(false)}
+        />
+      )}
+
       {/* Stage memo popup (shown once on open) */}
       {memoStage && (
         <StagePopup
@@ -352,6 +442,54 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onDelete
             <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
               {/* Left — lead fields */}
               <div style={{ flex: 1, overflowY: 'auto', padding: '14px 16px', borderRight: '1px solid var(--border)', minWidth: 0 }}>
+                {/* Client block */}
+                <div style={{ marginBottom: 14, padding: '10px 12px', background: 'var(--surface-2)', borderRadius: 8, border: '1px solid var(--border)' }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 6 }}>Клиент</div>
+                  {!lead.client ? (
+                    <>
+                      <div style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 8 }}>Карточка клиента не связана</div>
+                      {!showCreateClient && (
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                          <button onClick={() => setShowPicker(true)} disabled={clientLoading} style={{ ...S.addBtn, fontSize: 12 }}>Связать</button>
+                          <button onClick={() => setShowCreateClient(true)} disabled={clientLoading} style={{ padding: '6px 12px', background: 'none', border: '1.5px solid var(--border)', borderRadius: 7, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', color: 'var(--text)' }}>Создать карточку</button>
+                        </div>
+                      )}
+                      {showCreateClient && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                          <input style={S.inp} placeholder="ФИО *" value={createName} onChange={e => setCreateName(e.target.value)} />
+                          <input style={S.inp} placeholder="Телефон" value={createPhone} onChange={e => setCreatePhone(e.target.value)} type="tel" />
+                          <select style={S.inp} value={createGender} onChange={e => setCreateGender(e.target.value as 'female' | 'male')}>
+                            <option value="female">Женский</option>
+                            <option value="male">Мужской</option>
+                          </select>
+                          <select style={S.inp} value={createAdSourceId} onChange={e => setCreateAdSourceId(e.target.value)}>
+                            <option value="">Источник рекламы</option>
+                            {adSources.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                          </select>
+                          <div style={{ display: 'flex', gap: 8 }}>
+                            <button onClick={handleCreateClient} disabled={clientLoading || !createName.trim()} style={{ ...S.addBtn, fontSize: 12, flex: 1 }}>
+                              {clientLoading ? 'Создание...' : 'Создать и связать'}
+                            </button>
+                            <button onClick={() => setShowCreateClient(false)} style={{ padding: '6px 12px', background: 'none', border: '1.5px solid var(--border)', borderRadius: 7, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', color: 'var(--text-2)' }}>Отмена</button>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{lead.client.full_name}</span>
+                        {lead.client.phone && <span style={{ fontSize: 11, color: 'var(--text-2)' }}>{formatPhone(lead.client.phone)}</span>}
+                      </div>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button onClick={() => postToParent({ type: 'open-clients', client_id: lead.client!.id })} style={{ ...S.addBtn, fontSize: 12 }}>Открыть карточку</button>
+                        <button onClick={() => setShowPicker(true)} disabled={clientLoading} style={{ padding: '6px 12px', background: 'none', border: '1.5px solid var(--border)', borderRadius: 7, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', color: 'var(--text)' }}>Сменить</button>
+                        <button onClick={handleUnlink} disabled={clientLoading} style={{ padding: '6px 12px', background: 'none', border: '1.5px solid var(--danger)', borderRadius: 7, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', color: 'var(--danger)' }}>Отвязать</button>
+                      </div>
+                    </>
+                  )}
+                </div>
+
                 <Field label="Заголовок"><input style={S.inp} value={title} onChange={e => setTitle(e.target.value)} /></Field>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                   <Field label="Имя"><input style={S.inp} value={name} onChange={e => setName(e.target.value)} /></Field>
@@ -488,7 +626,7 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onDelete
             <div style={{ display: 'flex', gap: 8, padding: '0 16px 10px', flexShrink: 0, flexWrap: 'wrap' }}>
               <button
                 onClick={() => {
-                  if (origin === 'fitbase') { setToast('Продажа доступна только для заявок в нашей CRM'); setTimeout(() => setToast(''), 3000); return; }
+                  if (origin === 'fitbase') { setToastMsg('Продажа доступна только для заявок в нашей CRM'); setTimeout(() => setToastMsg(''), 3000); return; }
                   postToParent({ type: 'open-cashier' });
                 }}
                 style={{ padding: '7px 14px', background: 'var(--primary)', color: 'var(--surface)', border: 'none', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
@@ -497,7 +635,7 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onDelete
               </button>
               <button
                 onClick={() => {
-                  if (origin === 'fitbase') { setToast('Запись доступна только для заявок в нашей CRM'); setTimeout(() => setToast(''), 3000); return; }
+                  if (origin === 'fitbase') { setToastMsg('Запись доступна только для заявок в нашей CRM'); setTimeout(() => setToastMsg(''), 3000); return; }
                   postToParent({ type: 'open-schedule' });
                 }}
                 style={{ padding: '7px 14px', background: 'none', border: '1.5px solid #02BDB6', color: 'var(--primary)', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
@@ -512,7 +650,7 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onDelete
                   💬 Чат
                 </button>
               )}
-              {toast && <div style={{ width: '100%', background: 'var(--warning-soft)', color: '#92400e', borderRadius: 7, padding: '6px 10px', fontSize: 12, fontWeight: 500 }}>{toast}</div>}
+              {toastMsg && <div style={{ width: '100%', background: 'var(--warning-soft)', color: '#92400e', borderRadius: 7, padding: '6px 10px', fontSize: 12, fontWeight: 500 }}>{toastMsg}</div>}
             </div>
           </>
         )}

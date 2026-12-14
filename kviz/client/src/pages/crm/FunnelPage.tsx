@@ -4,8 +4,10 @@ import {
   PointerSensor, TouchSensor, useSensor, useSensors,
   useDroppable, useDraggable,
 } from '@dnd-kit/core';
+import { UserCheck, UserX } from 'lucide-react';
 import LeadDrawer from './LeadDrawer';
 import StagePopup, { type PopupStage } from './StagePopup';
+import ClientPickerModal from './ClientPickerModal';
 import { useRole, usePerm, PermContext } from '../../lib/permContext';
 import { useCachedApi } from '../../lib/useCachedApi';
 import { useLive } from '../../lib/live';
@@ -51,6 +53,7 @@ interface Lead {
   ad_source_id: string | null; description: string | null; qualify_temperature?: string | null;
   notes: string | null; notes_updated_at: string | null; notes_updated_by: string | null;
   next_touch_at: string | null;
+  client_id: string | null; client_name: string | null;
 }
 
 interface LostReason { id: string; name: string; }
@@ -119,6 +122,9 @@ function LeadCard({ lead, onClick, onMoveClick }: { lead: Lead; onClick: () => v
     >
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
         <div style={{ flex: 1, fontWeight: 600, fontSize: 13, color: 'var(--text)', marginBottom: 4, lineHeight: 1.3 }}>{leadTitle(lead)}</div>
+        <span title={lead.client_name ?? 'Не связан'} style={{ flexShrink: 0, marginTop: 1, color: lead.client_id ? 'var(--primary)' : '#9ca3af', lineHeight: 0 }}>
+          {lead.client_id ? <UserCheck size={13} strokeWidth={1.75} /> : <UserX size={13} strokeWidth={1.75} />}
+        </span>
         {isMobile && onMoveClick && (
           <button
             type="button"
@@ -337,7 +343,12 @@ function LeadTable({ leads, stages, onRowClick, onMoveClick, onLeadUpdated }: {
           return (
             <div key={l.id} style={{ background: isOverdue ? 'var(--danger-soft)' : 'var(--surface)', borderRadius: 10, padding: '10px 12px', marginBottom: 8, border: '1px solid var(--border)', boxShadow: '0 1px 4px rgba(0,0,0,0.07)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                <span style={{ fontWeight: 600, fontSize: 13, cursor: 'pointer', color: 'var(--text)' }} onClick={() => onRowClick(l)}>{leadTitle(l)}</span>
+                <span style={{ fontWeight: 600, fontSize: 13, cursor: 'pointer', color: 'var(--text)', display: 'inline-flex', alignItems: 'center', gap: 5 }} onClick={() => onRowClick(l)}>
+                  {leadTitle(l)}
+                  <span title={l.client_name ?? 'Не связан'} style={{ color: l.client_id ? 'var(--primary)' : '#9ca3af', lineHeight: 0 }}>
+                    {l.client_id ? <UserCheck size={12} strokeWidth={1.75} /> : <UserX size={12} strokeWidth={1.75} />}
+                  </span>
+                </span>
                 <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{fmtDate(l.fb_created_at)}</span>
               </div>
               {l.phone && <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 4 }}>{formatPhone(l.phone)}</div>}
@@ -377,7 +388,15 @@ function LeadTable({ leads, stages, onRowClick, onMoveClick, onLeadUpdated }: {
                 onMouseLeave={e => (e.currentTarget.style.background = isOverdue ? 'var(--danger-soft)' : 'transparent')}
               >
                 <td style={{ ...TD, whiteSpace: 'nowrap' }} onClick={() => onRowClick(l)}>{fmtDate(l.fb_created_at)}</td>
-                <td style={TD} onClick={() => onRowClick(l)}><b style={{ fontSize: 13 }}>{leadTitle(l)}</b>{l.is_duplicate && <span style={{ marginLeft: 5, fontSize: 10, background: 'var(--warning-soft)', color: '#b45309', borderRadius: 4, padding: '1px 5px' }}>дубль</span>}</td>
+                <td style={TD} onClick={() => onRowClick(l)}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <b style={{ fontSize: 13 }}>{leadTitle(l)}</b>
+                    <span title={l.client_name ?? 'Не связан'} style={{ color: l.client_id ? 'var(--primary)' : '#9ca3af', lineHeight: 0 }}>
+                      {l.client_id ? <UserCheck size={12} strokeWidth={1.75} /> : <UserX size={12} strokeWidth={1.75} />}
+                    </span>
+                  </span>
+                  {l.is_duplicate && <span style={{ marginLeft: 5, fontSize: 10, background: 'var(--warning-soft)', color: '#b45309', borderRadius: 4, padding: '1px 5px' }}>дубль</span>}
+                </td>
                 <td style={TD} onClick={() => onRowClick(l)}>
                   {stage && <span style={{ background: stage.color ?? 'var(--surface-2)', borderRadius: 4, padding: '2px 8px', fontSize: 12, fontWeight: 600, color: '#fff', textShadow: '0 0 3px rgba(0,0,0,0.5)', whiteSpace: 'nowrap' }}>{stage.name}</span>}
                 </td>
@@ -407,6 +426,9 @@ function CreateLeadModal({ funnels, onCreated, onClose }: { funnels: Funnel[]; o
   const [dupId, setDupId]     = useState<string | null>(null);
   const [dupWarning, setDupWarning] = useState<{ leads: Lead[]; clients: { id: string; full_name: string }[] } | null>(null);
   const phoneCheckRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [selectedClient, setSelectedClient] = useState<{ id: string; full_name: string } | null>(null);
+  const [createClientAuto, setCreateClientAuto] = useState(false);
+  const [showClientPicker, setShowClientPicker] = useState(false);
 
   function handlePhoneChange(val: string) {
     setPhone(val);
@@ -430,8 +452,23 @@ function CreateLeadModal({ funnels, onCreated, onClose }: { funnels: Funnel[]; o
     if (!phone.trim()) { setError('Укажите телефон'); return; }
     setLoading(true);
     const { ok, status, data } = await api('POST', '/kviz/api/crm/leads', { name: name.trim(), surname: surname.trim() || undefined, phone: phone.trim(), ...(force ? { force: true } : {}) });
+    if (ok) {
+      let lead = data as Lead;
+      if (selectedClient) {
+        const r = await api('POST', `/kviz/api/crm/leads/${lead.id}/link-client`, { client_id: selectedClient.id });
+        if (r.ok) lead = { ...lead, ...(r.data as Lead) };
+      } else if (createClientAuto) {
+        const r = await api('POST', `/kviz/api/crm/leads/${lead.id}/create-client`, {
+          full_name: [name.trim(), surname.trim()].filter(Boolean).join(' '),
+          phone: phone.trim() || undefined,
+        });
+        if (r.ok) lead = { ...lead, ...(r.data as Lead) };
+      }
+      setLoading(false);
+      onCreated(lead);
+      return;
+    }
     setLoading(false);
-    if (ok) { onCreated(data as Lead); return; }
     if (status === 409 && (data as Record<string, unknown>).error === 'duplicate') {
       setDupId((data as Record<string, unknown>).lead_id as string);
       setError('Уже есть заявка с таким телефоном.');
@@ -462,6 +499,38 @@ function CreateLeadModal({ funnels, onCreated, onClose }: { funnels: Funnel[]; o
           <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>Телефон *</label>
           <input value={phone} onChange={e => handlePhoneChange(e.target.value)} placeholder="+7..." type="tel" style={{ width: '100%', padding: '8px 10px', marginTop: 4, border: '1.5px solid var(--input-border)', borderRadius: 8, fontSize: 16, fontFamily: 'inherit', boxSizing: 'border-box', background: 'var(--surface)', color: 'var(--text)' }} />
         </div>
+        {/* Client block */}
+        <div style={{ marginBottom: 12 }}>
+          {selectedClient ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', background: 'var(--surface-2)', borderRadius: 8, border: '1px solid var(--border)' }}>
+              <span style={{ flex: 1, fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{selectedClient.full_name}</span>
+              <button type="button" onClick={() => setSelectedClient(null)} style={{ background: 'none', border: 'none', color: 'var(--text-3)', cursor: 'pointer', fontSize: 14, padding: 0 }}>✕</button>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button type="button" onClick={() => setShowClientPicker(true)}
+                style={{ padding: '7px 12px', background: 'none', border: '1.5px solid var(--input-border)', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', color: 'var(--text)' }}>
+                Привязать карточку клиента
+              </button>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 13, color: 'var(--text-2)', cursor: 'pointer' }}>
+                <input type="checkbox" checked={createClientAuto} onChange={e => setCreateClientAuto(e.target.checked)} />
+                Создать карточку
+              </label>
+            </div>
+          )}
+          {createClientAuto && !selectedClient && (
+            <div style={{ marginTop: 6, fontSize: 12, color: 'var(--text-2)' }}>Карточка клиента будет создана автоматически</div>
+          )}
+        </div>
+
+        {showClientPicker && (
+          <ClientPickerModal
+            initialPhone={phone}
+            onSelect={c => { setSelectedClient(c); setCreateClientAuto(false); setShowClientPicker(false); }}
+            onClose={() => setShowClientPicker(false)}
+          />
+        )}
+
         {dupWarning && ((dupWarning.leads?.length ?? 0) + (dupWarning.clients?.length ?? 0) > 0) && (
           <div style={{ background: 'rgba(245,158,11,0.1)', border: '1px solid #f59e0b', borderRadius: 8, padding: '8px 12px', fontSize: 13, marginBottom: 10, color: '#92400e' }}>
             <div style={{ fontWeight: 700, marginBottom: 4 }}>Найдены совпадения по телефону:</div>
@@ -1022,7 +1091,7 @@ export default function FunnelPage() {
       {showCreate && (
         <CreateLeadModal
           funnels={funnels}
-          onCreated={lead => { setLeads(prev => [lead, ...prev]); setShowCreate(false); }}
+          onCreated={lead => { setLeads(prev => [lead, ...prev]); setShowCreate(false); setOpenLead(lead); }}
           onClose={() => setShowCreate(false)}
         />
       )}
@@ -1036,6 +1105,9 @@ export default function FunnelPage() {
           onSaved={updated => {
             setLeads(prev => prev.map(l => l.id === (updated as Lead).id ? { ...l, ...(updated as Lead) } : l));
             setOpenLead(null);
+          }}
+          onUpdated={updated => {
+            setLeads(prev => prev.map(l => l.id === (updated as Lead).id ? { ...l, ...(updated as Lead) } : l));
           }}
           onDeleted={id => {
             setLeads(prev => prev.filter(l => l.id !== id));
