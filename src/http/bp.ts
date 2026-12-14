@@ -596,28 +596,52 @@ export function buildBpRouter(): Router {
             } else if (stType === 'Возврат средств') {
               if (!clientId) throw new Error('Не указан клиент');
               const reqAmount = Number(cardData.refund_amount ?? 0);
-              const clientPlanId = cardData.plan_id ? String(cardData.plan_id) : null;
+              const clientPlanId = cardData.client_plan_id
+                ? String(cardData.client_plan_id)
+                : (cardData.plan_id ? String(cardData.plan_id) : null);
+              if (!clientPlanId && !reqAmount) {
+                throw new Error('Укажите абонемент или сумму возврата');
+              }
               let saleId: string | null = null;
-              let paidAmount = reqAmount > 0 ? reqAmount : 0;
+              let saleItemId: string | null = null;
+              let paidAmount = 0;
+              let visitsUsed = 0;
+              let sessionsTotal = 0;
               if (clientPlanId) {
                 const { data: cp } = await supabase.from('crm_client_plans')
-                  .select('sale_id,price').eq('id', clientPlanId).maybeSingle();
+                  .select('sale_id,sale_item_id,sessions_total,sessions_left').eq('id', clientPlanId).maybeSingle();
                 if (cp) {
                   saleId = (cp as Row).sale_id as string | null ?? null;
-                  if (!paidAmount) paidAmount = Number((cp as Row).price ?? 0);
+                  saleItemId = (cp as Row).sale_item_id as string | null ?? null;
+                  sessionsTotal = Number((cp as Row).sessions_total ?? 0);
+                  visitsUsed = sessionsTotal - Number((cp as Row).sessions_left ?? 0);
+                }
+                if (saleItemId) {
+                  const { data: si } = await supabase.from('crm_sale_items')
+                    .select('total').eq('id', saleItemId).maybeSingle();
+                  if (si) paidAmount = Number((si as Row).total ?? 0);
                 }
               }
-              const refundAmt = reqAmount > 0 ? reqAmount : paidAmount;
+              // calcRefund: fee_on=true, fee_percent=30, recount_visits=true, full_refund=false
+              const feeAmount = paidAmount > 0 ? Math.round(paidAmount * 30 / 100) : 0;
+              const visitsAmount = (paidAmount > 0 && sessionsTotal > 0)
+                ? Math.round(paidAmount * visitsUsed / sessionsTotal) : 0;
+              const calcAmount = Math.max(0, paidAmount - feeAmount - visitsAmount);
+              const approvedAmount = reqAmount > 0 ? reqAmount : calcAmount;
               const reason = String(cardData.note ?? '').trim() || `Заявление клиента №${req.params.id}`;
               const { data: refReq, error: refErr } = await supabase.from('crm_refund_requests').insert({
                 branch_id: BRANCH_ID, client_id: clientId,
                 client_plan_id: clientPlanId,
                 sale_id: saleId,
+                sale_item_id: saleItemId,
                 status: 'new',
+                fee_on: true, fee_percent: 30, recount_visits: true, full_refund: false,
                 paid_amount: paidAmount,
-                calc_amount: refundAmt,
-                approved_amount: refundAmt,
-                refund_amount: refundAmt,
+                fee_amount: feeAmount,
+                visits_used: visitsUsed,
+                visits_amount: visitsAmount,
+                calc_amount: calcAmount,
+                approved_amount: approvedAmount,
                 reason,
                 created_by: session.id,
                 created_by_name: session.display_name,
@@ -627,7 +651,6 @@ export function buildBpRouter(): Router {
                 const userMsg = refErr.message.includes('violates') ? 'Ошибка создания заявки на возврат' : refErr.message;
                 throw new Error(userMsg);
               }
-              // Store refund request id in card data
               const updatedData: Row = { ...cardData, refund_request_id: (refReq as Row).id };
               updateFields.data = updatedData;
             }

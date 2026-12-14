@@ -60,6 +60,21 @@
 
 ## Сделано
 
+### 14.12.2026 · task 140.4.3 · Заявление «Возврат средств» — абонемент в форме, сумма по правилам кассы
+
+**`kviz/client/src/pages/crm/bp/BpCreateModal.tsx`** (`ClientStatementForm`):
+- useEffect для загрузки планов теперь срабатывает и для «Возврат средств», не только для «Передача абонемента».
+- Добавлено поле `refundAmount` (необязательная «Сумма к возврату, ₸»).
+- Добавлен выпадающий список абонемента — тот же `GET /api/crm/clients/:id/plans`, активные статусы.
+- Валидация: если у клиента есть планы — абонемент обязателен; если планов нет и суммы нет — ошибка.
+- В `data`: `client_plan_id`, `client_plan_name`, `refund_amount` (nullable).
+
+**`src/http/bp.ts`** (триггер «Возврат средств», переход «В работе»):
+- Читает `cardData.client_plan_id` (фоллбек `cardData.plan_id`); если нет ни абонемента, ни суммы — 400.
+- По абонементу: `crm_client_plans.sale_id/sale_item_id/sessions_total/sessions_left`; `paid_amount` из `crm_sale_items.total` по `sale_item_id`.
+- Расчёт инлайном (`calcRefund`): `fee_on=true, fee_percent=30, recount_visits=true, full_refund=false`.
+- Insert включает все calc-поля (`fee_amount, visits_used, visits_amount, calc_amount`), `sale_item_id`; убрано лишнее `refund_amount`.
+
 ### 14.12.2026 · task 140.4.2 · Охваты BP; Z-карточка с автором; заявление → правильный insert возврата
 
 **`src/http/bp.ts`**:

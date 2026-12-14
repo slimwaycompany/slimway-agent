@@ -458,6 +458,9 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
   const [transferReason, setTransferReason] = useState('');
   const recipientTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Возврат средств
+  const [refundAmount, setRefundAmount] = useState('');
+
   // Заморозка
   const [freezeFrom, setFreezeFrom] = useState(yekToday());
   const [freezeDays, setFreezeDays] = useState('');
@@ -484,7 +487,7 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
   }
 
   useEffect(() => {
-    if (!selectedClient || stType !== 'Передача абонемента') { setPlans([]); setPlanId(''); return; }
+    if (!selectedClient || (stType !== 'Передача абонемента' && stType !== 'Возврат средств')) { setPlans([]); setPlanId(''); return; }
     apiGet(`/api/crm/clients/${selectedClient.id}/plans`).then(r => {
       if (Array.isArray(r)) setPlans((r as ClientPlan[]).filter(p => ['active', 'not_activated', 'frozen'].includes(p.status ?? '')));
     });
@@ -500,6 +503,8 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
     if (!clientName) { toast.error('Укажите клиента'); return; }
     if (stType === 'Передача абонемента' && !selectedRecipient) { toast.error('Выберите получателя из базы'); return; }
     if (stType === 'Передача абонемента' && !planId && plans.length > 0) { toast.error('Выберите абонемент'); return; }
+    if (stType === 'Возврат средств' && !planId && plans.length > 0) { toast.error('Выберите абонемент для возврата'); return; }
+    if (stType === 'Возврат средств' && !planId && !Number(refundAmount)) { toast.error('Укажите абонемент или сумму возврата'); return; }
     const selectedPlan = plans.find(p => p.id === planId);
     const recipientName = selectedRecipient?.full_name ?? null;
     const title = `${stType}: ${clientName}`;
@@ -519,6 +524,11 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
           transfer_all: transferAll,
           transfer_sessions: transferAll ? null : (Number(transferSessions) || null),
           transfer_reason: transferReason.trim() || null,
+        } : {}),
+        ...(stType === 'Возврат средств' ? {
+          client_plan_id: planId || null,
+          client_plan_name: selectedPlan?.plan?.name ?? selectedPlan?.name ?? null,
+          refund_amount: Number(refundAmount) || null,
         } : {}),
         ...(stType === 'Заморозка' ? {
           freeze_from: freezeFrom,
@@ -636,12 +646,21 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
         </FormField>
       </>)}
 
-      {/* Возврат средств hint */}
-      {stType === 'Возврат средств' && (
-        <div style={{ padding: '10px 12px', background: 'var(--primary-soft,#e0faf9)', borderRadius: 8, fontSize: 13, color: 'var(--text-2)' }}>
-          Деньги возвращаются через раздел «Возвраты».
-        </div>
-      )}
+      {/* Возврат средств */}
+      {stType === 'Возврат средств' && (<>
+        <FormField label="Абонемент">
+          <select value={planId} onChange={e => setPlanId(e.target.value)} style={inputStyle}>
+            <option value="">— выберите —</option>
+            {plans.map(p => <option key={p.id} value={p.id}>{p.plan?.name ?? p.name ?? '—'}{p.sessions_left != null ? ` (осталось ${p.sessions_left})` : ''}</option>)}
+          </select>
+          {selectedClient && plans.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 4 }}>Нет активных абонементов</div>}
+          {!selectedClient && <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 4 }}>Выберите клиента для списка абонементов</div>}
+        </FormField>
+        <FormField label="Сумма к возврату, ₸ (необязательно)">
+          <input type="number" min={0} value={refundAmount} onChange={e => setRefundAmount(e.target.value)}
+            placeholder="Если клиент просит конкретную сумму" style={inputStyle} />
+        </FormField>
+      </>)}
 
       <FormField label="Примечание">
         <textarea value={note} onChange={e => setNote(e.target.value)} rows={3}
