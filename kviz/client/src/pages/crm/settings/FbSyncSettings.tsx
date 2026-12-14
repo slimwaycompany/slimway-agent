@@ -44,6 +44,17 @@ interface ImportJob {
 
 interface MirrorResult { sales_created?: number; refunds_created?: number; errors?: string[] }
 
+interface MirrorLastRun {
+  id: number;
+  started_at?: string;
+  finished_at?: string;
+  status: string;
+  stats?: { sales_created?: number; refunds_created?: number; errors?: number };
+}
+
+interface ReconcileRow { date: string; fitbase: number; crm: number; diff: number }
+interface ReconcileResult { month: string; fitbase_total: number; crm_total: number; diff: number; by_date: ReconcileRow[] }
+
 interface CrmFunnel { id: string; name: string }
 
 interface FbStatus { disabled: boolean; meta?: { disabled_at?: string; disabled_by?: string } | null }
@@ -432,6 +443,178 @@ function FullMigrationCard({ onDisableClick, disabled }: { onDisableClick: () =>
   );
 }
 
+// ── Mirror history card (ТЗ 145 Part 2) ───────────────────────────────────────
+
+function MirrorHistoryCard() {
+  const [status, setStatus] = useState<{ running: boolean; last_run: MirrorLastRun | null } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState('');
+
+  useEffect(() => { load(); }, []);
+
+  async function load() {
+    try {
+      const { ok, data } = await apiFetch('/kviz/api/crm/mirror-history');
+      if (ok) setStatus(data as { running: boolean; last_run: MirrorLastRun | null });
+    } catch {}
+  }
+
+  async function start() {
+    setErr(''); setLoading(true);
+    try {
+      const { ok, data } = await apiFetch('/kviz/api/crm/mirror-history', 'POST');
+      if (!ok) setErr((data as Record<string,unknown>)?.error as string ?? 'Ошибка');
+      else { toast.success('Зеркалирование запущено'); load(); }
+    } catch { setErr('Ошибка'); }
+    setLoading(false);
+  }
+
+  const running = status?.running ?? false;
+  const last = status?.last_run;
+
+  return (
+    <Card title="Последнее зеркалирование">
+      <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>
+        Статус последнего переноса продаж Fitbase → CRM (также запускается автоматически каждые 15 мин).
+      </div>
+      {last && (
+        <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 8 }}>
+          <span style={{ fontWeight: 700, color: statusColor(last.status) }}>
+            {last.status === 'done' ? 'Готово' : last.status === 'error' ? 'Ошибка' : last.status}
+          </span>
+          {last.started_at && <span style={{ marginLeft: 8 }}>в {fmtTime(last.started_at)}</span>}
+          {last.stats && (
+            <span style={{ marginLeft: 8 }}>
+              продаж: {last.stats.sales_created ?? 0} · возвратов: {last.stats.refunds_created ?? 0}
+              {(last.stats.errors ?? 0) > 0 && <span style={{ color: 'var(--danger)' }}> · ошибок: {last.stats.errors}</span>}
+            </span>
+          )}
+        </div>
+      )}
+      {running && <div style={{ fontSize: 12, color: '#d97706', marginBottom: 8 }}>Идёт зеркалирование…</div>}
+      {err && <div style={{ color: 'var(--danger)', fontSize: 12, marginBottom: 8 }}>{err}</div>}
+      <Btn onClick={start} loading={loading || running}>
+        {running ? 'Идёт…' : 'Запустить сейчас'}
+      </Btn>
+    </Card>
+  );
+}
+
+// ── Source toggle card (ТЗ 145 Part 6) ────────────────────────────────────────
+
+function SourceToggleCard() {
+  const [src, setSrc] = useState<'crm' | 'fitbase' | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    apiFetch('/kviz/api/crm/reports-source').then(({ ok, data }) => {
+      if (ok) setSrc((data as { source: 'crm' | 'fitbase' }).source);
+    });
+  }, []);
+
+  async function setSource(s: 'crm' | 'fitbase') {
+    setSaving(true);
+    try {
+      const { ok, data } = await apiFetch('/kviz/api/crm/reports-source', 'POST', { source: s });
+      if (ok) { setSrc(s); toast.success(`Источник отчётов: ${s === 'crm' ? 'CRM' : 'Fitbase'}`); }
+      else toast.error((data as Record<string,unknown>)?.error as string ?? 'Ошибка');
+    } catch { toast.error('Ошибка'); }
+    setSaving(false);
+  }
+
+  return (
+    <Card title="Источник отчётов" accent={src === 'fitbase'}>
+      <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>
+        Переключает, из каких таблиц строятся Касса, Менеджер, Финансы и Зарплата.
+      </div>
+      {src && (
+        <div style={{ fontSize: 12, marginBottom: 10 }}>
+          Сейчас: <b style={{ color: src === 'crm' ? 'var(--primary)' : 'var(--danger)' }}>
+            {src === 'crm' ? 'CRM' : 'Fitbase (резерв)'}
+          </b>
+        </div>
+      )}
+      <div style={{ display: 'flex', gap: 8 }}>
+        <Btn onClick={() => setSource('crm')} loading={saving} outline={src !== 'crm'}>CRM</Btn>
+        <Btn onClick={() => setSource('fitbase')} loading={saving} outline={src !== 'fitbase'} danger={src === 'fitbase'}>Fitbase</Btn>
+      </div>
+    </Card>
+  );
+}
+
+// ── Reconcile card (ТЗ 145 Part 5) ────────────────────────────────────────────
+
+function ReconcileCard() {
+  const now = new Date();
+  const defaultMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const [month, setMonth] = useState(defaultMonth);
+  const [result, setResult] = useState<ReconcileResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState('');
+
+  async function load() {
+    setErr(''); setLoading(true); setResult(null);
+    try {
+      const { ok, data } = await apiFetch(`/kviz/api/crm/fb-reconcile?month=${month}`);
+      if (ok) setResult(data as ReconcileResult);
+      else setErr((data as Record<string,unknown>)?.error as string ?? 'Ошибка');
+    } catch { setErr('Ошибка'); }
+    setLoading(false);
+  }
+
+  function fmt(n: number) { return n.toLocaleString('ru-RU'); }
+
+  return (
+    <Card title="Сверка: Fitbase ↔ CRM">
+      <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>
+        Сравнивает суммы продаж в fitbase_operations и crm_sales по датам за выбранный месяц.
+      </div>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10, flexWrap: 'wrap' }}>
+        <input type="month" value={month} onChange={e => setMonth(e.target.value)}
+          style={{ padding: '5px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', fontSize: 13, fontFamily: 'inherit' }} />
+        <Btn onClick={load} loading={loading}>Загрузить</Btn>
+      </div>
+      {err && <div style={{ color: 'var(--danger)', fontSize: 12, marginBottom: 8 }}>{err}</div>}
+      {result && (
+        <div>
+          <div style={{ fontSize: 12, marginBottom: 8, color: 'var(--text-2)' }}>
+            Fitbase: <b>{fmt(result.fitbase_total)} ₸</b> · CRM: <b>{fmt(result.crm_total)} ₸</b>
+            {' · '}Разница: <b style={{ color: Math.abs(result.diff) > 100 ? 'var(--danger)' : 'var(--text-2)' }}>
+              {result.diff >= 0 ? '+' : ''}{fmt(result.diff)} ₸
+            </b>
+          </div>
+          {result.by_date.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', fontSize: 12, borderCollapse: 'collapse', minWidth: 300 }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid var(--border)', color: 'var(--text-3)' }}>
+                    <th style={{ textAlign: 'left', padding: '4px 8px' }}>Дата</th>
+                    <th style={{ textAlign: 'right', padding: '4px 8px' }}>Fitbase</th>
+                    <th style={{ textAlign: 'right', padding: '4px 8px' }}>CRM</th>
+                    <th style={{ textAlign: 'right', padding: '4px 8px' }}>Разница</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {result.by_date.map(r => (
+                    <tr key={r.date} style={{ borderBottom: '1px solid var(--border)' }}>
+                      <td style={{ padding: '4px 8px' }}>{r.date.slice(5)}</td>
+                      <td style={{ textAlign: 'right', padding: '4px 8px' }}>{fmt(r.fitbase)}</td>
+                      <td style={{ textAlign: 'right', padding: '4px 8px' }}>{fmt(r.crm)}</td>
+                      <td style={{ textAlign: 'right', padding: '4px 8px', color: Math.abs(r.diff) > 100 ? 'var(--danger)' : 'var(--text-2)' }}>
+                        {r.diff >= 0 ? '+' : ''}{fmt(r.diff)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 // ── Main ───────────────────────────────────────────────────────────────────────
 
 export default function FbSyncSettings() {
@@ -474,12 +657,15 @@ export default function FbSyncSettings() {
         </div>
       )}
 
+      <SourceToggleCard />
       <FullMigrationCard onDisableClick={handleDisable} disabled={disabled} />
       <ClientsCard disabled={disabled} />
       <HistoryCard disabled={disabled} />
       <SalesMirrorCard disabled={disabled} />
+      <MirrorHistoryCard />
       <BookingsCard disabled={disabled} />
       <LeadsCard disabled={disabled} />
+      <ReconcileCard />
     </div>
   );
 }

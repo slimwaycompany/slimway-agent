@@ -19,7 +19,7 @@
 | Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 05.12.2026 | task 131: кнопки смены удалены из ManagerPage, ссылка на /crm/bp/checkin |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 14.12.2026 | task 152: ensureBodyClientForCrm, поиск/создание клиентов CRM в Замерах, InBody-отчёт и скан видят CRM-клиентов, backfill-кнопка, импорт обновляет кэш Fitbase |
-| Отчёты | `modules/reports.md` | Отчёты | 🟢 | 10.12.2026 | task 139.2: «Работа диетолога» — провал в сотрудника, попап заметок клиента; fix branch_id/is_deleted в запросе заметок |
+| Отчёты | `modules/reports.md` | Отчёты | 🟢 | 14.12.2026 | task 145: все отчёты на crm_* (reportData layer); source switch `crm_settings.reports.source`; сверка FB↔CRM; карточки в FbSyncSettings |
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 17.11.2026 | task 64: живой фон (blob-анимация), тени/стекло/покачивание, переходы слайдов, точки, прогресс, блик, вспышка, эффекты в редакторе |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
 | CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 11.12.2026 | task 140.2.1: loadClient вынесена в useCallback — setMainPlan больше не падает |

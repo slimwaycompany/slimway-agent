@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { supabase } from '../db/supabase';
 import { getSession, requireAdmin } from './auth';
 import { fetchAll } from './metrics';
+import { getReportSource, crmRevByDate } from '../lib/reportData';
 
 const BRANCH = '00000000-0000-0000-0000-000000000001';
 const MONTH_NAMES = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
@@ -99,6 +100,9 @@ function generatePeriods(mode: 'week' | 'month', yekNow: Date) {
 // ── Revenue from operations ───────────────────────────────────────────────────
 
 async function loadRevByDate(from: string, to: string): Promise<Map<string, { contracts: number; goods: number }>> {
+  const src = await getReportSource();
+  if (src === 'crm') return crmRevByDate(from, to);
+
   const ops = await fetchAll((off, lim) =>
     supabase.from('fitbase_operations')
       .select('op_date,amount,op_type,raw')
@@ -513,14 +517,22 @@ export function buildFinRouter(): Router {
     if (!requireAdmin(req, res)) return;
     try {
       const since = addDaysStr(new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10), -90);
-      const [{ data: ops }, { data: leads }, { data: linked }] = await Promise.all([
+      const sinceUtc = new Date(`${since}T00:00:00+05:00`).toISOString();
+      const src = await getReportSource();
+      const [{ data: ops }, { data: leads }, { data: linked }, crmRes] = await Promise.all([
         supabase.from('fitbase_operations').select('cashier,manager').gte('op_date', since).limit(10000),
         supabase.from('fitbase_leads').select('manager').gte('created_date', since).limit(10000),
         supabase.from('fin_staff').select('fitbase_name').eq('branch_id', BRANCH).eq('is_active', true),
+        src === 'crm'
+          ? supabase.from('crm_sales').select('cashier,manager').gte('paid_at', sinceUtc).eq('status', 'completed').limit(10000)
+          : Promise.resolve({ data: [] as Array<{ cashier: string|null; manager: string|null }> }),
       ]);
       const names = new Set<string>();
       for (const op of (ops ?? [])) { if (op.cashier) names.add(op.cashier as string); if (op.manager) names.add(op.manager as string); }
       for (const l  of (leads ?? [])) { if (l.manager) names.add(l.manager as string); }
+      for (const s  of ((crmRes as { data: Array<{ cashier: string|null; manager: string|null }> }).data ?? [])) {
+        if (s.cashier) names.add(s.cashier); if (s.manager) names.add(s.manager);
+      }
       const taken = new Set((linked ?? []).map((s: Record<string,unknown>) => s.fitbase_name as string).filter(Boolean));
       const all = [...names].filter(Boolean).sort();
       res.json({ all, unlinked: all.filter(n => !taken.has(n)) });

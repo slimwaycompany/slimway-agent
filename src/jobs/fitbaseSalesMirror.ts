@@ -50,6 +50,7 @@ export async function mirrorFitbaseOpsToCrm(): Promise<SalesMirrorResult> {
   if (!locked) return { ...result, errors: ['already_running'] };
 
   _running = true;
+  const startedAt = new Date().toISOString();
   try {
     // Load payment methods
     const { data: pmData } = await supabase.from('crm_payment_methods').select('id, name, kind');
@@ -195,7 +196,7 @@ export async function mirrorFitbaseOpsToCrm(): Promise<SalesMirrorResult> {
       const { data: saleRow, error: saleErr } = await supabase
         .from('crm_sales')
         .insert({
-          branch_id: BRANCH_ID, client_id: clientId,
+          branch_id: BRANCH_ID, client_id: clientId, fitbase_client_id: clientFbId,
           cashier, manager, subtotal: total, total,
           discount_kind: 'none', status: 'completed',
           source: 'fitbase', fitbase_order_id: orderId,
@@ -285,12 +286,12 @@ export async function mirrorFitbaseOpsToCrm(): Promise<SalesMirrorResult> {
     }
 
     await supabase.from('job_runs').insert({
-      job_name: JOB_NAME, status: 'done',
+      job: JOB_NAME, started_at: startedAt, finished_at: new Date().toISOString(), status: 'done',
       stats: { sales_created: result.sales_created, refunds_created: result.refunds_created, errors: result.errors.length },
     });
   } catch (e) {
     result.errors.push(String(e));
-    try { await supabase.from('job_runs').insert({ job_name: JOB_NAME, status: 'error', stats: { error: String(e) } }); } catch {}
+    try { await supabase.from('job_runs').insert({ job: JOB_NAME, started_at: startedAt, finished_at: new Date().toISOString(), status: 'error', stats: { error: String(e) } }); } catch {}
   } finally {
     _running = false;
     await releaseLock(JOB_NAME);

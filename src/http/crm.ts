@@ -17,6 +17,7 @@ import { cacheGet, cacheSet, cacheInvalidate } from '../lib/refCache';
 import { notify } from '../lib/notify';
 import { skladStockMap } from './sklad';
 import { createZReportCard } from './bp';
+import { invalidateReportSourceCache } from '../lib/reportData';
 
 const BRANCH_ID         = '00000000-0000-0000-0000-000000000001';
 const GENERIC_CRM_ERROR = 'Ошибка кассы, сообщите администратору';
@@ -6322,6 +6323,90 @@ export function buildCrmRouter(): Router {
         .select('*,crm_clients(full_name,phone),crm_sales(number,created_at)').eq('id', req.params.id).single();
       if (error || !data) { res.status(404).json({ error: 'Заявка не найдена' }); return; }
       res.json(data);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Mirror history (ТЗ 145 Part 2) ───────────────────────────────────────────
+
+  r.get('/kviz/api/crm/mirror-history', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'settings.fb_sync', 'view', session)) return;
+    const { isMirrorRunning } = await import('../jobs/fitbaseSalesMirror');
+    const { data: last } = await supabase.from('job_runs')
+      .select('id,started_at,finished_at,duration_ms,status,stats,error')
+      .eq('job', 'fitbase-sales-mirror')
+      .order('id', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    res.json({ running: isMirrorRunning(), last_run: last ?? null });
+  });
+
+  r.post('/kviz/api/crm/mirror-history', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'settings.fb_sync', 'edit', session)) return;
+    const { mirrorFitbaseOpsToCrm, isMirrorRunning } = await import('../jobs/fitbaseSalesMirror');
+    if (isMirrorRunning()) { res.status(409).json({ error: 'Зеркалирование уже идёт' }); return; }
+    res.json({ ok: true });
+    mirrorFitbaseOpsToCrm().catch(console.error);
+  });
+
+  // ── Fitbase ↔ CRM reconcile (ТЗ 145 Part 5) ──────────────────────────────────
+
+  r.get('/kviz/api/crm/fb-reconcile', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'settings.fb_sync', 'view', session)) return;
+    const month = String(req.query.month ?? '');
+    if (!/^\d{4}-\d{2}$/.test(month)) { res.status(400).json({ error: 'Параметр month: YYYY-MM' }); return; }
+    const from = `${month}-01`;
+    const to   = `${month}-31`;
+    try {
+      const [fbOps, crmSales] = await Promise.all([
+        fetchAll((off, lim) => supabase.from('fitbase_operations')
+          .select('op_date,amount').eq('op_type', 'sale')
+          .gte('op_date', from).lte('op_date', to).range(off, off + lim - 1)),
+        fetchAll((off, lim) => supabase.from('crm_sales')
+          .select('date,amount').eq('branch_id', BRANCH_ID).eq('status', 'completed')
+          .gte('date', from).lte('date', to).range(off, off + lim - 1)),
+      ]);
+      const fbByDate = new Map<string, number>();
+      for (const op of fbOps) fbByDate.set(op.op_date as string, (fbByDate.get(op.op_date as string) ?? 0) + Number(op.amount));
+      const crmByDate = new Map<string, number>();
+      for (const s of crmSales) crmByDate.set(s.date as string, (crmByDate.get(s.date as string) ?? 0) + Number(s.amount));
+      const dates = [...new Set([...fbByDate.keys(), ...crmByDate.keys()])].sort();
+      const by_date = dates.map(date => {
+        const fitbase = Math.round(fbByDate.get(date) ?? 0);
+        const crm     = Math.round(crmByDate.get(date) ?? 0);
+        return { date, fitbase, crm, diff: crm - fitbase };
+      });
+      const fitbase_total = by_date.reduce((s, r) => s + r.fitbase, 0);
+      const crm_total     = by_date.reduce((s, r) => s + r.crm, 0);
+      res.json({ month, fitbase_total, crm_total, diff: crm_total - fitbase_total, by_date });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Reports source switch (ТЗ 145 Part 6) ────────────────────────────────────
+
+  r.get('/kviz/api/crm/reports-source', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'settings.fb_sync', 'view', session)) return;
+    const { data } = await supabase.from('crm_settings')
+      .select('value').eq('branch_id', BRANCH_ID).eq('key', 'reports.source').maybeSingle();
+    res.json({ source: (data?.value === 'fitbase' ? 'fitbase' : 'crm') as 'crm' | 'fitbase' });
+  });
+
+  r.post('/kviz/api/crm/reports-source', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'settings.fb_sync', 'edit', session)) return;
+    const b = req.body as Record<string, unknown>;
+    const src = b.source === 'fitbase' ? 'fitbase' : 'crm';
+    try {
+      await supabase.from('crm_settings').upsert(
+        { branch_id: BRANCH_ID, key: 'reports.source', value: src },
+        { onConflict: 'branch_id,key' }
+      );
+      invalidateReportSourceCache();
+      await writeAudit('crm_settings', BRANCH_ID, `reports.source=${src}`, session!.display_name);
+      res.json({ ok: true, source: src });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

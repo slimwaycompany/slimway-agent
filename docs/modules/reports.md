@@ -9,13 +9,18 @@
 - `kviz/client/src/pages/reports/ReportsPage.tsx` — главная страница отчётов (колонки: Менеджер, Продажи, Клиенты, Маркетинг)
 - `kviz/client/src/pages/reports/OccupancySection.tsx` — секция «Занятия и загруженность»
 - `kviz/client/src/pages/MetricsPage.tsx` — вкладка «Воронка»: метрики лидов/визитов/продаж из `fitbase_leads`/`fitbase_visits`
-- `src/http/metrics.ts` — API `/kviz/api/metrics/*`: факт дня, дневной такт, данные по воронке; экспортирует `fetchAll`, `groupOrders`, `classifyPurchase`, `opCid`, `OrderRow`, `ContractRecord`, `buildClientLeadMap`, `clMgr` (последние два используются и в модуле Менеджер — «Мой месяц»)
-- `src/http/payroll.ts` — API `/kviz/api/payroll/*`: расчёт зарплат, настройки сотрудника, закрытие/открытие месяца; экспортирует `computePayroll(month)` — используется в модуле Менеджер («Мой месяц»)
+- `src/http/metrics.ts` — API `/kviz/api/metrics/*`: факт дня, дневной такт, данные по воронке; экспортирует `fetchAll`, `groupOrders`, `classifyPurchase`, `opCid`, `OrderRow`, `ContractRecord`, `crmSaleToOrder`, `asCBC`
+- `src/http/payroll.ts` — API `/kviz/api/payroll/*`: расчёт зарплат, настройки сотрудника, закрытие/открытие месяца; экспортирует `computePayroll(month)`
 - `src/http/fin.ts` — API `/kviz/api/fin/*`: CRUD fin_staff, fin_expense_groups, fin_expense_items, week-input, tbu-summary, tbu; экспортирует `getStaffMap()` (кэш 60 с)
+- **`src/lib/reportData.ts`** — data layer для CRM-ветки отчётов: все функции загрузки данных из `crm_*`, `getReportSource()`, `invalidateReportSourceCache()`
 
 ## Таблицы
-- `fitbase_operations` — продажи/операции из Fitbase (подтягиваются кнопкой, только новые)
-- `fitbase_leads`, `fitbase_visits` — для воронки
+- `fitbase_operations` — продажи/операции из Fitbase; остаётся источником при `reports.source=fitbase`
+- `fitbase_leads`, `fitbase_visits` — для воронки (пока только Fitbase-ветка)
+- `crm_sales`, `crm_refunds`, `crm_sale_items` — источник при `reports.source=crm` (default)
+- `crm_bookings`, `crm_visit_history` — посещения/пробные в CRM-ветке
+- `crm_leads` — заявки в CRM-ветке метрик
+- `crm_settings` (`reports.source`) — переключатель источника отчётов; `SourceToggleCard` в Настройки → Синк с FB
 - `manager_task_done`, `manager_task_templates` — задачи менеджера (вкладка «Менеджер» в отчётах)
 - `cash_closings`, `staff_shifts` — смены (вкладка «Менеджер → Смены»)
 - `fitbase_contracts` — абонементы клиентов Fitbase: fitbase_id, client_fitbase_id, name, status, price, payment_date, begin_date, activation_date, end_date, raw. Синхронизируется в `/run/fitbase-crm-sync`.
@@ -31,6 +36,31 @@
 - `fin_week_input` — недельный ввод статей kind=week: `branch_id`, `week_start date` (четверг), `item_id uuid`, `amount numeric`. UK `(branch_id,week_start,item_id)`.
 
 ## Сделано (верхние записи)
+
+### 14.12.2026 · task 145 · Все отчёты на crm_* (слой reportData + source switch)
+
+**`src/lib/reportData.ts`** (новый) — data layer: `getReportSource()` (кэш 30 с, `crm_settings.reports.source`), `invalidateReportSourceCache()`, `salesInRange`, `refundsInRange`, `visitsInRange`, `leadsInRange`, `clientLeadMap`, `crmAllTrialVisits`, `crmContractsByFbClient`, `crmRevByDate`, `classifyCrmSale`, `loadPlanEnds`, `loadStaffKeyMap`.
+
+**`src/http/metrics.ts`** — экспортированы `crmSaleToOrder`, `asCBC`, `fetchAll`, `crmContractsByFbClient`; 7 эндпоинтов `/kviz/api/metrics/*` получили CRM-ветку (fact-day, daybeat, by-day, trials-today, occupancy, sales-timeline, manager-month).
+
+**`src/http/payroll.ts`** — `computePayroll` CRM-ветка: `salesInRange` + `refundsInRange`; тест-продажи через same-day refund по `sale_id`; исторические продажи возвратов загружаются чанками 150.
+
+**`src/http/fin.ts`** — `loadRevByDate` CRM-ветка через `crmRevByDate`; `/fin/fitbase-names` добавляет CRM-имена при `src=crm`.
+
+**`src/http/cash.ts`** — `/cash/today` CRM-ветка: `crm_cash_movements` + `crm_sales` → ops; `/reports/occupancy` CRM-ветка через `visitsInRange`.
+
+**`src/http/manager.ts`** — `/manager/trials-today` CRM-ветка: `crm_bookings (kind=free)` + `crm_visit_history (is_trial=true)`, дедуп по `fitbase_reg_id`, маппинг статусов.
+
+**`src/http/crm.ts`** — 5 новых эндпоинтов:
+- `GET/POST /kviz/api/crm/mirror-history` — статус/запуск зеркалирования (Part 2)
+- `GET /kviz/api/crm/fb-reconcile?month=YYYY-MM` — сверка fitbase_operations vs crm_sales по датам (Part 5)
+- `GET/POST /kviz/api/crm/reports-source` — чтение/запись `crm_settings.reports.source` + flush кэша (Part 6)
+
+**`src/jobs/fitbaseSalesMirror.ts`** — исправлен баг: `job_name` → `job` в `job_runs` insert; добавлены `started_at`/`finished_at`.
+
+**`kviz/client/src/pages/crm/settings/FbSyncSettings.tsx`** — 3 новых карточки: `SourceToggleCard` (переключатель источника отчётов), `MirrorHistoryCard` (статус и запуск зеркалирования), `ReconcileCard` (сверка по месяцу с таблицей по датам).
+
+Источник по умолчанию — `crm`; Fitbase-ветки сохранены за переключателем.
 
 ### 10.12.2026 · task 140 · Колонки отчётов по permKey вместо adminOnly
 

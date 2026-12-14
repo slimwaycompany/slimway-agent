@@ -4,8 +4,11 @@ import { getSession, requireAdmin, getSessionWithPerms, canDo } from './auth';
 import { runFitbaseOps } from '../jobs/fitbaseOps';
 import { getStaffMap } from './fin';
 import { acquireLock, releaseLock } from '../core/lock';
+import { getReportSource, visitsInRange } from '../lib/reportData';
 import path from 'path';
 import fs from 'fs';
+
+const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
 
 const YEK_MS = 5 * 3600_000;
 function yekToday() { return new Date(Date.now() + YEK_MS).toISOString().slice(0, 10); }
@@ -55,51 +58,90 @@ export function buildCashRouter(): Router {
   r.get('/kviz/api/cash/today', async (_req, res) => {
     const today = yekToday();
     try {
-      // Ops from fitbase_operations
-      const { data: opsData, error: opsErr } = await supabase
-        .from('fitbase_operations')
-        .select('fitbase_id,op_type,op_at,amount,pay_method,client_name,cashier,item')
-        .eq('op_date', today)
-        .order('op_at', { ascending: true });
-      if (opsErr) throw new Error(opsErr.message);
-
-      const ops = (opsData || []);
+      const src = await getReportSource();
       let cash_in = 0, card_in = 0, cash_refund = 0, card_refund = 0, deposits = 0, withdrawals = 0;
-      for (const op of ops) {
-        const isCash = op.pay_method === 'cash';
-        const amt = Number(op.amount ?? 0);
-        if (op.op_type === 'sale')       { isCash ? (cash_in += amt) : (card_in += amt); }
-        if (op.op_type === 'refund')     { isCash ? (cash_refund += amt) : (card_refund += amt); }
-        if (op.op_type === 'deposit')    { deposits += amt; }
-        if (op.op_type === 'withdrawal') { withdrawals += amt; }
+      let mappedOps: Record<string,unknown>[] = [];
+
+      if (src === 'crm') {
+        const fromUtc = `${today}T00:00:00+05:00`;
+        const toUtc   = `${today}T23:59:59+05:00`;
+        const [{ data: pmRows }, { data: salesData }, { data: refData }] = await Promise.all([
+          supabase.from('crm_payment_methods').select('id, name, kind'),
+          supabase.from('crm_sales')
+            .select('id, cashier, paid_at, crm_sale_items(item_type), crm_sale_payments(payment_method_id, amount)')
+            .gte('paid_at', fromUtc).lte('paid_at', toUtc).eq('status', 'completed')
+            .order('paid_at', { ascending: true }),
+          supabase.from('crm_refunds').select('id, amount, created_at')
+            .gte('created_at', fromUtc).lte('created_at', toUtc),
+        ]);
+        const pmKindById = new Map<number, string>();
+        const pmNameById = new Map<number, string>();
+        for (const pm of (pmRows ?? []) as Array<{ id: number; name: string; kind: string }>) {
+          pmKindById.set(pm.id, pm.kind); pmNameById.set(pm.id, pm.name);
+        }
+        for (const sale of (salesData ?? []) as Record<string,unknown>[]) {
+          const payments = (sale.crm_sale_payments as Record<string,unknown>[]) ?? [];
+          const items    = (sale.crm_sale_items    as Record<string,unknown>[]) ?? [];
+          let saleCash = 0, saleCard = 0;
+          const pmNames: string[] = [];
+          for (const p of payments) {
+            const pmId = p.payment_method_id as number;
+            const kind = pmKindById.get(pmId) ?? 'other';
+            const amt  = Number(p.amount ?? 0);
+            if (kind === 'deposit' || kind === 'bonus') continue;
+            const pmName = pmNameById.get(pmId) ?? '';
+            if (kind === 'cash') { saleCash += amt; cash_in += amt; } else { saleCard += amt; card_in += amt; }
+            if (pmName && !pmNames.includes(pmName)) pmNames.push(pmName);
+          }
+          mappedOps.push({
+            id: sale.id, pay_ts: sale.paid_at, amount: saleCash + saleCard,
+            is_refund: false, op_type: 'sale',
+            pay_method: saleCash > 0 && saleCard === 0 ? 'cash' : 'card',
+            payment_type: pmNames.join(','),
+            item_type: items.map((it: Record<string,unknown>) => it.item_type).join(','),
+            cashier: sale.cashier ?? '', client: '',
+          });
+        }
+        for (const r of (refData ?? []) as Record<string,unknown>[]) {
+          const amt = Number(r.amount ?? 0);
+          card_refund += amt;
+          mappedOps.push({ id: r.id, pay_ts: r.created_at, amount: amt, is_refund: true, op_type: 'refund', pay_method: '', payment_type: '', item_type: '', cashier: '', client: '' });
+        }
+        mappedOps.sort((a, b) => String(a.pay_ts ?? '').localeCompare(String(b.pay_ts ?? '')));
+      } else {
+        // Fitbase branch
+        const { data: opsData, error: opsErr } = await supabase
+          .from('fitbase_operations')
+          .select('fitbase_id,op_type,op_at,amount,pay_method,client_name,cashier,item')
+          .eq('op_date', today).order('op_at', { ascending: true });
+        if (opsErr) throw new Error(opsErr.message);
+        const ops = (opsData || []);
+        for (const op of ops) {
+          const isCash = op.pay_method === 'cash';
+          const amt = Number(op.amount ?? 0);
+          if (op.op_type === 'sale')       { isCash ? (cash_in += amt) : (card_in += amt); }
+          if (op.op_type === 'refund')     { isCash ? (cash_refund += amt) : (card_refund += amt); }
+          if (op.op_type === 'deposit')    { deposits += amt; }
+          if (op.op_type === 'withdrawal') { withdrawals += amt; }
+        }
+        mappedOps = ops.map(op => ({
+          id: op.fitbase_id, pay_ts: op.op_at, amount: Number(op.amount ?? 0),
+          is_refund: op.op_type === 'refund', op_type: op.op_type,
+          pay_method: op.pay_method ?? '', payment_type: op.pay_method ?? '',
+          item_type: op.item ?? '', cashier: op.cashier ?? '', client: op.client_name ?? '',
+        }));
       }
 
-      const mappedOps = ops.map(op => ({
-        id: op.fitbase_id,
-        pay_ts: op.op_at,
-        amount: Number(op.amount ?? 0),
-        is_refund: op.op_type === 'refund',
-        op_type: op.op_type,
-        pay_method: op.pay_method ?? '',
-        payment_type: op.pay_method ?? '',
-        item_type: op.item ?? '',
-        cashier: op.cashier ?? '',
-        client: op.client_name ?? '',
-      }));
-
-      // Shift times: from staff_shifts or defaults
+      // Shared: shift times + closings
       const { data: shifts } = await supabase
-        .from('staff_shifts')
-        .select('started_at, ended_at')
-        .gte('started_at', today + 'T00:00:00+05:00')
-        .lt('started_at', today + 'T23:59:59+05:00')
+        .from('staff_shifts').select('started_at, ended_at')
+        .gte('started_at', today + 'T00:00:00+05:00').lt('started_at', today + 'T23:59:59+05:00')
         .order('started_at', { ascending: true });
 
       const shiftStart = (shifts ?? []).length > 0 ? shifts![0].started_at : `${today}T08:00:00+05:00`;
       const shiftEnds  = (shifts ?? []).filter(s => s.ended_at).map(s => s.ended_at!);
       const shiftEnd   = shiftEnds.length > 0 ? shiftEnds[shiftEnds.length - 1] : defaultShiftEnd(today);
 
-      // Last closing (before today) + today's closing
       const [{ data: last }, { data: todayRec }, { data: syncState }] = await Promise.all([
         supabase.from('cash_closings').select('counted_cash,shift_date').lt('shift_date', today).order('shift_date', { ascending: false }).limit(1).maybeSingle(),
         supabase.from('cash_closings').select('*').eq('shift_date', today).maybeSingle(),
@@ -113,8 +155,7 @@ export function buildCashRouter(): Router {
         opening_from_last: last?.counted_cash ?? null,
         last_closing_date: last?.shift_date ?? null,
         today_closing: todayRec ?? null,
-        shift_start: shiftStart,
-        shift_end: shiftEnd,
+        shift_start: shiftStart, shift_end: shiftEnd,
         synced_at: syncState?.value ?? null,
       });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -281,6 +322,23 @@ export function buildCashRouter(): Router {
     const to   = String(req.query.to   || yekToday());
     const COLS = 'fitbase_id,client_fitbase_id,client_name,client_phone,status,visit_at,visit_date,service,resource,abonement,is_trial';
     try {
+      const src = await getReportSource();
+      if (src === 'crm') {
+        let visits = await visitsInRange(from, to);
+        if (req.query.resource) visits = visits.filter(v => v.device_name === req.query.resource);
+        if (req.query.status !== undefined && req.query.status !== '')
+          visits = visits.filter(v => v.status_num === Number(req.query.status));
+        const mapped = visits.map(v => ({
+          fitbase_id: v.booking_id, client_fitbase_id: v.client_fitbase_id,
+          client_name: v.client_name, client_phone: v.client_phone,
+          status: v.status_num, visit_at: v.visit_at, visit_date: v.visit_date,
+          service: v.trainer_name, resource: v.device_name, abonement: null, is_trial: v.is_trial,
+        }));
+        const resources  = [...new Set(mapped.map(v => v.resource).filter(Boolean))] as string[];
+        const statuses   = [...new Set(mapped.map(v => String(v.status ?? '')).filter(Boolean))].sort();
+        res.json({ visits: mapped, resources, abonements: [], statuses, total: mapped.length, unique_clients: new Set(mapped.map(v => v.client_fitbase_id).filter(Boolean)).size, from, to });
+        return;
+      }
       // Primary: filter by visit_date (populated after sync fix)
       let q = supabase.from('fitbase_visits').select(COLS)
         .gte('visit_date', from).lte('visit_date', to).order('visit_at', { ascending: true });

@@ -1,7 +1,8 @@
 import { Router, Request, Response } from 'express';
 import { supabase } from '../db/supabase';
 import { getSession, requireAdmin } from './auth';
-import { fetchAll, groupOrders, classifyPurchase, opCid, OrderRow, ContractRecord } from './metrics';
+import { fetchAll, groupOrders, classifyPurchase, opCid, crmSaleToOrder, asCBC, OrderRow, ContractRecord } from './metrics';
+import { getReportSource, salesInRange, refundsInRange, crmContractsByFbClient } from '../lib/reportData';
 
 const BRANCH = '00000000-0000-0000-0000-000000000001';
 
@@ -24,85 +25,7 @@ export async function computePayroll(month: string) {
   const daysInMonth = new Date(yr, mo, 0).getDate();
   const to = `${month}-${String(daysInMonth).padStart(2, '0')}`;
 
-  // Fetch all ops in month (sale + refund)
-  const allOps = await fetchAll((off, lim) =>
-    supabase.from('fitbase_operations')
-      .select('fitbase_id,op_date,amount,client_name,manager,cashier,item,op_type,raw')
-      .gte('op_date', from).lte('op_date', to)
-      .in('op_type', ['sale', 'refund']).gt('amount', 0)
-      .range(off, off + lim - 1)
-  );
-
-  const saleOps = allOps.filter(op => op.op_type === 'sale');
-  const refundOps = allOps.filter(op => op.op_type === 'refund');
-
-  // Contracts for classification
-  const purCids = [...new Set(saleOps.map(op => opCid(op)).filter((x): x is number => x != null))];
-  const contractsByClient = new Map<number, ContractRecord[]>();
-  if (purCids.length > 0) {
-    const cr = await fetchAll((off, lim) =>
-      supabase.from('fitbase_contracts')
-        .select('fitbase_id,client_fitbase_id,name,payment_date,end_date,status,price')
-        .in('client_fitbase_id', purCids).range(off, off + lim - 1)
-    );
-    for (const c of cr) {
-      const cid = Number(c.client_fitbase_id);
-      if (!contractsByClient.has(cid)) contractsByClient.set(cid, []);
-      contractsByClient.get(cid)!.push(c as unknown as ContractRecord);
-    }
-  }
-
-  // Test detection: same (cid:itemId:date) sale+refund pair
-  const saleOrders   = groupOrders(saleOps);
-  const refundOrders = groupOrders(refundOps);
-  const oKey = (o: OrderRow) => o.cid != null && o.itemId != null && o.date ? `${o.cid}:${o.itemId}:${o.date}` : null;
-  const saleKeySet = new Set<string>();
-  for (const o of saleOrders) { const k = oKey(o); if (k) saleKeySet.add(k); }
-  const testKeys = new Set<string>();
-  for (const o of refundOrders) { const k = oKey(o); if (k && saleKeySet.has(k)) testKeys.add(k); }
-  const isTest = (o: OrderRow) => { const k = oKey(o); return k != null && testKeys.has(k); };
-
-  const cleanSales   = saleOrders.filter(o => !isTest(o));
-  const cleanRefunds = refundOrders.filter(o => !isTest(o));
-
-  // Historical sales for refund attribution (2 years back)
-  const itemToOriginal = new Map<number, { cashier: string; date: string|null; type: 'new'|'renewal'|'returned'|'goods' }>();
-  const refundItemIds = [...new Set(cleanRefunds.map(o => o.itemId).filter((x): x is number => x != null))];
-
-  if (refundItemIds.length > 0) {
-    const twoYearsAgo = `${yr - 2}-${String(mo).padStart(2, '0')}-01`;
-    const histOps = await fetchAll((off, lim) =>
-      supabase.from('fitbase_operations')
-        .select('fitbase_id,cashier,raw,op_date')
-        .eq('op_type', 'sale').gte('op_date', twoYearsAgo).lt('op_date', from)
-        .range(off, off + lim - 1)
-    );
-    const histOrders = groupOrders(histOps);
-    const histCids = [...new Set(histOrders.map(o => o.cid).filter((x): x is number => x != null && !contractsByClient.has(x)))];
-    if (histCids.length > 0) {
-      const cr = await fetchAll((off, lim) =>
-        supabase.from('fitbase_contracts')
-          .select('fitbase_id,client_fitbase_id,name,payment_date,end_date,status,price')
-          .in('client_fitbase_id', histCids).range(off, off + lim - 1)
-      );
-      for (const c of cr) {
-        const cid = Number(c.client_fitbase_id);
-        if (!contractsByClient.has(cid)) contractsByClient.set(cid, []);
-        contractsByClient.get(cid)!.push(c as unknown as ContractRecord);
-      }
-    }
-    for (const o of histOrders) {
-      if (o.itemId == null || !o.cashier) continue;
-      itemToOriginal.set(o.itemId, { cashier: o.cashier, date: o.date, type: classifyPurchase(o, contractsByClient) });
-    }
-  }
-  for (const o of cleanSales) {
-    if (o.itemId != null && o.cashier) {
-      itemToOriginal.set(o.itemId, { cashier: o.cashier, date: o.date, type: classifyPurchase(o, contractsByClient) });
-    }
-  }
-
-  // Per-cashier bases
+  // Per-cashier bases (populated by CRM or Fitbase branch below)
   interface CData { new_sales: number; renewals: number; goods: number; new_items: DrillItem[]; renewal_items: DrillItem[]; goods_items: DrillItem[] }
   const cashierData = new Map<string, CData>();
   const getCData = (c: string): CData => {
@@ -110,25 +33,168 @@ export async function computePayroll(month: string) {
     return cashierData.get(c)!;
   };
 
-  for (const o of cleanSales) {
-    const cashier = o.cashier ?? '(без кассира)';
-    const d = getCData(cashier);
-    const type = classifyPurchase(o, contractsByClient);
-    const item: DrillItem = { name: o.clientName, amount: o.amount, date: o.date, is_refund: false };
-    if (type === 'new') { d.new_sales += o.amount; d.new_items.push(item); }
-    else if (type === 'renewal' || type === 'returned') { d.renewals += o.amount; d.renewal_items.push(item); }
-    else { d.goods += o.amount; d.goods_items.push(item); }
-  }
+  const src = await getReportSource();
 
-  for (const o of cleanRefunds) {
-    const orig = o.itemId != null ? itemToOriginal.get(o.itemId) : null;
-    const origCashier = orig?.cashier ?? o.cashier ?? '(без кассира)';
-    const origType: 'new'|'renewal'|'returned'|'goods' = orig?.type ?? classifyPurchase(o, contractsByClient);
-    const d = getCData(origCashier);
-    const item: DrillItem = { name: o.clientName, amount: -o.amount, date: o.date, is_refund: true, orig_date: orig?.date };
-    if (origType === 'new') { d.new_sales -= o.amount; d.new_items.push(item); }
-    else if (origType === 'renewal' || origType === 'returned') { d.renewals -= o.amount; d.renewal_items.push(item); }
-    else { d.goods -= o.amount; d.goods_items.push(item); }
+  if (src === 'crm') {
+    const [crmSales, crmRefunds] = await Promise.all([salesInRange(from, to), refundsInRange(from, to)]);
+
+    // Test detection: same-day refund for the same sale_id
+    const refDateBySaleId = new Map<string, string>();
+    for (const r of crmRefunds) { if (r.sale_id) refDateBySaleId.set(r.sale_id, r.date); }
+    const testSaleIds = new Set<string>(
+      crmSales.filter(s => { const rd = refDateBySaleId.get(s.id); return !!rd && rd === s.date; }).map(s => s.id)
+    );
+    const cleanSalesCrm   = crmSales.filter(s => !testSaleIds.has(s.id));
+    const cleanRefundsCrm = crmRefunds.filter(r => !r.sale_id || !testSaleIds.has(r.sale_id));
+
+    const fbCids = [...new Set(cleanSalesCrm.map(s => s.client_fitbase_id).filter((x): x is number => x != null))];
+    const cbc = fbCids.length ? asCBC(await crmContractsByFbClient(fbCids)) : new Map<number, ContractRecord[]>();
+
+    // Build origSaleMap from current month clean sales
+    const origSaleMap = new Map<string, { cashier: string; type: 'new'|'renewal'|'returned'|'goods' }>();
+    for (const s of cleanSalesCrm) {
+      origSaleMap.set(s.id, { cashier: s.cashier ?? '(без кассира)', type: classifyPurchase(crmSaleToOrder(s), cbc) });
+    }
+
+    // Load historical sales for refunds whose original sale is outside current month
+    const missIds = [...new Set(cleanRefundsCrm.map(r => r.sale_id).filter((id): id is string => !!id && !origSaleMap.has(id)))];
+    if (missIds.length) {
+      const CHUNK = 150;
+      for (let i = 0; i < missIds.length; i += CHUNK) {
+        const { data: hs } = await supabase.from('crm_sales')
+          .select('id, cashier, fitbase_client_id, crm_sale_items(item_type, name, total, fitbase_contract_id)')
+          .in('id', missIds.slice(i, i + CHUNK)).eq('status', 'completed');
+        for (const s of (hs ?? []) as Record<string,unknown>[]) {
+          const its = (s.crm_sale_items as Record<string,unknown>[]) ?? [];
+          const pi = its.find(it => it.item_type === 'plan' && Number(it.total ?? 0) > 0 && !/(пробн)/i.test((it.name as string) ?? ''));
+          const histO: OrderRow = {
+            amount: its.reduce((a, it) => a + Number(it.total ?? 0), 0),
+            cid: s.fitbase_client_id != null ? Number(s.fitbase_client_id) : null,
+            cashier: s.cashier as string | null, manager: null,
+            item: (pi?.name as string | null) ?? null, date: null, clientName: null,
+            itemType: pi ? 'contract' : (its.some(it => it.item_type === 'product') ? 'goods' : null),
+            itemId: pi?.fitbase_contract_id != null ? Number(pi.fitbase_contract_id) : null,
+          };
+          origSaleMap.set(s.id as string, { cashier: (s.cashier as string) ?? '(без кассира)', type: classifyPurchase(histO, cbc) });
+        }
+      }
+    }
+
+    for (const s of cleanSalesCrm) {
+      const cashier = s.cashier ?? '(без кассира)';
+      const { type } = origSaleMap.get(s.id)!;
+      const d = getCData(cashier);
+      const item: DrillItem = { name: s.client_name, amount: s.amount, date: s.date, is_refund: false };
+      if (type === 'new') { d.new_sales += s.amount; d.new_items.push(item); }
+      else if (type === 'renewal' || type === 'returned') { d.renewals += s.amount; d.renewal_items.push(item); }
+      else { d.goods += s.amount; d.goods_items.push(item); }
+    }
+    for (const r of cleanRefundsCrm) {
+      const orig = r.sale_id ? origSaleMap.get(r.sale_id) : null;
+      const origCashier = orig?.cashier ?? r.original_cashier ?? '(без кассира)';
+      const origType: 'new'|'renewal'|'returned'|'goods' = orig?.type ?? 'goods';
+      const d = getCData(origCashier);
+      const item: DrillItem = { name: null, amount: -r.amount, date: r.date, is_refund: true, orig_date: null };
+      if (origType === 'new') { d.new_sales -= r.amount; d.new_items.push(item); }
+      else if (origType === 'renewal' || origType === 'returned') { d.renewals -= r.amount; d.renewal_items.push(item); }
+      else { d.goods -= r.amount; d.goods_items.push(item); }
+    }
+  } else {
+    // Fitbase branch
+    const allOps = await fetchAll((off, lim) =>
+      supabase.from('fitbase_operations')
+        .select('fitbase_id,op_date,amount,client_name,manager,cashier,item,op_type,raw')
+        .gte('op_date', from).lte('op_date', to)
+        .in('op_type', ['sale', 'refund']).gt('amount', 0)
+        .range(off, off + lim - 1)
+    );
+
+    const saleOps = allOps.filter(op => op.op_type === 'sale');
+    const refundOps = allOps.filter(op => op.op_type === 'refund');
+
+    const purCids = [...new Set(saleOps.map(op => opCid(op)).filter((x): x is number => x != null))];
+    const contractsByClient = new Map<number, ContractRecord[]>();
+    if (purCids.length > 0) {
+      const cr = await fetchAll((off, lim) =>
+        supabase.from('fitbase_contracts')
+          .select('fitbase_id,client_fitbase_id,name,payment_date,end_date,status,price')
+          .in('client_fitbase_id', purCids).range(off, off + lim - 1)
+      );
+      for (const c of cr) {
+        const cid = Number(c.client_fitbase_id);
+        if (!contractsByClient.has(cid)) contractsByClient.set(cid, []);
+        contractsByClient.get(cid)!.push(c as unknown as ContractRecord);
+      }
+    }
+
+    const saleOrders   = groupOrders(saleOps);
+    const refundOrders = groupOrders(refundOps);
+    const oKey = (o: OrderRow) => o.cid != null && o.itemId != null && o.date ? `${o.cid}:${o.itemId}:${o.date}` : null;
+    const saleKeySet = new Set<string>();
+    for (const o of saleOrders) { const k = oKey(o); if (k) saleKeySet.add(k); }
+    const testKeys = new Set<string>();
+    for (const o of refundOrders) { const k = oKey(o); if (k && saleKeySet.has(k)) testKeys.add(k); }
+    const isTest = (o: OrderRow) => { const k = oKey(o); return k != null && testKeys.has(k); };
+
+    const cleanSales   = saleOrders.filter(o => !isTest(o));
+    const cleanRefunds = refundOrders.filter(o => !isTest(o));
+
+    const itemToOriginal = new Map<number, { cashier: string; date: string|null; type: 'new'|'renewal'|'returned'|'goods' }>();
+    const refundItemIds = [...new Set(cleanRefunds.map(o => o.itemId).filter((x): x is number => x != null))];
+
+    if (refundItemIds.length > 0) {
+      const twoYearsAgo = `${yr - 2}-${String(mo).padStart(2, '0')}-01`;
+      const histOps = await fetchAll((off, lim) =>
+        supabase.from('fitbase_operations')
+          .select('fitbase_id,cashier,raw,op_date')
+          .eq('op_type', 'sale').gte('op_date', twoYearsAgo).lt('op_date', from)
+          .range(off, off + lim - 1)
+      );
+      const histOrders = groupOrders(histOps);
+      const histCids = [...new Set(histOrders.map(o => o.cid).filter((x): x is number => x != null && !contractsByClient.has(x)))];
+      if (histCids.length > 0) {
+        const cr = await fetchAll((off, lim) =>
+          supabase.from('fitbase_contracts')
+            .select('fitbase_id,client_fitbase_id,name,payment_date,end_date,status,price')
+            .in('client_fitbase_id', histCids).range(off, off + lim - 1)
+        );
+        for (const c of cr) {
+          const cid = Number(c.client_fitbase_id);
+          if (!contractsByClient.has(cid)) contractsByClient.set(cid, []);
+          contractsByClient.get(cid)!.push(c as unknown as ContractRecord);
+        }
+      }
+      for (const o of histOrders) {
+        if (o.itemId == null || !o.cashier) continue;
+        itemToOriginal.set(o.itemId, { cashier: o.cashier, date: o.date, type: classifyPurchase(o, contractsByClient) });
+      }
+    }
+    for (const o of cleanSales) {
+      if (o.itemId != null && o.cashier) {
+        itemToOriginal.set(o.itemId, { cashier: o.cashier, date: o.date, type: classifyPurchase(o, contractsByClient) });
+      }
+    }
+
+    for (const o of cleanSales) {
+      const cashier = o.cashier ?? '(без кассира)';
+      const d = getCData(cashier);
+      const type = classifyPurchase(o, contractsByClient);
+      const item: DrillItem = { name: o.clientName, amount: o.amount, date: o.date, is_refund: false };
+      if (type === 'new') { d.new_sales += o.amount; d.new_items.push(item); }
+      else if (type === 'renewal' || type === 'returned') { d.renewals += o.amount; d.renewal_items.push(item); }
+      else { d.goods += o.amount; d.goods_items.push(item); }
+    }
+
+    for (const o of cleanRefunds) {
+      const orig = o.itemId != null ? itemToOriginal.get(o.itemId) : null;
+      const origCashier = orig?.cashier ?? o.cashier ?? '(без кассира)';
+      const origType: 'new'|'renewal'|'returned'|'goods' = orig?.type ?? classifyPurchase(o, contractsByClient);
+      const d = getCData(origCashier);
+      const item: DrillItem = { name: o.clientName, amount: -o.amount, date: o.date, is_refund: true, orig_date: orig?.date };
+      if (origType === 'new') { d.new_sales -= o.amount; d.new_items.push(item); }
+      else if (origType === 'renewal' || origType === 'returned') { d.renewals -= o.amount; d.renewal_items.push(item); }
+      else { d.goods -= o.amount; d.goods_items.push(item); }
+    }
   }
 
   // On-shift counts per employee

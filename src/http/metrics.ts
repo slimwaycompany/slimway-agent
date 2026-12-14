@@ -5,6 +5,7 @@ import { acquireLock, releaseLock } from '../core/lock';
 import { runFitbaseCrmSync } from '../jobs/fitbaseCrmSync';
 import { TRIAL_SERVICE_NAMES, VISIT_STATUS_VISITED, VISIT_CANCELLED_STATUSES } from '../config';
 import { getStaffMap } from './fin';
+import { getReportSource, leadsInRange, visitsInRange, salesInRange, refundsInRange, clientLeadMap as crmClientLeadMap, crmContractsByFbClient, crmAllTrialVisits, CrmLeadRow, CrmVisitRow, CrmSaleRow, CrmRefundRow, CrmContractRec } from '../lib/reportData';
 
 interface Lead { fitbase_id: string; source: string | null; stage: string | null; funnel: string | null; status: string | null; manager: string | null; client_fitbase_id: number | null; client_phone: string | null; client_name: string | null; created_date: string | null }
 interface Visit { client_fitbase_id: number | null; status: number | null; is_trial: boolean; client_phone: string | null }
@@ -144,6 +145,38 @@ function buildFunnel(leads: Lead[], visits: Visit[]) {
   };
 }
 
+// ── CRM adaptors ──────────────────────────────────────────────────────────────
+
+function crmLeadToLead(l: CrmLeadRow): Lead {
+  return {
+    fitbase_id: l.id, source: l.source, stage: l.stage_name, funnel: l.funnel_name,
+    status: l.stage_kind === 'won' ? '-1' : (l.stage_kind ?? null),
+    manager: l.manager,
+    // CRM-native clients (no fitbase_id) get -1 so in_work / qualified checks work
+    client_fitbase_id: l.client_fitbase_id ?? (l.client_id ? -1 : null),
+    client_phone: l.client_phone, client_name: l.client_name, created_date: l.created_date,
+  };
+}
+
+export function crmSaleToOrder(s: CrmSaleRow): OrderRow {
+  const planItem = s.items.find(i => i.item_type === 'plan' && i.total > 0 && !/(пробн)/i.test(i.name ?? ''));
+  return {
+    amount: s.amount, cid: s.client_fitbase_id, manager: s.manager, cashier: s.cashier,
+    item: planItem?.name ?? s.items[0]?.name ?? null, date: s.date, clientName: s.client_name,
+    itemType: planItem ? 'contract' : (s.items.some(i => i.item_type === 'product') ? 'goods' : (s.items[0]?.item_type ?? null)),
+    itemId: planItem?.fitbase_contract_id ?? null,
+  };
+}
+
+function crmRefundToOrder(r: CrmRefundRow): OrderRow {
+  return { amount: r.amount, cid: null, manager: null, cashier: r.original_cashier, item: null, date: r.date, clientName: null, itemType: null, itemId: null };
+}
+
+// CRM contracts cast helper (shapes match ContractRecord)
+export function asCBC(m: Map<number, CrmContractRec[]>): Map<number, ContractRecord[]> {
+  return m as unknown as Map<number, ContractRecord[]>;
+}
+
 export function buildMetricsRouter(): Router {
   const router = Router();
 
@@ -156,56 +189,68 @@ export function buildMetricsRouter(): Router {
       const sources: string[] = Array.isArray(sourcesRaw) ? sourcesRaw.map(String) : sourcesRaw ? [String(sourcesRaw)] : [];
       const manager = req.query.manager ? String(req.query.manager) : null;
 
-      let q = supabase
-        .from('fitbase_leads')
-        .select('fitbase_id,source,stage,status,manager,client_fitbase_id,client_phone')
-        .gte('created_date', fromDate)
-        .lte('created_date', toDate);
-      if (sources.length === 1) q = q.eq('source', sources[0]);
-      else if (sources.length > 1) q = q.in('source', sources);
-      if (manager) q = q.ilike('manager', `%${manager}%`);
+      const src = await getReportSource();
+      if (src === 'fitbase') {
+        let q = supabase
+          .from('fitbase_leads')
+          .select('fitbase_id,source,stage,status,manager,client_fitbase_id,client_phone')
+          .gte('created_date', fromDate)
+          .lte('created_date', toDate);
+        if (sources.length === 1) q = q.eq('source', sources[0]);
+        else if (sources.length > 1) q = q.in('source', sources);
+        if (manager) q = q.ilike('manager', `%${manager}%`);
 
-      const { data: leads, error: leadsErr } = await q;
-      if (leadsErr) { res.status(500).json({ error: leadsErr.message }); return; }
+        const { data: leads, error: leadsErr } = await q;
+        if (leadsErr) { res.status(500).json({ error: leadsErr.message }); return; }
 
-      const allLeads = (leads || []) as Lead[];
+        const allLeads = (leads || []) as Lead[];
 
-      const visitsRaw = await fetchAll((off, lim) =>
-        supabase.from('fitbase_visits').select('client_fitbase_id,status,is_trial,client_phone')
-          .eq('is_trial', true).range(off, off + lim - 1)
-      );
-      const allVisits = visitsRaw as unknown as Visit[];
+        const visitsRaw = await fetchAll((off, lim) =>
+          supabase.from('fitbase_visits').select('client_fitbase_id,status,is_trial,client_phone')
+            .eq('is_trial', true).range(off, off + lim - 1)
+        );
+        const allVisits = visitsRaw as unknown as Visit[];
+        const funnel = buildFunnel(allLeads, allVisits);
 
+        const sourceMap = new Map<string, Lead[]>();
+        for (const l of allLeads) { const s = l.source ?? '(без источника)'; if (!sourceMap.has(s)) sourceMap.set(s, []); sourceMap.get(s)!.push(l); }
+        const by_source = [...sourceMap.entries()].sort((a, b) => b[1].length - a[1].length).map(([source, sLeads]) => ({ source, ...buildFunnel(sLeads, allVisits) }));
+
+        const managerMap = new Map<string, Lead[]>();
+        for (const l of allLeads) { const m = l.manager ?? '(без менеджера)'; if (!managerMap.has(m)) managerMap.set(m, []); managerMap.get(m)!.push(l); }
+        const by_manager = [...managerMap.entries()].sort((a, b) => b[1].length - a[1].length).map(([mgr, mLeads]) => ({ manager: mgr, ...buildFunnel(mLeads, allVisits) }));
+
+        const srcRaw = await fetchAll((off, lim) => supabase.from('fitbase_leads').select('source').not('source', 'is', null).range(off, off + lim - 1));
+        const availableSources = [...new Set(srcRaw.map(r => r.source as string))].sort();
+        const mgrRaw = await fetchAll((off, lim) => supabase.from('fitbase_leads').select('manager').not('manager', 'is', null).range(off, off + lim - 1));
+        const availableManagers = [...new Set(mgrRaw.map(r => r.manager as string))].sort();
+
+        res.json({ period: { from: fromDate, to: toDate }, funnel, by_source, by_manager, availableSources, availableManagers });
+        return;
+      }
+
+      // CRM branch
+      const [rawLeads, allTrialVisits] = await Promise.all([
+        leadsInRange(fromDate, toDate),
+        crmAllTrialVisits(),
+      ]);
+      let allLeads = rawLeads.map(crmLeadToLead);
+      if (sources.length > 0) allLeads = allLeads.filter(l => sources.includes(l.source ?? ''));
+      if (manager) allLeads = allLeads.filter(l => (l.manager ?? '').toLowerCase().includes(manager.toLowerCase()));
+
+      const allVisits: Visit[] = allTrialVisits.map(v => ({ client_fitbase_id: v.client_fitbase_id, status: v.status_num, is_trial: true, client_phone: v.client_phone }));
       const funnel = buildFunnel(allLeads, allVisits);
 
       const sourceMap = new Map<string, Lead[]>();
-      for (const l of allLeads) {
-        const s = l.source ?? '(без источника)';
-        if (!sourceMap.has(s)) sourceMap.set(s, []);
-        sourceMap.get(s)!.push(l);
-      }
-      const by_source = [...sourceMap.entries()]
-        .sort((a, b) => b[1].length - a[1].length)
-        .map(([source, sLeads]) => ({ source, ...buildFunnel(sLeads, allVisits) }));
+      for (const l of allLeads) { const s = l.source ?? '(без источника)'; if (!sourceMap.has(s)) sourceMap.set(s, []); sourceMap.get(s)!.push(l); }
+      const by_source = [...sourceMap.entries()].sort((a, b) => b[1].length - a[1].length).map(([source, sLeads]) => ({ source, ...buildFunnel(sLeads, allVisits) }));
 
       const managerMap = new Map<string, Lead[]>();
-      for (const l of allLeads) {
-        const m = l.manager ?? '(без менеджера)';
-        if (!managerMap.has(m)) managerMap.set(m, []);
-        managerMap.get(m)!.push(l);
-      }
-      const by_manager = [...managerMap.entries()]
-        .sort((a, b) => b[1].length - a[1].length)
-        .map(([mgr, mLeads]) => ({ manager: mgr, ...buildFunnel(mLeads, allVisits) }));
+      for (const l of allLeads) { const m = l.manager ?? '(без менеджера)'; if (!managerMap.has(m)) managerMap.set(m, []); managerMap.get(m)!.push(l); }
+      const by_manager = [...managerMap.entries()].sort((a, b) => b[1].length - a[1].length).map(([mgr, mLeads]) => ({ manager: mgr, ...buildFunnel(mLeads, allVisits) }));
 
-      const srcRaw = await fetchAll((off, lim) =>
-        supabase.from('fitbase_leads').select('source').not('source', 'is', null).range(off, off + lim - 1)
-      );
-      const availableSources = [...new Set(srcRaw.map(r => r.source as string))].sort();
-      const mgrRaw = await fetchAll((off, lim) =>
-        supabase.from('fitbase_leads').select('manager').not('manager', 'is', null).range(off, off + lim - 1)
-      );
-      const availableManagers = [...new Set(mgrRaw.map(r => r.manager as string))].sort();
+      const availableSources = [...new Set(rawLeads.map(l => l.source).filter(Boolean) as string[])].sort();
+      const availableManagers = [...new Set(rawLeads.map(l => l.manager).filter(Boolean) as string[])].sort();
 
       res.json({ period: { from: fromDate, to: toDate }, funnel, by_source, by_manager, availableSources, availableManagers });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -220,6 +265,171 @@ export function buildMetricsRouter(): Router {
       const sources: string[] = Array.isArray(req.query.sources) ? req.query.sources.map(String) : req.query.sources ? [String(req.query.sources)] : [];
       const manager = req.query.manager ? String(req.query.manager) : null;
       const cashier = req.query.cashier ? String(req.query.cashier) : null;
+
+      const src = await getReportSource();
+      if (src === 'crm') {
+        const [crmClm, rawLeads, crmSales, crmRefunds, rawVisits] = await Promise.all([
+          crmClientLeadMap(),
+          leadsInRange(from, to),
+          salesInRange(from, to),
+          refundsInRange(from, to),
+          visitsInRange(from, to),
+        ]);
+        const clm = crmClm.byFbId;
+        const allLeadsRaw = rawLeads.map(crmLeadToLead);
+
+        // CRM cashier filter: propagate via sales with matching cashier
+        const cashierCids: Set<number> | null = cashier ? new Set(
+          crmSales.filter(s => ((s.cashier ?? '').toLowerCase().includes(cashier.toLowerCase()))).map(s => s.client_fitbase_id).filter((x): x is number => x != null)
+        ) : null;
+
+        const allLeads = allLeadsRaw.filter(l => {
+          if (sources.length > 0 && !sources.includes(l.source ?? '')) return false;
+          if (manager && !(l.manager ?? '').toLowerCase().includes(manager.toLowerCase())) return false;
+          if (cashierCids && !(l.client_fitbase_id != null && cashierCids.has(l.client_fitbase_id))) return false;
+          return true;
+        });
+
+        const allTrialVisits = rawVisits.filter(v => v.is_trial);
+        const allVisitsForFunnel = allTrialVisits.filter(v => {
+          const cid = v.client_fitbase_id;
+          if (sources.length > 0 && !sources.includes(cid != null ? (clm.get(Number(cid))?.source ?? '') : '')) return false;
+          if (manager && !(clm.get(Number(cid ?? 0))?.manager ?? '').toLowerCase().includes(manager.toLowerCase())) return false;
+          if (cashierCids && !(cid != null && cashierCids.has(Number(cid)))) return false;
+          return true;
+        });
+
+        // Test detection: same-day refund for same sale
+        const saleIdSet = new Map(crmSales.map(s => [s.id, s]));
+        const testSaleIds = new Set(crmRefunds.filter(r => r.sale_id && saleIdSet.has(r.sale_id!) && saleIdSet.get(r.sale_id!)!.date === r.date).map(r => r.sale_id!));
+
+        const matchesFlt = (s: CrmSaleRow): boolean => {
+          const cid = s.client_fitbase_id;
+          if (sources.length > 0 && !sources.includes(cid != null ? (clm.get(cid)?.source ?? '') : '')) return false;
+          if (manager) { const lm = cid != null ? (clm.get(cid)?.manager ?? '') : ''; if (!lm.toLowerCase().includes(manager.toLowerCase())) return false; }
+          if (cashier && !((s.cashier ?? '').toLowerCase().includes(cashier.toLowerCase()))) return false;
+          return true;
+        };
+
+        const cleanSaleOrders = crmSales.filter(s => !testSaleIds.has(s.id) && matchesFlt(s)).map(crmSaleToOrder);
+        const testSaleOrders  = crmSales.filter(s =>  testSaleIds.has(s.id)).map(crmSaleToOrder);
+        const cleanRefOrders  = crmRefunds.filter(r => !r.sale_id || !testSaleIds.has(r.sale_id)).map(crmRefundToOrder);
+
+        const purCids = [...new Set(crmSales.map(s => s.client_fitbase_id).filter((x): x is number => x != null))];
+        const contractsByClient = asCBC(await crmContractsByFbClient(purCids));
+
+        const classify = (o: OrderRow) => classifyPurchase(o, contractsByClient);
+        const newOrders      = cleanSaleOrders.filter(o => classify(o) === 'new');
+        const renewOrders    = cleanSaleOrders.filter(o => classify(o) === 'renewal');
+        const returnedOrders = cleanSaleOrders.filter(o => classify(o) === 'returned');
+        const goodsOrders    = cleanSaleOrders.filter(o => classify(o) === 'goods');
+
+        const periodCids = new Set(allLeadsRaw.map(l => l.client_fitbase_id).filter((x): x is number => x != null));
+        const refundAmount = cleanRefOrders.reduce((s, o) => s + o.amount, 0);
+        const newAmount    = newOrders.reduce((s, o) => s + o.amount, 0);
+        const renewAmount  = renewOrders.reduce((s, o) => s + o.amount, 0);
+        const returnedAmt  = returnedOrders.reduce((s, o) => s + o.amount, 0);
+        const goodsAmt     = goodsOrders.reduce((s, o) => s + o.amount, 0);
+        const totalSalesAmt = newAmount + renewAmount + returnedAmt + goodsAmt;
+
+        const qual        = allLeads.filter(l => l.client_fitbase_id != null);
+        const isAlive     = (l: Lead) => !['rejected', 'lost'].includes(l.stage ?? '') && l.status !== '-1';
+        const alive       = allLeads.filter(isAlive);
+        const trialBooked = allVisitsForFunnel.filter(v => notCancelled(v.status_num));
+        const visited     = allVisitsForFunnel.filter(v => v.status_num === VISIT_STATUS_VISITED);
+        const trialSold   = crmSales.filter(s => matchesFlt(s) && s.items.some(i => TRIAL_SERVICE_NAMES.includes(i.name ?? '')));
+
+        const toItem = (o: OrderRow) => ({ name: o.clientName, amount: o.amount, item: o.item, date: o.date });
+
+        const allSrcSet = new Set<string>();
+        for (const l of allLeadsRaw) allSrcSet.add(l.source ?? '(без источника)');
+        const allSaleOrdsUnfiltered = crmSales.filter(s => !testSaleIds.has(s.id)).map(crmSaleToOrder);
+        const allRefOrdsUnfiltered  = crmRefunds.filter(r => !r.sale_id || !testSaleIds.has(r.sale_id)).map(crmRefundToOrder);
+        const by_source = [...allSrcSet].map(ss => {
+          const sLeads = allLeadsRaw.filter(l => (l.source ?? '(без источника)') === ss);
+          const sQual  = sLeads.filter(l => l.client_fitbase_id != null);
+          const sBooked  = allTrialVisits.filter(v => notCancelled(v.status_num) && (clm.get(Number(v.client_fitbase_id ?? 0))?.source ?? '(без источника)') === ss);
+          const sVisited = allTrialVisits.filter(v => v.status_num === VISIT_STATUS_VISITED && (clm.get(Number(v.client_fitbase_id ?? 0))?.source ?? '(без источника)') === ss);
+          const sTrialSold = crmSales.filter(s => (clm.get(s.client_fitbase_id ?? 0)?.source ?? '(без источника)') === ss && s.items.some(i => TRIAL_SERVICE_NAMES.includes(i.name ?? '')));
+          const sSaleOrds = allSaleOrdsUnfiltered.filter(o => (clm.get(Number(o.cid ?? 0))?.source ?? '(без источника)') === ss);
+          const sRefOrds  = allRefOrdsUnfiltered.filter(o => o.cid != null && (clm.get(o.cid)?.source ?? '(без источника)') === ss);
+          const sNewOrds  = sSaleOrds.filter(o => classify(o) === 'new');
+          const sRenOrds  = sSaleOrds.filter(o => classify(o) === 'renewal');
+          const sSalesAmt = sSaleOrds.reduce((s, o) => s + o.amount, 0);
+          const sRefAmt   = sRefOrds.reduce((s, o) => s + o.amount, 0);
+          const sLeadCids = new Set(sLeads.map(l => l.client_fitbase_id).filter((x): x is number => x != null));
+          const sBuyers   = new Set(sSaleOrds.map(o => o.cid).filter((x): x is number => x != null && sLeadCids.has(x)));
+          const sLtbPct   = sLeads.length > 0 ? Math.round(100 * sBuyers.size / sLeads.length) : 0;
+          return { source: ss, leads: sLeads.length, in_work: sQual.length, alive_count: sLeads.filter(isAlive).length, trial_booked: sBooked.length, visited: sVisited.length, trial_sold_count: sTrialSold.length, sales_count: sSaleOrds.length, new_count: sNewOrds.length, renewal_count: sRenOrds.length, sales_amount: sSalesAmt, new_amount: sNewOrds.reduce((s,o)=>s+o.amount,0), renewal_amount: sRenOrds.reduce((s,o)=>s+o.amount,0), refund_amount: sRefAmt, net_amount: sSalesAmt - sRefAmt, lead_to_buy_pct: sLtbPct };
+        }).sort((a, b) => b.leads - a.leads);
+
+        const allMgrSet = new Set<string>();
+        for (const l of allLeadsRaw) allMgrSet.add(l.manager ?? '(без менеджера)');
+        for (const s of crmSales) allMgrSet.add(clm.get(s.client_fitbase_id ?? 0)?.manager ?? '(без менеджера)');
+        const by_manager = [...allMgrSet].map(mgr => {
+          const mLeads = allLeadsRaw.filter(l => (l.manager ?? '(без менеджера)') === mgr);
+          const mQual  = mLeads.filter(l => l.client_fitbase_id != null);
+          const mBooked  = allTrialVisits.filter(v => notCancelled(v.status_num) && (clm.get(Number(v.client_fitbase_id ?? 0))?.manager ?? '(без менеджера)') === mgr);
+          const mVisited = allTrialVisits.filter(v => v.status_num === VISIT_STATUS_VISITED && (clm.get(Number(v.client_fitbase_id ?? 0))?.manager ?? '(без менеджера)') === mgr);
+          const mTrialSold = crmSales.filter(s => (clm.get(s.client_fitbase_id ?? 0)?.manager ?? '(без менеджера)') === mgr && s.items.some(i => TRIAL_SERVICE_NAMES.includes(i.name ?? '')));
+          const mSaleOrds = allSaleOrdsUnfiltered.filter(o => (clm.get(Number(o.cid ?? 0))?.manager ?? '(без менеджера)') === mgr);
+          const mRefOrds  = allRefOrdsUnfiltered.filter(o => o.cid != null && (clm.get(o.cid)?.manager ?? '(без менеджера)') === mgr);
+          const mNewOrds  = mSaleOrds.filter(o => classify(o) === 'new');
+          const mRenOrds  = mSaleOrds.filter(o => classify(o) === 'renewal');
+          const mSalesAmt = mSaleOrds.reduce((s, o) => s + o.amount, 0);
+          const mRefAmt   = mRefOrds.reduce((s, o) => s + o.amount, 0);
+          const mLeadCids = new Set(mLeads.map(l => l.client_fitbase_id).filter((x): x is number => x != null));
+          const mBuyers   = new Set(mSaleOrds.map(o => o.cid).filter((x): x is number => x != null && mLeadCids.has(x)));
+          const mLtbPct   = mLeads.length > 0 ? Math.round(100 * mBuyers.size / mLeads.length) : 0;
+          const items = mLeads.map(l => ({ name: l.client_name, source: l.source, manager: l.manager, date: l.created_date }));
+          return { manager: mgr, leads: mLeads.length, in_work: mQual.length, alive_count: mLeads.filter(isAlive).length, trial_booked: mBooked.length, visited: mVisited.length, trial_sold_count: mTrialSold.length, sales_count: mSaleOrds.length, new_count: mNewOrds.length, renewal_count: mRenOrds.length, sales_amount: mSalesAmt, new_amount: mNewOrds.reduce((s,o)=>s+o.amount,0), renewal_amount: mRenOrds.reduce((s,o)=>s+o.amount,0), refund_amount: mRefAmt, net_amount: mSalesAmt - mRefAmt, lead_to_buy_pct: mLtbPct, items };
+        }).sort((a, b) => b.net_amount - a.net_amount);
+
+        const allCshSet = new Set<string>();
+        for (const s of crmSales) allCshSet.add(s.cashier || '(без кассира)');
+        for (const r of crmRefunds) allCshSet.add(r.original_cashier || '(без кассира)');
+        const by_cashier = [...allCshSet].map(csh => {
+          const cSaleOrds = allSaleOrdsUnfiltered.filter(o => (o.cashier || '(без кассира)') === csh);
+          const cRefOrds  = allRefOrdsUnfiltered.filter(o => (o.cashier || '(без кассира)') === csh);
+          const cNewOrds  = cSaleOrds.filter(o => classify(o) === 'new');
+          const cRenOrds  = cSaleOrds.filter(o => classify(o) === 'renewal');
+          const cSalesAmt = cSaleOrds.reduce((s, o) => s + o.amount, 0);
+          const cRefAmt   = cRefOrds.reduce((s, o) => s + o.amount, 0);
+          return { cashier: csh, sales_count: cSaleOrds.length, sales_amount: cSalesAmt, refund_amount: cRefAmt, net_amount: cSalesAmt - cRefAmt, new_count: cNewOrds.length, renewal_count: cRenOrds.length, new_amount: cNewOrds.reduce((s,o)=>s+o.amount,0), renewal_amount: cRenOrds.reduce((s,o)=>s+o.amount,0) };
+        }).sort((a, b) => b.net_amount - a.net_amount);
+
+        const availableSources  = [...new Set(rawLeads.map(l => l.source).filter(Boolean) as string[])].sort();
+        const availableManagers = [...new Set([...rawLeads.map(l => l.manager), ...crmSales.map(s => clm.get(s.client_fitbase_id ?? 0)?.manager)].filter(Boolean) as string[])].sort();
+        const availableCashiers = [...new Set(crmSales.map(s => s.cashier).filter(Boolean) as string[])].sort();
+
+        res.json({
+          period: { from, to },
+          steps: {
+            leads: { count: allLeads.length, items: allLeads.map(l => ({ name: l.client_name, source: l.source, manager: l.manager, date: l.created_date })) },
+            in_work: { count: qual.length, alive_count: alive.length, alive_items: alive.map(l => ({ name: l.client_name, funnel: l.funnel, stage: l.stage, manager: l.manager })), items: qual.map(l => ({ name: l.client_name, source: l.source, manager: l.manager, date: l.created_date })) },
+            trial_booked: {
+              count: trialBooked.length, trial_sold_count: trialSold.length,
+              items: trialBooked.map(v => { const vatStr = v.visit_at; const localTime = vatStr ? new Date(new Date(vatStr).getTime() + 5*3600_000).toISOString().slice(11,16) : null; return { name: v.client_name, date: localTime ? `${v.visit_date} ${localTime}` : v.visit_date, resource: v.device_name, manager: v.trainer_name }; }),
+            },
+            visited: { count: visited.length, items: visited.map(v => ({ name: v.client_name, date: v.visit_date, manager: v.trainer_name })) },
+            sales: {
+              count: newOrders.length, amount: newAmount, net_amount: newAmount,
+              from_period_leads: newOrders.filter(o => o.cid != null && periodCids.has(o.cid)).length,
+              from_old_leads: newOrders.filter(o => o.cid == null || !periodCids.has(o.cid)).length,
+              refund_count: cleanRefOrders.length, refund_amount: refundAmount,
+              test_count: testSaleOrders.filter(o => classify(o) === 'new' || o.itemType === 'contract').length,
+              test_amount: testSaleOrders.reduce((s,o)=>s+o.amount,0),
+              items: newOrders.map(toItem), refund_items: cleanRefOrders.map(toItem), test_items: testSaleOrders.map(toItem),
+            },
+            renewals: { count: renewOrders.length, amount: renewAmount, net_amount: renewAmount, refund_count: 0, refund_amount: 0, test_count: 0, test_amount: 0, items: renewOrders.map(toItem), refund_items: [], test_items: [] },
+            returned: { count: returnedOrders.length, amount: returnedAmt, items: returnedOrders.map(toItem) },
+            goods:    { count: goodsOrders.length, amount: goodsAmt, items: goodsOrders.map(toItem) },
+            total_net: { amount: totalSalesAmt - refundAmount, sales_amount: totalSalesAmt, refund_amount: refundAmount, test_count: testSaleOrders.length, test_amount: testSaleOrders.reduce((s,o)=>s+o.amount,0) },
+          },
+          by_source, by_manager, by_cashier, availableSources, availableManagers, availableCashiers,
+        });
+        return;
+      }
 
       const clm = await buildClientLeadMap();
 
@@ -492,6 +702,62 @@ export function buildMetricsRouter(): Router {
       const sources: string[] = Array.isArray(req.query.sources) ? req.query.sources.map(String) : req.query.sources ? [String(req.query.sources)] : [];
       const manager = req.query.manager ? String(req.query.manager) : null;
 
+      const src = await getReportSource();
+      if (src === 'crm') {
+        const [rawLeads, allTrialVisits] = await Promise.all([leadsInRange(from, to), crmAllTrialVisits()]);
+        const allLeads = rawLeads.map(crmLeadToLead);
+        const cohort = allLeads.filter(l => {
+          if (sources.length > 0 && !sources.includes(l.source ?? '')) return false;
+          if (manager && !(l.manager ?? '').toLowerCase().includes(manager.toLowerCase())) return false;
+          return true;
+        });
+
+        const trialBookedById    = new Set(allTrialVisits.filter(v => notCancelled(v.status_num)).map(v => v.client_fitbase_id).filter((x): x is number => x != null));
+        const trialBookedByPhone = new Set(allTrialVisits.filter(v => notCancelled(v.status_num)).map(v => digitsOnly(v.client_phone)).filter((x): x is string => x != null));
+        const visitedById        = new Set(allTrialVisits.filter(v => v.status_num === VISIT_STATUS_VISITED).map(v => v.client_fitbase_id).filter((x): x is number => x != null));
+        const visitedByPhone     = new Set(allTrialVisits.filter(v => v.status_num === VISIT_STATUS_VISITED).map(v => digitsOnly(v.client_phone)).filter((x): x is string => x != null));
+
+        function matchedLead(l: Lead, byId: Set<number>, byPhone: Set<string>) {
+          if (l.client_fitbase_id != null && l.client_fitbase_id > 0 && byId.has(l.client_fitbase_id)) return true;
+          const d = digitsOnly(l.client_phone);
+          return d != null && byPhone.has(d);
+        }
+        const qualified = cohort.filter(l => l.client_fitbase_id != null);
+        const booked    = qualified.filter(l => matchedLead(l, trialBookedById, trialBookedByPhone));
+        const visited   = booked.filter(l => matchedLead(l, visitedById, visitedByPhone));
+        const bought    = cohort.filter(l => l.status === '-1');
+        const pct = (n: number, base: number) => base > 0 ? Math.round(100 * n / base) : 0;
+        const steps = [
+          { id: 'leads',     label: 'Новые лиды',           count: cohort.length,    pct: 100,                                  items: cohort.map(l => ({ name: l.client_name, source: l.source, manager: l.manager, date: l.created_date })) },
+          { id: 'qualified', label: 'Прошли квалификацию',   count: qualified.length, pct: pct(qualified.length, cohort.length), items: qualified.map(l => ({ name: l.client_name, source: l.source, manager: l.manager, date: l.created_date })) },
+          { id: 'booked',    label: 'Записались на пробное', count: booked.length,    pct: pct(booked.length, qualified.length), items: booked.map(l => ({ name: l.client_name, source: l.source, manager: l.manager })) },
+          { id: 'visited',   label: 'Пришли на пробное',     count: visited.length,   pct: pct(visited.length, booked.length),   items: visited.map(l => ({ name: l.client_name, source: l.source, manager: l.manager })) },
+          { id: 'bought',    label: 'Купили абонемент',       count: bought.length,    pct: pct(bought.length, visited.length),   items: bought.map(l => ({ name: l.client_name, source: l.source, manager: l.manager })) },
+        ];
+        const allSrcSet = new Set<string>(); for (const l of allLeads) allSrcSet.add(l.source ?? '(без источника)');
+        const by_source = [...allSrcSet].map(ss => {
+          const sLeads = allLeads.filter(l => (l.source ?? '(без источника)') === ss);
+          const sQual = sLeads.filter(l => l.client_fitbase_id != null);
+          const sBook = sQual.filter(l => matchedLead(l, trialBookedById, trialBookedByPhone));
+          const sVis  = sBook.filter(l => matchedLead(l, visitedById, visitedByPhone));
+          const sBuy  = sLeads.filter(l => l.status === '-1');
+          return { source: ss, leads: sLeads.length, qualified: sQual.length, booked: sBook.length, visited: sVis.length, bought: sBuy.length };
+        }).sort((a, b) => b.leads - a.leads);
+        const allMgrSet = new Set<string>(); for (const l of allLeads) allMgrSet.add(l.manager ?? '(без менеджера)');
+        const by_manager = [...allMgrSet].map(mgr => {
+          const mLeads = allLeads.filter(l => (l.manager ?? '(без менеджера)') === mgr);
+          const mQual = mLeads.filter(l => l.client_fitbase_id != null);
+          const mBook = mQual.filter(l => matchedLead(l, trialBookedById, trialBookedByPhone));
+          const mVis  = mBook.filter(l => matchedLead(l, visitedById, visitedByPhone));
+          const mBuy  = mLeads.filter(l => l.status === '-1');
+          return { manager: mgr, leads: mLeads.length, qualified: mQual.length, booked: mBook.length, visited: mVis.length, bought: mBuy.length };
+        }).sort((a, b) => b.leads - a.leads);
+        const availableSources  = [...new Set(rawLeads.map(l => l.source).filter(Boolean) as string[])].sort();
+        const availableManagers = [...new Set(rawLeads.map(l => l.manager).filter(Boolean) as string[])].sort();
+        res.json({ period: { from, to }, steps, by_source, by_manager, availableSources, availableManagers });
+        return;
+      }
+
       // All leads in period — filter in JS
       const { data: leadsData, error: leadsErr } = await supabase.from('fitbase_leads')
         .select('fitbase_id,source,stage,status,manager,client_fitbase_id,client_phone,client_name,created_date')
@@ -589,6 +855,55 @@ export function buildMetricsRouter(): Router {
       const filterManager = req.query.manager ? String(req.query.manager) : null;
       const filterCashier = req.query.cashier ? String(req.query.cashier) : null;
       const filterType    = req.query.type ? String(req.query.type) : null;
+
+      const src = await getReportSource();
+      if (src === 'crm') {
+        const crmSales = await salesInRange(from, to);
+        const planSales = crmSales.filter(s => s.items.some(i => i.item_type === 'plan' && i.total > 0 && !/(пробн)/i.test(i.name ?? '')));
+        if (!planSales.length) { res.json({ period: { from, to }, rows: [], cards: { new: 0, renewal: 0, returned: 0, new_amt: 0, renewal_amt: 0, returned_amt: 0 }, by_manager: [] }); return; }
+
+        const purCids = [...new Set(planSales.map(s => s.client_fitbase_id).filter((x): x is number => x != null))];
+        const contractsByClient = await crmContractsByFbClient(purCids);
+
+        type PType = 'new'|'renewal'|'returned';
+        interface RenRow { client_name: string|null; contract_name: string|null; purchase_date: string|null; prev_name: string|null; prev_end: string|null; days_between: number|null; type: PType; manager: string|null; cashier: string|null; amount: number }
+        const rows: RenRow[] = [];
+        for (const s of planSales) {
+          const planItem = s.items.find(i => i.item_type === 'plan' && i.total > 0 && !/(пробн)/i.test(i.name ?? ''));
+          if (!planItem) continue;
+          const purchaseDate = s.date;
+          const fbCid = s.client_fitbase_id;
+          const clientContracts = fbCid != null ? (contractsByClient.get(fbCid) ?? []) : [];
+          const prevContracts = clientContracts
+            .filter(c => c.status !== 'deleted' && Number(c.price) > 0 && !(c.name ?? '').toLowerCase().includes('пробн') && (c.payment_date ?? '') < purchaseDate && c.fitbase_id !== (planItem.fitbase_contract_id ?? 0))
+            .sort((a, b) => (a.payment_date ?? '').localeCompare(b.payment_date ?? ''));
+          let type: PType = 'new', prev = prevContracts.length > 0 ? prevContracts[prevContracts.length - 1] : null, daysBetween: number|null = null;
+          if (prev) {
+            const prevEnd = prev.end_date;
+            if (!prevEnd) { type = 'renewal'; }
+            else { daysBetween = Math.floor((new Date(purchaseDate).getTime() - new Date(prevEnd).getTime()) / 86400_000); type = daysBetween <= 30 ? 'renewal' : 'returned'; }
+          }
+          rows.push({ client_name: s.client_name, contract_name: planItem.name, purchase_date: purchaseDate, prev_name: prev?.name ?? null, prev_end: prev?.end_date ?? null, days_between: daysBetween, type, manager: s.manager, cashier: s.cashier, amount: s.amount });
+        }
+        const filtered = rows.filter(r => {
+          if (filterManager && !(r.manager ?? '').toLowerCase().includes(filterManager.toLowerCase())) return false;
+          if (filterCashier && !(r.cashier ?? '').toLowerCase().includes(filterCashier.toLowerCase())) return false;
+          if (filterType && r.type !== filterType) return false;
+          return true;
+        });
+        const cards = { new: 0, renewal: 0, returned: 0, new_amt: 0, renewal_amt: 0, returned_amt: 0 };
+        for (const r of filtered) { cards[r.type]++; (cards as Record<string,number>)[r.type+'_amt'] += r.amount; }
+        const mgrMap = new Map<string, { count: number; amount: number; renewal_count: number; renewal_amount: number }>();
+        for (const r of filtered) {
+          const m = r.manager ?? '(без менеджера)'; if (!mgrMap.has(m)) mgrMap.set(m, { count:0, amount:0, renewal_count:0, renewal_amount:0 });
+          const mx = mgrMap.get(m)!; mx.count++; mx.amount += r.amount; if (r.type === 'renewal') { mx.renewal_count++; mx.renewal_amount += r.amount; }
+        }
+        const by_manager = [...mgrMap.entries()].map(([manager, d]) => ({ manager, ...d })).sort((a,b)=>b.amount-a.amount);
+        const availableManagers = [...new Set(planSales.map(s=>s.manager).filter(Boolean) as string[])].sort();
+        const availableCashiers = [...new Set(planSales.map(s=>s.cashier).filter(Boolean) as string[])].sort();
+        res.json({ period: { from, to }, cards, rows: filtered, by_manager, availableManagers, availableCashiers });
+        return;
+      }
 
       // Contract sale ops in period (item_type='contract' in raw, op_type='sale')
       const opsData = await fetchAll((off, lim) =>
@@ -794,6 +1109,82 @@ export function buildMetricsRouter(): Router {
         if (di?.sales_plan != null) return Number(di.sales_plan);
         return mSalesPlan != null && wdNoSalesOvr.length > 0 ? Math.round((mSalesPlan - salesOvrSum) / wdNoSalesOvr.length) : 0;
       };
+
+      const dailySrc = await getReportSource();
+      if (dailySrc === 'crm') {
+        const [crmClm, rawLeads, crmSales, crmRefunds, rawVisits] = await Promise.all([
+          crmClientLeadMap(), leadsInRange(from, to), salesInRange(from, to), refundsInRange(from, to), visitsInRange(from, to),
+        ]);
+        const clmFb = crmClm.byFbId;
+        const allLeads = rawLeads.map(crmLeadToLead).filter(l => {
+          if (sources.length > 0 && !sources.includes(l.source ?? '')) return false;
+          if (manager && !(l.manager ?? '').toLowerCase().includes(manager.toLowerCase())) return false;
+          return true;
+        });
+        const allVisitsRaw = rawVisits.filter(v => v.is_trial && (() => {
+          const cid = v.client_fitbase_id;
+          if (sources.length > 0 && !sources.includes(cid != null ? (clmFb.get(cid)?.source ?? '') : '')) return false;
+          if (manager && !(clmFb.get(Number(cid ?? 0))?.manager ?? '').toLowerCase().includes(manager.toLowerCase())) return false;
+          return true;
+        })());
+
+        const saleIdSet = new Map(crmSales.map(s => [s.id, s]));
+        const testSaleIds = new Set(crmRefunds.filter(r => r.sale_id && saleIdSet.has(r.sale_id!) && saleIdSet.get(r.sale_id!)!.date === r.date).map(r => r.sale_id!));
+        const purCids = [...new Set(crmSales.map(s => s.client_fitbase_id).filter((x): x is number => x != null))];
+        const contractsByClient = asCBC(await crmContractsByFbClient(purCids));
+        const cls = (o: OrderRow) => classifyPurchase(o, contractsByClient);
+        const matchesFlt = (s: CrmSaleRow): boolean => {
+          const cid = s.client_fitbase_id;
+          if (sources.length > 0 && !sources.includes(cid != null ? (clmFb.get(cid)?.source ?? '') : '')) return false;
+          if (manager) { const lm = cid != null ? (clmFb.get(cid)?.manager ?? '') : ''; if (!lm.toLowerCase().includes(manager.toLowerCase())) return false; }
+          return true;
+        };
+        let dailySalesCumulative = 0, dailyPastWorkingCount = 0;
+        const days = allDates.map(date => {
+          const di = diMap.get(date);
+          const dayOff = isDayOff(date);
+          const isFuture = date > todayStr;
+          const dayLeads = allLeads.filter(l => l.created_date === date);
+          const dayVisits = allVisitsRaw.filter(v => v.visit_date === date);
+          const daySales = crmSales.filter(s => s.date === date);
+          const dayRefunds = crmRefunds.filter(r => r.date === date);
+          const cleanSaleAll = daySales.filter(s => !testSaleIds.has(s.id)).map(crmSaleToOrder);
+          const cleanRefAll  = dayRefunds.filter(r => !r.sale_id || !testSaleIds.has(r.sale_id)).map(crmRefundToOrder);
+          const salesFact = cleanSaleAll.reduce((s,o)=>s+o.amount,0) - cleanRefAll.reduce((s,o)=>s+o.amount,0);
+          dailySalesCumulative += salesFact;
+          if (!dayOff && !isFuture) dailyPastWorkingCount++;
+          const filtSaleOrds = daySales.filter(s => !testSaleIds.has(s.id) && matchesFlt(s)).map(crmSaleToOrder);
+          const filtRefOrds  = dayRefunds.filter(r => (!r.sale_id || !testSaleIds.has(r.sale_id))).map(crmRefundToOrder);
+          const buyOrds      = buyFilter === 'new' ? filtSaleOrds.filter(o => cls(o) === 'new') : filtSaleOrds;
+          const buyRefOrds   = buyFilter === 'new' ? filtRefOrds.filter(o => cls(o) === 'new') : filtRefOrds;
+          const uniqueBuyers = new Set(buyOrds.map(o => o.cid).filter((x): x is number => x != null));
+          const funnelSalesAmt = buyOrds.reduce((s,o)=>s+o.amount,0) - buyRefOrds.reduce((s,o)=>s+o.amount,0);
+          const byCashier: Record<string,number> = {};
+          for (const o of cleanSaleAll) { const c = o.cashier ?? ''; byCashier[c] = (byCashier[c]??0) + o.amount; }
+          for (const o of cleanRefAll)  { const c = o.cashier ?? ''; byCashier[c] = (byCashier[c]??0) - o.amount; }
+          const forecast = !isFuture && dailyPastWorkingCount > 0 && workingDays.length > 0
+            ? Math.round(dailySalesCumulative / dailyPastWorkingCount * workingDays.length) : 0;
+          return {
+            date, is_day_off: dayOff, is_future: isFuture,
+            budget: di?.budget != null ? Number(di.budget) : null, on_shift: (di?.on_shift as string[]|null)??[],
+            leads_plan: getDayLeadsPlan(date), sales_plan: getDaySalesPlan(date),
+            leads_fact: dayLeads.length,
+            qual_fact: dayLeads.filter(l => l.client_fitbase_id != null).length,
+            booked_fact: dayVisits.filter(v => notCancelled(v.status_num)).length,
+            visited_fact: dayVisits.filter(v => v.status_num === VISIT_STATUS_VISITED).length,
+            bought_fact: uniqueBuyers.size, funnel_sales_amt: funnelSalesAmt,
+            sales_fact: salesFact, by_cashier: byCashier, orders_count: cleanSaleAll.length,
+            sales_cumulative: dailySalesCumulative, sales_forecast: forecast,
+          };
+        });
+        const totals = { leads_plan: days.reduce((s,d)=>s+d.leads_plan,0), sales_plan: days.reduce((s,d)=>s+d.sales_plan,0), leads_fact: days.reduce((s,d)=>s+d.leads_fact,0), qual_fact: days.reduce((s,d)=>s+d.qual_fact,0), booked_fact: days.reduce((s,d)=>s+d.booked_fact,0), visited_fact: days.reduce((s,d)=>s+d.visited_fact,0), bought_fact: days.reduce((s,d)=>s+d.bought_fact,0), funnel_sales_amt: days.reduce((s,d)=>s+d.funnel_sales_amt,0), sales_fact: days.reduce((s,d)=>s+d.sales_fact,0), orders_count: days.reduce((s,d)=>s+d.orders_count,0) };
+        const availableSources  = [...new Set(rawLeads.map(l=>l.source).filter(Boolean) as string[])].sort();
+        const availableManagers = [...new Set(rawLeads.map(l=>l.manager).filter(Boolean) as string[])].sort();
+        const availableCashiers = [...new Set(crmSales.map(s=>s.cashier).filter(Boolean) as string[])].sort();
+        const staff = [...finStaffMap.entries()].map(([fitbase_name, info]) => ({ fitbase_name, display_name: info.display_name, hidden: info.hidden }));
+        res.json({ month, days, totals, month_plan: monthPlan, seller_plans: sellerPlansData, availableSources, availableManagers, availableCashiers, availableStaff, staff });
+        return;
+      }
 
       const clm = await buildClientLeadMap();
 
@@ -1039,38 +1430,42 @@ export function buildMetricsRouter(): Router {
       const wdElapsed    = workingDays.filter(d => d <= dateStr).length;
       const wdRemaining  = workingDays.filter(d => d > dateStr).length;
 
-      const allOps = await fetchAll((off, lim) =>
-        supabase.from('fitbase_operations')
-          .select('fitbase_id,op_type,amount,manager,cashier,item,raw,client_name,op_date')
-          .gte('op_date', monthStart).lte('op_date', dateStr).range(off, off + lim - 1)
-      );
-
-      const pfSaleOps   = allOps.filter(op => (op.op_type as string) !== 'refund' && Number(op.amount) > 0);
-      const pfRefundOps = allOps.filter(op => (op.op_type as string) === 'refund' || Number(op.amount) < 0);
-      const pfSaleOrd   = groupOrders(pfSaleOps);
-      const pfRefOrd    = groupOrders(pfRefundOps);
-
-      const purCids = [...new Set(pfSaleOps.map(op => opCid(op)).filter((x): x is number => x != null))];
-      const cbc = new Map<number, ContractRecord[]>();
-      if (purCids.length > 0) {
-        const cr = await fetchAll((off, lim) =>
-          supabase.from('fitbase_contracts').select('fitbase_id,client_fitbase_id,name,payment_date,end_date,status,price')
-            .in('client_fitbase_id', purCids).range(off, off + lim - 1)
+      const pfSrc = await getReportSource();
+      let cleanSale: OrderRow[], cleanRef: OrderRow[], cbc: Map<number, ContractRecord[]>;
+      if (pfSrc === 'crm') {
+        const [crmSales, crmRefunds] = await Promise.all([salesInRange(monthStart, dateStr), refundsInRange(monthStart, dateStr)]);
+        const saleIdSetPf = new Map(crmSales.map(s => [s.id, s]));
+        const testSaleIdsPf = new Set(crmRefunds.filter(r => r.sale_id && saleIdSetPf.has(r.sale_id!) && saleIdSetPf.get(r.sale_id!)!.date === r.date).map(r => r.sale_id!));
+        cleanSale = crmSales.filter(s => !testSaleIdsPf.has(s.id)).map(crmSaleToOrder);
+        cleanRef  = crmRefunds.filter(r => !r.sale_id || !testSaleIdsPf.has(r.sale_id)).map(crmRefundToOrder);
+        const purCidsPf = [...new Set(crmSales.map(s => s.client_fitbase_id).filter((x): x is number => x != null))];
+        cbc = asCBC(await crmContractsByFbClient(purCidsPf));
+      } else {
+        const allOps = await fetchAll((off, lim) =>
+          supabase.from('fitbase_operations')
+            .select('fitbase_id,op_type,amount,manager,cashier,item,raw,client_name,op_date')
+            .gte('op_date', monthStart).lte('op_date', dateStr).range(off, off + lim - 1)
         );
-        for (const c of cr) {
-          const cid = Number(c.client_fitbase_id);
-          if (!cbc.has(cid)) cbc.set(cid, []);
-          cbc.get(cid)!.push(c as unknown as ContractRecord);
+        const pfSaleOps   = allOps.filter(op => (op.op_type as string) !== 'refund' && Number(op.amount) > 0);
+        const pfRefundOps = allOps.filter(op => (op.op_type as string) === 'refund' || Number(op.amount) < 0);
+        const pfSaleOrd   = groupOrders(pfSaleOps);
+        const pfRefOrd    = groupOrders(pfRefundOps);
+        const purCids = [...new Set(pfSaleOps.map(op => opCid(op)).filter((x): x is number => x != null))];
+        cbc = new Map<number, ContractRecord[]>();
+        if (purCids.length > 0) {
+          const cr = await fetchAll((off, lim) =>
+            supabase.from('fitbase_contracts').select('fitbase_id,client_fitbase_id,name,payment_date,end_date,status,price')
+              .in('client_fitbase_id', purCids).range(off, off + lim - 1)
+          );
+          for (const c of cr) { const cid = Number(c.client_fitbase_id); if (!cbc.has(cid)) cbc.set(cid, []); cbc.get(cid)!.push(c as unknown as ContractRecord); }
         }
+        const oKey = (o: OrderRow) => o.cid != null && o.itemId != null && o.date ? `${o.cid}:${o.itemId}:${o.date}` : null;
+        const skSet = new Set<string>(); for (const o of pfSaleOrd) { const k = oKey(o); if (k) skSet.add(k); }
+        const tkSet = new Set<string>(); for (const o of pfRefOrd)  { const k = oKey(o); if (k && skSet.has(k)) tkSet.add(k); }
+        const isTst = (o: OrderRow) => { const k = oKey(o); return k != null && tkSet.has(k); };
+        cleanSale = pfSaleOrd.filter(o => !isTst(o));
+        cleanRef  = pfRefOrd.filter(o => !isTst(o));
       }
-
-      const oKey = (o: OrderRow) => o.cid != null && o.itemId != null && o.date ? `${o.cid}:${o.itemId}:${o.date}` : null;
-      const skSet = new Set<string>(); for (const o of pfSaleOrd) { const k = oKey(o); if (k) skSet.add(k); }
-      const tkSet = new Set<string>(); for (const o of pfRefOrd)  { const k = oKey(o); if (k && skSet.has(k)) tkSet.add(k); }
-      const isTst = (o: OrderRow) => { const k = oKey(o); return k != null && tkSet.has(k); };
-
-      const cleanSale = pfSaleOrd.filter(o => !isTst(o));
-      const cleanRef  = pfRefOrd.filter(o => !isTst(o));
       const cls = (o: OrderRow) => classifyPurchase(o, cbc);
 
       // Build itemToOriginal for attributing refunds to the original seller
@@ -1191,6 +1586,127 @@ export function buildMetricsRouter(): Router {
       const sources = Array.isArray(req.query.sources) ? (req.query.sources as string[]).map(String)
                     : req.query.sources ? [String(req.query.sources)] : [];
       const manager = req.query.manager ? String(req.query.manager) : null;
+
+      const tpSrc = await getReportSource();
+      if (tpSrc === 'crm') {
+        // Load all trial visits (extended range like Fitbase branch) + lead map
+        const [crmClm, allTrialVisitsRaw] = await Promise.all([crmClientLeadMap(), crmAllTrialVisits()]);
+        const clmFb = crmClm.byFbId;
+
+        // helpers (same as Fitbase branch below)
+        function tpAddDaysCrm(d: string, n: number): string { const dt = new Date(d + 'T00:00:00Z'); dt.setUTCDate(dt.getUTCDate() + n); return dt.toISOString().slice(0, 10); }
+        function tpWeekStartCrm(d: string): string { const dt = new Date(d + 'T00:00:00Z'); const diff = (dt.getUTCDay() + 3) % 7; return tpAddDaysCrm(d, -diff); }
+        function tpDateUTC5Crm(iso: string): string { return new Date(new Date(iso).getTime() + 5*3600_000).toISOString().slice(0, 10); }
+        function tpHourUTC5Crm(iso: string|null): number|null { if (!iso) return null; return (new Date(iso).getUTCHours() + 5) % 24; }
+        function tpHourKeyCrm(h: number|null): string { if (h == null) return 'до 08'; if (h < 8) return 'до 08'; if (h > 23) return 'после 23'; return String(h).padStart(2,'0') + ':00'; }
+        const HOUR_KEYS_CRM = ['до 08', ...Array.from({length:16}, (_,i) => String(i+8).padStart(2,'0')+':00'), 'после 23'];
+
+        const toExt = tpAddDaysCrm(to, 30);
+        type TVC = { cid: number|null; status_num: number; booked_at: string|null; visit_at: string|null; visit_date: string|null; src: string|null; mgr: string|null };
+        // Filter to in-range visits (by visit_date in [from, toExt])
+        const visits: TVC[] = allTrialVisitsRaw
+          .filter(v => v.visit_date != null && v.visit_date >= from && v.visit_date <= toExt)
+          .map(v => {
+            const lead = v.client_fitbase_id != null ? clmFb.get(v.client_fitbase_id) : undefined;
+            return { cid: v.client_fitbase_id, status_num: v.status_num, booked_at: v.booked_at, visit_at: v.visit_at, visit_date: v.visit_date, src: lead?.source ?? null, mgr: lead?.manager ?? null };
+          }).filter(v => {
+            if (sources.length > 0 && !sources.includes(v.src ?? '')) return false;
+            if (manager && !(v.mgr ?? '').toLowerCase().includes(manager.toLowerCase())) return false;
+            return true;
+          });
+        // also include early-booked visits
+        const bookedInPeriod = allTrialVisitsRaw.filter(v => {
+          if (!v.booked_at) return false;
+          const bd = tpDateUTC5Crm(v.booked_at);
+          return bd >= from && bd <= to && (v.visit_date == null || v.visit_date < from);
+        }).map(v => {
+          const lead = v.client_fitbase_id != null ? clmFb.get(v.client_fitbase_id) : undefined;
+          return { cid: v.client_fitbase_id, status_num: v.status_num, booked_at: v.booked_at, visit_at: v.visit_at, visit_date: v.visit_date, src: lead?.source ?? null, mgr: lead?.manager ?? null };
+        }).filter(v => {
+          if (sources.length > 0 && !sources.includes(v.src ?? '')) return false;
+          if (manager && !(v.mgr ?? '').toLowerCase().includes(manager.toLowerCase())) return false;
+          return true;
+        });
+        const seenVisits = new Set(visits.map(v => `${v.cid}:${v.booked_at}:${v.visit_at}`));
+        const allVisitsCrm = [...visits, ...bookedInPeriod.filter(v => !seenVisits.has(`${v.cid}:${v.booked_at}:${v.visit_at}`))];
+
+        const notCancelledCrm = (v: TVC) => v.status_num !== 2;
+        const visitedCrm = (v: TVC) => v.status_num === 3;
+        const inPeriodByVisitDateCrm = (v: TVC) => v.visit_date != null && v.visit_date >= from && v.visit_date <= to;
+        const inPeriodByBookedAtCrm  = (v: TVC) => { if (!v.booked_at) return false; const d = tpDateUTC5Crm(v.booked_at); return d >= from && d <= to; };
+
+        function genPeriodsCrm() {
+          const res: { key: string; label: string; from: string; to: string }[] = [];
+          if (group === 'day') { let d = from; while (d <= to) { const dt = new Date(d+'T00:00:00Z'); res.push({ key: d, label: `${dt.getUTCDate()}.${String(dt.getUTCMonth()+1).padStart(2,'0')}`, from: d, to: d }); d = tpAddDaysCrm(d, 1); } }
+          else if (group === 'week') { let ws = tpWeekStartCrm(from); while (ws <= to) { const we = tpAddDaysCrm(ws, 6); const dFrom = new Date(ws+'T00:00:00Z'), dTo = new Date(we+'T00:00:00Z'); const label = `Чт ${String(dFrom.getUTCDate()).padStart(2,'0')}.${String(dFrom.getUTCMonth()+1).padStart(2,'0')}–Ср ${String(dTo.getUTCDate()).padStart(2,'0')}.${String(dTo.getUTCMonth()+1).padStart(2,'0')}`; res.push({ key: ws, label, from: ws, to: we }); ws = tpAddDaysCrm(ws, 7); } }
+          else { let ym = from.slice(0,7); const ymTo = to.slice(0,7); while (ym <= ymTo) { const [y,m] = ym.split('-').map(Number); const lastDay = new Date(y,m,0).getDate(); const ml = new Date(ym+'-01T00:00:00Z').toLocaleString('ru',{month:'long',year:'numeric',timeZone:'UTC'}); res.push({ key: ym, label: ml.charAt(0).toUpperCase()+ml.slice(1), from: ym+'-01', to: `${ym}-${String(lastDay).padStart(2,'0')}` }); const nm = m===12?1:m+1, ny = m===12?y+1:y; ym = `${ny}-${String(nm).padStart(2,'0')}`; } }
+          return res;
+        }
+        const periods = genPeriodsCrm();
+        const periodKeyCrm = (v: TVC, useBooked: boolean): string|null => {
+          const dateS = useBooked ? (v.booked_at ? tpDateUTC5Crm(v.booked_at) : null) : v.visit_date;
+          if (!dateS) return null;
+          if (group === 'day') return dateS;
+          if (group === 'week') return tpWeekStartCrm(dateS);
+          return dateS.slice(0, 7);
+        };
+        const pBooked = new Map<string,number>(), pSched = new Map<string,number>(), pPrVisit = new Map<string,number>(), pPrBooked = new Map<string,number>();
+        for (const p of periods) { pBooked.set(p.key,0); pSched.set(p.key,0); pPrVisit.set(p.key,0); pPrBooked.set(p.key,0); }
+        for (const v of allVisitsCrm) {
+          if (notCancelledCrm(v)) {
+            const bk = inPeriodByBookedAtCrm(v) ? periodKeyCrm(v,true) : null; if (bk && pBooked.has(bk)) pBooked.set(bk,(pBooked.get(bk)??0)+1);
+            const sc = inPeriodByVisitDateCrm(v) ? periodKeyCrm(v,false) : null; if (sc && pSched.has(sc)) pSched.set(sc,(pSched.get(sc)??0)+1);
+          }
+          if (visitedCrm(v)) {
+            const pv = inPeriodByVisitDateCrm(v) ? periodKeyCrm(v,false) : null; if (pv && pPrVisit.has(pv)) pPrVisit.set(pv,(pPrVisit.get(pv)??0)+1);
+            const pb = inPeriodByBookedAtCrm(v) ? periodKeyCrm(v,true) : null; if (pb && pPrBooked.has(pb)) pPrBooked.set(pb,(pPrBooked.get(pb)??0)+1);
+          }
+        }
+        const periodsResult = periods.map(p => ({ key:p.key, label:p.label, from:p.from, to:p.to, booked:pBooked.get(p.key)??0, scheduled:pSched.get(p.key)??0, pr_by_visit:pPrVisit.get(p.key)??0, pr_by_booked:pPrBooked.get(p.key)??0 }));
+        const hMap = new Map(HOUR_KEYS_CRM.map(k => [k, {booked:0,scheduled:0,pr_by_visit:0,pr_by_booked:0}]));
+        for (const v of allVisitsCrm) {
+          if (notCancelledCrm(v)) {
+            if (inPeriodByBookedAtCrm(v)) { const h = tpHourKeyCrm(tpHourUTC5Crm(v.booked_at)); hMap.get(h)!.booked++; }
+            if (inPeriodByVisitDateCrm(v)) { const h = tpHourKeyCrm(tpHourUTC5Crm(v.visit_at)); hMap.get(h)!.scheduled++; }
+          }
+          if (visitedCrm(v)) {
+            if (inPeriodByVisitDateCrm(v)) { const h = tpHourKeyCrm(tpHourUTC5Crm(v.visit_at)); hMap.get(h)!.pr_by_visit++; }
+            if (inPeriodByBookedAtCrm(v)) { const h = tpHourKeyCrm(tpHourUTC5Crm(v.booked_at)); hMap.get(h)!.pr_by_booked++; }
+          }
+        }
+        const by_hour = HOUR_KEYS_CRM.map(k => ({ key:k, ...hMap.get(k)! }));
+        const days_tp: string[] = []; { let d = from; while (d <= to) { days_tp.push(d); d = tpAddDaysCrm(d, 1); } }
+        const heatmap = days_tp.map(day => {
+          const cells: Record<string,{booked:number;scheduled:number;pr_by_visit:number;pr_by_booked:number}> = {};
+          for (const hk of HOUR_KEYS_CRM) cells[hk] = {booked:0,scheduled:0,pr_by_visit:0,pr_by_booked:0};
+          for (const v of allVisitsCrm) {
+            if (notCancelledCrm(v)) {
+              if (inPeriodByBookedAtCrm(v) && v.booked_at && tpDateUTC5Crm(v.booked_at) === day) cells[tpHourKeyCrm(tpHourUTC5Crm(v.booked_at))].booked++;
+              if (v.visit_date === day) cells[tpHourKeyCrm(tpHourUTC5Crm(v.visit_at))].scheduled++;
+            }
+            if (visitedCrm(v)) {
+              if (v.visit_date === day) cells[tpHourKeyCrm(tpHourUTC5Crm(v.visit_at))].pr_by_visit++;
+              if (inPeriodByBookedAtCrm(v) && v.booked_at && tpDateUTC5Crm(v.booked_at) === day) cells[tpHourKeyCrm(tpHourUTC5Crm(v.booked_at))].pr_by_booked++;
+            }
+          }
+          const dt = new Date(day+'T00:00:00Z'); const DOW=['вс','пн','вт','ср','чт','пт','сб'];
+          const label = `${String(dt.getUTCDate()).padStart(2,'0')}.${String(dt.getUTCMonth()+1).padStart(2,'0')} ${DOW[dt.getUTCDay()]}`;
+          const total = {booked:0,scheduled:0,pr_by_visit:0,pr_by_booked:0};
+          for (const hk of HOUR_KEYS_CRM) { total.booked+=cells[hk].booked; total.scheduled+=cells[hk].scheduled; total.pr_by_visit+=cells[hk].pr_by_visit; total.pr_by_booked+=cells[hk].pr_by_booked; }
+          return { date:day, label, cells, total };
+        });
+        function peakOfCrm(arr: {key:string;val:number}[]) { return arr.reduce((best,cur)=>cur.val>best.val?cur:best, {key:'',val:0}); }
+        const peaks = {
+          booked:      { period: peakOfCrm(periodsResult.map(p=>({key:p.key,val:p.booked}))),      hour: peakOfCrm(by_hour.map(h=>({key:h.key,val:h.booked}))) },
+          scheduled:   { period: peakOfCrm(periodsResult.map(p=>({key:p.key,val:p.scheduled}))),   hour: peakOfCrm(by_hour.map(h=>({key:h.key,val:h.scheduled}))) },
+          pr_by_visit: { period: peakOfCrm(periodsResult.map(p=>({key:p.key,val:p.pr_by_visit}))), hour: peakOfCrm(by_hour.map(h=>({key:h.key,val:h.pr_by_visit}))) },
+          pr_by_booked:{ period: peakOfCrm(periodsResult.map(p=>({key:p.key,val:p.pr_by_booked}))),hour: peakOfCrm(by_hour.map(h=>({key:h.key,val:h.pr_by_booked}))) },
+        };
+        const availSrcs = new Set<string>(), availMgrs = new Set<string>();
+        for (const v of allTrialVisitsRaw) { const lead = v.client_fitbase_id != null ? clmFb.get(v.client_fitbase_id) : undefined; if (lead?.source) availSrcs.add(lead.source); if (lead?.manager) availMgrs.add(lead.manager); }
+        res.json({ periods: periodsResult, by_hour, heatmap, peaks, availableSources: [...availSrcs].sort(), availableManagers: [...availMgrs].sort() });
+        return;
+      }
 
       // helpers
       function tpAddDays(d: string, n: number): string {

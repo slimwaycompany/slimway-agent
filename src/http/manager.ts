@@ -4,6 +4,7 @@ import { getSession, requireAdmin, getSessionWithPerms, requirePerm } from './au
 import { fetchAll, buildClientLeadMap, clMgr, opCid } from './metrics';
 import { computePayroll } from './payroll';
 import { TRIAL_SERVICE_NAMES, VISIT_CANCELLED_STATUSES, isTrialServiceName } from '../config';
+import { getReportSource } from '../lib/reportData';
 
 const YEK_MS = 5 * 3600_000;
 
@@ -801,6 +802,71 @@ export function buildManagerRouter(): Router {
     if (!sess) { res.status(401).json({ error: 'Unauthorized' }); return; }
     try {
       const today = yekToday();
+      const src = await getReportSource();
+
+      if (src === 'crm') {
+        const fromUtc = new Date(`${today}T00:00:00+05:00`).toISOString();
+        const toUtc   = new Date(`${today}T23:59:59+05:00`).toISOString();
+        const [{ data: bookings }, { data: histVisits }] = await Promise.all([
+          supabase.from('crm_bookings')
+            .select('id, fitbase_reg_id, starts_at, status, crm_clients(full_name)')
+            .eq('branch_id', BRANCH_ID).eq('kind', 'free').eq('booking_date', today)
+            .neq('status', 'cancelled').neq('status', 'no_show')
+            .order('starts_at', { ascending: true }),
+          supabase.from('crm_visit_history')
+            .select('fitbase_reg_id, client_name, visit_at, status')
+            .eq('branch_id', BRANCH_ID).eq('is_trial', true)
+            .gte('visit_at', fromUtc).lte('visit_at', toUtc)
+            .neq('status', 'cancelled').neq('status', 'no_show')
+            .order('visit_at', { ascending: true }),
+        ]);
+
+        const bkRegIds = new Set(
+          (bookings ?? []).map((b: Record<string,unknown>) => b.fitbase_reg_id != null ? String(b.fitbase_reg_id) : null).filter(Boolean)
+        );
+        const mapStatusStr = (s: string): number => s === 'attended' ? 3 : s === 'cancelled' ? 2 : s === 'no_show' ? 4 : 0;
+
+        const rawVisits: Array<{ id: string; client_name: string|null; visit_at: string|null; status: number }> = [];
+        for (const b of (bookings ?? []) as Record<string,unknown>[]) {
+          rawVisits.push({
+            id: b.fitbase_reg_id != null ? String(b.fitbase_reg_id) : String(b.id),
+            client_name: ((b.crm_clients as Record<string,unknown>|null)?.full_name as string|null) ?? null,
+            visit_at: b.starts_at as string|null,
+            status: mapStatusStr(b.status as string ?? 'booked'),
+          });
+        }
+        for (const h of (histVisits ?? []) as Record<string,unknown>[]) {
+          if (h.fitbase_reg_id != null && bkRegIds.has(String(h.fitbase_reg_id))) continue;
+          rawVisits.push({
+            id: h.fitbase_reg_id != null ? String(h.fitbase_reg_id) : '',
+            client_name: h.client_name as string|null,
+            visit_at: h.visit_at as string|null,
+            status: mapStatusStr(h.status as string ?? 'booked'),
+          });
+        }
+
+        const visitIds = rawVisits.map(v => v.id).filter(Boolean);
+        const reminderMap = new Map<string, string>();
+        if (visitIds.length) {
+          const { data: rems } = await supabase.from('script_reminders')
+            .select('fitbase_visit_id, status').in('fitbase_visit_id', visitIds)
+            .like('kind', 'trial_%').order('due_at', { ascending: false });
+          for (const rm of (rems ?? [])) {
+            if (!reminderMap.has(String(rm.fitbase_visit_id))) reminderMap.set(String(rm.fitbase_visit_id), String(rm.status));
+          }
+        }
+
+        res.json(rawVisits.map(v => ({
+          fitbase_visit_id: v.id,
+          client_name: v.client_name,
+          visit_time: v.visit_at ? new Date(v.visit_at).toISOString().slice(11, 16) : '',
+          status: v.status,
+          reminder_status: (reminderMap.get(v.id) ?? 'none') as 'none'|'pending'|'sent'|'cancelled',
+          confirmed: v.status === 1,
+        })));
+        return;
+      }
+
       const { data: visits, error: vErr } = await supabase
         .from('fitbase_visits')
         .select('fitbase_id, client_name, visit_at, status')

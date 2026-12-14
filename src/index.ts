@@ -49,6 +49,7 @@ import { seedDefaultVersions } from './control/lineVersions';
 import { seedKb } from './http/kb';
 import { isFitbaseDisabled } from './core/featureFlags';
 import { mirrorFitbaseOpsToCrm } from './jobs/fitbaseSalesMirror';
+import { runFitbaseToCrm, mirrorSalesLinks } from './jobs/fitbaseToCrm';
 import { mountVaultRoutes, buildMaintenanceMiddleware, buildPz1Middleware } from './http/vault';
 import { mountFeedRoutes, runFeedAuto } from './http/feed';
 
@@ -270,7 +271,7 @@ async function handleFitbaseOps(req: express.Request, res: express.Response): Pr
   if (!locked) { res.json({ status: 'already_running' }); return; }
   res.status(202).json({ status: 'accepted', job: FITBASE_OPS_JOB });
   // Also run sales mirror after ops (Part 3)
-  executeJob(FITBASE_OPS_JOB, async () => { await runFitbaseOps(); mirrorFitbaseOpsToCrm().catch(console.error); });
+  executeJob(FITBASE_OPS_JOB, async () => { await runFitbaseOps(); await mirrorFitbaseOpsToCrm(); mirrorSalesLinks().catch(console.error); });
 }
 app.get('/run/fitbase-ops',  handleFitbaseOps);
 app.post('/run/fitbase-ops', handleFitbaseOps);
@@ -282,7 +283,7 @@ async function handleFitbaseCrmSync(req: express.Request, res: express.Response)
   const locked = await acquireLock('fitbase-crm-sync', 10 * 60);
   if (!locked) { res.json({ status: 'already_running' }); return; }
   res.status(202).json({ status: 'accepted', job: 'fitbase-crm-sync' });
-  executeJob('fitbase-crm-sync', runFitbaseCrmSync);
+  executeJob('fitbase-crm-sync', async () => { await runFitbaseCrmSync(); runFitbaseToCrm().catch(console.error); });
 }
 app.get('/run/fitbase-crm-sync',  handleFitbaseCrmSync);
 app.post('/run/fitbase-crm-sync', handleFitbaseCrmSync);
