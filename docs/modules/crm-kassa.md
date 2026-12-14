@@ -24,6 +24,14 @@
 
 ## Сделано
 
+### 14.12.2026 · task 140.4.1 · Права v3 на смене и в РКО/ПКО
+
+**Смена кассы** — `src/http/crm.ts`: эндпоинты `POST /kviz/api/crm/shifts`, `PATCH /shifts/:id/close`, `.../close-with-doc` теперь проверяют `canDo(session,'kassa.shift_open_close','create') || can(session,'kassa.shift','edit')` (legacy fallback). `kviz/client/src/pages/crm/KassaPage.tsx`: кнопки «Открыть смену» и «Закрыть смену» рисуются по тому же условию через `useCan` — без права кнопки нет, а API возвращает 403.
+
+**Финансы (8 действий)** — `src/http/finance.ts`: insert пишет `created_by_id: session.id`, POST /post — `posted_by_id: session.id` (нужно для охвата «Личное»). GET list фильтрует по `created_by_id = session.id` при `scopeOfAction(permKey,'view') === 'own'`; тот же own-guard в GET /:id и PATCH. Проверки по действиям: POST (create) — `canDo(permKey,'create')`; PATCH — `canDo(permKey,'edit')`; POST /post — `canDo(permKey,'post')`; POST /delete на `posted` — требует И `unpost` И `delete`; на `draft` — только `delete`; GET /print?format=html — `canDo(permKey,'print')`, `?format=xlsx` — `canDo(permKey,'export')`. У всех — legacy-fallback через `can()`.
+
+**Клиент** — `kviz/client/src/pages/finance/CashDocsJournal.tsx`: 8 отдельных флагов (`canCreate/canEdit/canPost/canUnpost/canDelete/canPrint/canExport`) через `useCan`; «+ Новый» — по `canCreate`; «Пометить на удаление» — только при `canUnpost && canDelete`; кнопки «Печать» и «Скачать Excel» — по своим правам (ранее print/export давали edit через `legacyPermsFromAccess`, теперь — нет).
+
 ### 10.12.2026 · task 139 · Финансы РКО/ПКО; убрать «Внесение / Изъятие»
 
 **`src/http/finance.ts`** (новый): 7 эндпоинтов — `GET /kviz/api/finance/cash-docs`, `GET /:id`, `POST /`, `PATCH /:id`, `POST /:id/post`, `POST /:id/delete`, `GET /:id/print?format=html|xlsx`. Механика как у Склада: черновик → провести → пометить на удаление. Проведение вставляет `crm_cash_movements` (type=out/in), `emitLive(kassa.changed)`. Обратное движение при удалении проведённого. Экспортирует `cashInShift` из crm.ts (добавлен export). 503 при отсутствии `finance_cash_docs` (SQL-139 не выполнен).

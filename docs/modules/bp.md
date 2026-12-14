@@ -60,6 +60,10 @@
 
 ## Сделано
 
+### 14.12.2026 · task 140.4.1 · Применены права v3 на доске и в /move
+
+**`src/http/bp.ts`** — `GET /kviz/api/bp/:process/cards`: не-approver без `see_all(cfg.basePerm)` теперь получает `.or('author_user_id.eq.<id>,subject_user_id.eq.<id>')` — доска показывает только свои карточки (раньше «Видеть: Личное» игнорировалось). `POST /kviz/api/bp/cards/:id/move`: `isApprover = canDo('bp.<proc>.<toStage>','status') || can(cfg.approvePerm,'edit')` — сотрудник с правом «Переводить в этот этап» для конкретной стадии может двигать карты, не имея общего `approve`.
+
 ### 11.12.2026 · task 139.2.1 · Хотфикс: transferred_to_plan_id 'pending'
 
 **`src/http/bp.ts`**: первый update при передаче абонемента писал `transferred_to_plan_id: 'pending'` в uuid-поле → update падал, передача не проходила. Убрано; `transferred_to_plan_id` по-прежнему выставляется вторым update после создания нового плана.

@@ -2290,7 +2290,8 @@ export function buildCrmRouter(): Router {
 
   r.post('/kviz/api/crm/shifts', async (req, res) => {
     const session = await getSessionWithPerms(req);
-    if (!requirePerm(req, res, 'kassa.shift', 'edit', session)) return;
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!canDo(session, 'kassa.shift_open_close', 'create') && !can(session, 'kassa.shift', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     if (!requireKassaToken(req, res)) return;
     try {
       // Only one open shift allowed
@@ -2327,7 +2328,8 @@ export function buildCrmRouter(): Router {
 
   r.patch('/kviz/api/crm/shifts/:id/close', async (req, res) => {
     const session = await getSessionWithPerms(req);
-    if (!requirePerm(req, res, 'kassa.shift', 'edit', session)) return;
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!canDo(session, 'kassa.shift_open_close', 'create') && !can(session, 'kassa.shift', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     if (!requireKassaToken(req, res)) return;
     try {
       const { data: shift } = await supabase.from('crm_cash_shifts').select('*').eq('id', req.params.id).single();
@@ -5425,7 +5427,8 @@ export function buildCrmRouter(): Router {
   // PATCH /kviz/api/crm/shifts/:id/close-with-doc
   r.patch('/kviz/api/crm/shifts/:id/close-with-doc', async (req, res) => {
     const session = await getSessionWithPerms(req);
-    if (!requirePerm(req, res, 'kassa.shift', 'edit', session)) return;
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!canDo(session, 'kassa.shift_open_close', 'create') && !can(session, 'kassa.shift', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     if (!requireKassaToken(req, res)) return;
     try {
       const shiftId = req.params.id;

@@ -169,6 +169,12 @@ export function canDo(session: ExtendedSession | null, item: string, action: str
   return scopeRank(a.scope) >= scopeRank(minScope);
 }
 
+export function canDoAny(session: ExtendedSession | null, item: string, actions: string[]): boolean {
+  if (!session) return false;
+  if (session.role === 'admin') return true;
+  return actions.some(a => canDo(session, item, a));
+}
+
 export function scopeOfAction(session: ExtendedSession | null, item: string, action: string): AccessScope {
   if (!session) return 'none';
   if (session.role === 'admin') return 'network';
@@ -186,6 +192,13 @@ export function accessFilter(
   if (a.scope === 'network' || a.branches === 'all') return { all: true };
   if (a.scope === 'own') return { branchIds: a.branches as string[], ownerIds: [session.id, ...session.subordinates] };
   return { branchIds: a.branches as string[], ownerIds: null };
+}
+
+export function ownerFilterIds(session: ExtendedSession, item: string, action: string): string[] | null {
+  if (session.role === 'admin') return null;
+  const a = (session.access[item] as Record<string, { scope: AccessScope } | undefined> | undefined)?.[action];
+  if (!a || a.scope !== 'own') return null;
+  return [session.id, ...session.subordinates];
 }
 
 export function requireDo(
@@ -396,6 +409,9 @@ export async function getSessionWithPerms(req: express.Request): Promise<Extende
 
         // Build access from unit rules
         for (const rule of (v3Res.data || []) as any[]) {
+          // Skip rules whose action is not defined in the catalog for this item
+          const catalogItem = ACCESS_CATALOG[rule.item_key as string];
+          if (catalogItem && !(catalogItem.actions as Record<string, string>)[rule.action as string]) continue;
           const ruleScope = rule.scope as AccessScope;
           const ub = unitBranches(rule.unit_id as string, orgNodes);
           let ruleBranches: string[] | 'all';
@@ -414,6 +430,22 @@ export async function getSessionWithPerms(req: express.Request): Promise<Extende
             const a = access[item][action];
             if (a && scopeRank(a.scope) > scopeRank(viewScope)) {
               access[item][action] = { ...a, scope: viewScope };
+            }
+          }
+        }
+
+        // Parent-scope constraint: bp.<proc>.<stage> not wider than bp.<proc>.view
+        for (const item of Object.keys(access)) {
+          const p = item.split('.');
+          if (p.length === 3 && p[0] === 'bp') {
+            const parentViewScope = access[`${p[0]}.${p[1]}`]?.['view']?.scope;
+            if (parentViewScope && parentViewScope !== 'network') {
+              for (const action of Object.keys(access[item])) {
+                const a = access[item][action];
+                if (a && scopeRank(a.scope) > scopeRank(parentViewScope)) {
+                  access[item][action] = { ...a, scope: parentViewScope };
+                }
+              }
             }
           }
         }
@@ -551,7 +583,7 @@ export function can(session: ExtendedSession | null, permKey: string, level: 'vi
   const direct = session.access[permKey];
   if (direct) {
     if (level === 'view') return !!(direct['view'] && direct['view'].scope !== 'none');
-    return ['create', 'edit', 'post'].some(a => { const e = direct[a]; return e && e.scope !== 'none'; });
+    return ['create', 'edit', 'post', 'unpost', 'delete', 'status'].some(a => { const e = direct[a]; return e && e.scope !== 'none'; });
   }
   const mapping = LEGACY_TO_V3[permKey];
   if (!mapping) return false;

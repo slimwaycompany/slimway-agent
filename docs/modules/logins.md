@@ -60,6 +60,26 @@
 
 ## Сделано
 
+### 14.12.2026 · task 140.4.1 · Хотфикс: права v3 из таблицы не применяются
+
+**Причина:** `legacyPermsFromAccess` считала любое не-view действие как edit, поэтому выданная «Печать» давала «Изменить»; `can()` edit-fallback v3 смотрел только `create|edit|post`, поэтому `delete`/`unpost`/`status` не учитывались; смена кассы проверяла `kassa.shift.edit` (не `kassa.shift_open_close.create`); БП не фильтровал «Личное» и не читал права этапов; РКО/ПКО не писал `created_by_id`/`posted_by_id`, поэтому охват «Личное» был бесполезен; v3-ветка засасывала старые пары action/item.
+
+**`src/core/permissions.ts`** — `legacyPermsFromAccess`: `EDIT_ACTIONS = {create, edit, post, unpost, delete, status}` — только эти действия поднимают `level:'edit'`; `print`/`export` (и будущие созерцательные действия) больше не дают edit.
+
+**`src/http/auth.ts`** — `can()` v3-fallback edit-список расширен `['create','edit','post','unpost','delete','status']`; новые хелперы `canDoAny(session, item, actions[])` и `ownerFilterIds(session, item, action)` — возвращают `[session.id, ...subordinates]` при scope='own', иначе `null`. `getSessionWithPerms` v3-ветка: отбрасывает правила с action, которых нет в `ACCESS_CATALOG[item].actions` (защита от устаревших пар в БД); добавлена parent-scope проверка — `bp.<proc>.<stage>` не может быть шире `bp.<proc>.view`.
+
+**`src/http/crm.ts`** — 3 эндпоинта смены (`POST /shifts`, `PATCH /shifts/:id/close`, `.../close-with-doc`) теперь: `canDo(session, 'kassa.shift_open_close', 'create') || can(session, 'kassa.shift', 'edit')` (legacy fallback).
+
+**`src/http/bp.ts`** — `GET /bp/:process/cards`: при отсутствии approvePerm и без see_all добавляется `.or('author_user_id.eq.<id>,subject_user_id.eq.<id>')`. `POST /bp/cards/:id/move`: `isApprover = canDo('bp.<proc>.<toStage>','status') || can(cfg.approvePerm,'edit')` — право на статус этапа работает первым.
+
+**`src/http/finance.ts`** — insert финансовых документов пишет `created_by_id: session.id`; post — `posted_by_id: session.id`. GET list фильтрует по `created_by_id = session.id` при `scopeOfAction(permKey,'view') === 'own'`; GET /:id и PATCH — такой же own-guard. Проверки: POST `create` → `canDo(permKey,'create')`; PATCH → `canDo(permKey,'edit')`; POST /post → `canDo(permKey,'post')`; POST /delete на `posted` → `canDo(permKey,'unpost') && canDo(permKey,'delete')` (у документа есть и проведение, и физическое удаление); на `draft` → только `delete`; GET /print → `canDo(permKey,'print')` для html / `'export'` для xlsx.
+
+**`kviz/client/src/pages/crm/KassaPage.tsx`** — `canOpenShift`/`canCloseShift` через `useCan('kassa.shift_open_close','create') || usePerm('kassa.shift','edit')`; кнопки «Открыть/Закрыть смену» скрываются без права. Кнопки «+ ПКО»/«− РКО» через `useCan('finance.*','create')`.
+
+**`kviz/client/src/pages/finance/CashDocsJournal.tsx`** — 8 отдельных флагов (`canCreate`/`canEdit`/`canPost`/`canUnpost`/`canDelete`/`canPrint`/`canExport`), передаются в `DocForm`; «+ Новый» рисуется по `canCreate`; «Пометить на удаление» — только при `canUnpost && canDelete`; «Печать» — по `canPrint`; «Excel» — по `canExport`.
+
+**`src/core/permissions.test.ts`** — +2 теста: «print/export alone must NOT grant edit level» и «delete/unpost/status count as edit». Поправлены 2 старых теста под актуальные ключи ACCESS_CATALOG (`kassa.sale` → `kassa.sale_abonement`, `bp.refunds` → `bp.refunds.approved`). 13/13 проходят.
+
 ### 11.12.2026 · task 140.4 · Доступы: особые действия пунктами, 9 колонок, этапы БП, проверки в разделах
 
 **`kviz/client/src/lib/accessLabels.ts`** (новый): `ACTION_COLUMNS` — 9 фиксированных колонок с русскими подписями (Видеть / Создать / Изменить / Провести / Отменить проведение / Удалить / Статус / Печать / Экспорт); `AccessActionKey` = union тип.

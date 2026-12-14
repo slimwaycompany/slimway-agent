@@ -4,7 +4,7 @@ import { itemLabel } from '../../utils/planItemLabel';
 import { formatPlanRestriction } from '../../lib/planRestriction';
 import { closingDocHtml } from '../../lib/closingDocHtml';
 import { receiptHtml } from '../../lib/receiptHtml';
-import { usePerm } from '../../lib/permContext';
+import { usePerm, useCan } from '../../lib/permContext';
 import CashDocsJournal from '../finance/CashDocsJournal';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -661,8 +661,9 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
   const [showClose, setShowClose] = useState(false);
   const [cashDocKind, setCashDocKind] = useState<'rko' | 'pko' | null>(null);
   const [executingId, setExecutingId] = useState<string | null>(null);
-  const canRko = usePerm('finance.rko', 'edit');
-  const canPko = usePerm('finance.pko', 'edit');
+  const canRko = useCan('finance.rko', 'create') || usePerm('finance.rko', 'edit');
+  const canPko = useCan('finance.pko', 'create') || usePerm('finance.pko', 'edit');
+  const canCloseShift = useCan('kassa.shift_open_close', 'create') || usePerm('kassa.shift', 'edit');
   const historyReceiptRef = useRef<HTMLIFrameElement>(null);
   const isSalesMode = kassaMode === 'sales';
 
@@ -722,7 +723,9 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
               {canRko && <button style={{ ...S.outlineBtn, flex: 1, fontSize: 12 }} onClick={() => setCashDocKind('rko')}>− РКО</button>}
             </div>
           )}
-          <button style={{ ...S.outlineBtn, width: '100%', color: 'var(--danger)', borderColor: 'var(--danger)' }} onClick={() => setShowClose(true)}>Закрыть смену</button>
+          {canCloseShift && (
+            <button style={{ ...S.outlineBtn, width: '100%', color: 'var(--danger)', borderColor: 'var(--danger)' }} onClick={() => setShowClose(true)}>Закрыть смену</button>
+          )}
         </div>
         {!isSalesMode && (
         <div className="kassa-shift-sidebar-movements" style={{ flex: 1, overflowY: 'auto', padding: '10px 12px' }}>
@@ -823,6 +826,7 @@ interface LastClosed { counted_cash: number; number: number; closed_at: string }
 function ShiftClosed({ kassaToken, lastClosed, onOpened }: { kassaToken: string; lastClosed: LastClosed | null; onOpened: () => void }) {
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
+  const canOpenShift = useCan('kassa.shift_open_close', 'create') || usePerm('kassa.shift', 'edit');
 
   async function openShift() {
     setErr(''); setSaving(true);
@@ -845,9 +849,13 @@ function ShiftClosed({ kassaToken, lastClosed, onOpened }: { kassaToken: string;
           </div>
         )}
         {err && <div style={{ ...S.err, marginBottom: 12 }}>{err}</div>}
-        <button style={{ ...S.saveBtn, width: '100%', padding: '12px' }} disabled={saving} onClick={openShift}>
-          {saving ? '…' : 'Открыть смену'}
-        </button>
+        {canOpenShift ? (
+          <button style={{ ...S.saveBtn, width: '100%', padding: '12px' }} disabled={saving} onClick={openShift}>
+            {saving ? '…' : 'Открыть смену'}
+          </button>
+        ) : (
+          <div style={{ color: 'var(--text-2)', fontSize: 13 }}>Нет прав на открытие смены</div>
+        )}
       </div>
     </div>
   );

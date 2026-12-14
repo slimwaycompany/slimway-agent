@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { apiGet, apiPost, apiPatch } from '../../api';
-import { usePerm } from '../../lib/permContext';
+import { usePerm, useCan } from '../../lib/permContext';
 import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
 
@@ -49,12 +49,18 @@ interface DocFormProps {
   kind: 'rko' | 'pko';
   docId: string | null;        // null = new
   initialData?: Partial<CashDoc> & Record<string, unknown>;
+  canCreate: boolean;
+  canEdit: boolean;
   canPost: boolean;
+  canUnpost: boolean;
+  canDelete: boolean;
+  canPrint: boolean;
+  canExport: boolean;
   onSaved: (doc: CashDoc) => void;
   onClose: () => void;
 }
 
-function DocForm({ kind, docId, initialData, canPost, onSaved, onClose }: DocFormProps) {
+function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost, canUnpost, canDelete, canPrint, canExport, onSaved, onClose }: DocFormProps) {
   const [doc, setDoc] = useState<(CashDoc & Record<string, unknown>) | null>(null);
   const [loading, setLoading] = useState(!!docId);
   const [saving, setSaving] = useState(false);
@@ -278,7 +284,7 @@ function DocForm({ kind, docId, initialData, canPost, onSaved, onClose }: DocFor
 
       {/* Actions */}
       <div style={{ padding: '12px 20px', borderTop: '1px solid var(--border)', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        {isDraft && (
+        {isDraft && (canCreate || canEdit) && (
           <>
             <button disabled={saving} onClick={() => save(false)} style={Sf.btnOutline}>
               {saving ? 'Сохранение…' : 'Записать'}
@@ -295,19 +301,21 @@ function DocForm({ kind, docId, initialData, canPost, onSaved, onClose }: DocFor
             )}
           </>
         )}
-        {isPosted && canPost && (
+        {isPosted && (
           <>
-            <button onClick={() => printDoc(doc!.id)} style={Sf.btnOutline}>Печать</button>
-            <button onClick={() => downloadXlsx(doc!.id)} style={Sf.btnOutline}>Скачать Excel</button>
-            <button onClick={markDelete} style={{ ...Sf.btnOutline, color: 'var(--danger)', borderColor: 'var(--danger)' }}>
-              Пометить на удаление
-            </button>
+            {canPrint && <button onClick={() => printDoc(doc!.id)} style={Sf.btnOutline}>Печать</button>}
+            {canExport && <button onClick={() => downloadXlsx(doc!.id)} style={Sf.btnOutline}>Скачать Excel</button>}
+            {canUnpost && canDelete && (
+              <button onClick={markDelete} style={{ ...Sf.btnOutline, color: 'var(--danger)', borderColor: 'var(--danger)' }}>
+                Пометить на удаление
+              </button>
+            )}
           </>
         )}
-        {!isDraft && !isPosted && doc && canPost && (
+        {!isDraft && !isPosted && doc && (
           <>
-            <button onClick={() => printDoc(doc.id)} style={Sf.btnOutline}>Печать</button>
-            <button onClick={() => downloadXlsx(doc.id)} style={Sf.btnOutline}>Скачать Excel</button>
+            {canPrint && <button onClick={() => printDoc(doc.id)} style={Sf.btnOutline}>Печать</button>}
+            {canExport && <button onClick={() => downloadXlsx(doc.id)} style={Sf.btnOutline}>Скачать Excel</button>}
           </>
         )}
         <button onClick={onClose} style={Sf.btnOutline}>Закрыть</button>
@@ -322,8 +330,13 @@ function DocForm({ kind, docId, initialData, canPost, onSaved, onClose }: DocFor
 
 export default function CashDocsJournal({ kind, initialNew }: { kind: 'rko' | 'pko'; initialNew?: Partial<CashDoc> & Record<string, unknown> }) {
   const canView = usePerm(`finance.${kind}`, 'view');
-  const canEdit = usePerm(`finance.${kind}`, 'edit');
-  const canPost = usePerm(`finance.${kind}_post`, 'view');
+  const canCreate = useCan(`finance.${kind}`, 'create') || usePerm(`finance.${kind}`, 'edit');
+  const canEdit = useCan(`finance.${kind}`, 'edit') || usePerm(`finance.${kind}`, 'edit');
+  const canPost = useCan(`finance.${kind}`, 'post') || usePerm(`finance.${kind}_post`, 'view');
+  const canUnpost = useCan(`finance.${kind}`, 'unpost') || usePerm(`finance.${kind}_post`, 'view');
+  const canDelete = useCan(`finance.${kind}`, 'delete') || usePerm(`finance.${kind}_post`, 'view');
+  const canPrint = useCan(`finance.${kind}`, 'print') || canView;
+  const canExport = useCan(`finance.${kind}`, 'export') || canView;
 
   const [from, to] = yekNow();
   const [dateFrom, setDateFrom] = useState(from);
@@ -367,7 +380,7 @@ export default function CashDocsJournal({ kind, initialNew }: { kind: 'rko' | 'p
             <option value="posted">Проведённые</option>
             <option value="deleted">Удалённые</option>
           </select>
-          {(canEdit || canPost) && (
+          {canCreate && (
             <button onClick={() => setOpenDoc('new')} style={Sf.btnPrimary}>+ Новый</button>
           )}
         </div>
@@ -420,7 +433,13 @@ export default function CashDocsJournal({ kind, initialNew }: { kind: 'rko' | 'p
             kind={kind}
             docId={openDoc === 'new' ? null : openDoc}
             initialData={openDoc === 'new' ? initialNew : undefined}
+            canCreate={canCreate}
+            canEdit={canEdit}
             canPost={canPost}
+            canUnpost={canUnpost}
+            canDelete={canDelete}
+            canPrint={canPrint}
+            canExport={canExport}
             onSaved={saved => {
               setOpenDoc(saved.id);
               load();

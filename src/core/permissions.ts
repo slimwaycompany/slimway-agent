@@ -749,6 +749,8 @@ export function legacyPermsFromAccess(
   const r: Record<AccessScope, number> = { none: 0, own: 1, branch: 2, city: 3, network: 4 };
   const rank = (s: AccessScope) => r[s];
   const result: Record<string, PermEntry> = {};
+  // Only these actions count as "edit" — print/export must not grant write access
+  const EDIT_ACTIONS = new Set(['create', 'edit', 'post', 'unpost', 'delete', 'status']);
 
   const apply = (key: string, viewScope: AccessScope, editScope: AccessScope) => {
     if (viewScope === 'none' && editScope === 'none') return;
@@ -766,7 +768,7 @@ export function legacyPermsFromAccess(
     const viewScope: AccessScope = ia['view']?.scope ?? 'none';
     let editScope: AccessScope = 'none';
     for (const [action, entry] of Object.entries(ia)) {
-      if (action !== 'view' && rank(entry.scope) > rank(editScope)) editScope = entry.scope;
+      if (EDIT_ACTIONS.has(action) && rank(entry.scope) > rank(editScope)) editScope = entry.scope;
     }
     apply(item, viewScope, editScope);
   }

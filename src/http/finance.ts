@@ -1,7 +1,7 @@
 import path from 'path';
 import { Router } from 'express';
 import { supabase } from '../db/supabase';
-import { getSessionWithPerms, can, canDo } from './auth';
+import { getSessionWithPerms, can, canDo, scopeOfAction } from './auth';
 import { emitLive } from '../core/liveBus';
 import { cashInShift } from './crm';
 import { fillXlsxTemplate, xlsxToPrintHtml, amountInWords } from '../lib/xlsxTemplate';
@@ -111,6 +111,8 @@ export function buildFinanceRouter(): Router {
         .lte('created_at', to   + 'T23:59:59+05:00')
         .order('created_at', { ascending: false });
 
+      // Own-scope filter: v3 user with 'own' view scope sees only their own docs
+      if (scopeOfAction(session, permKey, 'view') === 'own') query = query.eq('created_by_id', session.id);
       if (kind) query = query.eq('kind', kind);
       if (status) query = query.eq('status', status);
       else query = query.neq('status', 'deleted');
@@ -148,6 +150,10 @@ export function buildFinanceRouter(): Router {
       if (!can(session, permKey, 'view') && session.role !== 'admin') {
         res.status(403).json({ error: 'Нет прав' }); return;
       }
+      // Own-scope: only own doc
+      if (scopeOfAction(session, permKey, 'view') === 'own' && String(doc.created_by_id ?? '') !== session.id) {
+        res.status(403).json({ error: 'Нет доступа к чужому документу' }); return;
+      }
       res.json({ ...doc, number: fmtNo(Number(doc.number ?? 0)) });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -161,7 +167,7 @@ export function buildFinanceRouter(): Router {
     const kind = String(b.kind ?? '');
     if (!['rko', 'pko'].includes(kind)) { res.status(400).json({ error: 'kind должен быть rko или pko' }); return; }
     const permKey = kind === 'pko' ? 'finance.pko' : 'finance.rko';
-    if (!can(session, permKey, 'edit') && session.role !== 'admin') {
+    if (!canDo(session, permKey, 'create') && !can(session, permKey, 'edit') && session.role !== 'admin') {
       res.status(403).json({ error: 'Нет прав' }); return;
     }
     if (!b.amount || Number(b.amount) <= 0) { res.status(400).json({ error: 'Укажите сумму > 0' }); return; }
@@ -191,6 +197,7 @@ export function buildFinanceRouter(): Router {
           cash_account:     b.cash_account ? String(b.cash_account).trim() : '1010',
           comment:          b.comment ? String(b.comment).trim() : null,
           created_by:       session.display_name,
+          created_by_id:    session.id,
           expense_card_id:  b.expense_card_id ? String(b.expense_card_id) : null,
         };
 
@@ -219,8 +226,11 @@ export function buildFinanceRouter(): Router {
       if (ge) { res.status(ge.code === 'PGRST116' ? 404 : 500).json({ error: ge.message }); return; }
       const doc = existing as Row;
       const permKey = String(doc.kind) === 'pko' ? 'finance.pko' : 'finance.rko';
-      if (!can(session, permKey, 'edit') && session.role !== 'admin') {
+      if (!canDo(session, permKey, 'edit') && !can(session, permKey, 'edit') && session.role !== 'admin') {
         res.status(403).json({ error: 'Нет прав' }); return;
+      }
+      if (scopeOfAction(session, permKey, 'edit') === 'own' && String(doc.created_by_id ?? '') !== session.id) {
+        res.status(403).json({ error: 'Нет доступа к чужому документу' }); return;
       }
       if (doc.status !== 'draft') { res.status(409).json({ error: 'Редактировать можно только черновик' }); return; }
       const b = req.body as Row;
@@ -256,8 +266,9 @@ export function buildFinanceRouter(): Router {
       }
       const doc = existing as Row;
       const kind = String(doc.kind);
+      const permKey = kind === 'pko' ? 'finance.pko' : 'finance.rko';
       const postPerm = kind === 'pko' ? 'finance.pko_post' : 'finance.rko_post';
-      if (!can(session, postPerm, 'view') && session.role !== 'admin') {
+      if (!canDo(session, permKey, 'post') && !can(session, postPerm, 'view') && session.role !== 'admin') {
         res.status(403).json({ error: 'Нет прав на проведение' }); return;
       }
       if (doc.status !== 'draft') { res.status(409).json({ error: 'Провести можно только черновик' }); return; }
@@ -302,8 +313,9 @@ export function buildFinanceRouter(): Router {
         status:      'posted',
         shift_id:    String(shift.id),
         movement_id: String((mov as Row).id),
-        posted_by:   session.display_name,
-        posted_at:   new Date().toISOString(),
+        posted_by:    session.display_name,
+        posted_by_id: session.id,
+        posted_at:    new Date().toISOString(),
       }).eq('id', req.params.id).select('*').single();
       if (ue) { res.status(500).json({ error: ue.message }); return; }
 
@@ -328,9 +340,21 @@ export function buildFinanceRouter(): Router {
       }
       const doc = existing as Row;
       const kind = String(doc.kind);
+      const permKey = kind === 'pko' ? 'finance.pko' : 'finance.rko';
       const postPerm = kind === 'pko' ? 'finance.pko_post' : 'finance.rko_post';
-      if (!can(session, postPerm, 'view') && session.role !== 'admin') {
-        res.status(403).json({ error: 'Нет прав на пометку на удаление' }); return;
+      if (doc.status === 'posted') {
+        // Un-posting + deleting a posted doc requires both unpost and delete
+        const hasV3 = canDo(session, permKey, 'unpost') && canDo(session, permKey, 'delete');
+        if (!hasV3 && !can(session, postPerm, 'view') && session.role !== 'admin') {
+          res.status(403).json({ error: 'Нет прав: нужны «Отменить проведение» и «Удалить»' }); return;
+        }
+      } else {
+        if (!canDo(session, permKey, 'delete') && !can(session, postPerm, 'view') && session.role !== 'admin') {
+          res.status(403).json({ error: 'Нет прав на пометку на удаление' }); return;
+        }
+      }
+      if (scopeOfAction(session, permKey, 'delete') === 'own' && String(doc.created_by_id ?? '') !== session.id) {
+        res.status(403).json({ error: 'Нет доступа к чужому документу' }); return;
       }
       if (doc.status === 'deleted') { res.status(409).json({ error: 'Уже помечен на удаление' }); return; }
 
@@ -375,7 +399,8 @@ export function buildFinanceRouter(): Router {
       const doc = data as Row;
       const kind = String(doc.kind);
       const permKey = kind === 'pko' ? 'finance.pko' : 'finance.rko';
-      if (!can(session, permKey, 'view') && session.role !== 'admin') {
+      const reqAction = req.query.format === 'xlsx' ? 'export' : 'print';
+      if (!canDo(session, permKey, reqAction) && !can(session, permKey, 'view') && session.role !== 'admin') {
         res.status(403).json({ error: 'Нет прав' }); return;
       }
 

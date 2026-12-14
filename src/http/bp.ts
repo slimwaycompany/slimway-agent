@@ -186,6 +186,10 @@ export function buildBpRouter(): Router {
         const cutoff = new Date(Date.now() - Number(req.query.overdue_days) * 86400_000).toISOString();
         q = q.lte('stage_changed_at', cutoff);
       }
+      // Own-scope filter: non-approvers who don't see_all see only their own cards
+      if (session.role !== 'admin' && !can(session, cfg.approvePerm, 'view') && !seeAll(session, cfg.basePerm)) {
+        q = q.or(`author_user_id.eq.${session.id},subject_user_id.eq.${session.id}`);
+      }
       const { data, error } = await q.limit(500);
       if (error) {
         if (tableCheck(error)) { res.status(503).json({ error: 'Не выполнен SQL-131' }); return; }
@@ -373,7 +377,8 @@ export function buildBpRouter(): Router {
         res.status(400).json({ error: `Переход ${fromStage}→${toStage} недопустим` }); return;
       }
 
-      const isApprover = (can(session, cfg.approvePerm, 'edit') || session.role === 'admin');
+      const proc = String((card as Row).process);
+      const isApprover = canDo(session, `bp.${proc}.${toStage}`, 'status') || can(session, cfg.approvePerm, 'edit') || session.role === 'admin';
       const isAuthorSubject = (card as Row).author_user_id === session.id || (card as Row).subject_user_id === session.id;
 
       if (tx.who === 'approver' && !isApprover) {

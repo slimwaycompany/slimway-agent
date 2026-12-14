@@ -41,12 +41,26 @@ test('city scope → scope all', () => {
 });
 
 test('non-view action → edit level', () => {
-  const r = legacyPermsFromAccess({ 'kassa.sale': { view: s('branch'), create: s('own') } });
-  assert.equal(r['kassa.sale'].level, 'edit');
+  const r = legacyPermsFromAccess({ 'kassa.sale_abonement': { view: s('branch'), create: s('own') } });
+  assert.equal(r['kassa.sale_abonement'].level, 'edit');
 });
 
-test('LEGACY_TO_V3: bp.refunds_approve from bp.refunds/status', () => {
-  const r = legacyPermsFromAccess({ 'bp.refunds': { view: s('branch'), status: s('branch') } });
+test('print/export alone must NOT grant edit level (task 140.4.1)', () => {
+  const r = legacyPermsFromAccess({ 'finance.rko': { view: s('branch'), print: s('branch'), export: s('branch') } });
+  assert.equal(r['finance.rko'].level, 'view');
+});
+
+test('delete/unpost/status count as edit (task 140.4.1)', () => {
+  const r1 = legacyPermsFromAccess({ 'finance.rko': { view: s('branch'), delete: s('branch') } });
+  assert.equal(r1['finance.rko'].level, 'edit');
+  const r2 = legacyPermsFromAccess({ 'finance.rko': { view: s('branch'), unpost: s('branch') } });
+  assert.equal(r2['finance.rko'].level, 'edit');
+  const r3 = legacyPermsFromAccess({ 'bp.refunds': { view: s('branch'), status: s('branch') } });
+  assert.equal(r3['bp.refunds'].level, 'edit');
+});
+
+test('LEGACY_TO_V3: bp.refunds_approve from bp.refunds.approved/status', () => {
+  const r = legacyPermsFromAccess({ 'bp.refunds.approved': { view: s('branch'), status: s('branch') } });
   assert.ok(r['bp.refunds_approve'], 'should derive bp.refunds_approve');
   assert.equal(r['bp.refunds_approve'].level, 'edit');
   assert.equal(r['bp.refunds_approve'].see_all, true);
