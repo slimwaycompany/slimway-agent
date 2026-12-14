@@ -23,7 +23,7 @@
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 17.11.2026 | task 64: живой фон (blob-анимация), тени/стекло/покачивание, переходы слайдов, точки, прогресс, блик, вспышка, эффекты в редакторе |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
 | CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 11.12.2026 | task 140.2.1: loadClient вынесена в useCallback — setMainPlan больше не падает |
-| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 14.12.2026 | task 140.4.2: checkout — промокод без kassa.discounts; скидка на сервере (applyDiscountToItems); клиент — paidTotal только c методом; проверка пустого метода на submit |
+| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 14.12.2026 | task 153: shiftBalance → {cash,noncash}; GET /balance; возвраты в движениях; строка «Сейчас» (нал+безнал) под «Открытие» в кассе |
 | CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 14.12.2026 | task 140.4.2: контекст-меню статуса — only_this:false; /move — schedule.reschedule право + окно N дней из crm_settings; Настройки — поле «Срок переноса» |
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 14.12.2026 | task 151: связать/создать карточку клиента из заявки; 3 эндпоинта, блок в LeadDrawer, иконки на доске/списке |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |

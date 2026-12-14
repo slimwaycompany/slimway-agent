@@ -16,6 +16,7 @@ interface Shift {
 interface Movement {
   id: string; type: 'in' | 'out'; amount: number;
   comment: string; created_by: string; created_at: string;
+  source?: 'movement' | 'refund';
 }
 interface SaleRow {
   id: string; number: number; cashier: string; manager: string | null;
@@ -660,6 +661,7 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
   const [movements, setMovements] = useState<Movement[]>([]);
   const [sales, setSales] = useState<SaleRow[]>([]);
   const [approvedRequests, setApprovedRequests] = useState<Record<string, unknown>[]>([]);
+  const [shiftNow, setShiftNow] = useState<{ cash: number; noncash: number } | null>(null);
   const [showClose, setShowClose] = useState(false);
   const [cashDocKind, setCashDocKind] = useState<'rko' | 'pko' | null>(null);
   const [executingId, setExecutingId] = useState<string | null>(null);
@@ -674,6 +676,9 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
       api('GET', `/kviz/api/crm/shifts/${shift.id}/movements`, undefined, kassaToken).then(({ data }) => { if (Array.isArray(data)) setMovements(data); });
       api('GET', `/kviz/api/crm/shifts/${shift.id}/sales`, undefined, kassaToken).then(({ data }) => { if (Array.isArray(data)) setSales(data); });
     }
+    api('GET', `/kviz/api/crm/shifts/${shift.id}/balance`, undefined, kassaToken).then(({ data }) => {
+      if (data?.cash !== undefined) setShiftNow({ cash: Number(data.cash), noncash: Number(data.noncash ?? 0) });
+    });
     api('GET', '/kviz/api/crm/refund-requests?status=approved&limit=20').then(({ data }) => { if (Array.isArray(data)) setApprovedRequests(data); });
   }, [shift.id, kassaToken, isSalesMode]);
 
@@ -716,6 +721,16 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
           <div style={S.infoRow}><span style={S.infoKey}>Открыл</span><span>{shift.opened_by}</span></div>
           <div style={S.infoRow}><span style={S.infoKey}>Время</span><span>{fmtDT(shift.opened_at)}</span></div>
           <div style={S.infoRow}><span style={S.infoKey}>Открытие</span><span>{fmtMoney(shift.opening_cash)}</span></div>
+          {shiftNow !== null && (
+            <div style={{ ...S.infoRow, alignItems: 'flex-start' }}>
+              <span style={S.infoKey}>Сейчас</span>
+              <span style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 6px', lineHeight: 1.5 }}>
+                <span>Нал <b style={{ color: 'var(--text)' }}>{fmtMoney(shiftNow.cash)}</b></span>
+                <span style={{ color: 'var(--text-3)' }}>·</span>
+                <span>Безнал <b style={{ color: 'var(--text)' }}>{fmtMoney(shiftNow.noncash)}</b></span>
+              </span>
+            </div>
+          )}
         </div>
         <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
           <button style={{ ...S.saveBtn, width: '100%' }} onClick={onNewSale}>+ Новая продажа</button>

@@ -184,7 +184,7 @@ function normSocial(v: unknown): string | null {
 }
 
 // Cash in open shift: opening + cashSales + movIn - cashRefunds - movOut
-export async function cashInShift(shiftId: string): Promise<number> {
+export async function shiftBalance(shiftId: string): Promise<{ cash: number; noncash: number }> {
   const { data: sh } = await supabase.from('crm_cash_shifts').select('opening_cash').eq('id', shiftId).single();
   const opening = Number((sh as Record<string, unknown> | null)?.opening_cash ?? 0);
 
@@ -195,20 +195,29 @@ export async function cashInShift(shiftId: string): Promise<number> {
 
   const [movRes, salePays, refundPays] = await Promise.all([
     supabase.from('crm_cash_movements').select('type,amount').eq('shift_id', shiftId),
-    saleIds.length ? supabase.from('crm_sale_payments').select('amount,payment_method_id,crm_payment_methods(kind)').in('sale_id', saleIds) : { data: [] as unknown[] },
-    refundIds.length ? supabase.from('crm_refund_payments').select('amount,payment_method_id,crm_payment_methods(kind)').in('refund_id', refundIds) : { data: [] as unknown[] },
+    saleIds.length ? supabase.from('crm_sale_payments').select('amount,crm_payment_methods(kind)').in('sale_id', saleIds) : { data: [] as unknown[] },
+    refundIds.length ? supabase.from('crm_refund_payments').select('amount,crm_payment_methods(kind)').in('refund_id', refundIds) : { data: [] as unknown[] },
   ]);
-  let cashSales = 0, cashRefunds = 0, movIn = 0, movOut = 0;
+  let cashSales = 0, noncashSales = 0, cashRefunds = 0, noncashRefunds = 0, movIn = 0, movOut = 0;
   for (const p of (salePays.data ?? []) as Array<Record<string, unknown>>) {
-    if ((p.crm_payment_methods as Record<string, unknown> | null)?.kind === 'cash') cashSales += Number(p.amount);
+    const kind = (p.crm_payment_methods as Record<string, unknown> | null)?.kind;
+    if (kind === 'cash') cashSales += Number(p.amount); else noncashSales += Number(p.amount);
   }
   for (const p of (refundPays.data ?? []) as Array<Record<string, unknown>>) {
-    if ((p.crm_payment_methods as Record<string, unknown> | null)?.kind === 'cash') cashRefunds += Number(p.amount);
+    const kind = (p.crm_payment_methods as Record<string, unknown> | null)?.kind;
+    if (kind === 'cash') cashRefunds += Number(p.amount); else noncashRefunds += Number(p.amount);
   }
   for (const m of (movRes.data ?? []) as Array<Record<string, unknown>>) {
     if (m.type === 'in') movIn += Number(m.amount); else movOut += Number(m.amount);
   }
-  return opening + cashSales + movIn - cashRefunds - movOut;
+  return {
+    cash: opening + cashSales + movIn - cashRefunds - movOut,
+    noncash: noncashSales - noncashRefunds,
+  };
+}
+
+export async function cashInShift(shiftId: string): Promise<number> {
+  return (await shiftBalance(shiftId)).cash;
 }
 
 // Asia/Yekaterinburg = UTC+5
@@ -2388,14 +2397,53 @@ export function buildCrmRouter(): Router {
 
   // ── Cash movements ────────────────────────────────────────────────────────────
 
+  r.get('/kviz/api/crm/shifts/:id/balance', async (req, res) => {
+    if (!requireAuth(req, res)) return;
+    if (!requireKassaToken(req, res)) return;
+    try {
+      res.json(await shiftBalance(req.params.id));
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
   r.get('/kviz/api/crm/shifts/:id/movements', async (req, res) => {
     if (!requireAuth(req, res)) return;
     if (!requireKassaToken(req, res, ['full', 'master'])) return;
     try {
-      const { data, error } = await supabase.from('crm_cash_movements')
-        .select('*').eq('shift_id', req.params.id).order('created_at');
-      if (error) { res.status(500).json({ error: error.message }); return; }
-      res.json(data);
+      const shiftId = req.params.id;
+      const [movRes, refundRes] = await Promise.all([
+        supabase.from('crm_cash_movements').select('*').eq('shift_id', shiftId).order('created_at'),
+        supabase.from('crm_refunds')
+          .select('id,sale_id,created_by,created_at,crm_sales(client_id,crm_clients(full_name)),crm_refund_payments(amount,crm_payment_methods(kind))')
+          .eq('shift_id', shiftId),
+      ]);
+      if (movRes.error) { res.status(500).json({ error: movRes.error.message }); return; }
+
+      const movements = (movRes.data ?? []).map((m: Record<string, unknown>) => ({ ...m, source: 'movement' }));
+
+      const refundRows: Record<string, unknown>[] = [];
+      for (const r of (refundRes.data ?? []) as Array<Record<string, unknown>>) {
+        const pays = (r.crm_refund_payments as Array<Record<string, unknown>>) ?? [];
+        const cashAmt = pays.reduce((s: number, p: Record<string, unknown>) => {
+          return s + ((p.crm_payment_methods as Record<string, unknown> | null)?.kind === 'cash' ? Number(p.amount) : 0);
+        }, 0);
+        if (cashAmt <= 0) continue;
+        const sale = r.crm_sales as Record<string, unknown> | null;
+        const client = sale?.crm_clients as Record<string, unknown> | null;
+        refundRows.push({
+          id: r.id, source: 'refund', type: 'out', amount: cashAmt,
+          comment: `Возврат: ${String(client?.full_name ?? 'Клиент')}`,
+          created_by: String(r.created_by ?? ''),
+          created_at: r.created_at,
+        });
+      }
+
+      type MovRow = Record<string, unknown>;
+      const all = [...movements as MovRow[], ...refundRows].sort((a, b) => {
+        const ta = String(a['created_at'] ?? '');
+        const tb = String(b['created_at'] ?? '');
+        return ta < tb ? -1 : ta > tb ? 1 : 0;
+      });
+      res.json(all);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

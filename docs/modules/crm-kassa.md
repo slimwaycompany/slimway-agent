@@ -24,6 +24,19 @@
 
 ## Сделано
 
+### 14.12.2026 · task 153 · Строка «Сейчас» (нал+безнал) и возвраты в движениях наличных
+
+**`src/http/crm.ts`**:
+- `cashInShift` → разделён: `shiftBalance(shiftId) → { cash, noncash }` (export); `cashInShift` теперь возвращает `.cash` — поведение не изменилось, все вызывающие работают как прежде.
+- Новый `GET /kviz/api/crm/shifts/:id/balance` → `{ cash, noncash }`: `requireAuth` + `requireKassaToken` без ограничения по режиму.
+- `GET /kviz/api/crm/shifts/:id/movements`: теперь возвращает также проведённые возвраты смены (`crm_refunds.shift_id`), только наличную часть (`crm_refund_payments.crm_payment_methods.kind='cash'`). Поле `source: 'movement'/'refund'`; возвраты с `type:'out'`, `comment:'Возврат: ФИО'`, `created_by` = кассир. Список отсортирован по `created_at`.
+
+**`kviz/client/src/pages/crm/KassaPage.tsx`** (`ShiftOpen`):
+- Добавлено состояние `shiftNow: { cash, noncash } | null`.
+- `load()` загружает `/shifts/:id/balance` — обновляется везде, где обновляется список движений (после продажи, возврата, РКО/ПКО).
+- Строка «Сейчас» под «Открытие»: «Нал **X ₸** · Безнал **Y ₸**», flex-wrap для мобильной.
+- Движения: возвраты отображаются красным `−X ₸` как обычные `type:'out'` строки — изменений рендера не потребовалось.
+
 ### 14.12.2026 · task 140.4.2 · Промокод: скидка на сервере; способ оплаты обязателен
 
 **`src/http/crm.ts`** — `POST /kviz/api/crm/checkout`:
