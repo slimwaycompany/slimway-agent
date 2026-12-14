@@ -29,11 +29,31 @@ export function usePerm(key: string, level: 'view' | 'edit' = 'view'): boolean {
   if (role === 'admin') return true;
   const p = perms[key];
   if (p !== undefined) return level === 'view' ? true : p.level === 'edit';
-  // fallback for v3 tree users: derive from access map
+  // v3 fallback — только для view (вкладки). Edit-проверки действий должны идти
+  // через useCan(item, action) — "одно право = одно действие" (task 140.4.2).
+  if (level !== 'view') return false;
   const ia = access[key];
   if (!ia) return false;
-  if (level === 'view') return (ia['view']?.scope ?? 'none') !== 'none';
-  return Object.entries(ia).some(([a, v]) => a !== 'view' && v.scope !== 'none');
+  return (ia['view']?.scope ?? 'none') !== 'none';
+}
+
+/** True when user is on the v3 access system (has any access entry; not admin). */
+export function useIsV3(): boolean {
+  const { role, access } = useContext(PermContext);
+  if (role === 'admin') return false;
+  return Object.keys(access).length > 0;
+}
+
+/** Одно право = одно действие: v3 → useCan; legacy → usePerm(legacyKey, legacyLevel). */
+export function useAllow(item: string, action: string, legacyKey?: string, legacyLevel: 'view' | 'edit' = 'edit'): boolean {
+  const { role, perms, access } = useContext(PermContext);
+  if (role === 'admin') return true;
+  const isV3 = Object.keys(access).length > 0;
+  if (isV3) return (access[item]?.[action]?.scope ?? 'none') !== 'none';
+  if (!legacyKey) return false;
+  const p = perms[legacyKey];
+  if (!p) return false;
+  return legacyLevel === 'view' ? true : p.level === 'edit';
 }
 
 export function useSeeAll(key: string): boolean {

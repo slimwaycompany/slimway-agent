@@ -60,6 +60,14 @@
 
 ## Сделано
 
+### 14.12.2026 · task 140.4.2 · Охваты BP; Z-карточка с автором; заявление → правильный insert возврата
+
+**`src/http/bp.ts`**:
+- `GET /bp/:process/cards`: доступ проверяется через `bpViewOfProcess` (процесс ИЛИ любой этап); собственный фильтр — `bpMaxViewScope === 'own'` (ранее некорректно проверял `approvePerm + seeAll`).
+- `GET /bp/cards/:id`: тот же `bpViewOfProcess`.
+- `createZReportCard`: принимает `closedByUserId?` (4-й аргумент), пишет `author_user_id`/`subject_user_id` при создании Z-карточки. Вызов в crm.ts передаёт `session.id`.
+- Переход «Возврат средств» → «В работе»: insert в `crm_refund_requests` исправлен — правильные колонки (`status:'new'`, `created_by: session.id` UUID, `created_by_name`, `bp_card_id`, `paid_amount`, `calc_amount`, `approved_amount`, `refund_amount`), `sale_id` берётся из `crm_client_plans` (nullable после SQL-140.4.2).
+
 ### 14.12.2026 · task 140.4.1 · Применены права v3 на доске и в /move
 
 **`src/http/bp.ts`** — `GET /kviz/api/bp/:process/cards`: не-approver без `see_all(cfg.basePerm)` теперь получает `.or('author_user_id.eq.<id>,subject_user_id.eq.<id>')` — доска показывает только свои карточки (раньше «Видеть: Личное» игнорировалось). `POST /kviz/api/bp/cards/:id/move`: `isApprover = canDo('bp.<proc>.<toStage>','status') || can(cfg.approvePerm,'edit')` — сотрудник с правом «Переводить в этот этап» для конкретной стадии может двигать карты, не имея общего `approve`.

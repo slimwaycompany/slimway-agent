@@ -2,7 +2,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { randomUUID } from 'crypto';
 import { supabase } from '../db/supabase';
-import { getSessionWithPerms, can, canDo, seeAll } from './auth';
+import { getSessionWithPerms, can, canDo, seeAll, allow, isV3User, scopeOfAction } from './auth';
 import { emitLive } from '../core/liveBus';
 import { notify } from '../lib/notify';
 import { BP_PROCESS_MAP, type BpProcess, type BpStage, bpFileName } from '../core/bpProcesses';
@@ -44,6 +44,71 @@ async function usersWithPerm(permKey: string): Promise<string[]> {
   const ids = (data as Row[]).map(r => String(r.user_id));
   // Also get users whose position_id has this perm
   return ids;
+}
+
+// ── BP access helpers (task 140.4.2) ────────────────────────────────────────
+// Доступ к процессу = bp.<proc>.view ИЛИ view любого этапа этого процесса.
+// Охват карточки в этапе S = max(bp.<proc>.view, bp.<proc>.<S>.view).
+// Подход к «approver» для перехода в этап T — только bp.<proc>.<T>.status;
+// у legacy-пользователя — fallback can(approvePerm,'edit').
+
+function bpViewOfProcess(session: ReturnType<typeof getSessionWithPerms> extends Promise<infer S> ? S : never, proc: string): boolean {
+  if (!session) return false;
+  if (session.role === 'admin') return true;
+  const cfg = BP_PROCESS_MAP.get(proc as BpProcess);
+  if (!cfg) return false;
+  if (!isV3User(session)) {
+    return can(session, cfg.basePerm, 'view') || can(session, cfg.approvePerm, 'view');
+  }
+  if (canDo(session, `bp.${proc}`, 'view')) return true;
+  for (const st of cfg.stages) {
+    if (canDo(session, `bp.${proc}.${st.key}`, 'view')) return true;
+  }
+  return false;
+}
+
+/** Scope охвата просмотра карточек на этапе этапе S (own/branch/city/network/none). */
+function bpStageViewScope(session: any, proc: string, stage: string): 'none' | 'own' | 'branch' | 'city' | 'network' {
+  if (!session) return 'none';
+  if (session.role === 'admin') return 'network';
+  const sProc = scopeOfAction(session, `bp.${proc}`, 'view');
+  const sStage = scopeOfAction(session, `bp.${proc}.${stage}`, 'view');
+  const rank = { none: 0, own: 1, branch: 2, city: 3, network: 4 } as const;
+  return (rank[sProc] >= rank[sStage] ? sProc : sStage) as any;
+}
+
+/** Максимальный охват view по любому этапу + process view (для фильтра списка). */
+function bpMaxViewScope(session: any, proc: string): 'none' | 'own' | 'branch' | 'city' | 'network' {
+  if (!session) return 'none';
+  if (session.role === 'admin') return 'network';
+  const cfg = BP_PROCESS_MAP.get(proc as BpProcess);
+  if (!cfg) return 'none';
+  const rank = { none: 0, own: 1, branch: 2, city: 3, network: 4 } as const;
+  let best: 'none' | 'own' | 'branch' | 'city' | 'network' = scopeOfAction(session, `bp.${proc}`, 'view');
+  for (const st of cfg.stages) {
+    const s = scopeOfAction(session, `bp.${proc}.${st.key}`, 'view');
+    if (rank[s] > rank[best]) best = s;
+  }
+  return best;
+}
+
+/** Переход в этап T — право bp.<proc>.<T>.status; legacy — approvePerm.edit. */
+function bpCanMoveToStage(session: any, cfg: any, toStage: string): boolean {
+  if (!session) return false;
+  if (session.role === 'admin') return true;
+  if (isV3User(session)) return canDo(session, `bp.${cfg.key}.${toStage}`, 'status');
+  return can(session, cfg.approvePerm, 'edit');
+}
+
+/** Approver хотя бы одного этапа процесса (для комментариев, файлов, уведомлений). */
+function bpIsAnyStageApprover(session: any, cfg: any): boolean {
+  if (!session) return false;
+  if (session.role === 'admin') return true;
+  if (!isV3User(session)) return can(session, cfg.approvePerm, 'edit');
+  for (const st of cfg.stages) {
+    if (canDo(session, `bp.${cfg.key}.${st.key}`, 'status')) return true;
+  }
+  return false;
 }
 
 export function buildBpRouter(): Router {
@@ -160,7 +225,7 @@ export function buildBpRouter(): Router {
     const proc = req.params.process as BpProcess;
     const cfg = BP_PROCESS_MAP.get(proc);
     if (!cfg) { res.status(404).json({ error: 'Процесс не найден' }); return; }
-    if (!can(session, cfg.basePerm, 'view') && !can(session, cfg.approvePerm, 'view') && session.role !== 'admin') {
+    if (!bpViewOfProcess(session, proc)) {
       res.status(403).json({ error: 'Нет прав' }); return;
     }
     try {
@@ -186,8 +251,8 @@ export function buildBpRouter(): Router {
         const cutoff = new Date(Date.now() - Number(req.query.overdue_days) * 86400_000).toISOString();
         q = q.lte('stage_changed_at', cutoff);
       }
-      // Own-scope filter: non-approvers who don't see_all see only their own cards
-      if (session.role !== 'admin' && !can(session, cfg.approvePerm, 'view') && !seeAll(session, cfg.basePerm)) {
+      // Own-scope filter: users with 'own' max view scope see only their own cards
+      if (bpMaxViewScope(session, proc) === 'own') {
         q = q.or(`author_user_id.eq.${session.id},subject_user_id.eq.${session.id}`);
       }
       const { data, error } = await q.limit(500);
@@ -214,7 +279,7 @@ export function buildBpRouter(): Router {
       if (error || !card) { res.status(404).json({ error: 'Карточка не найдена' }); return; }
       const cfg = BP_PROCESS_MAP.get((card as Row).process as BpProcess);
       if (!cfg) { res.status(400).json({ error: 'Неизвестный процесс' }); return; }
-      if (!can(session, cfg.basePerm, 'view') && !can(session, cfg.approvePerm, 'view') && session.role !== 'admin') {
+      if (!bpViewOfProcess(session, String((card as Row).process ?? ''))) {
         res.status(403).json({ error: 'Нет прав' }); return;
       }
       const { data: events } = await supabase.from('bp_card_events')
@@ -530,16 +595,38 @@ export function buildBpRouter(): Router {
 
             } else if (stType === 'Возврат средств') {
               if (!clientId) throw new Error('Не указан клиент');
-              const amount = Number(cardData.refund_amount ?? 0);
+              const reqAmount = Number(cardData.refund_amount ?? 0);
+              const clientPlanId = cardData.plan_id ? String(cardData.plan_id) : null;
+              let saleId: string | null = null;
+              let paidAmount = reqAmount > 0 ? reqAmount : 0;
+              if (clientPlanId) {
+                const { data: cp } = await supabase.from('crm_client_plans')
+                  .select('sale_id,price').eq('id', clientPlanId).maybeSingle();
+                if (cp) {
+                  saleId = (cp as Row).sale_id as string | null ?? null;
+                  if (!paidAmount) paidAmount = Number((cp as Row).price ?? 0);
+                }
+              }
+              const refundAmt = reqAmount > 0 ? reqAmount : paidAmount;
+              const reason = String(cardData.note ?? '').trim() || `Заявление клиента №${req.params.id}`;
               const { data: refReq, error: refErr } = await supabase.from('crm_refund_requests').insert({
                 branch_id: BRANCH_ID, client_id: clientId,
-                amount: amount > 0 ? amount : null,
-                reason: String(cardData.note ?? ''),
-                status: 'pending',
-                created_by: session.display_name,
-                card_id: req.params.id,
+                client_plan_id: clientPlanId,
+                sale_id: saleId,
+                status: 'new',
+                paid_amount: paidAmount,
+                calc_amount: refundAmt,
+                approved_amount: refundAmt,
+                refund_amount: refundAmt,
+                reason,
+                created_by: session.id,
+                created_by_name: session.display_name,
+                bp_card_id: req.params.id,
               }).select('id').single();
-              if (refErr) throw new Error(refErr.message);
+              if (refErr) {
+                const userMsg = refErr.message.includes('violates') ? 'Ошибка создания заявки на возврат' : refErr.message;
+                throw new Error(userMsg);
+              }
               // Store refund request id in card data
               const updatedData: Row = { ...cardData, refund_request_id: (refReq as Row).id };
               updateFields.data = updatedData;
@@ -956,6 +1043,7 @@ export async function createZReportCard(
   cashShiftId: string,
   closingDoc: Row,
   closedBy: string,
+  closedByUserId?: string,
 ): Promise<void> {
   try {
     // Skip if card already exists
@@ -967,6 +1055,8 @@ export async function createZReportCard(
     const { error } = await supabase.from('bp_cards').insert({
       process: 'z_report', stage: 'new', branch_id: BRANCH_ID,
       author_name: closedBy, subject_name: closedBy,
+      author_user_id: closedByUserId ?? null,
+      subject_user_id: closedByUserId ?? null,
       cash_shift_id: cashShiftId, card_date: shiftDate,
       has_discrepancy: Number(closingDoc.difference ?? 0) !== 0,
       data: { ...closingDoc },

@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { supabase } from '../db/supabase';
-import { getSession, requireAuth, requireAdmin, getSessionWithPerms, can, canDo, requirePerm, seeAll, windowSecret } from './auth';
+import { getSession, requireAuth, requireAdmin, getSessionWithPerms, can, canDo, requirePerm, seeAll, windowSecret, allow } from './auth';
 import { startHistoryImport, runFitbaseHistoryImport, getHistoryImportJob, linkBodyClients, getLinkStats } from '../jobs/fitbaseHistoryImport';
 import { ensureBodyClientForCrm, runClientsSync } from './measure';
 import { fetchAll } from './metrics';
@@ -215,6 +215,26 @@ export async function cashInShift(shiftId: string): Promise<number> {
 function todayUtc5(): string {
   const d = new Date(Date.now() + 5 * 60 * 60 * 1000);
   return d.toISOString().slice(0, 10);
+}
+
+/** Distribute total discount across items proportionally (remainder on last). */
+function applyDiscountToItems(items: Record<string, unknown>[], discountType: string, discountValue: number): void {
+  if (!items.length || discountValue <= 0) return;
+  const total = items.reduce((s, it) => s + Number(it.unit_price) * Number(it.qty || 1), 0);
+  if (!total) return;
+  const totalDiscount = discountType === 'percent'
+    ? Math.round(total * discountValue / 100)
+    : Math.min(discountValue, total);
+  if (totalDiscount <= 0) return;
+  let distributed = 0;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const itemTotal = Number(it.unit_price) * Number(it.qty || 1);
+    const isLast = i === items.length - 1;
+    const share = isLast ? totalDiscount - distributed : Math.round(totalDiscount * itemTotal / total);
+    it.discount = share;
+    distributed += share;
+  }
 }
 
 const RPC_ERROR_MAP: Record<string, string> = {
@@ -2460,11 +2480,8 @@ export function buildCrmRouter(): Router {
     if (!requireKassaToken(req, res)) return;
     try {
       const b = req.body as Record<string, unknown>;
-      if (b.discount_kind && b.discount_kind !== 'none') {
+      if (b.discount_kind === 'admin') {
         if (!requirePerm(req, res, 'kassa.discounts', 'edit', session)) return;
-      }
-      if (b.discount_kind === 'admin' && session.role !== 'admin') {
-        res.status(403).json({ error: 'Скидка администратора — только для администратора' }); return;
       }
 
       const rawItems = Array.isArray(b.items) ? b.items as Record<string, unknown>[] : [];
@@ -2522,6 +2539,40 @@ export function buildCrmRouter(): Router {
           if (amount <= 0) { res.status(400).json({ error: 'Укажите сумму пополнения депозита' }); return; }
           items.push({ type: 'deposit', qty: 1, unit_price: amount });
         }
+      }
+
+      // Server-side discount: populate item.discount before RPC so total matches payments
+      if (b.discount_kind === 'promo' && b.promo_code_id) {
+        const { data: promo } = await supabase.from('crm_promo_codes')
+          .select('id,is_active,expires_at,max_uses,uses_count,discount_type,discount_value,applies_to_all')
+          .eq('id', String(b.promo_code_id)).maybeSingle();
+        if (!promo || !promo.is_active) {
+          res.status(400).json({ error: 'Промокод неактивен' }); return;
+        }
+        if ((promo as Record<string,unknown>).expires_at && new Date(String((promo as Record<string,unknown>).expires_at)) < new Date()) {
+          res.status(400).json({ error: 'Срок действия промокода истёк' }); return;
+        }
+        if ((promo as Record<string,unknown>).max_uses && Number((promo as Record<string,unknown>).uses_count) >= Number((promo as Record<string,unknown>).max_uses)) {
+          res.status(400).json({ error: 'Лимит использований промокода исчерпан' }); return;
+        }
+        // Determine applicable items (non-deposit; filter by targets if not applies_to_all)
+        let targetIds: Set<string> | null = null;
+        if (!(promo as Record<string,unknown>).applies_to_all) {
+          const { data: targets } = await supabase.from('crm_promo_targets')
+            .select('target_type,target_id').eq('promo_id', promo.id as string);
+          if (targets?.length) {
+            targetIds = new Set((targets as Record<string,unknown>[]).map(t => String(t.target_id)));
+          }
+        }
+        const discountable = items.filter(it => it.type !== 'deposit' && (
+          targetIds === null ||
+          (it.type === 'plan' && targetIds.has(String(it.plan_id))) ||
+          (it.type === 'product' && targetIds.has(String(it.product_id)))
+        ));
+        applyDiscountToItems(discountable, String((promo as Record<string,unknown>).discount_type), Number((promo as Record<string,unknown>).discount_value));
+      } else if (b.discount_kind === 'admin' && b.admin_discount_type && Number(b.admin_discount_value) > 0) {
+        const discountable = items.filter(it => it.type !== 'deposit');
+        applyDiscountToItems(discountable, String(b.admin_discount_type), Number(b.admin_discount_value));
       }
 
       const rawPays = Array.isArray(b.payments) ? b.payments as Record<string, unknown>[] : [];
@@ -3525,7 +3576,7 @@ export function buildCrmRouter(): Router {
 
   // ── Settings: classes ─────────────────────────────────────────────────────────
 
-  const CLASSES_KEYS = ['schedule.day_start','schedule.day_end','lessons.early_cancel_minutes',
+  const CLASSES_KEYS = ['schedule.day_start','schedule.day_end','schedule.reschedule_days','lessons.early_cancel_minutes',
     'lessons.late_cancel_burns_session','lessons.no_show_burns_session','lessons.trial_minutes',
     'labels.renewal_sessions_left'];
 
@@ -3560,9 +3611,15 @@ export function buildCrmRouter(): Router {
         const v = Number(rsl);
         if (!Number.isInteger(v) || v < 0 || v > 20) { res.status(400).json({ error: 'Порог продления: 0–20' }); return; }
       }
+      const rdays = b['schedule.reschedule_days'];
+      if (rdays !== undefined) {
+        const v = Number(rdays);
+        if (!Number.isInteger(v) || v < 0 || v > 30) { res.status(400).json({ error: 'Срок переноса: 0–30 дней' }); return; }
+      }
       const keyMap: Record<string, unknown> = {
         'schedule.day_start':             ds !== undefined ? ds : undefined,
         'schedule.day_end':               de !== undefined ? de : undefined,
+        'schedule.reschedule_days':       rdays !== undefined ? Number(rdays) : undefined,
         'lessons.early_cancel_minutes':   ecm !== undefined ? Number(ecm) : undefined,
         'lessons.late_cancel_burns_session': b['lessons.late_cancel_burns_session'] !== undefined ? Boolean(b['lessons.late_cancel_burns_session']) : undefined,
         'lessons.no_show_burns_session':  b['lessons.no_show_burns_session'] !== undefined ? Boolean(b['lessons.no_show_burns_session']) : undefined,
@@ -4713,9 +4770,24 @@ export function buildCrmRouter(): Router {
         const { data: origBk } = await supabase.from('crm_bookings').select('starts_at').eq('id', req.params.id).single();
         origDate = origBk ? String((origBk as Record<string,unknown>).starts_at).slice(0, 10) : todayUTC5;
         const needsFuture = (destDate && destDate !== todayUTC5) || origDate !== todayUTC5;
-        if (needsFuture && !can(session, 'schedule.reschedule_future', 'edit')) {
-          res.status(403).json({ error: 'Перенести на другой день может управляющий. Можно перенести только на сегодня' });
-          return;
+        const hasRescheduleRight = allow(session, 'schedule.reschedule', 'edit', 'schedule.reschedule_future', 'edit');
+        if (needsFuture && !hasRescheduleRight) {
+          // Enforce configurable window
+          const { data: daySetting } = await supabase.from('crm_settings')
+            .select('value').eq('branch_id', BRANCH_ID).eq('key', 'schedule.reschedule_days').maybeSingle();
+          const maxDays = Number((daySetting as Record<string,unknown> | null)?.value ?? 0);
+          if (maxDays <= 0) {
+            res.status(403).json({ error: 'Перенести на другой день может управляющий. Можно перенести только на сегодня' });
+            return;
+          }
+          const maxDate = new Date(Date.now() + 5 * 3600_000);
+          maxDate.setUTCDate(maxDate.getUTCDate() + maxDays);
+          const maxDateStr = maxDate.toISOString().slice(0, 10);
+          if (destDate > maxDateStr) {
+            const fmt = maxDateStr.split('-').reverse().join('.');
+            res.status(403).json({ error: `Перенос возможен только до ${fmt}. Дальше — у управляющего` });
+            return;
+          }
         }
       }
       const { data, error } = await supabase.rpc('crm_booking_move', { p: { booking_id: req.params.id, date: b.date, time: b.time, device_id: b.device_id ?? null } });
@@ -5519,7 +5591,7 @@ export function buildCrmRouter(): Router {
       }).eq('id', shiftId);
 
       if (error) { console.error('[close-with-doc]', error); res.status(500).json({ error: 'Не удалось закрыть смену' }); return; }
-      createZReportCard(shiftId, closing_doc as Record<string, unknown>, closedBy).catch(e => console.error('[close-with-doc] createZReportCard:', e));
+      createZReportCard(shiftId, closing_doc as Record<string, unknown>, closedBy, session.id).catch(e => console.error('[close-with-doc] createZReportCard:', e));
       res.json({ ok: true, closing_no: closingNo, closing_doc });
     } catch (e) { console.error('[close-with-doc]', e); res.status(500).json({ error: String(e) }); }
   });

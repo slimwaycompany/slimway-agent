@@ -175,6 +175,31 @@ export function canDoAny(session: ExtendedSession | null, item: string, actions:
   return actions.some(a => canDo(session, item, a));
 }
 
+/** True when session is on the v3 access system (has any access entry; not admin). */
+export function isV3User(session: ExtendedSession | null): boolean {
+  if (!session) return false;
+  if (session.role === 'admin') return false;
+  return Object.keys(session.access).length > 0;
+}
+
+/**
+ * One permission = one action. For v3 users only `canDo(item, action)` counts;
+ * for legacy users fall back to `can(legacyKey, legacyLevel)` if provided.
+ */
+export function allow(
+  session: ExtendedSession | null,
+  item: string,
+  action: string,
+  legacyKey?: string,
+  legacyLevel: 'view' | 'edit' = 'edit',
+): boolean {
+  if (!session) return false;
+  if (session.role === 'admin') return true;
+  if (isV3User(session)) return canDo(session, item, action);
+  if (!legacyKey) return false;
+  return can(session, legacyKey, legacyLevel);
+}
+
 export function scopeOfAction(session: ExtendedSession | null, item: string, action: string): AccessScope {
   if (!session) return 'none';
   if (session.role === 'admin') return 'network';
@@ -190,7 +215,7 @@ export function accessFilter(
   const a = (session.access[item] as Record<string, { scope: AccessScope; branches: string[] | 'all' } | undefined> | undefined)?.[action];
   if (!a || a.scope === 'none') return { branchIds: [], ownerIds: null };
   if (a.scope === 'network' || a.branches === 'all') return { all: true };
-  if (a.scope === 'own') return { branchIds: a.branches as string[], ownerIds: [session.id, ...session.subordinates] };
+  if (a.scope === 'own') return { branchIds: a.branches as string[], ownerIds: [session.id] };
   return { branchIds: a.branches as string[], ownerIds: null };
 }
 
@@ -198,7 +223,8 @@ export function ownerFilterIds(session: ExtendedSession, item: string, action: s
   if (session.role === 'admin') return null;
   const a = (session.access[item] as Record<string, { scope: AccessScope } | undefined> | undefined)?.[action];
   if (!a || a.scope !== 'own') return null;
-  return [session.id, ...session.subordinates];
+  // "Личное" = только то, что создал сам пользователь (без подчинённых, task 140.4.2)
+  return [session.id];
 }
 
 export function requireDo(
@@ -578,19 +604,18 @@ export function can(session: ExtendedSession | null, permKey: string, level: 'vi
   // Fast path: old perms (transitional mode users have session.perms populated)
   const p = session.perms[permKey];
   if (p) return level === 'view' ? true : p.level === 'edit';
-  // v3 fallback for new-system users
+  // v3 fallback — only for tab visibility (`level=view`). Edit checks on action-ключах
+  // должны идти через canDo(item, action), иначе "Печать" даёт "Изменить"
+  // (task 140.4.2: одно право = одно действие).
   if (Object.keys(session.access).length === 0) return false;
+  if (level !== 'view') return false;
   const direct = session.access[permKey];
-  if (direct) {
-    if (level === 'view') return !!(direct['view'] && direct['view'].scope !== 'none');
-    return ['create', 'edit', 'post', 'unpost', 'delete', 'status'].some(a => { const e = direct[a]; return e && e.scope !== 'none'; });
-  }
+  if (direct) return !!(direct['view'] && direct['view'].scope !== 'none');
   const mapping = LEGACY_TO_V3[permKey];
   if (!mapping) return false;
   const itemAccess = session.access[mapping.item];
   if (!itemAccess) return false;
-  const actions = level === 'view' ? mapping.viewActions : mapping.editActions;
-  return actions.some(a => { const e = itemAccess[a]; return e && e.scope !== 'none'; });
+  return mapping.viewActions.some(a => { const e = itemAccess[a]; return e && e.scope !== 'none'; });
 }
 
 export function seeAll(session: ExtendedSession | null, permKey: string): boolean {

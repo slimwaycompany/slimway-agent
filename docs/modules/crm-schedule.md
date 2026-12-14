@@ -24,6 +24,19 @@
 - RPC: `crm_booking_create`, `crm_booking_set_status`, `crm_booking_cancel`, `crm_booking_move`, `crm_day_hours(p_date)` → (is_open, open_time, close_time)
 
 ## Сделано
+
+### 14.12.2026 · task 140.4.2 · Статус на связанные записи; срок переноса N дней
+
+**`kviz/client/src/pages/crm/SchedulePage.tsx`** — контекстное меню «Изменить статус»: теперь шлёт `only_this: false` (ранее `true`), т.е. статус применяется ко всем записям с одним `group_id`.
+
+**`src/http/crm.ts`** — `POST /schedule/bookings/:id/move`:
+- Добавлен импорт `allow`.
+- Право `schedule.reschedule` (v3) / `schedule.reschedule_future` (legacy) разрешает перенос на любую дату.
+- Без права: читает `crm_settings.schedule.reschedule_days`; 0 = только сегодня; N > 0 = сегодня + N дней; превышение → ошибка «Перенос возможен только до {дата}. Дальше — у управляющего».
+- `CLASSES_KEYS` и PUT `/settings/classes` расширены ключом `schedule.reschedule_days` (0–30, integer).
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`** — `ClassesSection`: добавлено поле «Срок переноса без права (дн)».
+
 ### 04.12.2026 · 736f568 · task 128 · emitLive на записи; useCachedApi + prefetch в SchedulePage
 
 **`src/http/crm.ts`** — все 6 booking-мутаций (`create`, `status`, `cancel`, `move`, `patch`, `labels`) теперь вызывают `emitLive({ topic: 'schedule', date: 'YYYY-MM-DD' })`. `move` эмитит дату до И после переноса.

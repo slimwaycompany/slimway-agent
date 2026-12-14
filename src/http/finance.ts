@@ -1,7 +1,7 @@
 import path from 'path';
 import { Router } from 'express';
 import { supabase } from '../db/supabase';
-import { getSessionWithPerms, can, canDo, scopeOfAction } from './auth';
+import { getSessionWithPerms, can, canDo, scopeOfAction, allow } from './auth';
 import { emitLive } from '../core/liveBus';
 import { cashInShift } from './crm';
 import { fillXlsxTemplate, xlsxToPrintHtml, amountInWords } from '../lib/xlsxTemplate';
@@ -167,7 +167,7 @@ export function buildFinanceRouter(): Router {
     const kind = String(b.kind ?? '');
     if (!['rko', 'pko'].includes(kind)) { res.status(400).json({ error: 'kind должен быть rko или pko' }); return; }
     const permKey = kind === 'pko' ? 'finance.pko' : 'finance.rko';
-    if (!canDo(session, permKey, 'create') && !can(session, permKey, 'edit') && session.role !== 'admin') {
+    if (!allow(session, permKey, 'create', permKey, 'edit')) {
       res.status(403).json({ error: 'Нет прав' }); return;
     }
     if (!b.amount || Number(b.amount) <= 0) { res.status(400).json({ error: 'Укажите сумму > 0' }); return; }
@@ -226,7 +226,7 @@ export function buildFinanceRouter(): Router {
       if (ge) { res.status(ge.code === 'PGRST116' ? 404 : 500).json({ error: ge.message }); return; }
       const doc = existing as Row;
       const permKey = String(doc.kind) === 'pko' ? 'finance.pko' : 'finance.rko';
-      if (!canDo(session, permKey, 'edit') && !can(session, permKey, 'edit') && session.role !== 'admin') {
+      if (!allow(session, permKey, 'edit', permKey, 'edit')) {
         res.status(403).json({ error: 'Нет прав' }); return;
       }
       if (scopeOfAction(session, permKey, 'edit') === 'own' && String(doc.created_by_id ?? '') !== session.id) {
@@ -268,7 +268,7 @@ export function buildFinanceRouter(): Router {
       const kind = String(doc.kind);
       const permKey = kind === 'pko' ? 'finance.pko' : 'finance.rko';
       const postPerm = kind === 'pko' ? 'finance.pko_post' : 'finance.rko_post';
-      if (!canDo(session, permKey, 'post') && !can(session, postPerm, 'view') && session.role !== 'admin') {
+      if (!allow(session, permKey, 'post', postPerm, 'view')) {
         res.status(403).json({ error: 'Нет прав на проведение' }); return;
       }
       if (doc.status !== 'draft') { res.status(409).json({ error: 'Провести можно только черновик' }); return; }
@@ -284,7 +284,7 @@ export function buildFinanceRouter(): Router {
         const cashNow = await cashInShift(String(shift.id));
         if (amount > cashNow) {
           const allowNeg = (req.body as Row).allow_negative === true;
-          if (!allowNeg || (!canDo(session, 'kassa.refund_minus', 'create') && !can(session, 'kassa.refund_negative', 'view') && session.role !== 'admin')) {
+          if (!allowNeg || !allow(session, 'kassa.refund_minus', 'create', 'kassa.refund_negative', 'view')) {
             res.status(409).json({
               error: `В кассе ${cashNow.toLocaleString('ru-RU')} ₸, РКО на ${amount.toLocaleString('ru-RU')} ₸`,
               code:  'INSUFFICIENT_CASH',
@@ -327,9 +327,10 @@ export function buildFinanceRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
-  // ── Delete (пометить на удаление) ─────────────────────────────────────────────
+  // ── Unpost (отменить проведение / пометить на удаление) ──────────────────────
+  // Проведённый → 'deleted' с обратным движением; черновик → 'deleted' без движения.
 
-  r.post('/kviz/api/finance/cash-docs/:id/delete', async (req, res) => {
+  r.post('/kviz/api/finance/cash-docs/:id/unpost', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     try {
@@ -342,29 +343,19 @@ export function buildFinanceRouter(): Router {
       const kind = String(doc.kind);
       const permKey = kind === 'pko' ? 'finance.pko' : 'finance.rko';
       const postPerm = kind === 'pko' ? 'finance.pko_post' : 'finance.rko_post';
-      if (doc.status === 'posted') {
-        // Un-posting + deleting a posted doc requires both unpost and delete
-        const hasV3 = canDo(session, permKey, 'unpost') && canDo(session, permKey, 'delete');
-        if (!hasV3 && !can(session, postPerm, 'view') && session.role !== 'admin') {
-          res.status(403).json({ error: 'Нет прав: нужны «Отменить проведение» и «Удалить»' }); return;
-        }
-      } else {
-        if (!canDo(session, permKey, 'delete') && !can(session, postPerm, 'view') && session.role !== 'admin') {
-          res.status(403).json({ error: 'Нет прав на пометку на удаление' }); return;
-        }
+      if (!allow(session, permKey, 'unpost', postPerm, 'view')) {
+        res.status(403).json({ error: 'Нет прав «Отменить проведение»' }); return;
       }
-      if (scopeOfAction(session, permKey, 'delete') === 'own' && String(doc.created_by_id ?? '') !== session.id) {
+      if (scopeOfAction(session, permKey, 'unpost') === 'own' && String(doc.created_by_id ?? '') !== session.id) {
         res.status(403).json({ error: 'Нет доступа к чужому документу' }); return;
       }
       if (doc.status === 'deleted') { res.status(409).json({ error: 'Уже помечен на удаление' }); return; }
 
       if (doc.status === 'posted') {
-        // Check shift is still open
         const { data: shift } = await supabase.from('crm_cash_shifts').select('id,status').eq('id', String(doc.shift_id)).maybeSingle();
         if (!shift || (shift as Row).status !== 'open') {
           res.status(409).json({ error: 'Смена уже закрыта (Z-отчёт). Оформите обратный документ' }); return;
         }
-        // Insert reverse movement
         const revType = kind === 'pko' ? 'out' : 'in';
         const revComment = `Отмена ${kind.toUpperCase()} № ${fmtNo(Number(doc.number ?? 0))}`;
         await supabase.from('crm_cash_movements').insert({
@@ -380,7 +371,39 @@ export function buildFinanceRouter(): Router {
       }
 
       await supabase.from('finance_cash_docs').update({ status: 'deleted', deleted_by: session.display_name, deleted_at: new Date().toISOString() }).eq('id', req.params.id);
-      await writeAudit('finance_cash_doc', req.params.id, 'deleted', session.display_name);
+      await writeAudit('finance_cash_doc', req.params.id, 'unposted', session.display_name);
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Delete (физическое удаление, только draft/deleted) ───────────────────────
+
+  r.delete('/kviz/api/finance/cash-docs/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      const { data: existing, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+      if (ge) {
+        { const tce = tableCheck(ge); if (tce) { res.status(503).json({ error: tce }); return; } }
+        res.status(ge.code === 'PGRST116' ? 404 : 500).json({ error: ge.message }); return;
+      }
+      const doc = existing as Row;
+      const kind = String(doc.kind);
+      const permKey = kind === 'pko' ? 'finance.pko' : 'finance.rko';
+      const postPerm = kind === 'pko' ? 'finance.pko_post' : 'finance.rko_post';
+      if (!allow(session, permKey, 'delete', postPerm, 'view')) {
+        res.status(403).json({ error: 'Нет прав «Удалить»' }); return;
+      }
+      if (scopeOfAction(session, permKey, 'delete') === 'own' && String(doc.created_by_id ?? '') !== session.id) {
+        res.status(403).json({ error: 'Нет доступа к чужому документу' }); return;
+      }
+      if (doc.status === 'posted') {
+        res.status(409).json({ error: 'Сначала «Отменить проведение», затем «Удалить»' }); return;
+      }
+      // Аудит с копией документа
+      try { await supabase.from('crm_audit_log').insert({ entity: 'finance_cash_doc', entity_id: req.params.id, action: 'hard_deleted', performed_by: session.display_name, branch_id: BRANCH_ID, payload: doc }); } catch { /* ignore */ }
+      const { error: de } = await supabase.from('finance_cash_docs').delete().eq('id', req.params.id).eq('branch_id', BRANCH_ID);
+      if (de) { res.status(500).json({ error: de.message }); return; }
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -400,7 +423,7 @@ export function buildFinanceRouter(): Router {
       const kind = String(doc.kind);
       const permKey = kind === 'pko' ? 'finance.pko' : 'finance.rko';
       const reqAction = req.query.format === 'xlsx' ? 'export' : 'print';
-      if (!canDo(session, permKey, reqAction) && !can(session, permKey, 'view') && session.role !== 'admin') {
+      if (!allow(session, permKey, reqAction, permKey, 'view')) {
         res.status(403).json({ error: 'Нет прав' }); return;
       }
 

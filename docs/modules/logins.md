@@ -60,6 +60,14 @@
 
 ## Сделано
 
+### 14.12.2026 · task 140.4.2 · Одно право = одно действие; охваты; исправлена скидка без права kassa.discounts
+
+**`src/http/auth.ts`** — `ownerFilterIds` возвращает `[session.id]` без подчинённых (scope 'own' = только себя). `allow()` используется вместо голого `canDo || can` там, где нужен v3+legacy fallback.
+
+**`src/http/crm.ts`** — импортирован `allow`; checkout: промокод больше не требует права `kassa.discounts` (только admin-скидка требует); добавлена функция `applyDiscountToItems` — распределяет скидку по non-deposit позициям пропорционально (остаток на последней). Перед вызовом `crm_checkout` RPC items получают поле `discount` → нет `PAYMENT_MISMATCH`.
+
+**`src/http/bp.ts`** — использованы хелперы `bpViewOfProcess`/`bpMaxViewScope` из задачи 140.4.1 для проверки доступа и охвата в `GET /bp/:process/cards` и `GET /bp/cards/:id`.
+
 ### 14.12.2026 · task 140.4.1 · Хотфикс: права v3 из таблицы не применяются
 
 **Причина:** `legacyPermsFromAccess` считала любое не-view действие как edit, поэтому выданная «Печать» давала «Изменить»; `can()` edit-fallback v3 смотрел только `create|edit|post`, поэтому `delete`/`unpost`/`status` не учитывались; смена кассы проверяла `kassa.shift.edit` (не `kassa.shift_open_close.create`); БП не фильтровал «Личное» и не читал права этапов; РКО/ПКО не писал `created_by_id`/`posted_by_id`, поэтому охват «Личное» был бесполезен; v3-ветка засасывала старые пары action/item.

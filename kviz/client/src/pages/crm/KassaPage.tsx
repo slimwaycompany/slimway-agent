@@ -292,7 +292,7 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
     else discount = Math.min(v, nonDepositTotal);
   }
   const total = subtotal - discount;
-  const paidTotal = payments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+  const paidTotal = payments.reduce((s, p) => s + (p.methodId ? Number(p.amount) || 0 : 0), 0);
   const remaining = total - paidTotal;
 
   function addPlan(plan: Plan) {
@@ -351,6 +351,8 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
   async function submit() {
     setErr(''); setSaving(true);
     if (cart.length === 0) { setErr('Корзина пуста'); setSaving(false); return; }
+    const noMethod = payments.some(p => Number(p.amount) > 0 && !p.methodId);
+    if (noMethod) { setErr('Выберите способ оплаты для каждой строки'); setSaving(false); return; }
     if (Math.abs(remaining) > 1) { setErr(`Сумма оплат (${fmtMoney(paidTotal)}) не совпадает с итогом (${fmtMoney(total)})`); setSaving(false); return; }
 
     const items = cart.map(it => {

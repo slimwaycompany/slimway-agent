@@ -5548,6 +5548,7 @@ function ClassesSection() {
     e.preventDefault(); setSaving(true); setErr('');
     const fd = new FormData(e.currentTarget);
     const body: Record<string, unknown> = {
+      'schedule.reschedule_days':       Number(fd.get('reschedule_days') ?? 0),
       'lessons.early_cancel_minutes':   Number(fd.get('early_cancel_minutes') || 12) * 60,
       'lessons.late_cancel_burns_session': fd.get('late_cancel_burns_session') === 'on',
       'lessons.no_show_burns_session':  fd.get('no_show_burns_session') === 'on',
@@ -5618,6 +5619,10 @@ function ClassesSection() {
             <div style={{ flex: 1, minWidth: 160 }}>
               <label style={S.label}>Порог продления (сеансов)</label>
               <input style={S.inp} name="renewal_sessions_left" type="number" min={0} max={20} defaultValue={v('labels.renewal_sessions_left', 2)} />
+            </div>
+            <div style={{ flex: 1, minWidth: 160 }}>
+              <label style={S.label}>Срок переноса без права (дн, 0 = только сегодня)</label>
+              <input style={S.inp} name="reschedule_days" type="number" min={0} max={30} defaultValue={v('schedule.reschedule_days', 0)} />
             </div>
           </div>
           <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>

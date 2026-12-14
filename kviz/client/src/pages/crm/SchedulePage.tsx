@@ -1771,7 +1771,7 @@ export default function SchedulePage() {
                                           <ContextMenu.SubContent style={{ background: 'var(--surface,#fff)', border: '1px solid var(--border,#e2e8f0)', borderRadius: 8, padding: 4, minWidth: 160, boxShadow: '0 4px 16px rgba(0,0,0,.12)', zIndex: 2001, fontFamily: "'Manrope',system-ui,sans-serif", fontSize: 13, color: 'var(--text,#1a202c)' }}>
                                             {(['booked','confirmed','attended','no_show','late_cancel'] as const).map(s => (
                                               <ContextMenu.Item key={s} style={{ ...SS.cmItem, fontWeight: b.status === s ? 700 : 400 }} onSelect={async () => {
-                                                const { ok, data: d } = await apiJ('POST', `/kviz/api/crm/schedule/bookings/${b.id}/status`, { status: s, only_this: true });
+                                                const { ok, data: d } = await apiJ('POST', `/kviz/api/crm/schedule/bookings/${b.id}/status`, { status: s, only_this: false });
                                                 if (ok) loadDay(date); else toast.error((d as { error: string }).error);
                                               }}>{STATUS_LABEL[s]}</ContextMenu.Item>
                                             ))}

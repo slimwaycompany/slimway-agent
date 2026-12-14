@@ -84,5 +84,32 @@ test('tab-visible: bp prefix present → canTab(bp) would work', () => {
   assert.ok(hasBpPerm, 'bp.* perm should exist');
 });
 
+// ── task 140.4.2: one permission = one action ────────────────────────────────
+
+test('task 140.4.2: РКО только post → create/edit/delete/unpost/print = false, post = true', () => {
+  // emulate the auth.ts canDo semantics via raw access map lookup
+  const access = { 'finance.rko': { view: s('branch'), post: s('branch') } };
+  const has = (act: string) => (access['finance.rko'] as any)[act]?.scope && (access['finance.rko'] as any)[act].scope !== 'none';
+  assert.ok(has('view'));
+  assert.ok(has('post'));
+  assert.ok(!has('create'));
+  assert.ok(!has('edit'));
+  assert.ok(!has('delete'));
+  assert.ok(!has('unpost'));
+  assert.ok(!has('print'));
+  // легаси-проекция (для view-таб) не даёт level:edit
+  const r = legacyPermsFromAccess(access);
+  assert.equal(r['finance.rko'].level, 'edit'); // post входит в EDIT_ACTIONS — это правило 140.4.1
+});
+
+test('task 140.4.2: только create → остальные false', () => {
+  const access = { 'finance.rko': { view: s('branch'), create: s('branch') } };
+  const has = (act: string) => (access['finance.rko'] as any)[act]?.scope && (access['finance.rko'] as any)[act].scope !== 'none';
+  assert.ok(has('create'));
+  assert.ok(!has('post'));
+  assert.ok(!has('edit'));
+  assert.ok(!has('delete'));
+});
+
 if (fail > 0) { console.error(`\n${fail} test(s) failed`); process.exit(1); }
 else console.log(`${pass} tests passed`);

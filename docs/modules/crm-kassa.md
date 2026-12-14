@@ -24,6 +24,16 @@
 
 ## Сделано
 
+### 14.12.2026 · task 140.4.2 · Промокод: скидка на сервере; способ оплаты обязателен
+
+**`src/http/crm.ts`** — `POST /kviz/api/crm/checkout`:
+- `discount_kind:'promo'` больше НЕ требует права `kassa.discounts` (только `'admin'`-скидка требует).
+- Добавлена `applyDiscountToItems(items, type, value)`: до вызова `crm_checkout` каждая non-deposit позиция получает поле `discount` (пропорционально, остаток на последней). Promo: сервер перепроверяет активность/лимиты кода и фильтрует позиции по `crm_promo_targets` если `applies_to_all=false`. Admin: применяет `admin_discount_type/value`. Это устраняет `PAYMENT_MISMATCH`.
+
+**`kviz/client/src/pages/crm/KassaPage.tsx`**:
+- `paidTotal` считает только строки с выбранным способом (раньше считал все, включая пустые методы — `✓ сходится` при незаполненной строке).
+- На `submit`: если строка с суммой > 0 и без метода → ошибка «Выберите способ оплаты».
+
 ### 14.12.2026 · task 140.4.1 · Права v3 на смене и в РКО/ПКО
 
 **Смена кассы** — `src/http/crm.ts`: эндпоинты `POST /kviz/api/crm/shifts`, `PATCH /shifts/:id/close`, `.../close-with-doc` теперь проверяют `canDo(session,'kassa.shift_open_close','create') || can(session,'kassa.shift','edit')` (legacy fallback). `kviz/client/src/pages/crm/KassaPage.tsx`: кнопки «Открыть смену» и «Закрыть смену» рисуются по тому же условию через `useCan` — без права кнопки нет, а API возвращает 403.
