@@ -67,10 +67,24 @@ export default function InBodyScanPage() {
       const phone = parsed.phone.replace(/\D/g, '');
       const clients = await fetch(`/kviz/api/measure/clients?q=${encodeURIComponent(phone)}`, { credentials: 'include' })
         .then(r2 => r2.json()).catch(() => []);
-      const found = Array.isArray(clients)
-        ? clients.find((c: { id?: string; source?: string }) => c.source === 'local' && c.id)
+      const withBodyClient = Array.isArray(clients)
+        ? clients.find((c: { id?: string }) => c.id)
         : null;
-      setSavedClient(found ? { id: found.id, name: found.name } : 'not_found');
+      const crmOnly = !withBodyClient && Array.isArray(clients)
+        ? clients.find((c: { source?: string; crm_client_id?: string }) => c.source === 'crm' && c.crm_client_id)
+        : null;
+      if (withBodyClient) {
+        setSavedClient({ id: withBodyClient.id, name: withBodyClient.name });
+      } else if (crmOnly) {
+        const pair = await fetch('/kviz/api/measure/clients', {
+          method: 'POST', credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ crm_client_id: crmOnly.crm_client_id }),
+        }).then(r2 => r2.json()).catch(() => null);
+        setSavedClient(pair?.id ? { id: pair.id, name: crmOnly.name } : 'not_found');
+      } else {
+        setSavedClient('not_found');
+      }
     } catch (e) { setSaveErr(String(e)); }
     finally { setSaving(false); }
   }

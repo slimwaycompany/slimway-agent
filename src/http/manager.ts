@@ -738,29 +738,39 @@ export function buildManagerRouter(): Router {
         byDigits.get(d)!.push(t);
       }
 
-      // Lookup names: body_clients first, then fitbase_clients_cache fallback
-      const digits = [...byDigits.keys()];
-      const [{ data: clients }, { data: fbClients }] = digits.length
+      // Lookup names: CRM first, then body_clients, then fitbase_clients_cache fallback
+      const digits = [...byDigits.keys()]; // 10-digit or 11-digit phone_digits from inbody_tests
+      // crm_clients.phone is 7XXXXXXXXXX (11 digits), so prepend '7' for 10-digit keys
+      const digits11 = digits.map(d => d.length === 10 ? '7' + d : d);
+      const [{ data: clients }, { data: fbClients }, { data: crmClients }] = digits.length
         ? await Promise.all([
-            supabase.from('body_clients').select('id,name,phone,phone_digits').in('phone_digits', digits),
+            supabase.from('body_clients').select('id,name,phone,phone_digits,crm_client_id').in('phone_digits', digits),
             supabase.from('fitbase_clients_cache').select('name,phone,phone_digits').in('phone_digits', digits),
+            supabase.from('crm_clients').select('id,full_name,phone').in('phone', digits11).eq('is_deleted', false),
           ])
-        : [{ data: [] }, { data: [] }];
-      type ClientRow = { id: string; name: string; phone: string | null; phone_digits: string };
+        : [{ data: [] }, { data: [] }, { data: [] }];
+      type ClientRow = { id: string; name: string; phone: string | null; phone_digits: string; crm_client_id: string | null };
       type FbRow = { name: string; phone: string | null; phone_digits: string };
+      type CrmRow = { id: string; full_name: string; phone: string | null };
       const clientByDigits = new Map((clients ?? [] as ClientRow[]).map((c: ClientRow) => [c.phone_digits, c]));
       const fbByDigits = new Map((fbClients ?? [] as FbRow[]).map((c: FbRow) => [c.phone_digits, c]));
+      // Map crm_clients by last 10 of their phone (to match inbody 10-digit keys)
+      const crmByDigits10 = new Map((crmClients ?? [] as CrmRow[]).map((c: CrmRow) => [c.phone ? c.phone.slice(-10) : null, c]).filter(([k]) => k !== null) as [string, CrmRow][]);
 
       const rows = [...byDigits.entries()].map(([d, ts]) => {
         const sorted = ts.sort((a, b) => a.tested_at.localeCompare(b.tested_at));
         const first = sorted[0], last = sorted[sorted.length - 1];
         const client = clientByDigits.get(d);
         const fb = fbByDigits.get(d);
+        const crmViaDigits = crmByDigits10.get(d.slice(-10));
+        // CRM client_id: from body_clients.crm_client_id, or direct CRM match
+        const crm_client_id = client?.crm_client_id ?? crmViaDigits?.id ?? null;
         return {
           phone_digits: d,
           client_id: client?.id ?? null,
-          name: client?.name ?? fb?.name ?? first.inbody_id,
-          phone: client?.phone ?? fb?.phone ?? first.phone,
+          crm_client_id,
+          name: crmViaDigits?.full_name ?? client?.name ?? fb?.name ?? first.inbody_id,
+          phone: client?.phone ?? (crmViaDigits?.phone ? '+' + crmViaDigits.phone : null) ?? fb?.phone ?? first.phone,
           count: sorted.length,
           first_date: first.tested_at?.slice(0,10),
           last_date:  last.tested_at?.slice(0,10),

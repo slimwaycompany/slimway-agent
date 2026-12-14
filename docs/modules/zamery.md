@@ -43,6 +43,16 @@
 - **Не сделано в задаче 34**: InBodyDialog full-screen на мобиле; bottom-sheet панель зоны в ClientPage — отложено.
 
 ## Сделано
+### 14.12.2026 · task 152 · Замеры и InBody на клиентах CRM
+
+- **`src/http/measure.ts`**: экспортирована `ensureBodyClientForCrm(crmClientId)` — ищет/создаёт пару `body_clients` для CRM-клиента (сначала по `crm_client_id`, затем `phone_digits`, затем `fitbase_client_id`, иначе новая запись); `crm_link_method='manual'` не трогает. `runClientsSync` теперь тоже экспортирована. `GET /measure/clients` возвращает `source:'crm'` строки из `crm_clients`; `POST /measure/clients` принимает `crm_client_id`.
+- **`src/http/crm.ts`**: после создания CRM-клиента — fire-and-forget `ensureBodyClientForCrm`; `runFitbaseImport` теперь: 1) вызывает `runClientsSync()` для обновления кэша, 2) читает `fitbase_clients_cache` и `crm_clients` через `fetchAll` (убран лимит 1000), 3) после batch-insert новых клиентов вызывает `batchEnsureBodyClients`. Эндпоинт `POST /crm/body-clients/backfill` (admin): `execute:false` = предпросмотр (by_phone/by_fitbase_id/new_records), `execute:true` = создание.
+- **`src/http/manager.ts`**: `GET /reports/inbody` ищет CRM-клиентов по 11-значному телефону, возвращает `crm_client_id` в каждой строке.
+- **`NewMeasurePage.tsx`**: `Client.source += 'crm'`, `crm_client_id` в интерфейсе; выбор CRM-строки создаёт пару через `POST /measure/clients {crm_client_id}`; «Новый клиент» создаёт сначала в CRM, затем пару замеров; бейдж «CRM».
+- **`InBodyScanPage.tsx`**: после сохранения скана ищет в результатах и CRM-пару, при находке создаёт `body_client` и переходит к карточке.
+- **`ReportsPage.tsx` (InBodySection)**: `IbRow += crm_client_id`; клик на строку с `crm_client_id` создаёт пару и навигирует; «не найден в базе» — только когда нет ни `client_id`, ни `crm_client_id`.
+- **`SettingsPage.tsx` (InBodySettingsSection)**: блок «Замеры для клиентов CRM» — предпросмотр и кнопка «Создать».
+
 ### 26.11.2026 · task 108Б · Интервал замеров из настроек метки
 - **`kviz/client/src/pages/crm/SettingsPage.tsx`** (`LabelsSection`): блок «Интервал замеров» — два числовых input (InBody и тело), сохраняются через `PATCH /crm/client-auto-labels/measure_inbody` и `.../measure_body` с `{ params: { days: N } }`.
 - **`kviz/client/src/pages/crm/ClientsPage.tsx`**: `timerLabel(lastIso, intervalDays=7)` — принимает интервал; при загрузке `ClientPopup` фетч `client-auto-labels` → `setInbodyInterval` / `setBodyInterval`; таймеры InBody и замеров используют свои интервалы.
@@ -160,6 +170,7 @@
 - **QR-парсер не читает**: норма мышц (smm_min/max, эталон 21.4–26.2), окружность живота (abdomen_circumference, не на листе 20.11). Пишутся `null`.
 
 ## Следующее
+- **14.12.2026 (Сергей, п.6 переезда) — собрано ТЗ 152** (`docs/tasks/152-zamery-inbody-on-crm-clients.md`): Замеры и InBody на клиентах CRM, пара body_clients при создании клиента, отчёт InBody кликается, импорт клиентов сначала обновляет кэш FB.
 - **09.12.2026 — Сергей:** навигация Замеров — выпадающим списком, как у Склада и БП (наведение/клик по вкладке → список разделов → клик → раздел на всю ширину).
 - **(01.12.2026, task 119 ч.10) Замеры/InBody ищут клиента по `body_clients` + `fitbase_clients_cache`, а не по `crm_clients`** — новый клиент CRM (без привязки к Fitbase) в Замерах не найдётся. После дня Х переключить поиск клиента на `crm_clients`.
 - **27.11.2026 — ФИНАЛЬНЫЙ ПЕРЕХОД С FITBASE (записано, ТЗ не собирать до «собирай»).** Одним пакетом перенести из Fitbase всё, что ещё живёт только там, и выключить синки с Fitbase: клиенты, визиты клиентов (в карточку), примерное расписание (в наше Расписание), покупки/абонементы, InBody и замеры, прочие синки. Общий список — `docs/QUEUE.md`, строка «Финальный переход». Здесь: **перенос всех InBody и замеров** из Fitbase.

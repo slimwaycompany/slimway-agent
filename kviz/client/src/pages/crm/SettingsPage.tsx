@@ -1262,6 +1262,12 @@ function InBodySettingsSection() {
   const [linkError, setLinkError]   = useState('');
   const [linkResult, setLinkResult] = useState<{ linked_by_fb: number; linked_by_phone: number } | null>(null);
 
+  // Backfill state
+  const [backfillPreview, setBackfillPreview] = useState<{ total: number; by_phone: number; by_fitbase_id: number; new_records: number } | null>(null);
+  const [backfillDone, setBackfillDone] = useState<{ processed: number } | null>(null);
+  const [backfillLoading, setBackfillLoading] = useState(false);
+  const [backfillError, setBackfillError] = useState('');
+
   // History import state
   const [hiJob, setHiJob]       = useState<HiJob | null>(null);
   const [hiError, setHiError]   = useState('');
@@ -1311,6 +1317,34 @@ function InBodySettingsSection() {
       hiTimerRef.current = setInterval(pollHiStatus, 2000);
       pollHiStatus();
     } catch { setHiError('Не удалось запустить импорт'); }
+  }
+
+  async function loadBackfillPreview() {
+    setBackfillLoading(true); setBackfillError(''); setBackfillPreview(null); setBackfillDone(null);
+    try {
+      const r = await fetch('/kviz/api/crm/body-clients/backfill', {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ execute: false }),
+      }).then(x => x.json());
+      if (r.error) { setBackfillError(r.error); return; }
+      setBackfillPreview(r);
+    } catch (e) { setBackfillError(String(e)); }
+    finally { setBackfillLoading(false); }
+  }
+
+  async function runBackfill() {
+    setBackfillLoading(true); setBackfillError('');
+    try {
+      const r = await fetch('/kviz/api/crm/body-clients/backfill', {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ execute: true }),
+      }).then(x => x.json());
+      if (r.error) { setBackfillError(r.error); return; }
+      setBackfillDone(r); setBackfillPreview(null);
+    } catch (e) { setBackfillError(String(e)); }
+    finally { setBackfillLoading(false); }
   }
 
   async function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
@@ -1506,6 +1540,37 @@ function InBodySettingsSection() {
             Только активные
           </button>
         </div>
+      </div>
+
+      {/* ── Создать замеры для клиентов CRM ─────────────────────────────── */}
+      <div style={SS.block}>
+        <div style={SS.title}>Замеры для клиентов CRM</div>
+        <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 12 }}>
+          Создаёт пары body_clients для клиентов CRM без замеров (по телефону, Fitbase ID или новые записи).
+        </div>
+        {backfillError && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 8 }}>{backfillError}</div>}
+        {backfillDone && (
+          <div style={{ background: 'var(--success-soft)', border: '1px solid var(--success)', borderRadius: 8, padding: '8px 14px', fontSize: 14, marginBottom: 12, color: 'var(--success)' }}>
+            ✓ Обработано: <b>{backfillDone.processed}</b>
+          </div>
+        )}
+        {backfillPreview && !backfillDone && (
+          <div style={{ marginBottom: 12 }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: 12 }}>
+              <tbody>
+                {([['По телефону', backfillPreview.by_phone], ['По Fitbase ID', backfillPreview.by_fitbase_id], ['Новых записей', backfillPreview.new_records], ['Итого', backfillPreview.total]] as [string, number][]).map(([l, v]) => (
+                  <tr key={l}><td style={SS.tblKey}>{l}</td><td style={SS.tblVal}>{v}</td></tr>
+                ))}
+              </tbody>
+            </table>
+            <button style={{ ...SS.btn, background: 'var(--primary)', color: 'var(--on-primary)' }} onClick={runBackfill} disabled={backfillLoading}>
+              {backfillLoading ? 'Создаём…' : `Создать (${backfillPreview.total})`}
+            </button>
+          </div>
+        )}
+        <button style={{ ...SS.btn, background: 'var(--surface-2)', color: 'var(--text)', border: '1px solid var(--border)' }} onClick={loadBackfillPreview} disabled={backfillLoading}>
+          {backfillLoading ? 'Загрузка…' : backfillPreview ? '↺ Обновить предпросмотр' : 'Предпросмотр'}
+        </button>
       </div>
     </div>
   );

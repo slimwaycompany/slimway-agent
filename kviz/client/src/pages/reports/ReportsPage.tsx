@@ -1172,7 +1172,7 @@ function ClientDetailPanel({ clientId, name, onClose }: { clientId: string; name
 // ── InBody section ────────────────────────────────────────────────────────────
 
 interface IbRow {
-  phone_digits: string; client_id: string | null; name: string; phone: string | null;
+  phone_digits: string; client_id: string | null; crm_client_id: string | null; name: string; phone: string | null;
   count: number; first_date: string; last_date: string;
   weight_delta: number | null; bfm_delta: number | null; smm_delta: number | null;
   score_first: number | null; score_last: number | null;
@@ -1182,6 +1182,21 @@ function InBodySection() {
   const navigate = useNavigate();
   const [rows, setRows]     = useState<IbRow[]>([]);
   const [totals, setTotals] = useState<{ tests: number; clients: number; bfm_lost: number; smm_gained: number } | null>(null);
+
+  async function handleRowClick(r: IbRow) {
+    if (r.client_id) {
+      navigate(`/reports/client/${r.client_id}`, { state: { fromReports: true } });
+    } else if (r.crm_client_id) {
+      try {
+        const res = await fetch('/kviz/api/measure/clients', {
+          method: 'POST', credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ crm_client_id: r.crm_client_id }),
+        }).then(x => x.json());
+        if (res.id) navigate(`/reports/client/${res.id}`, { state: { fromReports: true } });
+      } catch {}
+    }
+  }
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [period, setPeriod]  = useState<ReportPeriod>('all');
@@ -1255,12 +1270,12 @@ function InBodySection() {
             </tr></thead>
             <tbody>
               {filtered.map(r => (
-                <tr key={r.phone_digits} onClick={() => r.client_id && navigate(`/reports/client/${r.client_id}`, { state: { fromReports: true } })}
-                  style={{ borderBottom: '1px solid var(--border)', cursor: r.client_id ? 'pointer' : 'default' }}>
+                <tr key={r.phone_digits} onClick={() => handleRowClick(r)}
+                  style={{ borderBottom: '1px solid var(--border)', cursor: (r.client_id || r.crm_client_id) ? 'pointer' : 'default' }}>
                   <td style={{ padding: '5px 8px' }}>
-                    <div style={{ fontWeight: 600, color: r.client_id ? 'var(--accent)' : 'var(--text)' }}>{r.name}</div>
+                    <div style={{ fontWeight: 600, color: (r.client_id || r.crm_client_id) ? 'var(--accent)' : 'var(--text)' }}>{r.name}</div>
                     {r.phone && <div style={{ fontSize: 11, color: 'var(--text-3)' }}>{r.phone}</div>}
-                    {!r.client_id && <div style={{ fontSize: 10, color: 'var(--warning)' }}>не найден в базе</div>}
+                    {!r.client_id && !r.crm_client_id && <div style={{ fontSize: 10, color: 'var(--warning)' }}>не найден в базе</div>}
                   </td>
                   <td style={{ padding: '5px 8px', fontWeight: 700 }}>{r.count}</td>
                   <td style={{ padding: '5px 8px', color: 'var(--text-2)', whiteSpace: 'nowrap' }}>{r.first_date}</td>

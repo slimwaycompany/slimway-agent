@@ -25,7 +25,8 @@ interface Client {
   fitbase_client_id: number | null;
   name: string;
   phone: string | null;
-  source: 'measure' | 'fitbase';
+  source: 'measure' | 'fitbase' | 'crm';
+  crm_client_id?: string | null;
   measure_count: number;
   last_measured: string | null;
 }
@@ -113,9 +114,16 @@ export default function NewMeasurePage() {
     setShowDrop(false);
     setQuery(c.name);
     if (c.id) {
-      // existing body_client
       const data = await apiGet(`/api/measure/clients/${c.id}`);
       setSelectedClient(data);
+    } else if (c.source === 'crm' && c.crm_client_id) {
+      // CRM client without body_client pair → create pair
+      try {
+        const created = await apiPost('/api/measure/clients', { crm_client_id: c.crm_client_id });
+        if (created.error) { setSaveErr(created.error); return; }
+        const full = await apiGet(`/api/measure/clients/${created.id}`);
+        setSelectedClient(full);
+      } catch (e: unknown) { setSaveErr(String(e)); }
     } else {
       // fitbase-only → create body_client
       try {
@@ -152,18 +160,27 @@ export default function NewMeasurePage() {
     if (!newName.trim()) { setNewClientErr('Введите имя'); return; }
     if (!newPhone.trim()) { setNewClientErr('Введите телефон'); return; }
     try {
-      const created = await apiPost('/api/measure/clients', { name: newName.trim(), phone: newPhone.trim() });
-      const full = await apiGet(`/api/measure/clients/${created.id}`);
+      // Create in CRM first (defaults: gender=female)
+      const crmRes = await apiPost('/api/crm/clients', { full_name: newName.trim(), phone: newPhone.trim(), gender: 'female' });
+      let crmClientId: string;
+      if (crmRes.error) {
+        if (!String(crmRes.error).includes('уже существует')) { setNewClientErr(crmRes.error); return; }
+        // Phone already in CRM — find existing client
+        const matches: Client[] = await apiGet(`/api/measure/clients?q=${encodeURIComponent(newPhone.trim())}`);
+        const existing = Array.isArray(matches) ? matches.find(m => m.source === 'crm' && m.crm_client_id) : null;
+        if (!existing?.crm_client_id) { setNewClientErr('Клиент с таким телефоном уже есть в CRM'); return; }
+        crmClientId = existing.crm_client_id;
+      } else {
+        crmClientId = crmRes.id;
+      }
+      const bodyRes = await apiPost('/api/measure/clients', { crm_client_id: crmClientId });
+      if (bodyRes.error) { setNewClientErr(bodyRes.error); return; }
+      const full = await apiGet(`/api/measure/clients/${bodyRes.id}`);
       setSelectedClient(full);
       setNewClientMode(false);
       setQuery(full.name);
-    } catch (e: unknown) {
-      const body = e as { existing?: { id: string; name: string } };
-      if (body?.existing) {
-        setNewClientErr(`Клиент с этим телефоном уже есть: ${body.existing.name}`);
-      } else {
-        setNewClientErr(String(e));
-      }
+    } catch (e) {
+      setNewClientErr(String(e));
     }
   }
 
@@ -369,7 +386,7 @@ export default function NewMeasurePage() {
                 <div key={i} className="measure-dropdown-item" onClick={() => selectSuggestion(c)}>
                   <span style={{ fontWeight: 600 }}>{c.name}</span>
                   {c.phone && <span style={{ marginLeft: 8, color: 'var(--text-2)', fontSize: 13 }}>{fmtPhone(c.phone)}</span>}
-                  <span className={`measure-source-badge ${c.source}`}>{c.source === 'measure' ? 'Замеры' : 'Fitbase'}</span>
+                  <span className={`measure-source-badge ${c.source}`}>{c.source === 'measure' ? 'Замеры' : c.source === 'crm' ? 'CRM' : 'Fitbase'}</span>
                   {c.measure_count > 0 && <span style={{ marginLeft: 8, fontSize: 12, color: 'var(--text-3)' }}>замеров: {c.measure_count} · посл. {c.last_measured ? fmtDate(c.last_measured) : '—'}</span>}
                 </div>
               ))}
@@ -400,7 +417,7 @@ export default function NewMeasurePage() {
                     style={{ cursor: 'pointer', padding: '6px 8px', borderRadius: 6, display: 'flex', alignItems: 'center', gap: 8, background: 'var(--surface)', marginBottom: 4, border: '1px solid var(--border)' }}>
                     <span style={{ fontWeight: 600 }}>{c.name}</span>
                     {c.phone && <span style={{ color: 'var(--text-2)', fontSize: 13 }}>{fmtPhone(c.phone)}</span>}
-                    <span className={`measure-source-badge ${c.source}`}>{c.source === 'measure' ? 'Замеры' : 'Fitbase'}</span>
+                    <span className={`measure-source-badge ${c.source}`}>{c.source === 'measure' ? 'Замеры' : c.source === 'crm' ? 'CRM' : 'Fitbase'}</span>
                   </div>
                 ))}
               </div>

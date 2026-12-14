@@ -163,9 +163,94 @@ async function autoLinkClients(): Promise<number> {
   return linked;
 }
 
+// ── CRM → body_clients pairing ───────────────────────────────────────────────
+
+const BRANCH_ID_M = '00000000-0000-0000-0000-000000000001';
+
+export async function ensureBodyClientForCrm(
+  crmClientId: string,
+): Promise<{ id: string; created: boolean }> {
+  // 1. Already linked
+  const { data: linked } = await supabase.from('body_clients')
+    .select('id').eq('crm_client_id', crmClientId).maybeSingle();
+  if (linked?.id) return { id: linked.id as string, created: false };
+
+  // Load CRM client data
+  const { data: crm } = await supabase.from('crm_clients')
+    .select('id,full_name,phone,fitbase_client_id')
+    .eq('id', crmClientId).eq('is_deleted', false).maybeSingle();
+  if (!crm) throw new Error(`CRM-клиент не найден: ${crmClientId}`);
+
+  const crmPhone = crm.phone as string | null; // 7XXXXXXXXXX (11 digits)
+  const bodyPhone = crmPhone ? '+' + crmPhone : null; // +7XXXXXXXXXX for body_clients
+
+  // 2. Find by phone (last 10 digits match via phone_digits == crmPhone)
+  if (crmPhone) {
+    const { data: byPhone } = await supabase.from('body_clients')
+      .select('id,name,crm_client_id,crm_link_method')
+      .eq('phone_digits', crmPhone)  // body_clients.phone_digits is 7XXXXXXXXXX
+      .is('crm_client_id', null)
+      .neq('crm_link_method', 'manual');
+    if (byPhone && byPhone.length === 1) {
+      const bc = byPhone[0] as Record<string, unknown>;
+      await supabase.from('body_clients')
+        .update({ crm_client_id: crmClientId, crm_link_method: 'phone' })
+        .eq('id', bc.id);
+      return { id: bc.id as string, created: false };
+    }
+    if (byPhone && byPhone.length > 1) {
+      // Check none linked to other CRM client
+      const conflict = (byPhone as Record<string,unknown>[]).find(b => b.crm_client_id && b.crm_client_id !== crmClientId);
+      if (conflict) {
+        const { data: other } = await supabase.from('body_clients').select('name').eq('id', conflict.id).maybeSingle();
+        const name = (other as Record<string,unknown> | null)?.name ?? '?';
+        throw new Error(`Телефон уже привязан к клиенту ${name} в замерах`);
+      }
+    }
+    // Check conflict: phone used by body_clients linked to DIFFERENT crm client
+    const { data: occupied } = await supabase.from('body_clients')
+      .select('id,name,crm_client_id')
+      .eq('phone_digits', crmPhone)
+      .not('crm_client_id', 'is', null)
+      .neq('crm_client_id', crmClientId);
+    if (occupied && occupied.length > 0) {
+      const name = (occupied[0] as Record<string,unknown>).name ?? '?';
+      console.error(`[ensureBodyClient] phone conflict: crm=${crmClientId} occupied by body_client ${(occupied[0] as Record<string,unknown>).id} (crm_client_id=${(occupied[0] as Record<string,unknown>).crm_client_id}) name=${name}`);
+      throw new Error(`Телефон уже привязан к клиенту ${name} в замерах`);
+    }
+  }
+
+  // 3. Find by fitbase_client_id
+  const fitbaseId = crm.fitbase_client_id as number | null;
+  if (fitbaseId) {
+    const { data: byFit } = await supabase.from('body_clients')
+      .select('id').eq('fitbase_client_id', fitbaseId)
+      .is('crm_client_id', null)
+      .neq('crm_link_method', 'manual')
+      .maybeSingle();
+    if (byFit?.id) {
+      await supabase.from('body_clients')
+        .update({ crm_client_id: crmClientId, crm_link_method: 'fitbase_id' })
+        .eq('id', byFit.id);
+      return { id: byFit.id as string, created: false };
+    }
+  }
+
+  // 4. Create new body_clients record
+  const { data: created, error } = await supabase.from('body_clients').insert({
+    name: String(crm.full_name || '').trim(),
+    phone: bodyPhone,
+    fitbase_client_id: fitbaseId,
+    crm_client_id: crmClientId,
+    crm_link_method: 'phone',
+  }).select('id').single();
+  if (error) throw new Error(`Не удалось создать запись замеров: ${error.message}`);
+  return { id: (created as Record<string, unknown>).id as string, created: true };
+}
+
 // ── Shared sync logic ─────────────────────────────────────────────────────────
 
-async function runClientsSync(): Promise<{ ok: true; total: number; upserted: number; linked: number; pages: number; elapsed_ms: number; last_sync_at: string }> {
+export async function runClientsSync(): Promise<{ ok: true; total: number; upserted: number; linked: number; pages: number; elapsed_ms: number; last_sync_at: string }> {
   const startMs = Date.now();
   const clients = await paginateGet('/client', { page_size: FITBASE_PAGE_SIZE }, 'clients-sync');
   const pages   = Math.ceil(clients.length / FITBASE_PAGE_SIZE) || 1;
@@ -343,21 +428,41 @@ export function buildMeasureRouter(): Router {
       const digits = q.replace(/\D/g, '');
 
       const phoneFilter = digits.length >= 4 ? `,phone_digits.ilike.%${digits}%` : '';
-      const [bcRes, fcRes] = await Promise.all([
+      const crmPhoneFilter = digits.length >= 4 ? `,phone.ilike.%${digits}%` : '';
+      const [bcRes, fcRes, crmRes] = await Promise.all([
         supabase.from('body_clients')
-          .select('id, name, phone, fitbase_client_id, created_at')
+          .select('id, name, phone, phone_digits, fitbase_client_id, crm_client_id, created_at')
           .or(`name.ilike.%${q}%${phoneFilter}`)
           .limit(10),
         supabase.from('fitbase_clients_cache')
-          .select('fitbase_client_id, name, phone')
+          .select('fitbase_client_id, name, phone, phone_digits')
           .or(`name.ilike.%${q}%${phoneFilter}`)
+          .limit(10),
+        supabase.from('crm_clients')
+          .select('id, full_name, phone, fitbase_client_id')
+          .or(`full_name.ilike.%${q}%${crmPhoneFilter}`)
+          .eq('is_deleted', false)
+          .eq('branch_id', BRANCH_ID_M)
           .limit(10),
       ]);
 
       const bc = (bcRes.data || []) as Meas[];
       const fc = (fcRes.data || []) as Meas[];
+      const crm = (crmRes.data || []) as Meas[];
 
-      const bcIds = bc.map(c => c.id as string).filter(Boolean);
+      // Load body_clients paired with found CRM clients
+      const crmIds = crm.map(c => c.id as string).filter(Boolean);
+      const pairedMap = new Map<string, string>(); // crm_client_id → body_client_id
+      if (crmIds.length > 0) {
+        const { data: paired } = await supabase.from('body_clients')
+          .select('id, crm_client_id').in('crm_client_id', crmIds);
+        for (const p of (paired || []) as Meas[]) {
+          pairedMap.set(String(p.crm_client_id), String(p.id));
+        }
+      }
+
+      // Load measurement counts for known body_clients
+      const bcIds = [...bc.map(c => c.id as string), ...Array.from(pairedMap.values())].filter(Boolean);
       const countMap: Record<string, number> = {};
       const lastMap: Record<string, string> = {};
 
@@ -373,20 +478,49 @@ export function buildMeasureRouter(): Router {
       }
 
       const results: Meas[] = [];
+      // Track seen phones and fitbase ids to deduplicate
       const seenFbIds = new Set<number>();
+      const seenPhones = new Set<string>(); // 11-digit phone_digits
 
-      for (const c of bc) {
+      // CRM clients first
+      for (const c of crm) {
+        const bodyId = pairedMap.get(String(c.id)) || null;
+        const ph11 = c.phone as string | null; // 7XXXXXXXXXX
+        if (ph11) seenPhones.add(ph11);
         if (c.fitbase_client_id) seenFbIds.add(Number(c.fitbase_client_id));
         results.push({
+          id: bodyId,
+          crm_client_id: c.id,
+          name: c.full_name, phone: ph11 ? '+' + ph11 : null,
+          fitbase_client_id: c.fitbase_client_id,
+          source: 'crm',
+          measure_count: bodyId ? (countMap[bodyId] || 0) : 0,
+          last_measured: bodyId ? (lastMap[bodyId] || null) : null,
+        });
+      }
+
+      // body_clients (not already shown via CRM)
+      for (const c of bc) {
+        const ph11 = c.phone_digits as string | null;
+        if (ph11 && seenPhones.has(ph11)) continue; // already in CRM row
+        if (c.crm_client_id && crmIds.includes(String(c.crm_client_id))) continue;
+        if (c.fitbase_client_id) seenFbIds.add(Number(c.fitbase_client_id));
+        if (ph11) seenPhones.add(ph11);
+        results.push({
           id: c.id, name: c.name, phone: c.phone, fitbase_client_id: c.fitbase_client_id,
+          crm_client_id: c.crm_client_id || null,
           source: 'measure',
           measure_count: countMap[String(c.id)] || 0,
           last_measured: lastMap[String(c.id)] || null,
         });
       }
+
+      // Fitbase cache (not already shown)
       for (const c of fc) {
         if (seenFbIds.has(Number(c.fitbase_client_id))) continue;
-        results.push({ id: null, fitbase_client_id: c.fitbase_client_id, name: c.name, phone: c.phone, source: 'fitbase', measure_count: 0, last_measured: null });
+        const ph11 = c.phone_digits as string | null;
+        if (ph11 && seenPhones.has(ph11)) continue;
+        results.push({ id: null, crm_client_id: null, fitbase_client_id: c.fitbase_client_id, name: c.name, phone: c.phone, source: 'fitbase', measure_count: 0, last_measured: null });
       }
 
       res.json(results.slice(0, 15));
@@ -394,7 +528,18 @@ export function buildMeasureRouter(): Router {
   });
 
   r.post('/kviz/api/measure/clients', async (req, res) => {
-    const { name, phone: rawPhone, fitbase_client_id } = req.body as Record<string, unknown>;
+    const { name, phone: rawPhone, fitbase_client_id, crm_client_id } = req.body as Record<string, unknown>;
+
+    // If crm_client_id passed → ensure pair via shared function
+    if (crm_client_id) {
+      try {
+        const result = await ensureBodyClientForCrm(String(crm_client_id));
+        const { data: full } = await supabase.from('body_clients').select('*').eq('id', result.id).single();
+        res.json(full);
+      } catch (e) { res.status(400).json({ error: String(e) }); }
+      return;
+    }
+
     const n = String(name || '').trim();
     if (!n) { res.status(400).json({ error: 'name обязателен' }); return; }
     const phone = rawPhone ? normalizePhone(String(rawPhone)) : null;

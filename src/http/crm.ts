@@ -4,6 +4,8 @@ import bcrypt from 'bcryptjs';
 import { supabase } from '../db/supabase';
 import { getSession, requireAuth, requireAdmin, getSessionWithPerms, can, canDo, requirePerm, seeAll, windowSecret } from './auth';
 import { startHistoryImport, runFitbaseHistoryImport, getHistoryImportJob, linkBodyClients, getLinkStats } from '../jobs/fitbaseHistoryImport';
+import { ensureBodyClientForCrm, runClientsSync } from './measure';
+import { fetchAll } from './metrics';
 import { startBookingsImport, runBookingsImport, getBookingsImportJob, resetBookingsCheckpoint } from '../jobs/fitbaseBookingsImport';
 import { batchAutoLabelsForDay, batchAutoLabelsToday } from '../core/clientAutoLabels';
 import type { ClientExtraData } from '../core/clientAutoLabels';
@@ -490,31 +492,112 @@ export async function importOneFitbaseClient(fitbaseClientId: number, actor = 'f
   return (newRow as { id: string }).id;
 }
 
+async function batchEnsureBodyClients(crmClientIds: string[]): Promise<void> {
+  if (!crmClientIds.length) return;
+  // 1. Load crm_clients data
+  const crmClients = await fetchAll((off, lim) =>
+    supabase.from('crm_clients').select('id,full_name,phone,fitbase_client_id')
+      .in('id', crmClientIds).range(off, off + lim - 1),
+  ) as Record<string,unknown>[];
+
+  // 2. Load already-linked body_clients
+  const { data: linked } = await supabase.from('body_clients')
+    .select('id,crm_client_id,phone_digits,fitbase_client_id')
+    .in('crm_client_id', crmClientIds);
+  const linkedByCrm = new Map((linked || []).map((b: Record<string,unknown>) => [String(b.crm_client_id), b]));
+
+  // 3. Load body_clients by phone and by fitbase_id for unlinked
+  const unlinked = crmClients.filter(c => !linkedByCrm.has(String(c.id)));
+  if (!unlinked.length) return;
+
+  const phones = unlinked.map(c => c.phone as string | null).filter(Boolean) as string[];
+  const fitIds = unlinked.map(c => c.fitbase_client_id as number | null).filter(Boolean) as number[];
+
+  const [byPhoneRes, byFitRes] = await Promise.all([
+    phones.length ? supabase.from('body_clients').select('id,phone_digits,crm_client_id,crm_link_method').in('phone_digits', phones).is('crm_client_id', null).neq('crm_link_method', 'manual') : Promise.resolve({ data: [] }),
+    fitIds.length ? supabase.from('body_clients').select('id,fitbase_client_id,crm_client_id,crm_link_method').in('fitbase_client_id', fitIds).is('crm_client_id', null).neq('crm_link_method', 'manual') : Promise.resolve({ data: [] }),
+  ]);
+
+  const bcByPhone = new Map((byPhoneRes.data || []).map((b: Record<string,unknown>) => [String(b.phone_digits), b]));
+  const bcByFit   = new Map((byFitRes.data   || []).map((b: Record<string,unknown>) => [Number(b.fitbase_client_id), b]));
+
+  for (const crm of unlinked) {
+    const crmId = String(crm.id);
+    const crmPhone = crm.phone as string | null; // 7XXXXXXXXXX
+    const fitId = crm.fitbase_client_id as number | null;
+
+    let bcId: string | null = null;
+    let method: 'phone' | 'fitbase_id' | null = null;
+
+    if (crmPhone && bcByPhone.has(crmPhone)) {
+      const b = bcByPhone.get(crmPhone)!;
+      bcId = String(b.id); method = 'phone';
+    } else if (fitId && bcByFit.has(fitId)) {
+      const b = bcByFit.get(fitId)!;
+      bcId = String(b.id); method = 'fitbase_id';
+    }
+
+    if (bcId && method) {
+      await supabase.from('body_clients').update({ crm_client_id: crmId, crm_link_method: method }).eq('id', bcId);
+    } else {
+      // Create new body_clients record
+      const { error: insErr } = await supabase.from('body_clients').insert({
+        name: String(crm.full_name || '').trim(),
+        phone: crmPhone ? '+' + crmPhone : null,
+        fitbase_client_id: fitId,
+        crm_client_id: crmId,
+        crm_link_method: 'phone',
+      });
+      if (insErr) console.error('[batchEnsureBodyClients] insert error:', insErr.message);
+    }
+  }
+}
+
 async function runFitbaseImport(): Promise<void> {
   const job = fitbaseImportJob!;
+  let cacheSyncWarning: string | undefined;
   try {
-    // Refresh fitbase_clients_cache before import
-    const { data: cache } = await supabase.from('fitbase_clients_cache').select('fitbase_client_id,phone,name').limit(10000);
-    job.total = (cache || []).length;
+    // Step 1: refresh fitbase_clients_cache from Fitbase API
+    job.status = 'running';
+    try {
+      await runClientsSync();
+    } catch (syncErr) {
+      cacheSyncWarning = String(syncErr);
+      console.error('[import] Fitbase sync failed, using stale cache:', syncErr);
+    }
 
-    const { data: existing } = await supabase.from('crm_clients')
-      .select('id,fitbase_client_id,phone').eq('is_deleted', false).limit(10000);
+    // Step 2: read cache (paginated — Supabase max 1000/request)
+    const cache = await fetchAll((off, lim) =>
+      supabase.from('fitbase_clients_cache')
+        .select('fitbase_client_id,phone,name')
+        .range(off, off + lim - 1),
+    ) as Record<string, unknown>[];
+    job.total = cache.length;
+
+    const existing = await fetchAll((off, lim) =>
+      supabase.from('crm_clients')
+        .select('id,fitbase_client_id,phone')
+        .eq('is_deleted', false)
+        .range(off, off + lim - 1),
+    ) as Record<string, unknown>[];
     const byFitId = new Map<string, string>();
     const byPhone = new Map<string, { id: string; fitbase_client_id: string | null }>();
     const existingPhones = new Set<string>();
-    for (const c of existing || []) {
-      if (c.fitbase_client_id) byFitId.set(String(c.fitbase_client_id), c.id);
+    for (const c of existing) {
+      if (c.fitbase_client_id) byFitId.set(String(c.fitbase_client_id), String(c.id));
       if (c.phone) {
-        existingPhones.add(c.phone);
-        byPhone.set(c.phone, { id: c.id, fitbase_client_id: c.fitbase_client_id ?? null });
+        const ph = String(c.phone);
+        existingPhones.add(ph);
+        byPhone.set(ph, { id: String(c.id), fitbase_client_id: c.fitbase_client_id ? String(c.fitbase_client_id) : null });
       }
     }
 
     const toInsert: Record<string, unknown>[] = [];
-    for (const c of cache || []) {
+    const newClientIds: string[] = [];
+    for (const c of cache) {
       const fitId = String(c.fitbase_client_id || '');
       const fullName = String(c.name || '').trim();
-      const phone = c.phone ? (normalizePhone(c.phone) ?? null) : null;
+      const phone = c.phone ? (normalizePhone(String(c.phone)) ?? null) : null;
       if (!fullName) {
         job.skipped++; job.processed++;
         if (job.errors.length < 20) job.errors.push(`${fitId}: пустое имя`);
@@ -551,16 +634,24 @@ async function runFitbaseImport(): Promise<void> {
     // Batch insert (100 at a time to stay within memory and Supabase limits)
     for (let i = 0; i < toInsert.length; i += 100) {
       const batch = toInsert.slice(i, i + 100);
-      const { error } = await supabase.from('crm_clients').insert(batch);
+      const { error, data: inserted } = await supabase.from('crm_clients').insert(batch).select('id');
       if (error) {
         job.skipped += batch.length;
         if (job.errors.length < 20) job.errors.push(error.message);
       } else {
         job.added += batch.length;
+        for (const r of inserted || []) newClientIds.push(String((r as Record<string,unknown>).id));
       }
       job.processed += batch.length;
     }
+
+    // Batch-create body_clients pairs for new CRM clients
+    if (newClientIds.length > 0) {
+      await batchEnsureBodyClients(newClientIds);
+    }
+
     job.status = 'done';
+    if (cacheSyncWarning) job.errors.unshift(`⚠ Кэш Fitbase не обновлён: ${cacheSyncWarning}`);
   } catch (e) {
     job.status = 'error';
     if (job.errors.length < 20) job.errors.push(String(e));
@@ -1953,6 +2044,8 @@ export function buildCrmRouter(): Router {
       if (error) { res.status(500).json({ error: error.message }); return; }
       await writeAudit('client', data.id, 'create', session.display_name);
       res.json(data);
+      // Fire-and-forget: create body_clients pair for new CRM client
+      ensureBodyClientForCrm(data.id).catch(e => console.error('[crm] ensureBodyClient on create:', e));
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -4900,6 +4993,49 @@ export function buildCrmRouter(): Router {
         .eq('id', Number(req.params.id));
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // Backfill: create/link body_clients pairs for all CRM clients that don't have one
+  r.post('/kviz/api/crm/body-clients/backfill', async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    try {
+      const execute = (req.body as Record<string, unknown>).execute === true;
+
+      // Find all crm_clients without a body_clients pair
+      const allCrm = await fetchAll((off, lim) =>
+        supabase.from('crm_clients').select('id,full_name,phone,fitbase_client_id')
+          .eq('is_deleted', false).eq('branch_id', BRANCH_ID).range(off, off + lim - 1),
+      ) as Record<string, unknown>[];
+
+      const { data: linked } = await supabase.from('body_clients')
+        .select('crm_client_id').not('crm_client_id', 'is', null);
+      const linkedIds = new Set((linked || []).map((b: Record<string,unknown>) => String(b.crm_client_id)));
+
+      const unlinked = allCrm.filter(c => !linkedIds.has(String(c.id)));
+
+      if (!execute) {
+        // Preview only
+        const phones = unlinked.map(c => c.phone as string | null).filter(Boolean) as string[];
+        const fitIds = unlinked.map(c => c.fitbase_client_id as number | null).filter(Boolean) as number[];
+        const [byPhone, byFit] = await Promise.all([
+          phones.length ? supabase.from('body_clients').select('id,phone_digits').in('phone_digits', phones).is('crm_client_id', null).neq('crm_link_method', 'manual') : Promise.resolve({ data: [] }),
+          fitIds.length ? supabase.from('body_clients').select('id,fitbase_client_id').in('fitbase_client_id', fitIds).is('crm_client_id', null).neq('crm_link_method', 'manual') : Promise.resolve({ data: [] }),
+        ]);
+        const matchedPhones = new Set((byPhone.data || []).map((b: Record<string,unknown>) => String(b.phone_digits)));
+        const matchedFits   = new Set((byFit.data   || []).map((b: Record<string,unknown>) => Number(b.fitbase_client_id)));
+        let byPhoneCount = 0, byFitCount = 0, newCount = 0;
+        for (const c of unlinked) {
+          if (c.phone && matchedPhones.has(String(c.phone))) byPhoneCount++;
+          else if (c.fitbase_client_id && matchedFits.has(Number(c.fitbase_client_id))) byFitCount++;
+          else newCount++;
+        }
+        res.json({ execute: false, total: unlinked.length, by_phone: byPhoneCount, by_fitbase_id: byFitCount, new_records: newCount });
+        return;
+      }
+
+      await batchEnsureBodyClients(unlinked.map(c => String(c.id)));
+      res.json({ execute: true, processed: unlinked.length });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
