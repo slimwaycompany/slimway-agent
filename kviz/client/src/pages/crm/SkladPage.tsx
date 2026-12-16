@@ -6,7 +6,6 @@ import { toast } from '../../lib/toast';
 import { transferDocHtml } from '../../lib/print/transferDocHtml';
 import { writeoffActHtml } from '../../lib/print/writeoffActHtml';
 import { receiptDocHtml } from '../../lib/print/receiptDocHtml';
-import { surplusActHtml } from '../../lib/print/surplusActHtml';
 import { repriceActHtml } from '../../lib/print/repriceActHtml';
 
 type Warehouse = { id: string; code: string; kind: string; name: string; sort: number; label: string };
@@ -15,18 +14,17 @@ type SkladDoc = { id: string; kind: string; number: string; doc_date: string; st
 type DocLine = { id?: string; product_id: string; product_name?: string; qty: number; price_in?: number | null; price_out?: number | null; price_new?: number | null; unit?: string };
 
 const KIND_LABEL: Record<string, string> = {
-  receipt: 'Поступление', transfer: 'Перемещение', surplus: 'Оприходование',
+  receipt: 'Поступление', transfer: 'Перемещение',
   writeoff: 'Списание', reprice: 'Переоценка', branch_transfer: 'Межфилиальное',
 };
 const KIND_PREFIX: Record<string, string> = {
-  receipt: 'ПС', transfer: 'ПМ', surplus: 'ОП', writeoff: 'СП', reprice: 'ПЦ', branch_transfer: 'МФ',
+  receipt: 'ПС', transfer: 'ПМ', writeoff: 'СП', reprice: 'ПЦ', branch_transfer: 'МФ',
 };
 const STATUS_LABEL: Record<string, string> = { draft: 'Черновик', posted: 'Проведён', deleted: 'Помечен на удаление' };
 
 const SECTIONS = [
   { key: 'receipt', label: 'Поступление' },
   { key: 'transfer', label: 'Перемещение' },
-  { key: 'surplus', label: 'Оприходование' },
   { key: 'writeoff', label: 'Списание' },
   { key: 'reprice', label: 'Переоценка' },
   { key: 'branch_transfer', label: 'Межфилиальное', stub: true },
@@ -74,7 +72,7 @@ function buildPrintHtml(full: FullDoc, kind: string, warehouses: Warehouse[]): s
     });
   }
   if (kind === 'writeoff') {
-    const whLabel = warehouses.find(w => w.code === '0097')?.label ?? 'К списанию';
+    const whLabel = warehouses.find(w => w.id === full.wh_id)?.label ?? warehouses.find(w => w.kind === 'writeoff')?.label ?? 'К списанию';
     return writeoffActHtml({
       number: String(full.number), doc_date: String(full.doc_date), created_by: String(full.created_by ?? ''),
       wh_label: whLabel, reason: String(full.reason ?? full.comment ?? ''),
@@ -83,20 +81,10 @@ function buildPrintHtml(full: FullDoc, kind: string, warehouses: Warehouse[]): s
     });
   }
   if (kind === 'receipt') {
-    const whLabel = warehouses.find(w => w.code === '0092')?.label ?? 'Запасы';
+    const whLabel = warehouses.find(w => w.id === full.wh_id)?.label ?? warehouses.find(w => w.kind === 'stock')?.label ?? 'Запасы';
     return receiptDocHtml({
       number: String(full.number), doc_date: String(full.doc_date), created_at: full.created_at as string | undefined,
       created_by: String(full.created_by ?? ''), wh_label: whLabel, comment: full.comment as string | null,
-      org_name: orgName, org_address: orgAddress, org_bin: orgBin,
-      lines: lines.map(l => ({ barcode: l.barcode != null ? String(l.barcode) : null, name: String(l.name ?? ''), nomenclature: l.nomenclature != null ? String(l.nomenclature) : null, qty: Number(l.qty), price: l.price_in != null ? Number(l.price_in) : null, unit: l.unit != null ? String(l.unit) : null })),
-    });
-  }
-  if (kind === 'surplus') {
-    const whLabel = warehouses.find(w => w.code === '0092')?.label ?? 'Запасы';
-    return surplusActHtml({
-      number: String(full.number), doc_date: String(full.doc_date),
-      created_by: String(full.created_by ?? ''), wh_label: whLabel,
-      reason: String(full.reason ?? full.comment ?? ''),
       org_name: orgName, org_address: orgAddress, org_bin: orgBin,
       lines: lines.map(l => ({ barcode: l.barcode != null ? String(l.barcode) : null, name: String(l.name ?? ''), nomenclature: l.nomenclature != null ? String(l.nomenclature) : null, qty: Number(l.qty), price: l.price_in != null ? Number(l.price_in) : null, unit: l.unit != null ? String(l.unit) : null })),
     });
@@ -125,6 +113,9 @@ function Journal({ kind, warehouses, canPost, canDelete, onNew }: {
   const [dateTo, setDateTo] = useState(to);
   const [q, setQ] = useState('');
   const [showDeleted, setShowDeleted] = useState(false);
+  const [filterWh, setFilterWh] = useState('');
+  const [filterStatus, setFilterStatus] = useState('');
+  const [filterAuthor, setFilterAuthor] = useState('');
   const [docs, setDocs] = useState<SkladDoc[]>([]);
   const [loading, setLoading] = useState(false);
   const [openDoc, setOpenDoc] = useState<string | null>(null);
@@ -133,13 +124,17 @@ function Journal({ kind, warehouses, canPost, canDelete, onNew }: {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const data = await apiGet(`/api/sklad/docs?kind=${kind}&from=${dateFrom}&to=${dateTo}&q=${encodeURIComponent(q)}&deleted=${showDeleted ? 1 : 0}`);
+    let url = `/api/sklad/docs?kind=${kind}&from=${dateFrom}&to=${dateTo}&q=${encodeURIComponent(q)}&deleted=${showDeleted ? 1 : 0}`;
+    if (filterWh) url += `&warehouse_id=${encodeURIComponent(filterWh)}`;
+    if (filterStatus) url += `&status=${encodeURIComponent(filterStatus)}`;
+    if (filterAuthor) url += `&created_by=${encodeURIComponent(filterAuthor)}`;
+    const data = await apiGet(url);
     setLoading(false);
     if (Array.isArray(data)) setDocs(data);
     else if (data?.error) toast.error(data.error);
-  }, [kind, dateFrom, dateTo, q, showDeleted]);
+  }, [kind, dateFrom, dateTo, q, showDeleted, filterWh, filterStatus, filterAuthor]);
 
-  const canPrintKind = kind === 'transfer' || kind === 'writeoff' || kind === 'receipt' || kind === 'surplus' || kind === 'reprice';
+  const canPrintKind = kind === 'transfer' || kind === 'writeoff' || kind === 'receipt' || kind === 'reprice';
   async function printDoc(docId: string, e: React.MouseEvent) {
     e.stopPropagation();
     const full = await apiGet(`/api/sklad/docs/${docId}`);
@@ -173,6 +168,17 @@ function Journal({ kind, warehouses, canPost, canDelete, onNew }: {
           <span style={{ color: 'var(--text-2)', fontSize: 13 }}>—</span>
           <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} style={inp} />
           <input placeholder="Поиск" value={q} onChange={e => setQ(e.target.value)} style={{ ...inp, width: 140 }} />
+          <select value={filterWh} onChange={e => setFilterWh(e.target.value)} style={{ ...inp, width: 150 }}>
+            <option value="">Все склады</option>
+            {warehouses.map(w => <option key={w.id} value={w.id}>{w.label}</option>)}
+          </select>
+          <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)} style={{ ...inp, width: 130 }}>
+            <option value="">Все статусы</option>
+            <option value="draft">Черновик</option>
+            <option value="posted">Проведён</option>
+            <option value="deleted">Помечен</option>
+          </select>
+          <input placeholder="Автор" value={filterAuthor} onChange={e => setFilterAuthor(e.target.value)} style={{ ...inp, width: 120 }} />
           <label style={{ fontSize: 12, color: 'var(--text-2)', display: 'flex', gap: 4, alignItems: 'center', cursor: 'pointer' }}>
             <input type="checkbox" checked={showDeleted} onChange={e => setShowDeleted(e.target.checked)} /> Помеченные
           </label>
@@ -243,7 +249,14 @@ function DocForm({ docId, kind, warehouses, canPost, canDelete, onClose }: {
   onClose: () => void;
 }) {
   const { printHtml, iframe: printIframe } = usePrintDoc();
-  const [doc, setDoc] = useState<Partial<SkladDoc>>({ kind, doc_date: new Date().toISOString().slice(0, 10) });
+  const [doc, setDoc] = useState<Partial<SkladDoc>>(() => {
+    const base: Partial<SkladDoc> = { kind, doc_date: new Date().toISOString().slice(0, 10) };
+    if (!docId) {
+      if (kind === 'receipt') base.wh_id = warehouses.find(w => w.kind === 'stock')?.id ?? '';
+      if (kind === 'writeoff') base.wh_id = warehouses.find(w => w.kind === 'writeoff')?.id ?? '';
+    }
+    return base;
+  });
   const [lines, setLines] = useState<DocLine[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [stockMap, setStockMap] = useState<Map<string, Record<string, number>>>(new Map());
@@ -300,7 +313,6 @@ function DocForm({ docId, kind, warehouses, canPost, canDelete, onClose }: {
     if (kind === 'transfer' && doc.wh_from_id === doc.wh_to_id) { setErr('Склад источника и назначения совпадают'); return false; }
     if (kind === 'transfer' && !doc.comment?.trim()) { setErr('Комментарий обязателен для перемещения'); return false; }
     if (kind === 'writeoff' && !doc.comment?.trim()) { setErr('Причина обязательна для списания'); return false; }
-    if (kind === 'surplus' && !doc.comment?.trim()) { setErr('Основание обязательно для оприходования'); return false; }
     if (!lines.length) { setErr('Добавьте хотя бы одну строку'); return false; }
     for (const l of lines) {
       if (!l.product_id) { setErr('Выберите товар в строке'); return false; }
@@ -331,12 +343,11 @@ function DocForm({ docId, kind, warehouses, canPost, canDelete, onClose }: {
     if (!p) { setLine(i, { product_id: pid }); return; }
     const patch: Partial<DocLine> = { product_id: pid, product_name: p.name, unit: p.unit ?? 'шт' };
     if (kind === 'receipt') { patch.price_in = p.purchase_price ?? undefined; patch.price_out = p.retail_price ?? undefined; }
-    if (kind === 'surplus') { patch.price_in = p.purchase_price ?? undefined; patch.price_out = p.retail_price ?? undefined; }
     if (kind === 'reprice') patch.price_out = p.retail_price ?? undefined;
     setLine(i, patch);
   }
 
-  const srcWh = kind === 'transfer' ? warehouses.find(w => w.id === doc.wh_from_id) : kind === 'writeoff' ? warehouses.find(w => w.code === '0097') : kind === 'receipt' || kind === 'surplus' ? warehouses.find(w => w.code === '0092') : undefined;
+  const srcWh = kind === 'transfer' ? warehouses.find(w => w.id === doc.wh_from_id) : (kind === 'writeoff' || kind === 'receipt') ? warehouses.find(w => w.id === doc.wh_id) : undefined;
 
   if (loading) return <div style={{ padding: 32, color: 'var(--text-2)' }}>Загрузка…</div>;
 
@@ -364,18 +375,19 @@ function DocForm({ docId, kind, warehouses, canPost, canDelete, onClose }: {
           <input type="date" value={doc.doc_date ?? ''} disabled={isReadOnly} onChange={e => setDoc(d => ({ ...d, doc_date: e.target.value }))} style={{ ...inp, width: 140 }} />
         </label>
         {kind === 'receipt' && (
-          <label style={fldLabel}>Склад
-            <input value={warehouses.find(w => w.code === '0092')?.label ?? '0092'} disabled style={{ ...inp, width: 220 }} />
-          </label>
-        )}
-        {kind === 'surplus' && (
-          <label style={fldLabel}>Склад
-            <input value={warehouses.find(w => w.code === '0092')?.label ?? '0092'} disabled style={{ ...inp, width: 220 }} />
+          <label style={fldLabel}>На склад
+            <select value={doc.wh_id ?? ''} disabled={isReadOnly} onChange={e => setDoc(d => ({ ...d, wh_id: e.target.value }))} style={{ ...inp, width: 220 }}>
+              <option value="">— выбрать —</option>
+              {warehouses.map(w => <option key={w.id} value={w.id}>{w.label}</option>)}
+            </select>
           </label>
         )}
         {kind === 'writeoff' && (<>
-          <label style={fldLabel}>Склад
-            <input value={warehouses.find(w => w.code === '0097')?.label ?? '0097'} disabled style={{ ...inp, width: 220 }} />
+          <label style={fldLabel}>Со склада
+            <select value={doc.wh_id ?? ''} disabled={isReadOnly} onChange={e => setDoc(d => ({ ...d, wh_id: e.target.value }))} style={{ ...inp, width: 220 }}>
+              <option value="">— выбрать —</option>
+              {warehouses.map(w => <option key={w.id} value={w.id}>{w.label}</option>)}
+            </select>
           </label>
           <label style={{ ...fldLabel, flex: 1, minWidth: 200 }}>Причина *
             <input value={doc.comment ?? ''} disabled={isReadOnly} placeholder="Причина списания" onChange={e => setDoc(d => ({ ...d, comment: e.target.value }))} style={{ ...inp, width: '100%' }} />
@@ -401,11 +413,6 @@ function DocForm({ docId, kind, warehouses, canPost, canDelete, onClose }: {
         {kind === 'receipt' && (
           <label style={{ ...fldLabel, flex: 1, minWidth: 200 }}>Комментарий
             <input value={doc.comment ?? ''} disabled={isReadOnly} onChange={e => setDoc(d => ({ ...d, comment: e.target.value }))} style={{ ...inp, width: '100%' }} />
-          </label>
-        )}
-        {kind === 'surplus' && (
-          <label style={{ ...fldLabel, flex: 1, minWidth: 200 }}>Основание *
-            <input value={doc.comment ?? ''} disabled={isReadOnly} placeholder="Причина оприходования" onChange={e => setDoc(d => ({ ...d, comment: e.target.value }))} style={{ ...inp, width: '100%' }} />
           </label>
         )}
         {kind === 'reprice' && (
@@ -453,7 +460,7 @@ function DocForm({ docId, kind, warehouses, canPost, canDelete, onClose }: {
       )}
 
       {/* Print button for transfer, writeoff, receipt, surplus, reprice */}
-      {docId && (kind === 'transfer' || kind === 'writeoff' || kind === 'receipt' || kind === 'surplus' || kind === 'reprice') && (
+      {docId && (kind === 'transfer' || kind === 'writeoff' || kind === 'receipt' || kind === 'reprice') && (
         <div style={{ paddingTop: 8 }}>
           {printIframe}
           <button onClick={async () => {
@@ -504,16 +511,6 @@ function LinesRow({ line, kind, products, stockMap, srcWh, readOnly, onChange, o
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2, width: 100 }}>
           <label style={{ fontSize: 11, color: 'var(--text-2)' }}>Цена реализации</label>
           <input type="number" min="0" value={line.price_out ?? ''} disabled={readOnly} onChange={e => onChange({ price_out: Number(e.target.value) })} style={{ ...inp, width: 100 }} />
-        </div>
-      </>)}
-      {kind === 'surplus' && (<>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, width: 100 }}>
-          <label style={{ fontSize: 11, color: 'var(--text-2)' }}>Цена закупа</label>
-          <input type="number" value={line.price_in ?? ''} disabled style={{ ...inp, width: 100 }} />
-        </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, width: 100 }}>
-          <label style={{ fontSize: 11, color: 'var(--text-2)' }}>Цена реализации</label>
-          <input type="number" value={line.price_out ?? ''} disabled style={{ ...inp, width: 100 }} />
         </div>
       </>)}
       {kind === 'reprice' && (<>
@@ -572,13 +569,6 @@ export default function SkladPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--bg)', color: 'var(--text)' }}>
-      {/* Section header — navigation is via shell dropdown */}
-      {activeSection && (
-        <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
-          <span style={{ fontWeight: 700, fontSize: 15, color: 'var(--text)' }}>{activeSection.label}</span>
-        </div>
-      )}
-
       <div style={{ flex: 1, overflowY: 'auto' }}>
         {!activeKey && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-2)', fontSize: 14 }}>Выберите раздел</div>

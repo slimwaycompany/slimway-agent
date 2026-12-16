@@ -12,17 +12,17 @@
 | Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 05.12.2026 | task 126.2: флаги maintenance/pz1 в app_system_flags, loadFlagsFromDb+setInterval 10 с, честные ошибки АЗ5 через Render |
 | Задачи (канбан) | `modules/tasks.md` | Спроектировать канбан и базу знаний | ⚪ | 04.12.2026 | спроектировано: один канбан, режимы постановщик/исполнитель/наблюдатель, механика и визуал Trello, колонки и метки — в Настройках; ТЗ 130 переписать |
 | База знаний и обучение | `modules/kb.md` | Спроектировать канбан и базу знаний | 🟢 | 05.12.2026 | task 132: 5 вкладок, типы статей, картинки/галерея/вложения, 40+ статей (оборудование, скрипты, обучение Хармози, регламенты/СОП/бланки) |
-| Склад | `modules/sklad.md` | Спроектировать модуль Склад | 🟡 | 10.12.2026 | task 139.2: Акт оприходования ТМЦ (surplusActHtml) + Акт переоценки (repriceActHtml); «Основание» обязательно для surplus |
+| Склад | `modules/sklad.md` | Спроектировать модуль Склад | 🟡 | 16.12.2026 | ТЗ 156: убрано «Оприходование», склады в Настройках (kind-based, CRUD), фильтры журнала, тип вместо кода склада; ждёт SQL-156 |
 | Агент воронки Fitbase | `modules/agent.md` | Агент и овчарка | 🟢 | 01.12.2026 | task 119: fitbase.disabled — все Fitbase-задачи уважают флаг; fitbaseSalesMirror — зеркало продаж каждые 15 мин |
 | Овчарка (окно уведомлений) | `modules/ovcharka.md` | Агент и овчарка | 🟢 | 19.11.2026 | task 72: sw.js не перехватывает navigate-запросы — FetchEvent network error исправлен |
-| Бизнес-процессы (BP) | `modules/bp.md` | CRM: касса | 🟢 | 16.12.2026 | task 155: убраны «Провести возврат» и CASH_NEGATIVE из БП; хинт «Одобрено. Возврат проводит касса.» |
+| Бизнес-процессы (BP) | `modules/bp.md` | CRM: касса | 🟢 | 16.12.2026 | ТЗ 156: фильтры на доске — период, поиск, multi-select стадии; убран дубль заголовка в BpPage |
 | Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 05.12.2026 | task 131: кнопки смены удалены из ManagerPage, ссылка на /crm/bp/checkin |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 14.12.2026 | task 152: ensureBodyClientForCrm, поиск/создание клиентов CRM в Замерах, InBody-отчёт и скан видят CRM-клиентов, backfill-кнопка, импорт обновляет кэш Fitbase |
 | Отчёты | `modules/reports.md` | Отчёты | 🟢 | 16.12.2026 | task 106: PrepaymentsSection и InstallmentsSection (отдел финансов); task 155: RefundsSection — журнал в стиле 1С |
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 17.11.2026 | task 64: живой фон (blob-анимация), тени/стекло/покачивание, переходы слайдов, точки, прогресс, блик, вспышка, эффекты в редакторе |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
-| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 11.12.2026 | task 140.2.1: loadClient вынесена в useCallback — setMainPlan больше не падает |
+| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 16.12.2026 | ТЗ 156: Настройки → Склады (WarehousesSection, CRUD, право settings.sklad_warehouses) |
 | CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 16.12.2026 | task 106: предоплата/рассрочка, TopupModal, блок записи с долгом, авто-метки debt/payment_overdue, calcRefund от paid_amount |
 | CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 14.12.2026 | task 140.4.2: контекст-меню статуса — only_this:false; /move — schedule.reschedule право + окно N дней из crm_settings; Настройки — поле «Срок переноса» |
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 14.12.2026 | task 151: связать/создать карточку клиента из заявки; 3 эндпоинта, блок в LeadDrawer, иконки на доске/списке |

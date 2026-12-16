@@ -122,14 +122,16 @@ export default function BpBoard({ cfg }: { cfg: BpProcessConfig }) {
   const fAmtMin    = searchParams.get('f_amt_min')    ?? '';
   const fAmtMax    = searchParams.get('f_amt_max')    ?? '';
   const fStmtType  = searchParams.get('f_stmt_type')  ?? '';
-  const activeFilters = [fSubjectId, fAuthorId, fDecidedBy, fResult, fPayKind, fItemId, fAmtMin, fAmtMax, fStmtType].filter(Boolean).length;
+  const fStage     = searchParams.get('f_stage')      ?? '';
+  const fQ         = searchParams.get('f_q')          ?? '';
+  const activeFilters = [fSubjectId, fAuthorId, fDecidedBy, fResult, fPayKind, fItemId, fAmtMin, fAmtMax, fStmtType, fStage, fQ].filter(Boolean).length;
 
   function setFilter(key: string, value: string) {
     setSearchParams(p => { if (value) p.set(key, value); else p.delete(key); return p; }, { replace: true });
   }
   function clearFilters() {
     setSearchParams(p => {
-      ['f_subject_id','f_author_id','f_decided_by','f_result','f_pay_kind','f_item_id','f_amt_min','f_amt_max','f_stmt_type'].forEach(k => p.delete(k));
+      ['f_subject_id','f_author_id','f_decided_by','f_result','f_pay_kind','f_item_id','f_amt_min','f_amt_max','f_stmt_type','f_stage','f_q'].forEach(k => p.delete(k));
       return p;
     }, { replace: true });
   }
@@ -149,6 +151,8 @@ export default function BpBoard({ cfg }: { cfg: BpProcessConfig }) {
       if (fAmtMin)    url += `&amount_min=${encodeURIComponent(fAmtMin)}`;
       if (fAmtMax)    url += `&amount_max=${encodeURIComponent(fAmtMax)}`;
       if (fStmtType)  url += `&stmt_type=${encodeURIComponent(fStmtType)}`;
+      if (fStage)     url += `&stage=${encodeURIComponent(fStage)}`;
+      if (fQ)         url += `&f_q=${encodeURIComponent(fQ)}`;
       const data = await apiGet(url);
       if (data?.error) {
         if (String(data.error).includes('SQL-131')) { setSqlError(data.error); setCards([]); }
@@ -156,7 +160,7 @@ export default function BpBoard({ cfg }: { cfg: BpProcessConfig }) {
       } else setCards(data ?? []);
     } catch { toast.error('Ошибка загрузки'); }
     setLoading(false);
-  }, [cfg.key, from, to, fSubjectId, fAuthorId, fDecidedBy, fResult, fPayKind, fItemId, fAmtMin, fAmtMax, fStmtType]);
+  }, [cfg.key, from, to, fSubjectId, fAuthorId, fDecidedBy, fResult, fPayKind, fItemId, fAmtMin, fAmtMax, fStmtType, fStage, fQ]);
 
   useEffect(() => { if (canView) load(); }, [canView, load]);
   useLive(['bp.changed'], () => { load(); });
@@ -260,6 +264,9 @@ export default function BpBoard({ cfg }: { cfg: BpProcessConfig }) {
           <label style={{ fontSize: 12, color: 'var(--text-2)' }}>по</label>
           <input type="date" value={to} onChange={e => setTo(e.target.value)}
             style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '5px 8px', fontSize: 13, background: 'var(--surface)', color: 'var(--text)', fontFamily: 'inherit' }} />
+          {[{ l: 'Сег.', f: () => { const d = yekToday(); setFrom(d); setTo(d); } }, { l: 'Нед.', f: () => { setFrom(weekAgo()); setTo(yekToday()); } }, { l: 'Мес.', f: () => { setFrom(monthAgo()); setTo(yekToday()); } }].map(({ l, f }) => (
+            <button key={l} onClick={f} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '5px 8px', fontSize: 12, background: 'var(--surface)', color: 'var(--text-2)', cursor: 'pointer', fontFamily: 'inherit' }}>{l}</button>
+          ))}
           {cfg.key !== 'checkin' && (
             <button onClick={openFilters} style={{
               background: activeFilters > 0 ? 'var(--primary)' : 'var(--border)', color: activeFilters > 0 ? '#fff' : 'var(--text)',
@@ -279,6 +286,26 @@ export default function BpBoard({ cfg }: { cfg: BpProcessConfig }) {
 
       {showFilters && cfg.key !== 'checkin' && (
         <div style={{ display: 'flex', gap: 10, padding: '10px 16px', borderBottom: '1px solid var(--border)', flexWrap: 'wrap', alignItems: 'flex-end', background: 'var(--surface)' }}>
+          <FilterInput label="Поиск" value={fQ} onChange={v => setFilter('f_q', v)} />
+          {cfg.stages.length > 1 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <label style={{ fontSize: 11, color: 'var(--text-2)', fontWeight: 600 }}>Стадии</label>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {cfg.stages.map(s => {
+                  const sel = fStage.split(',').filter(Boolean).includes(s.key);
+                  return (
+                    <label key={s.key} style={{ display: 'flex', gap: 4, alignItems: 'center', fontSize: 12, cursor: 'pointer', userSelect: 'none' }}>
+                      <input type="checkbox" checked={sel} onChange={() => {
+                        const cur = fStage.split(',').filter(Boolean);
+                        setFilter('f_stage', (sel ? cur.filter(x => x !== s.key) : [...cur, s.key]).join(','));
+                      }} />
+                      {s.label}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <FilterSelect label="Сотрудник" value={fSubjectId} onChange={v => setFilter('f_subject_id', v)} options={filterUsers} />
           <FilterSelect label="Автор" value={fAuthorId} onChange={v => setFilter('f_author_id', v)} options={filterUsers} />
           <FilterSelect label="Решение принял" value={fDecidedBy} onChange={v => setFilter('f_decided_by', v)} options={filterUsers} />

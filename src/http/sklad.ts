@@ -6,7 +6,7 @@ const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
 type Row = Record<string, unknown>;
 
 const KIND_LABEL: Record<string, string> = {
-  receipt: 'Поступление', transfer: 'Перемещение', surplus: 'Оприходование',
+  receipt: 'Поступление', transfer: 'Перемещение',
   writeoff: 'Списание', reprice: 'Переоценка', branch_transfer: 'Межфилиальное',
 };
 
@@ -23,14 +23,15 @@ async function writeAudit(entity: string, entityId: string, action: string, by: 
 // Документ: warehouse_from_id/warehouse_to_id (клиент: wh_from_id/wh_to_id/wh_id),
 // строка: purchase_price/retail_price (клиент: price_in/price_out/price_new),
 // остатки: sum(crm_product_supplies.remaining) по warehouse_id.
-async function whIdByCode(code: string): Promise<string | null> {
-  const { data } = await supabase.from('sklad_warehouses').select('id').eq('branch_id', BRANCH_ID).eq('code', code).maybeSingle();
-  return data ? String((data as Row).id) : null;
+async function whIdByKind(kind: string): Promise<string | null> {
+  const { data } = await supabase.from('sklad_warehouses').select('id').eq('branch_id', BRANCH_ID).eq('kind', kind).eq('is_deleted', false).order('sort').limit(1);
+  const rows = data as Row[] | null;
+  return rows?.[0]?.id ? String(rows[0].id) : null;
 }
 
-function docOut(d: Row, wh92: string | null, wh97: string | null): Row {
+function docOut(d: Row, whStock: string | null, whWriteoff: string | null): Row {
   const kind = String(d.kind);
-  const whId = kind === 'receipt' || kind === 'surplus' ? wh92 : kind === 'writeoff' ? (d.warehouse_from_id ?? wh97) : null;
+  const whId = kind === 'receipt' ? (d.warehouse_to_id ?? whStock) : kind === 'writeoff' ? (d.warehouse_from_id ?? whWriteoff) : null;
   return {
     ...d,
     number: String(d.number ?? '').padStart(6, '0'),
@@ -58,11 +59,11 @@ async function docFieldsIn(kind: string, b: Row): Promise<Row> {
     if (b.wh_from_id !== undefined) f.warehouse_from_id = b.wh_from_id || null;
     if (b.wh_to_id !== undefined) f.warehouse_to_id = b.wh_to_id || null;
   } else if (kind === 'writeoff') {
-    f.warehouse_from_id = await whIdByCode('0097');
+    f.warehouse_from_id = b.wh_id ? String(b.wh_id) : await whIdByKind('writeoff');
     const reason = b.reason !== undefined ? b.reason : b.comment;
     if (reason !== undefined) f.reason = reason;
-  } else if (kind === 'receipt' || kind === 'surplus') {
-    f.warehouse_to_id = await whIdByCode('0092');
+  } else if (kind === 'receipt') {
+    f.warehouse_to_id = b.wh_id ? String(b.wh_id) : await whIdByKind('stock');
   }
   return f;
 }
@@ -94,15 +95,97 @@ export function buildSkladRouter(): Router {
       res.status(403).json({ error: 'Нет прав' }); return;
     }
     try {
+      const isAdmin = session.role === 'admin';
       const branchRes = await supabase.from('crm_branches').select('short_code').eq('id', BRANCH_ID).maybeSingle();
       const shortCode = String((branchRes.data as Row | null)?.short_code ?? '');
-      const { data, error } = await supabase.from('sklad_warehouses').select('id,code,kind,name,sort').eq('branch_id', BRANCH_ID).order('sort');
+      const { data, error } = await supabase.from('sklad_warehouses').select('id,code,kind,name,sort').eq('branch_id', BRANCH_ID).eq('is_deleted', false).order('sort');
       if (error) {
         if (tableCheck(error)) { res.status(503).json({ error: 'Не выполнен SQL-135-A' }); return; }
         res.status(500).json({ error: error.message }); return;
       }
       const prefix = shortCode ? `${shortCode}_` : '';
-      res.json((data || []).map((w: Row) => ({ ...w, label: `${prefix}${w.code} · ${w.name}` })));
+      res.json((data || []).map((w: Row) => {
+        const code = String(w.code ?? '');
+        const label = isAdmin && code ? `${prefix}${code} · ${w.name}` : String(w.name ?? '');
+        return isAdmin ? { ...w, label } : { id: w.id, kind: w.kind, name: w.name, sort: w.sort, label };
+      }));
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Warehouse CRUD (admin or settings.sklad_warehouses) ──────────────────────
+
+  const KIND_VALUES = ['sale','stock','writeoff','balance','repair','temp','other'];
+
+  r.post('/kviz/api/sklad/warehouses', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin' && !canDo(session, 'settings.sklad_warehouses', 'create')) {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    try {
+      const b = req.body as Row;
+      const name = String(b.name ?? '').trim();
+      const kind = String(b.kind ?? '');
+      if (!name) { res.status(400).json({ error: 'Название обязательно' }); return; }
+      if (!KIND_VALUES.includes(kind)) { res.status(400).json({ error: 'Неверный тип склада' }); return; }
+      const { data: last } = await supabase.from('sklad_warehouses').select('sort').eq('branch_id', BRANCH_ID).order('sort', { ascending: false }).limit(1).maybeSingle();
+      const sort = Number((last as Row | null)?.sort ?? 0) + 10;
+      const ins: Row = { branch_id: BRANCH_ID, name, kind, sort };
+      if (session.role === 'admin' && b.code) ins.code = String(b.code).trim() || null;
+      const { data, error } = await supabase.from('sklad_warehouses').insert(ins).select().single();
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      await writeAudit('sklad_warehouse', String((data as Row).id), 'create', session.display_name);
+      res.json(data);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.patch('/kviz/api/sklad/warehouses/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin' && !canDo(session, 'settings.sklad_warehouses', 'edit')) {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    try {
+      const b = req.body as Row;
+      const upd: Row = {};
+      if (b.name !== undefined) { const n = String(b.name).trim(); if (!n) { res.status(400).json({ error: 'Название обязательно' }); return; } upd.name = n; }
+      if (b.kind !== undefined) { if (!KIND_VALUES.includes(String(b.kind))) { res.status(400).json({ error: 'Неверный тип склада' }); return; } upd.kind = b.kind; }
+      if (b.sort !== undefined) upd.sort = Number(b.sort);
+      if (session.role === 'admin' && b.code !== undefined) upd.code = b.code ? String(b.code).trim() : null;
+      const { data, error } = await supabase.from('sklad_warehouses').update(upd).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      await writeAudit('sklad_warehouse', req.params.id, 'update', session.display_name);
+      res.json(data);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.delete('/kviz/api/sklad/warehouses/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin' && !canDo(session, 'settings.sklad_warehouses', 'delete')) {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    try {
+      // Check remaining stock
+      const { data: whData } = await supabase.from('sklad_warehouses').select('id,name').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+      if (!whData) { res.status(404).json({ error: 'Склад не найден' }); return; }
+      const { data: supplies } = await supabase.from('crm_product_supplies').select('remaining').gt('remaining', 0).eq('warehouse_id', req.params.id);
+      const totalQty = ((supplies as Row[]) ?? []).reduce((s, r) => s + Number(r.remaining ?? 0), 0);
+      if (totalQty > 0) { res.status(409).json({ error: `Сначала переместите остатки (${totalQty} шт.)` }); return; }
+      // Check if has any docs or supply history
+      const { count: docCount } = await supabase.from('sklad_docs').select('id', { count: 'exact', head: true })
+        .eq('branch_id', BRANCH_ID).or(`warehouse_from_id.eq.${req.params.id},warehouse_to_id.eq.${req.params.id}`);
+      const { count: supplyCount } = await supabase.from('crm_product_supplies').select('id', { count: 'exact', head: true }).eq('warehouse_id', req.params.id);
+      if ((docCount ?? 0) > 0 || (supplyCount ?? 0) > 0) {
+        // Soft delete
+        const { error } = await supabase.from('sklad_warehouses').update({ is_deleted: true, deleted_at: new Date().toISOString(), deleted_by: session.display_name }).eq('id', req.params.id);
+        if (error) { res.status(500).json({ error: error.message }); return; }
+      } else {
+        const { error } = await supabase.from('sklad_warehouses').delete().eq('id', req.params.id);
+        if (error) { res.status(500).json({ error: error.message }); return; }
+      }
+      await writeAudit('sklad_warehouse', req.params.id, 'delete', session.display_name);
+      res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -154,11 +237,17 @@ export function buildSkladRouter(): Router {
       const to = (req.query.to as string) || (() => { const d = new Date(Date.now() + 5*3600_000); return `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}-${String(d.getUTCDate()).padStart(2,'0')}`; })();
       const q = req.query.q as string | undefined;
       const showDeleted = req.query.deleted === '1';
+      const warehouseId = req.query.warehouse_id as string | undefined;
+      const statusFilter = req.query.status as string | undefined;
+      const createdBy = req.query.created_by as string | undefined;
 
       let query = supabase.from('sklad_docs').select('*').eq('branch_id', BRANCH_ID)
         .gte('doc_date', from).lte('doc_date', to).order('doc_date', { ascending: false }).order('number', { ascending: false });
       if (kind) query = query.eq('kind', kind);
-      if (!showDeleted) query = query.neq('status', 'deleted');
+      if (statusFilter) query = query.eq('status', statusFilter);
+      else if (!showDeleted) query = query.neq('status', 'deleted');
+      if (warehouseId) query = query.or(`warehouse_from_id.eq.${warehouseId},warehouse_to_id.eq.${warehouseId}`);
+      if (createdBy) query = query.ilike('created_by', `%${createdBy}%`);
       if (q) {
         const digits = q.replace(/\D/g, '');
         if (digits && /^[^а-яa-z]*\d+$/i.test(q.replace(/^[А-ЯA-Z]{2}-/i, ''))) query = query.eq('number', Number(digits));
@@ -170,8 +259,8 @@ export function buildSkladRouter(): Router {
         if (tableCheck(error)) { res.status(503).json({ error: 'Не выполнен SQL-135-A' }); return; }
         res.status(500).json({ error: error.message }); return;
       }
-      const [wh92, wh97] = await Promise.all([whIdByCode('0092'), whIdByCode('0097')]);
-      res.json(((data as Row[]) || []).map(d => docOut(d, wh92, wh97)));
+      const [whStock, whWriteoff] = await Promise.all([whIdByKind('stock'), whIdByKind('writeoff')]);
+      res.json(((data as Row[]) || []).map(d => docOut(d, whStock, whWriteoff)));
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -189,7 +278,7 @@ export function buildSkladRouter(): Router {
       ]);
       if (docRes.error) { res.status(docRes.error.code === 'PGRST116' ? 404 : 500).json({ error: docRes.error.message }); return; }
       if (!docRes.data) { res.status(404).json({ error: 'Документ не найден' }); return; }
-      const [wh92, wh97] = await Promise.all([whIdByCode('0092'), whIdByCode('0097')]);
+      const [whStock, whWriteoff] = await Promise.all([whIdByKind('stock'), whIdByKind('writeoff')]);
       const kindD = String((docRes.data as Row).kind);
 
       // Enrich lines with product info
@@ -237,7 +326,7 @@ export function buildSkladRouter(): Router {
       const bd = branchRes.data as Row | null;
       const org = bd ? { legal_name: bd.legal_name ?? null, bin: bd.bin ?? null, address: bd.address ?? null, city: bd.city ?? null, short_code: bd.short_code ?? null } : null;
 
-      res.json({ ...docOut(docRes.data as Row, wh92, wh97), lines, org });
+      res.json({ ...docOut(docRes.data as Row, whStock, whWriteoff), lines, org });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -252,7 +341,7 @@ export function buildSkladRouter(): Router {
     if (!can(session, permKey, 'edit') && session.role !== 'admin') {
       res.status(403).json({ error: 'Нет прав' }); return;
     }
-    if (!KIND_LABEL[kind]) { res.status(400).json({ error: 'Неверный тип документа' }); return; }
+    if (!KIND_LABEL[kind] || kind === 'surplus') { res.status(400).json({ error: 'Неверный тип документа' }); return; }
     try {
       const docDate = String(b.doc_date || new Date().toISOString().slice(0, 10));
       const fields = await docFieldsIn(kind, b);
@@ -279,8 +368,8 @@ export function buildSkladRouter(): Router {
       if (!docData) { res.status(500).json({ error: 'Не удалось присвоить номер, попробуйте ещё раз' }); return; }
       await _saveLines(String(docData.id), kind, (b.lines as Row[] | undefined) ?? []);
       await writeAudit('sklad_doc', String(docData.id), 'create', session.display_name);
-      const [wh92, wh97] = await Promise.all([whIdByCode('0092'), whIdByCode('0097')]);
-      res.json(docOut(docData, wh92, wh97));
+      const [whStock, whWriteoff] = await Promise.all([whIdByKind('stock'), whIdByKind('writeoff')]);
+      res.json(docOut(docData, whStock, whWriteoff));
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

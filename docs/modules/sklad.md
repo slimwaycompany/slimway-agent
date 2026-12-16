@@ -3,21 +3,31 @@
 Чат в claude.ai: «Спроектировать модуль Склад» · Файл: `docs/modules/sklad.md`
 
 ## Назначение
-Вкладка «Склад» в рабочем окне: оприходование товаров, списание, поступление, переоценка, перемещение. Сейчас — заглушки, функционал в разработке.
+Вкладка «Склад» в рабочем окне: движение товара — поступление, списание, переоценка, перемещение. «Оприходование» удалено (ТЗ 156, старые конвертированы в поступления SQL-156).
 
 ## Где код
-- `kviz/client/src/pages/crm/SkladPage.tsx` — пять подразделов-заглушек («Раздел в разработке»)
-- `src/core/permissions.ts` — блок `sklad` в `PERM_CATALOG` и `TAB_BLOCK`
+- `kviz/client/src/pages/crm/SkladPage.tsx` — разделы: Поступление, Перемещение, Списание, Переоценка, Межфилиальное; журнал с фильтрами (склад, статус, автор)
+- `kviz/client/src/pages/crm/SettingsPage.tsx` — `WarehousesSection` в группе «Продажи» (Настройки → Склады)
+- `src/http/sklad.ts` — все эндпоинты склада: `GET/POST/PATCH/DELETE /kviz/api/sklad/warehouses`, `GET /kviz/api/sklad/docs`, `GET /kviz/api/sklad/docs/:id`, `POST/PATCH /kviz/api/sklad/docs`, `POST /kviz/api/sklad/docs/:id/post`, `POST /kviz/api/sklad/docs/:id/delete`, `GET /kviz/api/sklad/stock`, `GET /kviz/api/sklad/stock-at`
+- `src/core/permissions.ts` — блок `sklad` в `PERM_CATALOG`; `settings.sklad_warehouses` в `ACCESS_CATALOG`
 - `public/shell-app.js` — вкладка «Склад» после «Бизнес-процессов»; доступ по праву `sklad.*`
 - `src/http/shell.ts` — pane и iframe вкладки Склад
+- ~~`kviz/client/src/lib/print/surplusActHtml.ts`~~ — удалён в ТЗ 156
 
 ## Таблицы
-- Своих пока нет. Уже есть в базе (из crm-core): `crm_products` (карточка товара), `crm_product_supplies` (партии: quantity, remaining, закуп, розница, дата), вью `crm_product_stock` (касса берёт отсюда `retail_price`), `crm_supply_writeoffs` (списание по партиям при продаже). Поставки сейчас вводятся в Настройках → «Товары и склад» — по решению 08.12 переезжают в Склад → «Поступление».
+- `sklad_warehouses` — склады: `id, branch_id, code (nullable), kind (sale|stock|writeoff|balance|repair|temp|other), name, sort, is_deleted (добавлен SQL-156), deleted_at, deleted_by`
+- `sklad_docs` — документы: `id, branch_id, kind (transfer|receipt|writeoff|reprice), status (draft|posted|deleted), warehouse_from_id, warehouse_to_id, doc_date, created_by, comment, ...`
+- `sklad_doc_lines`, `sklad_moves` — строки и движения
+- `crm_products`, `crm_product_supplies`, `crm_supply_writeoffs` — карточки товаров и партии
 
 ## Ключевые решения
 - **Мобильная версия — сразу в каждой задаче (04.11.2026).** Любой новый или изменённый экран сразу верстается под телефон (≤640), планшет и компьютер.
 - Доступ: право `sklad.main` в блоке `sklad` (`PERM_CATALOG`); `TAB_BLOCK: { sklad: 'sklad' }`; по умолчанию только admin.
 - Порядок вкладок: Менеджер → Агент → Расписание → Клиенты → Воронка → Чаты → Касса → Бизнес-процессы → **Склад** → Квалификация → Замеры → Отчёты → Настройки.
+- **Склад по виду (ТЗ 156):** жёсткие коды `0090/0092/0097` убраны. Вместо `whIdByCode(code)` — `whIdByKind(kind)`: запрос по `kind + branch_id + is_deleted=false`, первый по `sort`. Касса и checkout используют `kind='sale'`.
+- **Код склада (ТЗ 156):** виден и редактируется только admin (`role==='admin'`). В API-ответе для non-admin поле `code` не возвращается; label = `name`. Для admin — `${shortCode}_${code} · ${name}`.
+- **Удаление склада (ТЗ 156):** остаток > 0 → 400; есть история → `is_deleted=true` (мягкое); нет истории → hard delete.
+- **Раздел «Склады» в Настройках (ТЗ 156, бывш. 140.1):** `WarehousesSection` в `SettingsPage.tsx`, право `settings.sklad_warehouses`, CRUD: `POST/PATCH/DELETE /kviz/api/sklad/warehouses`.
 
 ## Проект модуля (обсуждение 08.12.2026, ТЗ не собирать до «собирай»)
 
@@ -75,6 +85,20 @@
 - 08.12 Сергей: «сразу давай реализуем» → собрано ТЗ 135; по просьбе Сергея влито в **ТЗ 134** (части 6–12, `docs/tasks/134-bp-result-filters-expense-fields.md`). SQL: SQL-134 → SQL-135-A → SQL-135-B.
 
 ## Сделано
+
+### 16.12.2026 · ТЗ 156 · Убрать оприходование, склады в настройках, фильтры БП/склада, тип вместо кода
+
+**Удаление «Оприходования» (Part 1):** раздел `surplus` убран из `SkladPage.tsx` (KIND_LABEL, KIND_PREFIX, SECTIONS, DocForm, LinesRow, canPrintKind, buildPrintHtml, validateDoc, pickProduct). `surplusActHtml.ts` удалён. Из `permissions.ts` убрано `sklad.surplus`. В `sklad.ts` `surplus` заблокирован в POST. SQL-156 конвертирует старые записи → `receipt`.
+
+**Тип вместо кода (Part 2):** функция `whIdByCode` заменена на `whIdByKind(kind)` — ищет первый склад по `kind + branch_id + is_deleted=false`. Коды `0090/0092/0097` полностью убраны из кода сервера. `crm.ts` checkout и `/crm/products` используют `kind='sale'`. Получение склада для поступления/списания: клиент передаёт `wh_id`, сервер использует как fallback `whIdByKind('stock'/'writeoff')`.
+
+**Склады в Настройках (Part 3):** `WarehousesSection` в `SettingsPage.tsx` (таблица + модалка: name, kind, code (admin only), sort). Три эндпоинта: `POST /sklad/warehouses`, `PATCH /sklad/warehouses/:id`, `DELETE /sklad/warehouses/:id`. Право `settings.sklad_warehouses` добавлено в `permissions.ts`.
+
+**Фильтры БП (Part 4):** `BpBoard.tsx` — быстрые кнопки периода (Сег./Нед./Мес.), поиск `f_q`, multi-select стадии `f_stage`; `bp.ts` GET /bp/:process/cards — `stage` split по запятой → `.in()`, `f_q` → `ilike` по `subject_name, author_name`.
+
+**Фильтры склада (Part 5):** `SkladPage.tsx` Journal — выпадашки «склад» и «статус», поле «автор»; `sklad.ts` GET /sklad/docs — `warehouse_id` (OR from/to), `status`, `created_by` (ilike).
+
+**Убраны дубли заголовков (Part 6):** `BpPage.tsx` — удалён `<div>` с `{active.label}` над `<BpBoard>`; `SkladPage.tsx` — удалён аналогичный блок.
 
 ### 10.12.2026 · task 139.2 · Акт оприходования и Акт переоценки; «Основание» для оприходования
 
@@ -146,13 +170,8 @@
 - (нет — только заглушки)
 
 ## Следующее
-- **16.12.2026 — Сергей, план ТЗ 154–168 (записано, ТЗ не собирать до «собирай»), полностью в `docs/plan-2026-12-16-tz.md`.**
-  - ТЗ 156 (включает 140.1): убрать «Поступление» (дубль «Оприходования», новые receipt не создавать); Настройки → Склады: добавить/переименовать/удалить, «Назначение»; фильтры журналов; убрать строку под вкладками.
-  - **Ответы Сергея 16.12 (уточнено):** оставить «Поступление», убрать «Оприходование», старые оприходования → поступления; витрина одна на филиал; склады добавляет/переименовывает/удаляет уполномоченный (по умолчанию Разработчик); коды складов видит и вводит только Разработчик; склад с историей — мягкое удаление, с остатком — нельзя. ТЗ 156 собрано, SQL-156.
-- **10.12.2026 — Сергей: ТЗ 140.1 (записано, ТЗ не собирать — сначала вопросы).** Склады в Настройках: создавать и редактировать склады; выбирать, какой склад для продажи (сейчас жёстко 0090) и какой для списания (сейчас 0097); новые склады — ремонтный и временный. Сейчас коды зашиты check-ом `sklad_warehouses.code in ('0090','0092','0097','0900')` и `kind in ('sale','stock','writeoff','balance')` — понадобится SQL. Вопросы задать, когда подойдём к 140.1 (например: склад продажи один на филиал или несколько; что делает ремонтный — техника 0900 в ремонт и обратно?; временный — для чего и закрывается ли; можно ли удалять склад с остатками; коды назначает система или вручную).
-- **10.12.2026 — Сергей, ТЗ 139.1/139.2.** 139.1: печать — в поступлении нет кнопки; в перемещении и списании пустые строки и нет суммы (сервер не отдаёт имя/код товара, себестоимость берётся из несуществующей `sklad_moves.product_id`), нет организации (`ТОО "Slimway"`, адрес «Байтурсынова 2 НП 14», склад `Б2_0092 Запасы`), заголовок «Перемещение ТМЦ №», выравнивание по левому краю. 139.2: Акт оприходования (как акт списания) и Акт переоценки.
-- **09.12.2026 — решения Сергея (тред «Собрать полный список задач и ТЗ»), ТЗ не собирать до «собирай».**
-  - **Навигация Склада — выпадающим списком** (как БП): наведение/клик по «Склад» → список операций → клик → журнал.
+- **SQL-156 (Сергей, до деплоя ТЗ 156):** `sklad_warehouses` — добавить `is_deleted bool default false`, `deleted_at timestamptz`, `deleted_by text`; расширить check `kind` добавив `repair|temp|other`; убрать `surplus` из check `sklad_docs.kind`; обновить `crm_checkout` RPC на `kind='sale'` вместо `code='0090'`; конвертировать старые surplus-документы в receipt.
+- **16.12.2026 — Сергей, план ТЗ 154–168, полностью в `docs/plan-2026-12-16-tz.md`.**
 - Инвентаризация (тестово) — после SQL-135-B.
 - Перемещение между филиалами — заглушка до мультифилиальности.
 - Отчёты Склада в 5-м столбце «Отчётов» — уточнить, нужны ли помимо журналов во вкладках.

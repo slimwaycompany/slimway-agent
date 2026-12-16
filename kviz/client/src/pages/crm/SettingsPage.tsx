@@ -43,7 +43,7 @@ interface PromoCode { id: string; code: string; discount_type: string; discount_
 interface PaymentMethod { id: string; name: string; kind: string; is_system: boolean; is_active: boolean; sort: number }
 interface AdSource { id: string; name: string; requires_referrer: boolean; is_active: boolean; sort: number }
 
-type Section = 'profile' | 'appearance' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security';
+type Section = 'profile' | 'appearance' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -909,6 +909,120 @@ function ProductsSection() {
         </Modal>
       )}
       {confirm && <ConfirmModal message={confirm.message} onConfirm={confirm.action} onClose={() => setConfirm(null)} />}
+    </div>
+  );
+}
+
+// ── Warehouses ─────────────────────────────────────────────────────────────────
+
+type WhRow = { id: string; code?: string; kind: string; name: string; sort: number; label?: string };
+const WH_KIND_LABELS: Record<string, string> = {
+  sale: 'Витрина (продажа)', stock: 'Запасы', writeoff: 'К списанию',
+  balance: 'Баланс (техника)', repair: 'Ремонт', temp: 'Временный', other: 'Другое',
+};
+
+function WarehousesSection() {
+  const { role } = useContext(PermContext);
+  const isAdmin = role === 'admin';
+  const [rows, setRows] = useState<WhRow[]>([]);
+  const [edit, setEdit] = useState<Partial<WhRow> | null>(null);
+  const [err, setErr] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  async function load() {
+    const r = await api('GET', '/api/sklad/warehouses');
+    if (Array.isArray(r)) setRows(r);
+  }
+  useEffect(() => { void load(); }, []);
+
+  async function save() {
+    setErr(''); setSaving(true);
+    if (!edit) return;
+    const isNew = !edit.id;
+    const r = isNew
+      ? await api('POST', '/api/sklad/warehouses', edit)
+      : await api('PATCH', `/api/sklad/warehouses/${edit.id}`, edit);
+    setSaving(false);
+    if (r?.error) { setErr(r.error); return; }
+    setEdit(null); void load();
+  }
+
+  async function del(id: string) {
+    const ok = await showConfirm({ message: 'Удалить склад? Если есть история — он будет скрыт (мягкое удаление).', confirmText: 'Удалить' });
+    if (!ok) return;
+    const r = await api('DELETE', `/api/sklad/warehouses/${id}`);
+    if (r?.error) { toast.error(r.error); return; }
+    void load();
+  }
+
+  return (
+    <div style={{ padding: '20px 24px', maxWidth: 640 }}>
+      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 16 }}>
+        <span style={{ fontWeight: 700, fontSize: 15 }}>Склады</span>
+        <button onClick={() => setEdit({ kind: 'stock', name: '', sort: (rows[rows.length - 1]?.sort ?? 0) + 10 })}
+          style={{ marginLeft: 'auto', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 8, padding: '7px 14px', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>+ Добавить</button>
+      </div>
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+        <thead>
+          <tr style={{ background: 'var(--surface)', borderBottom: '1px solid var(--border)' }}>
+            {isAdmin && <th style={{ padding: '8px 12px', textAlign: 'left', fontSize: 12, color: 'var(--text-2)' }}>Код</th>}
+            <th style={{ padding: '8px 12px', textAlign: 'left', fontSize: 12, color: 'var(--text-2)' }}>Название</th>
+            <th style={{ padding: '8px 12px', textAlign: 'left', fontSize: 12, color: 'var(--text-2)' }}>Тип</th>
+            <th style={{ padding: '8px 12px', textAlign: 'left', fontSize: 12, color: 'var(--text-2)' }}>Сорт.</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(w => (
+            <tr key={w.id} style={{ borderBottom: '1px solid var(--border)' }}>
+              {isAdmin && <td style={{ padding: '8px 12px' }}>{w.code ?? '—'}</td>}
+              <td style={{ padding: '8px 12px', fontWeight: 600 }}>{w.name}</td>
+              <td style={{ padding: '8px 12px', color: 'var(--text-2)' }}>{WH_KIND_LABELS[w.kind] ?? w.kind}</td>
+              <td style={{ padding: '8px 12px', color: 'var(--text-2)' }}>{w.sort}</td>
+              <td style={{ padding: '8px 4px', textAlign: 'right' }}>
+                <button onClick={() => setEdit({ ...w })} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent)', fontSize: 12, padding: '2px 8px' }}>Изм.</button>
+                <button onClick={() => del(w.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#DC2626', fontSize: 12, padding: '2px 8px' }}>Удал.</button>
+              </td>
+            </tr>
+          ))}
+          {rows.length === 0 && <tr><td colSpan={isAdmin ? 5 : 4} style={{ padding: '24px 12px', textAlign: 'center', color: 'var(--text-2)' }}>Складов нет</td></tr>}
+        </tbody>
+      </table>
+
+      {edit && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }} onClick={() => setEdit(null)}>
+          <div style={{ background: 'var(--bg)', borderRadius: 16, padding: 24, width: 360, maxWidth: '95vw', boxShadow: '0 8px 32px rgba(0,0,0,.2)' }} onClick={e => e.stopPropagation()}>
+            <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 16 }}>{edit.id ? 'Изменить склад' : 'Новый склад'}</div>
+            {err && <div style={{ background: '#FEE2E2', color: '#991B1B', borderRadius: 8, padding: '8px 12px', fontSize: 13, marginBottom: 12 }}>{err}</div>}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <label style={{ fontSize: 12, color: 'var(--text-2)', fontWeight: 600 }}>Название *
+                <input value={edit.name ?? ''} onChange={e => setEdit(v => ({ ...v!, name: e.target.value }))}
+                  style={{ display: 'block', marginTop: 4, border: '1px solid var(--border)', borderRadius: 8, padding: '6px 10px', fontSize: 13, background: 'var(--surface)', color: 'var(--text)', width: '100%', boxSizing: 'border-box' }} />
+              </label>
+              <label style={{ fontSize: 12, color: 'var(--text-2)', fontWeight: 600 }}>Тип
+                <select value={edit.kind ?? 'stock'} onChange={e => setEdit(v => ({ ...v!, kind: e.target.value }))}
+                  style={{ display: 'block', marginTop: 4, border: '1px solid var(--border)', borderRadius: 8, padding: '6px 10px', fontSize: 13, background: 'var(--surface)', color: 'var(--text)', width: '100%' }}>
+                  {Object.entries(WH_KIND_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                </select>
+              </label>
+              {isAdmin && (
+                <label style={{ fontSize: 12, color: 'var(--text-2)', fontWeight: 600 }}>Код (только для разработчика)
+                  <input value={edit.code ?? ''} onChange={e => setEdit(v => ({ ...v!, code: e.target.value }))}
+                    style={{ display: 'block', marginTop: 4, border: '1px solid var(--border)', borderRadius: 8, padding: '6px 10px', fontSize: 13, background: 'var(--surface)', color: 'var(--text)', width: '100%', boxSizing: 'border-box' }} />
+                </label>
+              )}
+              <label style={{ fontSize: 12, color: 'var(--text-2)', fontWeight: 600 }}>Порядок сортировки
+                <input type="number" value={edit.sort ?? 0} onChange={e => setEdit(v => ({ ...v!, sort: Number(e.target.value) }))}
+                  style={{ display: 'block', marginTop: 4, border: '1px solid var(--border)', borderRadius: 8, padding: '6px 10px', fontSize: 13, background: 'var(--surface)', color: 'var(--text)', width: 90 }} />
+              </label>
+            </div>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 20 }}>
+              <button onClick={() => setEdit(null)} style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid var(--border)', background: 'none', cursor: 'pointer', fontSize: 13, color: 'var(--text-2)' }}>Отмена</button>
+              <button onClick={save} disabled={saving} style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: 'var(--primary)', color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 700 }}>{saving ? '…' : 'Сохранить'}</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -5436,6 +5550,7 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
     { id: 'products',      label: 'Товары',               Icon: Package,  permKey: 'settings.products' },
     { id: 'expense-items', label: 'Статьи расходов (ЗРС)', Icon: Receipt,  permKey: 'settings.expense_items' },
     { id: 'suppliers',     label: 'Поставщики',            Icon: Truck,    permKey: 'settings.suppliers' },
+    { id: 'warehouses',    label: 'Склады',                Icon: Package,  permKey: 'settings.sklad_warehouses' },
   ]},
   { id: 'money',  label: 'Деньги',        sections: [
     { id: 'payments',         label: 'Виды оплаты',  Icon: CreditCard, permKey: 'settings.payments' },
@@ -6100,6 +6215,7 @@ export default function SettingsPage() {
         {section === 'services'   && <PlansSection kind="service" />}
         {section === 'products'   && <ProductsSection />}
         {section === 'suppliers'  && <SuppliersSection />}
+        {section === 'warehouses' && <WarehousesSection />}
         {section === 'promos'     && <PromoCodesSection />}
         {section === 'payments'   && <PaymentMethodsSection />}
         {section === 'sources'    && <AdSourcesSection />}

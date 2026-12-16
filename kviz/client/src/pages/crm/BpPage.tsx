@@ -532,13 +532,6 @@ export default function BpPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--bg)', color: 'var(--text)' }}>
-      {/* Section header — navigation is via shell dropdown */}
-      {active && (
-        <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
-          <span style={{ fontWeight: 700, fontSize: 15, color: 'var(--text)' }}>{active.label}</span>
-        </div>
-      )}
-
       {/* Content */}
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
         {active?.key === 'refunds' && <ErrorBoundary name="bp-refunds"><RefundsKanban /></ErrorBoundary>}

@@ -236,7 +236,14 @@ export function buildBpRouter(): Router {
       if (req.query.to)           q = q.lte('card_date', String(req.query.to));
       if (req.query.subject)      q = q.ilike('subject_name', `%${req.query.subject}%`);
       if (req.query.author)       q = q.ilike('author_name', `%${req.query.author}%`);
-      if (req.query.stage)        q = q.eq('stage', String(req.query.stage));
+      if (req.query.stage) {
+        const stages = String(req.query.stage).split(',').map(s => s.trim()).filter(Boolean);
+        q = stages.length === 1 ? q.eq('stage', stages[0]) : q.in('stage', stages);
+      }
+      if (req.query.f_q) {
+        const fq = String(req.query.f_q).replace(/[%_]/g, c => `\\${c}`);
+        q = q.or(`subject_name.ilike.%${fq}%,author_name.ilike.%${fq}%`);
+      }
       if (req.query.subject_id)   q = q.eq('subject_user_id', String(req.query.subject_id));
       if (req.query.author_id)    q = q.eq('author_user_id', String(req.query.author_id));
       if (req.query.decided_by)   q = q.eq('decided_by', String(req.query.decided_by));

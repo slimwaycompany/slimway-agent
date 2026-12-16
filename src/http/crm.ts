@@ -1395,6 +1395,7 @@ export function buildCrmRouter(): Router {
       let warehouses: Row[] = [];
       const moveMap = new Map<string, Map<string, number>>(); // product_id → wh_code → qty
       let lockedSet = new Set<string>(); // product_ids that appear in posted docs
+      let saleWhCode = ''; // code of the sale warehouse (kind='sale')
       try {
         const [whRes, stock] = await Promise.all([
           supabase.from('sklad_warehouses').select('id,code,kind,name,sort').eq('branch_id', BRANCH_ID).order('sort'),
@@ -1402,6 +1403,7 @@ export function buildCrmRouter(): Router {
         ]);
         warehouses = (whRes.data as Row[] | null) ?? [];
         const whCodeMap = new Map((warehouses).map(w => [String(w.id), String(w.code)]));
+        saleWhCode = String((warehouses as Row[]).find((w: Row) => w.kind === 'sale')?.code ?? '');
         for (const [pid, byWh] of stock) {
           const m = new Map<string, number>();
           for (const [wid, qty] of byWh) m.set(whCodeMap.get(wid) ?? wid, qty);
@@ -1421,7 +1423,7 @@ export function buildCrmRouter(): Router {
           const byWh: Record<string, number> = {};
           const whMap = moveMap.get(p.id);
           if (whMap) for (const [code, qty] of whMap) byWh[code] = qty;
-          return { ...p, stock_by_wh: byWh, stock: byWh['0090'] ?? 0, prices_locked: lockedSet.has(p.id) };
+          return { ...p, stock_by_wh: byWh, stock: saleWhCode ? (byWh[saleWhCode] ?? 0) : 0, prices_locked: lockedSet.has(p.id) };
         }),
         warehouses,
         short_code: shortCode,
@@ -2593,15 +2595,15 @@ export function buildCrmRouter(): Router {
       if (productIds.length) {
         try {
           type Row = Record<string, unknown>;
-          const { data: whRow } = await supabase.from('sklad_warehouses')
-            .select('id').eq('branch_id', BRANCH_ID).eq('code', '0090').maybeSingle();
-          const wh0090 = (whRow as Row | null)?.id ? String((whRow as Row).id) : null;
-          if (wh0090) {
-            const stock0090 = await skladStockMap([wh0090]);
+          const { data: whRows } = await supabase.from('sklad_warehouses')
+            .select('id').eq('branch_id', BRANCH_ID).eq('kind', 'sale').eq('is_deleted', false).order('sort');
+          const whSale = (whRows as Row[] | null)?.[0]?.id ? String(((whRows as Row[])[0]).id) : null;
+          if (whSale) {
+            const stock0090 = await skladStockMap([whSale]);
             for (const it of rawItems.filter(it => it.item_type === 'product')) {
               const pid = String(it.product_id || '');
               const qty = Math.max(1, Math.round(n0(it.qty)));
-              const available = stock0090.get(pid)?.get(wh0090) ?? 0;
+              const available = stock0090.get(pid)?.get(whSale) ?? 0;
               if (available < qty) {
                 const name = productNameMap.get(pid) || 'товар';
                 res.status(400).json({ error: `Недостаточно на витрине: ${name}, есть ${available}` }); return;
