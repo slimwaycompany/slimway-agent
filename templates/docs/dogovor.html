@@ -1,0 +1,157 @@
+<!-- Регистрационная форма (договор) SlimWay. Исходник от Сергея 16.12.2026. Два экземпляра подряд — СПЕЦИАЛЬНО, чтобы печатались сразу два (клиенту и центру). Переменные: {{fio}}, {{phone}}, {{birth_day}}, {{passport_address}}, {{contract_today_date}}, {{contract_end_date}}, {{contract_price}}, {{contract_template_name}}, {{contract_legal_name}} -->
+<div class="form-wrapper" style="max-width: 880px; margin: 0 auto; padding: 0 10px; font-size: 12px;">
+<div class="header-row" style="display: flex; align-items: center; justify-content: space-between;">&nbsp;</div>
+<div class="header-row" style="display: flex; align-items: center; justify-content: space-between;"><img style="width: 85px; height: 85px; object-fit: contain;" src="https://static.tildacdn.com/tild3737-3931-4733-b066-383936666234/noroot.png" alt="Логотип SlimWay" />
+<div style="flex: 1; text-align: center;">
+<div class="header-title" style="text-align: center; font-size: 12px; font-weight: bold;">РЕГИСТРАЦИОННАЯ ФОРМА SLIMWAY</div>
+<div class="doc-date" style="text-align: center; font-size: 12px; margin: 12px 0;">{{contract_today_date}}г.</div>
+</div>
+<img style="width: 85px; height: 85px; object-fit: contain;" src="https://static.tildacdn.com/tild3030-3334-4433-a333-343232306662/qr_3.png" alt="QR-код" /></div>
+<p style="text-align: right; font-size: 10px; margin: 0 0 4px 0;">&nbsp; &nbsp;Публичная оферта</p>
+<table style="width: 99.875%; border-collapse: collapse; font-size: 12px; table-layout: fixed; height: 37.5938px;"><colgroup><col style="width: 49.8831%;" /><col style="width: 25.0662%;" /><col style="width: 25.0662%;" /></colgroup>
+<tbody>
+<tr style="height: 18.7969px;">
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 18.7969px;"><span style="font-size: 8pt;">Клиент / Член SlimWay: </span>{{fio}}</td>
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 18.7969px;" colspan="2"><span style="font-size: 8pt;">Дата рождение: </span>{{birth_day}}<span style="font-size: 8pt;">г.</span></td>
+</tr>
+<tr style="height: 18.7969px;">
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 18.7969px;"><span style="font-size: 8pt;">Адрес: </span>{{passport_address}}</td>
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 18.7969px;" colspan="2"><span style="font-size: 8pt;">Контактный номер: </span>{{phone}}</td>
+</tr>
+</tbody>
+</table>
+<div class="section-title" style="font-size: 12px; font-weight: bold; margin: 10px 0px 5px; text-align: left; line-height: 1.3;"><span style="font-size: 8pt;">УСЛОВИЯ ПРЕДОСТАВЛЕНИЯ УСЛУГ</span></div>
+<table style="width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; height: 93.9845px;"><colgroup><col style="width: 16.6691%;" /><col style="width: 16.6691%;" /><col style="width: 16.6691%;" /><col style="width: 16.6691%;" /><col style="width: 16.6691%;" /><col style="width: 16.7945%;" /></colgroup>
+<tbody>
+<tr style="height: 10px;">
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 10px; line-height: 1.2;" colspan="6"><span style="font-size: 8pt;">Место оказания услуг: г. Астана, улица Ахмета Байтурсынова, 2 (ПН-СБ 08:00 - 22:00 СБ 08:00 - 20:00 ВС Выходной)</span></td>
+</tr>
+<tr style="height: 18.7969px;">
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 18.7969px; line-height: 1.2;" colspan="6"><span style="font-size: 8pt;">Исполнитель: </span>{{contract_legal_name}}<span style="font-size: 8pt;"> БИН: 260240005545&nbsp;</span></td>
+</tr>
+<tr style="height: 27.5938px;">
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 27.5938px; text-align: center; vertical-align: middle; line-height: 1.2;" colspan="2"><span style="font-size: 8pt;">Дата начала сеансов</span></td>
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 11px; height: 27.5938px; text-align: center; vertical-align: middle; line-height: 1.2;" colspan="2"><span style="font-size: 8pt;">Максимальная дата использования пакета</span><br /><span style="font-size: 8pt;">(с учётом дополнительного срока)</span></td>
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 27.5938px; text-align: center; vertical-align: middle; line-height: 1.2;" colspan="2"><span style="font-size: 8pt;">Стоимость</span></td>
+</tr>
+<tr style="height: 18.7969px;">
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 18.7969px; text-align: center; vertical-align: middle; line-height: 1.2;" colspan="2">{{contract_today_date}}<span style="font-size: 8pt;">г. + 14 дней</span></td>
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 18.7969px; text-align: center; vertical-align: middle; line-height: 1.2;" colspan="2">{{contract_end_date}}<span style="font-size: 8pt;">г.</span></td>
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 18.7969px; text-align: center; vertical-align: middle; line-height: 1.2;" colspan="2">{{contract_price}}</td>
+</tr>
+<tr style="height: 18.7969px;">
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 18.7969px; text-align: center; line-height: 1.2;" colspan="6"><span style="font-size: 8pt;">Пакет: </span>{{contract_template_name}}</td>
+</tr>
+</tbody>
+</table>
+<table style="width: 99.8856%; border-collapse: collapse; height: 417.688px;">
+<tbody>
+<tr style="height: 417.688px;">
+<td class="terms-cell" style="border-width: medium 1px; border-style: none solid; border-color: currentcolor #000000; padding: 4px 6px; font-size: 12px; line-height: 1.4; height: 417.688px; width: 100%;">
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">1. Подписывая настоящую Регистрационную форму и / или производя оплату, Клиент / Член SlimWay подтверждает, что ознакомлен и согласен с Публичной офертой SlimWay, Правилами посещения центров стройности SlimWay, Политикой конфиденциальности и обработки персональных данных SlimWay, размещенными на сайте <a href="http://slimway.com.kz" target="_blank" rel="noopener nofollow noreferrer">slimway.com.kz</a> и / или доведенными до Клиента Исполнителем.</span></div>
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">2. При отсутствии оплаты в течение 3 календарных дней настоящая Регистрационная форма может быть аннулирована Исполнителем.</span></div>
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">3. Посещение Центра осуществляется только по предварительной записи. Оплата пакета не гарантирует любое желаемое время посещения. Отмена или перенос записи допускается не позднее чем за 12 часов до сеанса. При поздней отмене, неявке или опоздании сеанс может считаться использованным и списываться из пакета.</span></div>
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">4. Стандартный срок действия пакета составляет строго 1 (один) календарный месяц (30 календарных дней) с даты первого сеанса. Первый сеанс должен быть начат не позднее 14 календарных дней с даты оплаты; если Клиент не начал посещения в этот срок, срок действия пакета считается с даты оплаты. В комбинированных пакетах каждый вид сеанса учитывается и списывается отдельно.</span></div>
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">5. Пакет сеансов является персональным и не передается третьим лицам без письменного согласия Исполнителя.</span></div>
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">6. Центр вправе изменять режим работы, расписание, доступность аппаратов, технические перерывы и работу отдельных зон по техническим, санитарным, организационным или иным причинам.</span></div>
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">7. Стоимость пакета включает: 70% оплату услуг Центра, 30% членский / организационный взнос. Членский / организационный взнос является оплатой организационных, административных, информационно-сервисных и операционных действий и не подлежит возврату при досрочном отказе Клиента, кроме случаев, предусмотренных законодательством РК или письменным решением Исполнителя.</span></div>
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">8. При досрочном отказе Клиента возврат рассчитывается по Публичной оферте SlimWay исходя из 70% оплаченной стоимости пакета пропорционально количеству неиспользованных основных сеансов (путем деления 70% стоимости пакета на общее количество основных сеансов в нем), за вычетом фактически использованных и списанных сеансов, а также невозвратного членского / организационного взноса (30%).</span></div>
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">9. Клиент подтверждает, что SlimWay не является медицинской организацией, не оказывает медицинские услуги, не устанавливает состояние здоровья. Результат посещений индивидуален.</span></div>
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">10. До первого посещения Клиент обязан заполнить Анкету клиента SlimWay и сообщить достоверные сведения о самочувствии, ограничениях, беременности, операциях, травмах, принимаемых препаратах и иных факторах риска. При непредоставлении сведений, отсутствии данных для идентификации или наличии признаков риска Центр вправе отказать в допуске к услугам.</span></div>
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">11. Стандартный возраст допуска 18 лет и старше. Лица от 16 до 18 лет допускаются только с письменного согласия родителя / законного представителя, отдельной Анкетой и при отсутствии ограничений. Лица младше 16 лет к услугам не допускаются.</span></div>
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">12. Подписывая настоящую форму, Клиент дает согласие на сбор, обработку, хранение, использование, передачу и трансграничную передачу персональных данных в целях записи, оформления покупки, оказания услуг, учета посещений, обработки оплат, возвратов, обращений, коммуникации, безопасности и исполнения документов SlimWay.</span></div>
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">13. Клиент соглашается получать сервисные, информационные, рекламные и маркетинговые сообщения SlimWay через телефон, SMS, WhatsApp, email, мессенджеры, социальные сети и иные каналы связи. Клиент вправе отказаться от рекламных сообщений через Исполнителя. Отказ не прекращает сервисные и юридически значимые уведомления.</span></div>
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">14. Подписывая настоящую форму, Клиент дает согласие SlimWay на фото- и видеосъемку с его участием и использование материалов в рекламных, информационных и маркетинговых целях, включая сайт, соцсети, мессенджеры, кейсы, презентации и рекламу. Материалы могут использоваться без прямых данных Клиента. Клиент вправе отказаться от съемки или отозвать согласие через Исполнителя; отзыв не влияет на ранее опубликованные материалы.</span></div>
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">15 Автоматический дополнительный срок по окончании 1 месяца не предоставляется. В течение срока действия пакета Клиент вправе оформить заморозку общей продолжительностью не более 15 (пятнадцати) календарных дней исключительно по причине болезни либо отпуска (выезда за пределы города) на основании предварительного письменного заявления и подтверждающих документов. Заморозка не предоставляется задним числом и по истечении срока действия пакета. По окончании срока действия пакета неиспользованные сеансы аннулируются.</span></div>
+</td>
+</tr>
+</tbody>
+</table>
+<table class="signatures" style="width: 100%; border-collapse: collapse; height: 10px;">
+<tbody>
+<tr style="height: 10px;">
+<td style="width: 50%; border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 10px;"><span style="font-size: 8pt;">Клиент / Член SlimWay: &nbsp;__________</span></td>
+<td style="width: 50%; border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 10px;"><span style="font-size: 8pt;">От имени Центра :&nbsp; __________</span></td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="form-wrapper" style="max-width: 880px; margin: 0px auto; padding-top: 0px; padding-right: 10px; padding-bottom: 0px; font-size: 12px;">&nbsp;</div>
+<div class="form-wrapper" style="max-width: 880px; margin: 0 auto; padding: 0 10px; font-size: 12px;">
+<div class="header-row" style="display: flex; align-items: center; justify-content: space-between;">&nbsp;</div>
+<div class="header-row" style="display: flex; align-items: center; justify-content: space-between;"><img style="width: 85px; height: 85px; object-fit: contain;" src="https://static.tildacdn.com/tild3737-3931-4733-b066-383936666234/noroot.png" alt="Логотип SlimWay" />
+<div style="flex: 1; text-align: center;">
+<div class="header-title" style="text-align: center; font-size: 12px; font-weight: bold;">РЕГИСТРАЦИОННАЯ ФОРМА SLIMWAY</div>
+<div class="doc-date" style="text-align: center; font-size: 12px; margin: 12px 0;">{{contract_today_date}}г.</div>
+</div>
+<img style="width: 85px; height: 85px; object-fit: contain;" src="https://static.tildacdn.com/tild3030-3334-4433-a333-343232306662/qr_3.png" alt="QR-код" /></div>
+<p style="text-align: right; font-size: 10px; margin: 0 0 4px 0;">&nbsp; &nbsp;Публичная оферта</p>
+<table style="width: 99.875%; border-collapse: collapse; font-size: 12px; table-layout: fixed; height: 37.5938px;"><colgroup><col style="width: 49.8831%;" /><col style="width: 25.0662%;" /><col style="width: 25.0662%;" /></colgroup>
+<tbody>
+<tr style="height: 18.7969px;">
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 18.7969px;"><span style="font-size: 8pt;">Клиент / Член SlimWay: </span>{{fio}}</td>
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 18.7969px;" colspan="2"><span style="font-size: 8pt;">Дата рождение: </span>{{birth_day}}<span style="font-size: 8pt;">г.</span></td>
+</tr>
+<tr style="height: 18.7969px;">
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 18.7969px;"><span style="font-size: 8pt;">Адрес: </span>{{passport_address}}</td>
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 18.7969px;" colspan="2"><span style="font-size: 8pt;">Контактный номер: </span>{{phone}}</td>
+</tr>
+</tbody>
+</table>
+<div class="section-title" style="font-size: 12px; font-weight: bold; margin: 10px 0px 5px; text-align: left; line-height: 1.3;"><span style="font-size: 8pt;">УСЛОВИЯ ПРЕДОСТАВЛЕНИЯ УСЛУГ</span></div>
+<table style="width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; height: 93.9845px;"><colgroup><col style="width: 16.6691%;" /><col style="width: 16.6691%;" /><col style="width: 16.6691%;" /><col style="width: 16.6691%;" /><col style="width: 16.6691%;" /><col style="width: 16.7945%;" /></colgroup>
+<tbody>
+<tr style="height: 10px;">
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 10px; line-height: 1.2;" colspan="6"><span style="font-size: 8pt;">Место оказания услуг: г. Астана, улица Ахмета Байтурсынова, 2 (ПН-СБ 08:00 - 22:00 СБ 08:00 - 20:00 ВС Выходной)</span></td>
+</tr>
+<tr style="height: 18.7969px;">
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 18.7969px; line-height: 1.2;" colspan="6"><span style="font-size: 8pt;">Исполнитель: </span>{{contract_legal_name}}<span style="font-size: 8pt;"> БИН: 260240005545&nbsp;</span></td>
+</tr>
+<tr style="height: 27.5938px;">
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 27.5938px; text-align: center; vertical-align: middle; line-height: 1.2;" colspan="2"><span style="font-size: 8pt;">Дата начала сеансов</span></td>
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 11px; height: 27.5938px; text-align: center; vertical-align: middle; line-height: 1.2;" colspan="2"><span style="font-size: 8pt;">Максимальная дата использования пакета</span><br /><span style="font-size: 8pt;">(с учётом дополнительного срока)</span></td>
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 27.5938px; text-align: center; vertical-align: middle; line-height: 1.2;" colspan="2"><span style="font-size: 8pt;">Стоимость</span></td>
+</tr>
+<tr style="height: 18.7969px;">
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 18.7969px; text-align: center; vertical-align: middle; line-height: 1.2;" colspan="2">{{contract_today_date}}<span style="font-size: 8pt;">г. + 14 дней</span></td>
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 18.7969px; text-align: center; vertical-align: middle; line-height: 1.2;" colspan="2">{{contract_end_date}}<span style="font-size: 8pt;">г.</span></td>
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 18.7969px; text-align: center; vertical-align: middle; line-height: 1.2;" colspan="2">{{contract_price}}</td>
+</tr>
+<tr style="height: 18.7969px;">
+<td style="border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 18.7969px; text-align: center; line-height: 1.2;" colspan="6"><span style="font-size: 8pt;">Пакет: </span>{{contract_template_name}}</td>
+</tr>
+</tbody>
+</table>
+<table style="width: 99.8856%; border-collapse: collapse; height: 320.484px;">
+<tbody>
+<tr style="height: 320.484px;">
+<td class="terms-cell" style="border-width: medium 1px; border-style: none solid; border-color: currentcolor #000000; padding: 4px 6px; font-size: 12px; line-height: 1.4; height: 320.484px; width: 100%;">
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">1. Подписывая настоящую Регистрационную форму и / или производя оплату, Клиент / Член SlimWay подтверждает, что ознакомлен и согласен с Публичной офертой SlimWay, Правилами посещения центров стройности SlimWay, Политикой конфиденциальности и обработки персональных данных SlimWay, размещенными на сайте <a href="http://slimway.com.kz" target="_blank" rel="noopener nofollow noreferrer">slimway.com.kz</a> и / или доведенными до Клиента Исполнителем.</span></div>
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">2. При отсутствии оплаты в течение 3 календарных дней настоящая Регистрационная форма может быть аннулирована Исполнителем.</span></div>
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">3. Посещение Центра осуществляется только по предварительной записи. Оплата пакета не гарантирует любое желаемое время посещения. Отмена или перенос записи допускается не позднее чем за 12 часов до сеанса. При поздней отмене, неявке или опоздании сеанс может считаться использованным и списываться из пакета.</span></div>
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">4. Стандартный срок действия пакета составляет строго 1 (один) календарный месяц (30 календарных дней) с даты первого сеанса. Первый сеанс должен быть начат не позднее 14 календарных дней с даты оплаты; если Клиент не начал посещения в этот срок, срок действия пакета считается с даты оплаты. В комбинированных пакетах каждый вид сеанса учитывается и списывается отдельно.</span></div>
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">5. Пакет сеансов является персональным и не передается третьим лицам без письменного согласия Исполнителя.</span></div>
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">6. Центр вправе изменять режим работы, расписание, доступность аппаратов, технические перерывы и работу отдельных зон по техническим, санитарным, организационным или иным причинам.</span></div>
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">7. Стоимость пакета включает: 70% оплату услуг Центра, 30% членский / организационный взнос. Членский / организационный взнос является оплатой организационных, административных, информационно-сервисных и операционных действий и не подлежит возврату при досрочном отказе Клиента, кроме случаев, предусмотренных законодательством РК или письменным решением Исполнителя.</span></div>
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">8. При досрочном отказе Клиента возврат рассчитывается по Публичной оферте SlimWay исходя из 70% оплаченной стоимости пакета пропорционально количеству неиспользованных основных сеансов (путем деления 70% стоимости пакета на общее количество основных сеансов в нем), за вычетом фактически использованных и списанных сеансов, а также невозвратного членского / организационного взноса (30%).</span></div>
+<div style="line-height: 1.2;"><span style="font-size: 7pt;">9. Клиент подтверждает, что SlimWay не является медицинской организацией, не оказывает медицинские услуги, не устанавливает состояние здоровья. Результат посещений индивидуален.</span></div>
+<div style="line-height: 1.3;"><span style="font-size: 7pt;">10. До первого посещения Клиент обязан заполнить Анкету клиента SlimWay и сообщить достоверные сведения о самочувствии, ограничениях, беременности, операциях, травмах, принимаемых препаратах и иных факторах риска. При непредоставлении сведений, отсутствии данных для идентификации или наличии признаков риска Центр вправе отказать в допуске к услугам.</span></div>
+<div style="line-height: 1.3;"><span style="font-size: 7pt;">11. Стандартный возраст допуска 18 лет и старше. Лица от 16 до 18 лет допускаются только с письменного согласия родителя / законного представителя, отдельной Анкетой и при отсутствии ограничений. Лица младше 16 лет к услугам не допускаются.</span></div>
+<div style="line-height: 1.3;"><span style="font-size: 7pt;">12. Подписывая настоящую форму, Клиент дает согласие на сбор, обработку, хранение, использование, передачу и трансграничную передачу персональных данных в целях записи, оформления покупки, оказания услуг, учета посещений, обработки оплат, возвратов, обращений, коммуникации, безопасности и исполнения документов SlimWay.</span></div>
+<div style="line-height: 1.3;"><span style="font-size: 7pt;">13. Клиент соглашается получать сервисные, информационные, рекламные и маркетинговые сообщения SlimWay через телефон, SMS, WhatsApp, email, мессенджеры, социальные сети и иные каналы связи. Клиент вправе отказаться от рекламных сообщений через Исполнителя. Отказ не прекращает сервисные и юридически значимые уведомления.</span></div>
+<div style="line-height: 1.3;"><span style="font-size: 7pt;">14. Подписывая настоящую форму, Клиент дает согласие SlimWay на фото- и видеосъемку с его участием и использование материалов в рекламных, информационных и маркетинговых целях, включая сайт, соцсети, мессенджеры, кейсы, презентации и рекламу. Материалы могут использоваться без прямых данных Клиента. Клиент вправе отказаться от съемки или отозвать согласие через Исполнителя; отзыв не влияет на ранее опубликованные материалы.</span></div>
+<div style="line-height: 1.3;"><span style="font-size: 7pt;">15 Автоматический дополнительный срок по окончании 1 месяца не предоставляется. В течение срока действия пакета Клиент вправе оформить заморозку общей продолжительностью не более 15 (пятнадцати) календарных дней исключительно по причине болезни либо отпуска (выезда за пределы города) на основании предварительного письменного заявления и подтверждающих документов. Заморозка не предоставляется задним числом и по истечении срока действия пакета. По окончании срока действия пакета неиспользованные сеансы аннулируются.</span></div>
+</td>
+</tr>
+</tbody>
+</table>
+<table class="signatures" style="width: 100%; border-collapse: collapse; height: 10px;">
+<tbody>
+<tr style="height: 10px;">
+<td style="width: 50%; border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 10px;"><span style="font-size: 8pt;">Клиент / Член SlimWay: &nbsp;__________</span></td>
+<td style="width: 50%; border: 1px solid #000000; padding: 4px 6px; font-size: 12px; height: 10px;"><span style="font-size: 8pt;">От имени Центра :&nbsp; __________</span></td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="form-wrapper" style="max-width: 880px; margin: 0px auto; padding-top: 0px; padding-right: 10px; padding-bottom: 0px; font-size: 12px;">&nbsp;</div>
