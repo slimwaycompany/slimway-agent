@@ -37,7 +37,7 @@ interface SalesData {
   ops: SalesOp[];
 }
 
-type Section = 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'trial-peak' | 'dietitian' | 'dietitian_work' | 'refunds' | 'bp-checkin' | 'bp-z-report' | 'bp-shift-accept' | 'bp-expense' | 'bp-client-statement' | 'stock' | 'rko' | 'pko';
+type Section = 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'trial-peak' | 'dietitian' | 'dietitian_work' | 'refunds' | 'prepayments' | 'installments' | 'bp-checkin' | 'bp-z-report' | 'bp-shift-accept' | 'bp-expense' | 'bp-client-statement' | 'stock' | 'rko' | 'pko';
 
 interface TbuPeriod {
   label: string; from: string; to: string;
@@ -134,11 +134,13 @@ const REPORT_COLUMNS: { title: string; items: { id: Section; label: string; desc
   {
     title: 'Отдел финансов',
     items: [
-      { id: 'payroll',    label: 'Зарплата',      desc: 'Расчёт зарплаты сотрудников',    permKey: 'reports.payroll' },
-      { id: 'tbu',        label: 'ТБУ',           desc: 'Точка безубыточности, каскад',   permKey: 'reports.tbu' },
-      { id: 'bp-expense', label: 'ЗРС — расходы', desc: 'Суммы заявок, одобренные',       permKey: 'reports.bp_expense' },
-      { id: 'rko',        label: 'РКО',           desc: 'Расходные кассовые ордера',      permKey: 'finance.rko' },
-      { id: 'pko',        label: 'ПКО',           desc: 'Приходные кассовые ордера',      permKey: 'finance.pko' },
+      { id: 'payroll',      label: 'Зарплата',          desc: 'Расчёт зарплаты сотрудников',  permKey: 'reports.payroll' },
+      { id: 'tbu',          label: 'ТБУ',               desc: 'Точка безубыточности, каскад', permKey: 'reports.tbu' },
+      { id: 'bp-expense',   label: 'ЗРС — расходы',     desc: 'Суммы заявок, одобренные',     permKey: 'reports.bp_expense' },
+      { id: 'prepayments',  label: 'Предоплаты',         desc: 'Продажи с частичной оплатой',  permKey: 'reports.prepayments' },
+      { id: 'installments', label: 'Рассрочки',          desc: 'График платежей и просрочки',  permKey: 'reports.installments' },
+      { id: 'rko',          label: 'РКО',               desc: 'Расходные кассовые ордера',    permKey: 'finance.rko' },
+      { id: 'pko',          label: 'ПКО',               desc: 'Приходные кассовые ордера',    permKey: 'finance.pko' },
     ],
   },
 ];
@@ -265,6 +267,8 @@ export default function ReportsPage() {
       {section === 'dietitian'       && <DietitianSection />}
       {section === 'dietitian_work'  && <DietitianWorkSection />}
       {section === 'refunds'         && <RefundsSection />}
+      {section === 'prepayments'     && <PrepaymentsSection />}
+      {section === 'installments'    && <InstallmentsSection />}
       {section === 'bp-checkin'          && <BpReportSection process="checkin" />}
       {section === 'bp-z-report'         && <BpReportSection process="z_report" />}
       {section === 'bp-shift-accept'     && <BpReportSection process="shift_accept" />}
@@ -5134,6 +5138,202 @@ function RefundsSection() {
         </>
       )}
       {selected && <RefundDocModal rq={selected} onClose={() => setSelected(null)} />}
+    </div>
+  );
+}
+
+// ── Prepayments section ───────────────────────────────────────────────────────
+
+interface PrepayRow {
+  id: string; number: number; total: number; paid_amount: number; debt_amount: number; pay_mode: string;
+  cashier: string; manager: string | null; created_at: string; client_id: string | null;
+  crm_clients: { full_name: string; phone: string | null } | null;
+  crm_sale_payments: { payment_method_id: string; amount: number; kind: string | null; paid_at: string | null }[];
+}
+
+function PrepaymentsSection() {
+  const [from, setFrom] = useState(monthStart);
+  const [to, setTo]     = useState(today);
+  const [rows, setRows] = useState<PrepayRow[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({ from, to, limit: '500' });
+      const r = await fetch(`/kviz/api/crm/sales/with-debt?${params}`, { credentials: 'include' });
+      setRows(r.ok ? await r.json() : []);
+    } catch {} finally { setLoading(false); }
+  }, [from, to]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const fmtM = (n: number) => n.toLocaleString('ru') + ' ₸';
+  const totalDebt = rows.reduce((s, r) => s + Number(r.debt_amount ?? 0), 0);
+  const totalPaid = rows.reduce((s, r) => s + Number(r.paid_amount ?? 0), 0);
+
+  return (
+    <div style={{ padding: '0 16px 32px' }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12, alignItems: 'center' }}>
+        <input type="date" value={from} onChange={e => setFrom(e.target.value)} style={cs.dateInp} />
+        <span style={{ color: 'var(--text-2)' }}>—</span>
+        <input type="date" value={to} onChange={e => setTo(e.target.value)} style={cs.dateInp} />
+        <button onClick={load} style={{ ...cs.navBtn, background: 'var(--primary)', color: '#fff', fontSize: 12 }}>Обновить</button>
+      </div>
+      {loading && <div style={{ color: 'var(--text-2)', padding: '16px 0' }}>Загрузка…</div>}
+      {!loading && rows.length === 0 && <div style={{ color: 'var(--text-2)', padding: '16px 0' }}>Нет предоплат за период</div>}
+      {!loading && rows.length > 0 && (
+        <>
+          <div style={{ marginBottom: 10, display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13 }}>
+            <span>Продаж: <b>{rows.length}</b></span>
+            <span>Оплачено: <b>{fmtM(totalPaid)}</b></span>
+            <span>Долг: <b style={{ color: 'var(--warning)' }}>{fmtM(totalDebt)}</b></span>
+          </div>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={cs.table}>
+              <thead>
+                <tr>
+                  <th style={cs.th}>№</th>
+                  <th style={cs.th}>Дата</th>
+                  <th style={cs.th}>Клиент</th>
+                  <th style={cs.th}>Итого</th>
+                  <th style={cs.th}>Оплачено</th>
+                  <th style={cs.th}>Долг</th>
+                  <th style={cs.th}>Режим</th>
+                  <th style={cs.th}>Кассир</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(r => (
+                  <tr key={r.id} style={cs.tr}>
+                    <td style={cs.td}>{r.number}</td>
+                    <td style={cs.td}>{fmtDate(r.created_at.slice(0, 10))}</td>
+                    <td style={cs.td}>{r.crm_clients?.full_name ?? '—'}</td>
+                    <td style={{ ...cs.td, fontWeight: 600 }}>{fmtM(r.total)}</td>
+                    <td style={cs.td}>{fmtM(Number(r.paid_amount ?? 0))}</td>
+                    <td style={{ ...cs.td, color: 'var(--warning)', fontWeight: 600 }}>{fmtM(Number(r.debt_amount ?? 0))}</td>
+                    <td style={cs.td}>{r.pay_mode === 'prepay' ? 'Предоплата' : 'Рассрочка'}</td>
+                    <td style={cs.td}>{r.cashier}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colSpan={4} style={{ ...cs.td, fontWeight: 700, textAlign: 'right' }}>Итого:</td>
+                  <td style={{ ...cs.td, fontWeight: 700 }}>{fmtM(totalPaid)}</td>
+                  <td style={{ ...cs.td, fontWeight: 700, color: 'var(--warning)' }}>{fmtM(totalDebt)}</td>
+                  <td colSpan={2} style={cs.td} />
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ── Installments section ──────────────────────────────────────────────────────
+
+interface InstallmentRow {
+  id: string; sale_id: string; n: number; due_date: string; amount: number;
+  paid_amount: number; paid_at: string | null; status: string;
+  crm_sales: { number: number; cashier: string; client_id: string | null; crm_clients: { full_name: string; phone: string | null } | null } | null;
+}
+
+const INSTALL_STATUS_LABEL: Record<string, string> = {
+  pending: 'Ожидает', partial: 'Частично', paid: 'Оплачен', cancelled: 'Отменён',
+};
+const INSTALL_STATUS_COLOR: Record<string, string> = {
+  pending: 'var(--text-2)', partial: 'var(--warning)', paid: 'var(--success)', cancelled: 'var(--text-3)',
+};
+
+function InstallmentsSection() {
+  const [from, setFrom]   = useState(monthStart);
+  const [to, setTo]       = useState(today);
+  const [status, setStatus] = useState('');
+  const [rows, setRows]   = useState<InstallmentRow[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({ from, to, limit: '500' });
+      if (status) params.set('status', status);
+      const r = await fetch(`/kviz/api/crm/installments?${params}`, { credentials: 'include' });
+      setRows(r.ok ? await r.json() : []);
+    } catch {} finally { setLoading(false); }
+  }, [from, to, status]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const fmtM = (n: number) => n.toLocaleString('ru') + ' ₸';
+  const today10 = new Date().toISOString().slice(0, 10);
+  const totalAmount = rows.reduce((s, r) => s + Number(r.amount ?? 0), 0);
+  const totalPaid   = rows.reduce((s, r) => s + Number(r.paid_amount ?? 0), 0);
+
+  return (
+    <div style={{ padding: '0 16px 32px' }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12, alignItems: 'center' }}>
+        <input type="date" value={from} onChange={e => setFrom(e.target.value)} style={cs.dateInp} />
+        <span style={{ color: 'var(--text-2)' }}>—</span>
+        <input type="date" value={to} onChange={e => setTo(e.target.value)} style={cs.dateInp} />
+        <select value={status} onChange={e => setStatus(e.target.value)} style={{ ...cs.dateInp, width: 'auto' }}>
+          <option value="">Все статусы</option>
+          {Object.entries(INSTALL_STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </select>
+        <button onClick={load} style={{ ...cs.navBtn, background: 'var(--primary)', color: '#fff', fontSize: 12 }}>Обновить</button>
+      </div>
+      {loading && <div style={{ color: 'var(--text-2)', padding: '16px 0' }}>Загрузка…</div>}
+      {!loading && rows.length === 0 && <div style={{ color: 'var(--text-2)', padding: '16px 0' }}>Нет данных</div>}
+      {!loading && rows.length > 0 && (
+        <>
+          <div style={{ marginBottom: 10, display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13 }}>
+            <span>Платежей: <b>{rows.length}</b></span>
+            <span>Сумма: <b>{fmtM(totalAmount)}</b></span>
+            <span>Оплачено: <b style={{ color: 'var(--success)' }}>{fmtM(totalPaid)}</b></span>
+          </div>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={cs.table}>
+              <thead>
+                <tr>
+                  <th style={cs.th}>Продажа</th>
+                  <th style={cs.th}>Клиент</th>
+                  <th style={cs.th}>Платёж №</th>
+                  <th style={cs.th}>Дата</th>
+                  <th style={cs.th}>Сумма</th>
+                  <th style={cs.th}>Оплачено</th>
+                  <th style={cs.th}>Статус</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(r => {
+                  const isOverdue = r.status !== 'paid' && r.status !== 'cancelled' && r.due_date < today10;
+                  return (
+                    <tr key={r.id} style={{ ...cs.tr, background: isOverdue ? '#fef2f2' : undefined }}>
+                      <td style={cs.td}>#{r.crm_sales?.number ?? '—'}</td>
+                      <td style={cs.td}>{r.crm_sales?.crm_clients?.full_name ?? '—'}</td>
+                      <td style={cs.td}>{r.n}</td>
+                      <td style={{ ...cs.td, color: isOverdue ? 'var(--danger)' : 'inherit' }}>{fmtDate(r.due_date)}</td>
+                      <td style={{ ...cs.td, fontWeight: 600 }}>{fmtM(r.amount)}</td>
+                      <td style={cs.td}>{r.paid_amount > 0 ? fmtM(r.paid_amount) : '—'}</td>
+                      <td style={cs.td}><span style={{ color: INSTALL_STATUS_COLOR[r.status] ?? 'inherit', fontWeight: 600, fontSize: 12 }}>{INSTALL_STATUS_LABEL[r.status] ?? r.status}</span></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colSpan={4} style={{ ...cs.td, fontWeight: 700, textAlign: 'right' }}>Итого:</td>
+                  <td style={{ ...cs.td, fontWeight: 700 }}>{fmtM(totalAmount)}</td>
+                  <td style={{ ...cs.td, fontWeight: 700 }}>{fmtM(totalPaid)}</td>
+                  <td style={cs.td} />
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </>
+      )}
     </div>
   );
 }

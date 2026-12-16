@@ -60,8 +60,12 @@ export async function batchAutoLabelsForDay(
   const clientIds = [...new Set(bookings.map(b => b.client_id).filter(Boolean))];
   const itemIds   = [...new Set(bookings.map(b => b.client_plan_item_id).filter((x): x is string => !!x))];
 
-  // Round 1: five parallel queries
-  const [attendedRes, histRes, plansRes, bodyClientsRes, bookedItemsRes] = await Promise.all([
+  const { data: blockDaysRow } = await supabase.from('crm_settings').select('value').eq('key', 'kassa.installment_block_days').maybeSingle();
+  const installmentBlockDays = blockDaysRow ? Number((blockDaysRow as Record<string,unknown>).value ?? 3) : 3;
+  const installmentCutoff = new Date(Date.now() - installmentBlockDays * 86400_000).toISOString().slice(0, 10);
+
+  // Round 1: parallel queries
+  const [attendedRes, histRes, plansRes, bodyClientsRes, bookedItemsRes, debtSalesRes, overdueInstallRes] = await Promise.all([
     supabase.from('crm_bookings')
       .select('client_id,client_plan_id,starts_at')
       .eq('branch_id', BRANCH_ID).eq('status', 'attended').in('client_id', clientIds),
@@ -78,6 +82,8 @@ export async function batchAutoLabelsForDay(
       ? supabase.from('crm_bookings').select('client_plan_item_id,starts_at')
           .in('client_plan_item_id', itemIds).in('status', ['booked', 'confirmed'])
       : Promise.resolve({ data: [] as Record<string,unknown>[] }),
+    supabase.from('crm_sales').select('client_id').eq('branch_id', BRANCH_ID).gt('debt_amount', 0).in('client_id', clientIds),
+    supabase.from('crm_installments').select('client_id').in('status', ['pending', 'partial']).lt('due_date', installmentCutoff).in('client_id', clientIds),
   ]);
 
   // Build maps from Round 1
@@ -125,6 +131,13 @@ export async function batchAutoLabelsForDay(
     if (!bookedTsByItem.has(iid)) bookedTsByItem.set(iid, []);
     bookedTsByItem.get(iid)!.push(b.starts_at as string);
   }
+
+  const debtClientSet = new Set<string>(
+    ((debtSalesRes.data || []) as Record<string,unknown>[]).map(r => r.client_id as string)
+  );
+  const overdueInstallClientSet = new Set<string>(
+    ((overdueInstallRes.data || []) as Record<string,unknown>[]).map(r => r.client_id as string)
+  );
 
   const clientPlanIds = [...new Set((plansRes.data || []).map((p: Record<string,unknown>) => p.plan_id as string).filter(Boolean))];
 
@@ -341,8 +354,13 @@ export async function batchAutoLabelsForDay(
       else if (mode === 'penultimate' && sessAfterThis === 1) pushLabel(labels, dReviewAsk);
     }
 
-    // partial_paid: stub — always false
-    // const dPartialPaid = defs.get('partial_paid'); // disabled
+    // debt: client has sales with unpaid balance
+    const dDebt = defs.get('debt');
+    if (dDebt && debtClientSet.has(b.client_id)) pushLabel(labels, dDebt);
+
+    // payment_overdue: client has overdue installment payment
+    const dOverdue = defs.get('payment_overdue');
+    if (dOverdue && overdueInstallClientSet.has(b.client_id)) pushLabel(labels, dOverdue);
 
     labels.sort((a, z) => a.sort - z.sort);
     result.set(b.id, labels);
@@ -366,7 +384,11 @@ export async function batchAutoLabelsToday(
   const now = nowUTC5();
 
   const todayIso = now.toISOString().slice(0, 10);
-  const [attendedRes, histRes, plansRes, bodyClientsRes, payNeededRes] = await Promise.all([
+  const { data: blockDaysRowT } = await supabase.from('crm_settings').select('value').eq('key', 'kassa.installment_block_days').maybeSingle();
+  const installmentBlockDaysT = blockDaysRowT ? Number((blockDaysRowT as Record<string,unknown>).value ?? 3) : 3;
+  const installmentCutoffT = new Date(Date.now() - installmentBlockDaysT * 86400_000).toISOString().slice(0, 10);
+
+  const [attendedRes, histRes, plansRes, bodyClientsRes, payNeededRes, debtSalesResT, overdueInstallResT] = await Promise.all([
     supabase.from('crm_bookings')
       .select('client_id,client_plan_id,starts_at')
       .eq('branch_id', BRANCH_ID).eq('status', 'attended').in('client_id', clientIds),
@@ -385,6 +407,8 @@ export async function batchAutoLabelsToday(
       .neq('kind', 'free')
       .gte('starts_at', todayIso)
       .in('client_id', clientIds),
+    supabase.from('crm_sales').select('client_id').eq('branch_id', BRANCH_ID).gt('debt_amount', 0).in('client_id', clientIds),
+    supabase.from('crm_installments').select('client_id').in('status', ['pending', 'partial']).lt('due_date', installmentCutoffT).in('client_id', clientIds),
   ]);
 
   const visitsByClient = new Map<string, string[]>();
@@ -418,6 +442,13 @@ export async function batchAutoLabelsToday(
 
   const payNeededSet = new Set<string>(
     ((payNeededRes.data || []) as Record<string,unknown>[]).map(r => r.client_id as string)
+  );
+
+  const debtClientSetT = new Set<string>(
+    ((debtSalesResT.data || []) as Record<string,unknown>[]).map(r => r.client_id as string)
+  );
+  const overdueInstallClientSetT = new Set<string>(
+    ((overdueInstallResT.data || []) as Record<string,unknown>[]).map(r => r.client_id as string)
   );
 
   const clientPlanIds = [...new Set((plansRes.data || []).map((p: Record<string,unknown>) => p.plan_id as string).filter(Boolean))];
@@ -601,6 +632,14 @@ export async function batchAutoLabelsToday(
     }
 
     // review_ask and partial_paid not applicable in "today" mode (per-booking only)
+
+    // debt: client has sales with unpaid balance
+    const dDebtT = defs.get('debt');
+    if (dDebtT && debtClientSetT.has(clientId)) pushLabel(labels, dDebtT);
+
+    // payment_overdue: client has overdue installment
+    const dOverdueT = defs.get('payment_overdue');
+    if (dOverdueT && overdueInstallClientSetT.has(clientId)) pushLabel(labels, dOverdueT);
 
     labels.sort((a, z) => a.sort - z.sort);
     result.set(clientId, labels);

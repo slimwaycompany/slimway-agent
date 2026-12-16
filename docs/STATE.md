@@ -19,11 +19,11 @@
 | Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 05.12.2026 | task 131: кнопки смены удалены из ManagerPage, ссылка на /crm/bp/checkin |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 14.12.2026 | task 152: ensureBodyClientForCrm, поиск/создание клиентов CRM в Замерах, InBody-отчёт и скан видят CRM-клиентов, backfill-кнопка, импорт обновляет кэш Fitbase |
-| Отчёты | `modules/reports.md` | Отчёты | 🟢 | 16.12.2026 | task 155: RefundsSection — журнал в стиле 1С (5 статусов, мультифильтр, клиент/сотрудник, итого, экспорт, двойной клик → RefundDocModal с повторной печатью) |
+| Отчёты | `modules/reports.md` | Отчёты | 🟢 | 16.12.2026 | task 106: PrepaymentsSection и InstallmentsSection (отдел финансов); task 155: RefundsSection — журнал в стиле 1С |
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 17.11.2026 | task 64: живой фон (blob-анимация), тени/стекло/покачивание, переходы слайдов, точки, прогресс, блик, вспышка, эффекты в редакторе |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
 | CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 11.12.2026 | task 140.2.1: loadClient вынесена в useCallback — setMainPlan больше не падает |
-| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 16.12.2026 | task 155: RefundExecuteModal — 3 бланка (РКО/заявление/чек) + Провести; print-endpoint ставит printed_at; execute проверяет все 3; GET /:id расширен |
+| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 16.12.2026 | task 106: предоплата/рассрочка, TopupModal, блок записи с долгом, авто-метки debt/payment_overdue, calcRefund от paid_amount |
 | CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 14.12.2026 | task 140.4.2: контекст-меню статуса — only_this:false; /move — schedule.reschedule право + окно N дней из crm_settings; Настройки — поле «Срок переноса» |
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 14.12.2026 | task 151: связать/создать карточку клиента из заявки; 3 эндпоинта, блок в LeadDrawer, иконки на доске/списке |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |

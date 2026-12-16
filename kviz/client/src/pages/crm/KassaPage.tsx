@@ -20,9 +20,14 @@ interface Movement {
 }
 interface SaleRow {
   id: string; number: number; cashier: string; manager: string | null;
-  total: number; discount_kind: string; status: string; created_at: string;
+  total: number; paid_amount: number | null; debt_amount: number | null; pay_mode: string | null;
+  discount_kind: string; status: string; created_at: string;
   client_id: string | null;
   crm_sale_payments: { payment_method_id: string; amount: number }[];
+}
+interface ShiftPayment {
+  id: string; sale_id: string; amount: number; kind: string; paid_at: string; created_by: string;
+  crm_sales: { number: number; client_id: string | null; crm_clients: { full_name: string } | null } | null;
 }
 interface SaleFull extends SaleRow {
   crm_sale_items: { id: string; item_type: string; price: number; qty: number; plan_id: string | null; product_id: string | null; amount: number }[];
@@ -233,6 +238,10 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
   const [adminDiscType, setAdminDiscType] = useState<'percent' | 'fixed'>('percent');
   const [adminDiscVal, setAdminDiscVal] = useState('');
   const [payments, setPayments] = useState<PayEntry[]>([{ methodId: '', amount: '' }]);
+  const [payMode, setPayMode] = useState<'full' | 'prepay' | 'installment'>('full');
+  const [installmentMonths, setInstallmentMonths] = useState(3);
+  const [installmentDay, setInstallmentDay] = useState(1);
+  const [prepayMin, setPrepayMin] = useState(5000);
   const [bonusWallet, setBonusWallet] = useState<'bonus' | 'deposit'>('bonus');
   const [bonusDir, setBonusDir] = useState<'in' | 'out'>('in');
   const [bonusAmt, setBonusAmt] = useState('');
@@ -244,6 +253,13 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const clientId = client !== null && client !== 'guest' ? client.id : null;
+
+  // Load kassa settings for prepay
+  useEffect(() => {
+    api('GET', '/kviz/api/crm/settings/classes').then(({ data }) => {
+      if (data?.['kassa.prepay_min_first']) setPrepayMin(Number(data['kassa.prepay_min_first']));
+    });
+  }, []);
 
   // Load plans, products and device types
   useEffect(() => {
@@ -294,7 +310,12 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
   }
   const total = subtotal - discount;
   const paidTotal = payments.reduce((s, p) => s + (p.methodId ? Number(p.amount) || 0 : 0), 0);
-  const remaining = total - paidTotal;
+  // For prepay/installment: remaining can be positive (debt)
+  const remaining = payMode === 'full' ? total - paidTotal : Math.max(0, paidTotal) - total;
+
+  // Pay mode is available only when cart has only plans and client is selected
+  const allArePlans = cart.length > 0 && cart.every(it => it.type === 'plan');
+  const canSwitchPayMode = allArePlans && clientId !== null;
 
   function addPlan(plan: Plan) {
     if (cart.some(it => it.type === 'plan' && it.plan.id === plan.id)) return;
@@ -354,7 +375,13 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
     if (cart.length === 0) { setErr('Корзина пуста'); setSaving(false); return; }
     const noMethod = payments.some(p => Number(p.amount) > 0 && !p.methodId);
     if (noMethod) { setErr('Выберите способ оплаты для каждой строки'); setSaving(false); return; }
-    if (Math.abs(remaining) > 1) { setErr(`Сумма оплат (${fmtMoney(paidTotal)}) не совпадает с итогом (${fmtMoney(total)})`); setSaving(false); return; }
+    if (payMode === 'full') {
+      if (Math.abs(remaining) > 1) { setErr(`Сумма оплат (${fmtMoney(paidTotal)}) не совпадает с итогом (${fmtMoney(total)})`); setSaving(false); return; }
+    } else {
+      if (paidTotal <= 0) { setErr('Укажите сумму первого взноса'); setSaving(false); return; }
+      if (paidTotal >= total) { setErr('Первый взнос должен быть меньше суммы (иначе выберите «Полная оплата»)'); setSaving(false); return; }
+      if (payMode === 'prepay' && paidTotal < prepayMin) { setErr(`Минимальный первый взнос: ${fmtMoney(prepayMin)}`); setSaving(false); return; }
+    }
 
     const items = cart.map(it => {
       if (it.type === 'plan') {
@@ -369,10 +396,11 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
 
     const payload: Record<string, unknown> = {
       shift_id: shift.id, client_id: clientId, manager, items, payments: pays,
-      discount_kind: discountKind,
+      discount_kind: discountKind, pay_mode: payMode,
     };
     if (discountKind === 'promo' && promoData) { payload.promo_code_id = promoData.id; }
     if (discountKind === 'admin') { payload.admin_discount_type = adminDiscType; payload.admin_discount_value = Number(adminDiscVal); }
+    if (payMode === 'installment') { payload.installment_months = installmentMonths; payload.installment_day = installmentDay; }
 
     const { ok, data } = await api('POST', '/kviz/api/crm/checkout', payload, kassaToken);
     setSaving(false);
@@ -614,6 +642,40 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
             <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: 15, marginTop: 4 }}><span>К оплате:</span><span style={{ color: 'var(--accent)' }}>{fmtMoney(total)}</span></div>
           </div>
 
+          {/* Pay mode switcher (plans only + client required) */}
+          {canSwitchPayMode && (
+            <div style={{ padding: '8px 12px', borderTop: '1px solid var(--border)' }}>
+              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Способ оплаты</div>
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                {(['full', 'prepay', 'installment'] as const).map(m => (
+                  <button key={m} type="button"
+                    style={{ ...S.tabBtn, ...(payMode === m ? S.tabBtnActive : {}), fontSize: 11 }}
+                    onClick={() => setPayMode(m)}>
+                    {m === 'full' ? 'Полная' : m === 'prepay' ? 'Предоплата' : 'Рассрочка'}
+                  </button>
+                ))}
+              </div>
+              {payMode === 'prepay' && (
+                <div style={{ marginTop: 6, fontSize: 12, color: 'var(--text-2)' }}>
+                  Мин. первый взнос: <b>{fmtMoney(prepayMin)}</b>. Остаток — долг клиента.
+                </div>
+              )}
+              {payMode === 'installment' && (
+                <div style={{ marginTop: 6, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <label style={{ fontSize: 12 }}>Срок:
+                    <select style={{ ...S.inp, marginLeft: 4, width: 'auto', padding: '2px 6px', fontSize: 12 }} value={installmentMonths} onChange={e => setInstallmentMonths(Number(e.target.value))}>
+                      {[3, 6, 12, 24].map(m => <option key={m} value={m}>{m} мес.</option>)}
+                    </select>
+                  </label>
+                  <label style={{ fontSize: 12 }}>День:
+                    <input type="number" min="1" max="28" style={{ ...S.inp, marginLeft: 4, width: 60, padding: '2px 6px', fontSize: 12 }} value={installmentDay} onChange={e => setInstallmentDay(Math.min(28, Math.max(1, Number(e.target.value))))} />
+                  </label>
+                  <span style={{ fontSize: 11, color: 'var(--text-2)' }}>Первый взнос (или 0 ₸)</span>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Payments */}
           <div style={{ padding: '8px 12px', borderTop: '1px solid var(--border)' }}>
             <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Оплата</div>
@@ -632,9 +694,15 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
             ))}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <button type="button" style={S.linkBtn} onClick={() => setPayments(ps => [...ps, { methodId: '', amount: '' }])}>+ ещё</button>
-              <span style={{ fontSize: 12, color: remaining === 0 ? 'var(--success)' : remaining > 0 ? 'var(--danger)' : 'var(--warning)' }}>
-                {remaining > 0 ? `Осталось: ${fmtMoney(remaining)}` : remaining < 0 ? `Лишнее: ${fmtMoney(-remaining)}` : '✓ Сходится'}
-              </span>
+              {payMode === 'full' ? (
+                <span style={{ fontSize: 12, color: remaining === 0 ? 'var(--success)' : remaining > 0 ? 'var(--danger)' : 'var(--warning)' }}>
+                  {remaining > 0 ? `Осталось: ${fmtMoney(remaining)}` : remaining < 0 ? `Лишнее: ${fmtMoney(-remaining)}` : '✓ Сходится'}
+                </span>
+              ) : (
+                <span style={{ fontSize: 12, color: 'var(--text-2)' }}>
+                  Долг: <b style={{ color: paidTotal > 0 && paidTotal < total ? 'var(--warning)' : 'var(--danger)' }}>{fmtMoney(total - paidTotal)}</b>
+                </span>
+              )}
             </div>
           </div>
 
@@ -642,7 +710,11 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
           <div className="kassa-sale-submit" style={{ padding: '8px 12px', borderTop: '1px solid var(--border)' }}>
             <button type="button" style={{ ...S.saveBtn, width: '100%', padding: '12px', fontSize: 15 }}
               disabled={saving || cart.length === 0} onClick={submit}>
-              {saving ? '…' : `Оформить${total > 0 ? ' · ' + fmtMoney(total) : ''}`}
+              {saving ? '…' : payMode === 'full'
+                ? `Оформить${total > 0 ? ' · ' + fmtMoney(total) : ''}`
+                : payMode === 'prepay'
+                  ? `Предоплата · ${fmtMoney(paidTotal || 0)}`
+                  : `Рассрочка · ${installmentMonths} мес.`}
             </button>
           </div>
         </div>
@@ -807,6 +879,58 @@ function RefundExecuteModal({ rqId, onClose, onDone }: { rqId: string; onClose: 
   );
 }
 
+// ── TopupModal ────────────────────────────────────────────────────────────────
+
+function TopupModal({ sale, kassaToken, payMethods, shiftId, onClose, onDone }: {
+  sale: SaleRow; kassaToken: string; payMethods: PM[]; shiftId: string;
+  onClose: () => void; onDone: () => void;
+}) {
+  const [payments, setPayments] = useState<PayEntry[]>([{ methodId: '', amount: '' }]);
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+  const debt = Number(sale.debt_amount ?? 0);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault(); setErr(''); setSaving(true);
+    const pays = payments.filter(p => p.methodId && Number(p.amount) > 0).map(p => ({ method_id: p.methodId, amount: Number(p.amount) }));
+    if (!pays.length) { setErr('Укажите сумму и способ оплаты'); setSaving(false); return; }
+    const { ok, data } = await api('POST', '/kviz/api/crm/sale-pay', {
+      shift_id: shiftId, sale_id: sale.id, client_id: sale.client_id, payments: pays,
+    }, kassaToken);
+    setSaving(false);
+    if (!ok) { setErr(data.error || 'Ошибка'); return; }
+    onDone();
+  }
+
+  return (
+    <div style={S.overlay}>
+      <form style={{ ...S.modal, maxWidth: 400 }} onSubmit={submit}>
+        <h3 style={S.modalTitle}>Доплата · Продажа #{sale.number}</h3>
+        <div style={{ fontSize: 13, marginBottom: 12 }}>
+          Итого: <b>{fmtMoney(sale.total)}</b> · Оплачено: <b>{fmtMoney(Number(sale.paid_amount ?? 0))}</b> · Долг: <b style={{ color: 'var(--warning)' }}>{fmtMoney(debt)}</b>
+        </div>
+        {payments.map((p, i) => (
+          <div key={i} style={{ display: 'flex', gap: 4, marginBottom: 6 }}>
+            <select style={{ ...S.inp, flex: 2 }} value={p.methodId} onChange={e => setPayments(ps => ps.map((x, j) => j === i ? { ...x, methodId: e.target.value } : x))}>
+              <option value="">— способ —</option>
+              {payMethods.filter(m => m.is_active).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+            </select>
+            <input style={{ ...S.inp, flex: 1 }} type="number" min="0" max={debt} placeholder="₸" value={p.amount}
+              onChange={e => setPayments(ps => ps.map((x, j) => j === i ? { ...x, amount: e.target.value } : x))} />
+            {payments.length > 1 && <button type="button" style={S.removeBtn} onClick={() => setPayments(ps => ps.filter((_, j) => j !== i))}>✕</button>}
+          </div>
+        ))}
+        <button type="button" style={S.linkBtn} onClick={() => setPayments(ps => [...ps, { methodId: '', amount: '' }])}>+ ещё</button>
+        {err && <div style={{ ...S.err, marginTop: 8 }}>{err}</div>}
+        <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+          <button type="submit" style={{ ...S.saveBtn, flex: 1 }} disabled={saving}>{saving ? '…' : 'Принять'}</button>
+          <button type="button" style={S.cancelBtn} onClick={onClose}>Отмена</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 // ── ShiftOpen ──────────────────────────────────────────────────────────────────
 
 function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, kassaMode, onClosed, onNewSale }: {
@@ -816,14 +940,17 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
 }) {
   const [movements, setMovements] = useState<Movement[]>([]);
   const [sales, setSales] = useState<SaleRow[]>([]);
+  const [shiftPayments, setShiftPayments] = useState<ShiftPayment[]>([]);
   const [approvedRequests, setApprovedRequests] = useState<Record<string, unknown>[]>([]);
   const [shiftNow, setShiftNow] = useState<{ cash: number; noncash: number } | null>(null);
   const [showClose, setShowClose] = useState(false);
   const [cashDocKind, setCashDocKind] = useState<'rko' | 'pko' | null>(null);
   const [refundModalId, setRefundModalId] = useState<string | null>(null);
+  const [topupSale, setTopupSale] = useState<SaleRow | null>(null);
   const canRko = useCan('finance.rko', 'create') || usePerm('finance.rko', 'edit');
   const canPko = useCan('finance.pko', 'create') || usePerm('finance.pko', 'edit');
   const canCloseShift = useCan('kassa.shift_open_close', 'create') || usePerm('kassa.shift', 'edit');
+  const canTopup = useCan('kassa.sale_topup', 'edit') || usePerm('kassa.sale', 'edit');
   const historyReceiptRef = useRef<HTMLIFrameElement>(null);
   const isSalesMode = kassaMode === 'sales';
 
@@ -831,6 +958,7 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
     if (!isSalesMode) {
       api('GET', `/kviz/api/crm/shifts/${shift.id}/movements`, undefined, kassaToken).then(({ data }) => { if (Array.isArray(data)) setMovements(data); });
       api('GET', `/kviz/api/crm/shifts/${shift.id}/sales`, undefined, kassaToken).then(({ data }) => { if (Array.isArray(data)) setSales(data); });
+      api('GET', `/kviz/api/crm/shifts/${shift.id}/payments`, undefined, kassaToken).then(({ data }) => { if (Array.isArray(data)) setShiftPayments(data); });
     }
     api('GET', `/kviz/api/crm/shifts/${shift.id}/balance`, undefined, kassaToken).then(({ data }) => {
       if (data?.cash !== undefined) setShiftNow({ cash: Number(data.cash), noncash: Number(data.noncash ?? 0) });
@@ -916,10 +1044,11 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
         <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 12 }}>Продажи в смене</div>
         {sales.length === 0 && <div style={{ color: 'var(--text-3)', fontSize: 13 }}>Продажи не найдены</div>}
         {sales.map(sale => (
-          <div key={sale.id} style={{ background: 'var(--surface)', borderRadius: 10, border: '1px solid var(--border)', padding: '10px 14px', marginBottom: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div key={sale.id} style={{ background: 'var(--surface)', borderRadius: 10, border: `1px solid ${Number(sale.debt_amount) > 0 ? 'var(--warning)' : 'var(--border)'}`, padding: '10px 14px', marginBottom: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div>
               <div style={{ fontWeight: 600, fontSize: 14 }}>
                 #{sale.number} · {fmtMoney(sale.total)}
+                {Number(sale.debt_amount) > 0 && <span style={{ marginLeft: 6, fontSize: 11, background: '#fef9c3', color: '#92400e', padding: '1px 5px', borderRadius: 4 }}>Долг {fmtMoney(Number(sale.debt_amount))}</span>}
                 {sale.status !== 'completed' && <span style={{ marginLeft: 6, fontSize: 11, background: 'var(--danger-soft)', color: 'var(--danger)', padding: '1px 5px', borderRadius: 4 }}>{sale.status}</span>}
               </div>
               <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>
@@ -928,15 +1057,42 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
               <div style={{ fontSize: 12, color: 'var(--text-3)' }}>
                 {sale.crm_sale_payments.map(p => fmtMoney(p.amount)).join(' + ')}
                 {sale.discount_kind !== 'none' && ` · скидка (${sale.discount_kind})`}
+                {sale.pay_mode && sale.pay_mode !== 'full' && ` · ${sale.pay_mode === 'prepay' ? 'предоплата' : 'рассрочка'}`}
               </div>
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              {Number(sale.debt_amount) > 0 && canTopup && (
+                <button style={{ ...S.outlineBtn, fontSize: 12, borderColor: 'var(--warning)', color: 'var(--warning)' }} onClick={() => setTopupSale(sale)}>Доплата</button>
+              )}
               {!isSalesMode && (
                 <button style={{ ...S.outlineBtn, fontSize: 12 }} onClick={() => printSaleReceipt(sale)}>Квитанция</button>
               )}
             </div>
           </div>
         ))}
+
+        {shiftPayments.length > 0 && (
+          <div style={{ marginTop: 20 }}>
+            <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 8 }}>Доплаты и платежи рассрочки</div>
+            {shiftPayments.map(sp => {
+              const client = sp.crm_sales?.crm_clients;
+              const kindLabel = sp.kind === 'topup' ? 'Доплата' : 'Платёж рассрочки';
+              return (
+                <div key={sp.id} style={{ background: 'var(--surface)', borderRadius: 8, border: '1px solid var(--border)', padding: '8px 12px', marginBottom: 6, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: 13 }}>
+                      {kindLabel} · {fmtMoney(sp.amount)}
+                      {sp.crm_sales && <span style={{ color: 'var(--text-2)', fontWeight: 400 }}> · Пр.#{sp.crm_sales.number}</span>}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>
+                      {client?.full_name ?? '—'} · {sp.created_by} · {fmtDT(sp.paid_at)}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {approvedRequests.length > 0 && (
           <div style={{ marginTop: 20 }}>
@@ -979,6 +1135,7 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
       )}
       {showClose && <CloseShiftWithDoc shift={shift} kassaToken={kassaToken} onDone={() => { setShowClose(false); onClosed(); }} onClose={() => setShowClose(false)} />}
       {refundModalId && <RefundExecuteModal rqId={refundModalId} onClose={() => setRefundModalId(null)} onDone={() => { setRefundModalId(null); load(); }} />}
+      {topupSale && <TopupModal sale={topupSale} kassaToken={kassaToken} payMethods={payMethods} shiftId={shift.id} onClose={() => setTopupSale(null)} onDone={() => { setTopupSale(null); load(); }} />}
       <iframe ref={historyReceiptRef} style={{ display: 'none' }} title="receipt" />
     </div>
   );

@@ -37,6 +37,10 @@
 
 ## Сделано (верхние записи)
 
+### 16.12.2026 · task 106 · Отчёты «Предоплаты» и «Рассрочки»
+
+**`kviz/client/src/pages/reports/ReportsPage.tsx`**: два новых раздела в отделе «Финансов». `PrepaymentsSection` — загружает `GET /kviz/api/crm/sales/with-debt`, показывает таблицу предоплат (клиент, сумма, оплачено, долг, дата). `InstallmentsSection` — загружает `GET /kviz/api/crm/installments`, показывает платёжный график рассрочек с подсветкой просроченных строк; статусы через `INSTALL_STATUS_LABEL`/`INSTALL_STATUS_COLOR`. Права: `reports.prepayments` и `reports.installments`.
+
 ### 16.12.2026 · task 155 · Журнал возвратов как в 1С
 
 **`kviz/client/src/pages/reports/ReportsPage.tsx`** (`RefundsSection`): переписан на журнал в стиле 1С. Единая таблица всех 5 статусов (new/approved/rejected/done/cancelled) с мультиселект-фильтрацией (цветные кнопки-таблетки). Колонки: №, Дата, Клиент, Абонемент, Сумма, Статус, Согласовал, Провёл. Поиск по клиенту и сотруднику. Строка итого в tfoot. Экспорт в Excel по `reports.refunds export`. Двойной клик → `RefundDocModal`: полные данные + 3 кнопки повторной печати (по `reports.refunds print`). Новый тип `RefundRq` добавлены поля `*_printed_at`, `*_printed_by_name`.

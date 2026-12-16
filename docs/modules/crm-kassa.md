@@ -15,14 +15,27 @@
 ## Таблицы
 - `crm_cash_shifts` — одна открытая смена на студию; opening_cash (= counted_cash прошлой закрытой), expected/counted/difference при закрытии
 - `crm_cash_movements` — внесение (in) / изъятие-расход (out) с комментарием
-- `crm_sales` (number, client_id null = гость, cashier, manager, discount_kind none/promo/admin, status completed/partially_refunded/refunded), `crm_sale_items` (plan/product/deposit), `crm_sale_payments`
+- `crm_sales` (number, client_id null = гость, cashier, manager, discount_kind none/promo/admin, status completed/partially_refunded/refunded) + `pay_mode` (full/prepay/installment), `paid_amount`, `debt_amount`, `installment_months`, `installment_day`
+- `crm_sale_items` (plan/product/deposit), `crm_sale_payments` (kind: sale/topup/installment, shift_id, installment_id, created_by, paid_at)
+- `crm_installments` — платёжный график рассрочки: sale_id, client_id, n, due_date, amount, paid_amount, paid_at, status (pending/partial/paid/cancelled)
 - `crm_supply_writeoffs` — списание товара по партиям
 - `crm_client_plans` + `crm_client_plan_items` — купленные абонементы/услуги и остаток сеансов по аппаратам; статусы not_activated / active / frozen / expired / refunded / cancelled
 - `crm_balance_ops` (wallet deposit/bonus, + / −) + вью `crm_client_balances`
 - `crm_promo_usages`, `crm_refunds`, `crm_refund_items`, `crm_refund_payments`
-- Функции: `crm_checkout(jsonb)`, `crm_refund(jsonb)` — одна транзакция; `crm_shift_expected_cash(uuid)`. Execute только у сервера.
+- `crm_settings`: `kassa.prepay_min_first` = 5000, `kassa.installment_block_days` = 3
+- Функции: `crm_checkout(jsonb)` (расширена pay_mode/installment), `crm_sale_pay(jsonb)` (доплата/рассрочка), `crm_refund(jsonb)` — одна транзакция; `crm_shift_expected_cash(uuid)`. Execute только у сервера.
 
 ## Сделано
+
+### 16.12.2026 · task 106 · Предоплата, рассрочка, доплаты, метки, отчёты
+
+**`src/http/crm.ts`**: переключатель `pay_mode` (full/prepay/installment) в `POST /checkout` — проверка прав `kassa.sale_prepay/installment`, передача `prepay_min`/`installment_months/day` в RPC. Новый `POST /sale-pay` — принимает доплату/платёж рассрочки через `crm_sale_pay` RPC (право `kassa.sale_topup`). Новый `GET /installments` — график платежей рассрочки с `crm_sales` join (право `reports.installments`). Новый `GET /sales/with-debt` — продажи с `debt_amount > 0` (право `reports.prepayments`). `GET /shifts/:id/payments` — доплаты/рассрочки за смену. `GET /shifts/:id/sales` — добавлены `paid_amount`, `debt_amount`, `pay_mode`. `POST /schedule/bookings` — блок записи если `debt_amount > 0` или просрочены installments (> `kassa.installment_block_days` дней). `calcRefund` / создание заявки — используют `paid_amount` вместо `total`; item-level пропорционально. Убран заглушечный 400 из `PATCH /client-auto-labels/:code`. `CLASSES_KEYS` и PUT settings: добавлены `kassa.prepay_min_first`, `kassa.installment_block_days`. 9 новых строк `RPC_ERROR_MAP`.
+
+**`src/core/permissions.ts`**: 3 новые права кассы (`kassa.sale_prepay/installment/topup`) и 2 права отчётов (`reports.prepayments/installments`); пресет `branch_manager` включает все три кассовых.
+
+**`kviz/client/src/pages/crm/KassaPage.tsx`** (`SaleScreen`): переключатель режима оплаты (только для корзины из абонементов + клиент выбран), поля рассрочки (месяцы/день), загрузка `prepay_min` из настроек, расчёт `remaining` по режиму, валидация в `submit()`. `ShiftOpen`: новый столбец «Долг», кнопка «Доплата» → `TopupModal`; блок «Доплаты и платежи рассрочки» из `/shifts/:id/payments`. Новый компонент `TopupModal` — форма доплаты с выбором способа оплаты, POST `/sale-pay`.
+
+**`src/core/clientAutoLabels.ts`**: `batchAutoLabelsForDay` и `batchAutoLabelsToday` — загружают `kassa.installment_block_days` из `crm_settings`, делают два дополнительных запроса (`crm_sales` с `debt_amount > 0`, `crm_installments` с просроченным `due_date`), ставят метки `debt` и `payment_overdue` автоматически.
 
 ### 16.12.2026 · task 155 · Окно проведения возврата с 4 кнопками
 

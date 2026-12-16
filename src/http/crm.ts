@@ -276,6 +276,15 @@ const RPC_ERROR_MAP: Record<string, string> = {
   PROMO_LIMIT:               'Лимит использований промокода исчерпан',
   PROMO_CLIENT_LIMIT:        'Вы уже использовали этот промокод',
   PROMO_NEEDS_CLIENT:        'Для этого промокода нужен клиент',
+  PARTIAL_ONLY_PLANS:        'Предоплата и рассрочка доступны только для абонементов',
+  PREPAY_TOO_SMALL:          'Первый взнос меньше минимальной суммы',
+  PREPAY_NOT_PARTIAL:        'Для предоплаты первый взнос должен быть меньше суммы',
+  INSTALLMENT_NOT_PARTIAL:   'Для рассрочки первый взнос должен быть меньше суммы',
+  BAD_INSTALLMENT_MONTHS:    'Неверный срок рассрочки (3, 6, 12 или 24 месяца)',
+  BAD_INSTALLMENT_DAY:       'День платежа рассрочки: 1–28',
+  BAD_PAY_MODE:              'Неверный режим оплаты',
+  NO_DEBT:                   'Долг по продаже не найден',
+  OVERPAY:                   'Сумма превышает остаток долга',
 };
 
 function translateRpcError(msg: string): string {
@@ -2496,13 +2505,27 @@ export function buildCrmRouter(): Router {
     if (!requireKassaToken(req, res, ['full', 'master'])) return;
     try {
       let q = supabase.from('crm_sales')
-        .select('id,number,client_id,cashier,manager,total,discount_kind,status,created_at,crm_sale_payments(payment_method_id,amount)')
+        .select('id,number,client_id,cashier,manager,total,paid_amount,debt_amount,pay_mode,discount_kind,status,created_at,crm_sale_payments(payment_method_id,amount)')
         .eq('shift_id', req.params.id).order('created_at', { ascending: false });
       if (req.query.date_from) q = q.gte('created_at', req.query.date_from as string);
       if (req.query.date_to)   q = q.lte('created_at', req.query.date_to as string);
       const { data, error } = await q;
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json(data);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.get('/kviz/api/crm/shifts/:id/payments', async (req, res) => {
+    if (!requireAuth(req, res)) return;
+    if (!requireKassaToken(req, res, ['full', 'master'])) return;
+    try {
+      const { data, error } = await supabase.from('crm_sale_payments')
+        .select('id,sale_id,amount,kind,paid_at,created_by,crm_sales!inner(number,client_id,crm_clients(full_name))')
+        .eq('shift_id', req.params.id)
+        .in('kind', ['topup', 'installment'])
+        .order('paid_at', { ascending: false });
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      res.json(data ?? []);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -2544,6 +2567,13 @@ export function buildCrmRouter(): Router {
       const b = req.body as Record<string, unknown>;
       if (b.discount_kind === 'admin') {
         if (!requirePerm(req, res, 'kassa.discounts', 'edit', session)) return;
+      }
+      const payMode = String(b.pay_mode ?? 'full');
+      if (payMode === 'prepay' && !can(session, 'kassa.sale_prepay', 'edit')) {
+        res.status(403).json({ error: 'Нет права на продажу с предоплатой' }); return;
+      }
+      if (payMode === 'installment' && !can(session, 'kassa.sale_installment', 'edit')) {
+        res.status(403).json({ error: 'Нет права на продажу в рассрочку' }); return;
       }
 
       const rawItems = Array.isArray(b.items) ? b.items as Record<string, unknown>[] : [];
@@ -2642,6 +2672,13 @@ export function buildCrmRouter(): Router {
         .filter(p => p.method_id && Number(p.amount) > 0)
         .map(p => ({ method_id: Number(p.method_id), amount: Number(p.amount) }));
 
+      // For prepay/installment: load min_first from settings if not provided
+      let prepayMin: number | undefined;
+      if (payMode === 'prepay') {
+        const { data: minRow } = await supabase.from('crm_settings').select('value').eq('key', 'kassa.prepay_min_first').maybeSingle();
+        prepayMin = minRow ? Number((minRow as Record<string,unknown>).value ?? 5000) : 5000;
+      }
+
       const payload: Record<string, unknown> = {
         shift_id:             b.shift_id,
         client_id:            b.client_id ?? null,
@@ -2654,7 +2691,13 @@ export function buildCrmRouter(): Router {
         admin_discount_value: b.admin_discount_value ?? null,
         items,
         payments,
+        pay_mode:             payMode,
       };
+      if (payMode === 'prepay' && prepayMin !== undefined) payload.prepay_min = prepayMin;
+      if (payMode === 'installment') {
+        payload.installment_months = b.installment_months ? Number(b.installment_months) : 3;
+        payload.installment_day    = b.installment_day    ? Number(b.installment_day)    : 1;
+      }
 
       const { data, error } = await supabase.rpc('crm_checkout', { p: payload });
       if (error) {
@@ -2685,6 +2728,73 @@ export function buildCrmRouter(): Router {
       console.error('[checkout] unexpected:', e);
       res.status(500).json({ error: GENERIC_CRM_ERROR });
     }
+  });
+
+  // ── Доплата / платёж по рассрочке ─────────────────────────────────────────────
+
+  r.post('/kviz/api/crm/sale-pay', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'kassa.sale_topup', 'edit', session)) return;
+    if (!requireKassaToken(req, res)) return;
+    try {
+      const b = req.body as Record<string, unknown>;
+      const rawPays = Array.isArray(b.payments) ? b.payments as Record<string, unknown>[] : [];
+      const payments = rawPays.filter(p => p.method_id && Number(p.amount) > 0)
+        .map(p => ({ method_id: Number(p.method_id), amount: Number(p.amount) }));
+      const payload = { shift_id: b.shift_id, sale_id: b.sale_id, cashier: session.display_name, payments };
+      const { data, error } = await supabase.rpc('crm_sale_pay', { p: payload });
+      if (error) {
+        console.error('[sale-pay] rpc error:', error.message);
+        res.status(400).json({ error: translateRpcError(error.message) }); return;
+      }
+      await writeAudit('sale', String(b.sale_id), 'topup', session.display_name);
+      if (b.client_id) runAutomation({ clientIds: [String(b.client_id)] }).catch(console.error);
+      res.json(data);
+    } catch (e) { res.status(500).json({ error: GENERIC_CRM_ERROR }); }
+  });
+
+  // ── Рассрочки: список ─────────────────────────────────────────────────────────
+
+  r.get('/kviz/api/crm/installments', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'reports.installments', 'view', session)) return;
+    try {
+      const { from, to, status, client_id, limit = '500', offset: off = '0' } = req.query as Record<string, string>;
+      let q = supabase.from('crm_installments')
+        .select('*,crm_sales!inner(branch_id,number,cashier,client_id,crm_clients(full_name,phone))')
+        .eq('crm_sales.branch_id', BRANCH_ID)
+        .order('due_date', { ascending: true })
+        .range(Number(off), Number(off) + Number(limit) - 1);
+      if (from)      q = q.gte('due_date', from) as typeof q;
+      if (to)        q = q.lte('due_date', to) as typeof q;
+      if (status)    q = q.eq('status', status) as typeof q;
+      if (client_id) q = (q as any).eq('crm_sales.client_id', client_id);
+      const { data, error } = await q;
+      if (error) { res.status(500).json({ error: 'Ошибка загрузки' }); return; }
+      res.json(data ?? []);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Предоплаты: продажи с долгом ──────────────────────────────────────────────
+
+  r.get('/kviz/api/crm/sales/with-debt', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'reports.prepayments', 'view', session)) return;
+    try {
+      const { from, to, client_id, limit = '500', offset: off = '0' } = req.query as Record<string, string>;
+      let q = supabase.from('crm_sales')
+        .select('id,number,total,paid_amount,debt_amount,pay_mode,cashier,manager,created_at,client_id,crm_clients(full_name,phone),crm_sale_payments(payment_method_id,amount,kind,paid_at)')
+        .eq('branch_id', BRANCH_ID)
+        .gt('debt_amount', 0)
+        .order('created_at', { ascending: false })
+        .range(Number(off), Number(off) + Number(limit) - 1);
+      if (from)      q = q.gte('created_at', from) as typeof q;
+      if (to)        q = q.lte('created_at', to + 'T23:59:59') as typeof q;
+      if (client_id) q = q.eq('client_id', client_id) as typeof q;
+      const { data, error } = await q;
+      if (error) { res.status(500).json({ error: 'Ошибка загрузки' }); return; }
+      res.json(data ?? []);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
   // ── Refund ────────────────────────────────────────────────────────────────────
@@ -3640,7 +3750,7 @@ export function buildCrmRouter(): Router {
 
   const CLASSES_KEYS = ['schedule.day_start','schedule.day_end','schedule.reschedule_days','lessons.early_cancel_minutes',
     'lessons.late_cancel_burns_session','lessons.no_show_burns_session','lessons.trial_minutes',
-    'labels.renewal_sessions_left'];
+    'labels.renewal_sessions_left','kassa.prepay_min_first','kassa.installment_block_days'];
 
   r.get('/kviz/api/crm/settings/classes', async (req, res) => {
     const session = await getSessionWithPerms(req);
@@ -3687,6 +3797,8 @@ export function buildCrmRouter(): Router {
         'lessons.no_show_burns_session':  b['lessons.no_show_burns_session'] !== undefined ? Boolean(b['lessons.no_show_burns_session']) : undefined,
         'lessons.trial_minutes':          b['lessons.trial_minutes'] !== undefined ? Number(b['lessons.trial_minutes']) : undefined,
         'labels.renewal_sessions_left':   rsl !== undefined ? Number(rsl) : undefined,
+        'kassa.prepay_min_first':          b['kassa.prepay_min_first'] !== undefined ? Number(b['kassa.prepay_min_first']) : undefined,
+        'kassa.installment_block_days':    b['kassa.installment_block_days'] !== undefined ? Number(b['kassa.installment_block_days']) : undefined,
       };
       for (const [key, value] of Object.entries(keyMap)) {
         if (value === undefined) continue;
@@ -4658,12 +4770,6 @@ export function buildCrmRouter(): Router {
       const code = req.params.code;
       const b = req.body as Record<string, unknown>;
 
-      // debt and payment_overdue cannot be manually enabled
-      if (['debt', 'payment_overdue'].includes(code) && b.is_active === true) {
-        res.status(400).json({ error: 'Метка включится, когда в Кассе появятся предоплата и рассрочка' });
-        return;
-      }
-
       const upd: Record<string, unknown> = {};
       if (b.name !== undefined) {
         const name = String(b.name).trim();
@@ -4768,6 +4874,25 @@ export function buildCrmRouter(): Router {
     if (!requirePerm(req, res, 'schedule.book', 'edit', session)) return;
     try {
       const b = req.body as Record<string, unknown>;
+      // Block booking if client has unpaid debt
+      if (b.client_id) {
+        const { data: debtSales } = await supabase.from('crm_sales')
+          .select('id,debt_amount').eq('client_id', String(b.client_id)).eq('branch_id', BRANCH_ID).gt('debt_amount', 0).limit(1);
+        if ((debtSales ?? []).length > 0) {
+          res.status(409).json({ error: 'У клиента есть неоплаченный долг. Запись невозможна до погашения.' });
+          return;
+        }
+        // Block if client has overdue installments
+        const { data: blockDaysRow } = await supabase.from('crm_settings').select('value').eq('key', 'kassa.installment_block_days').maybeSingle();
+        const blockDays = blockDaysRow ? Number((blockDaysRow as Record<string,unknown>).value ?? 3) : 3;
+        const cutoff = new Date(Date.now() - blockDays * 86400_000).toISOString().slice(0, 10);
+        const { data: overdueInstallments } = await supabase.from('crm_installments')
+          .select('id').eq('client_id', String(b.client_id)).in('status', ['pending', 'partial']).lt('due_date', cutoff).limit(1);
+        if ((overdueInstallments ?? []).length > 0) {
+          res.status(409).json({ error: `У клиента есть просроченный платёж по рассрочке (более ${blockDays} дн.). Запись невозможна.` });
+          return;
+        }
+      }
       const payload = { ...b, created_by: session.display_name };
       const { data, error } = await supabase.rpc('crm_booking_create', { p: payload });
       if (error) {
@@ -6142,7 +6267,7 @@ export function buildCrmRouter(): Router {
         if ((existing ?? []).length > 0) { res.status(400).json({ error: 'Для этой позиции уже есть активная заявка на возврат' }); return; }
       }
       let paid_amount = 0, client_id_v = '', client_plan_id: string | null = null, visits_used = 0, sessions_total = 0;
-      const { data: sale } = await supabase.from('crm_sales').select('client_id,total').eq('id', String(sale_id)).single();
+      const { data: sale } = await supabase.from('crm_sales').select('client_id,total,paid_amount').eq('id', String(sale_id)).single();
       if (!sale) { res.status(404).json({ error: 'Продажа не найдена' }); return; }
       client_id_v = String((sale as any).client_id ?? '');
       if (sale_item_id) {
@@ -6150,7 +6275,11 @@ export function buildCrmRouter(): Router {
           .select('id,sale_id,item_type,plan_id,name,unit_price,total').eq('id', String(sale_item_id)).single();
         if (!item) { res.status(404).json({ error: 'Позиция продажи не найдена' }); return; }
         if (String((item as any).sale_id) !== String(sale_id)) { res.status(400).json({ error: 'Позиция не из этой продажи' }); return; }
-        paid_amount = Number((item as any).total ?? 0);
+        // For partial-pay sales, refund only the paid portion of this item
+        const saleTotal = Number((sale as any).total ?? 0);
+        const salePaid  = Number((sale as any).paid_amount ?? saleTotal);
+        const itemTotal = Number((item as any).total ?? 0);
+        paid_amount = saleTotal > 0 ? Math.round(itemTotal * (salePaid / saleTotal)) : itemTotal;
         if ((item as any).plan_id) {
           const { data: cp } = await supabase.from('crm_client_plans')
             .select('id').eq('sale_id', String(sale_id)).eq('plan_id', String((item as any).plan_id)).maybeSingle();
@@ -6164,7 +6293,8 @@ export function buildCrmRouter(): Router {
           }
         }
       } else {
-        paid_amount = Number((sale as any).total ?? 0);
+        // Sale-level refund: use what was actually paid, not total price
+        paid_amount = Number((sale as any).paid_amount ?? (sale as any).total ?? 0);
       }
       if (client_plan_id && recount_visits) {
         const { data: cp } = await supabase.from('crm_client_plans')
