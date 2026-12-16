@@ -24,6 +24,14 @@
 
 ## Сделано
 
+### 16.12.2026 · task 155 · Окно проведения возврата с 4 кнопками
+
+**`kviz/client/src/pages/crm/KassaPage.tsx`**: новый компонент `RefundExecuteModal` — загружает полные данные заявки, показывает 3 кнопки печати (РКО, Заявление на возврат, Возвратный чек) и кнопку «Провести» (активна только после печати всех трёх). Каждая кнопка: GET `/kviz/api/crm/refund-requests/:id/print/:doc`, скрытый iframe + `contentWindow.print()`. После печати кнопка зеленеет, показывает время и имя. После проведения — экран «Возврат проведён» с кнопками повторной печати. Обработка CASH_NEGATIVE с «Провести в минус» по праву `kassa.refund_negative`. Список «Возвраты к проведению»: кнопка «Открыть» (вместо «Провести»), вся строка кликабельна.
+
+**`src/http/crm.ts`**: новый `GET /kviz/api/crm/refund-requests/:id/print/:doc` — формирует значения для шаблона (branch + client + sale данные, пересчёт нал/безнал), вызывает `fillXlsxTemplate` + `xlsxToPrintHtml`; при первой печати ставит `<doc>_printed_at` и `<doc>_printed_by_name`. `POST .../execute` теперь проверяет все 3 `*_printed_at` (409 если не напечатаны, guard через `checkSql155Available`). `GET /:id` расширен — добавлены `crm_sale_items`, `crm_clients(iin,address)`, доступ также по `kassa.refunds view`. Шаблоны: `rko.xlsx` (существующий), `refund-statement.xlsx`, `refund-receipt.xlsx`.
+
+**Права**: `kassa.refunds print` и `reports.refunds print` проверяются через `canDo()` (v3-действие).
+
 ### 16.12.2026 · task 154 · Охват документа при проведении/удалении РКО/ПКО (главный баг)
 
 Исправлен главный баг: `POST /:id/post` в `src/http/finance.ts` использовал legacy-уровень `'view'` и не проверял охват документа — с правом «Провести: Личное» можно было провести любой чужой документ.

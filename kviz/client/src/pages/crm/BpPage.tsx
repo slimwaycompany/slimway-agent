@@ -333,8 +333,6 @@ function RefundsKanban() {
   const [selected, setSelected] = useState<RefundRequest | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [decideRq, setDecideRq] = useState<RefundRequest | null>(null);
-  const [executing, setExecuting] = useState<string | null>(null);
-  const [cashNegErr, setCashNegErr] = useState<{ rqId: string; have: number; need: number } | null>(null);
   const [draggingRq, setDraggingRq] = useState<RefundRequest | null>(null);
   const [overCol, setOverCol] = useState<string | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
@@ -369,25 +367,6 @@ function RefundsKanban() {
     return null;
   }
 
-  async function executeRefund(rq: RefundRequest, allowNegative = false) {
-    setExecuting(rq.id); setCashNegErr(null);
-    const body: Record<string, unknown> = {};
-    if (allowNegative) body.allow_negative = true;
-    const { ok, data } = await apiFetch('POST', `/kviz/api/crm/refund-requests/${rq.id}/execute`, body);
-    setExecuting(null);
-    if (!ok) {
-      if (data.code === 'CASH_NEGATIVE') {
-        setCashNegErr({ rqId: rq.id, have: Number(data.have), need: Number(data.need) });
-        return;
-      }
-      toast.error(data.error || 'Ошибка при проведении');
-      return;
-    }
-    toast.success('Возврат проведён');
-    if (selected?.id === rq.id) setSelected(null);
-    await load();
-  }
-
   async function allowNegative(rqId: string) {
     const { ok, data } = await apiFetch('POST', `/kviz/api/crm/refund-requests/${rqId}/allow-negative`);
     if (!ok) { toast.error(data.error || 'Ошибка'); return; }
@@ -413,10 +392,6 @@ function RefundsKanban() {
     // new → approved or new → rejected: open DecideModal
     if (rq.status === 'new' && (toColId === 'approved' || toColId === 'rejected')) {
       setDecideRq(rq); return;
-    }
-    // approved → done: execute
-    if (rq.status === 'approved' && toColId === 'done') {
-      await executeRefund(rq); return;
     }
     toast.info('Этот переход не поддерживается');
   }
@@ -488,19 +463,6 @@ function RefundsKanban() {
               <RqField label="Автор"        value={`${selected.created_by_name} · ${fmtDT(selected.created_at)}`} />
               {selected.decided_by_name && <RqField label="Решение" value={`${selected.decided_by_name}${selected.decision_comment ? ` — ${selected.decision_comment}` : ''}`} />}
               {selected.minus_allowed_by_name && <RqField label="Возврат в минус" value={`Разрешил ${selected.minus_allowed_by_name}`} />}
-              {cashNegErr?.rqId === selected.id && (
-                <div style={{ background: '#FEE2E2', border: '1px solid #EF4444', borderRadius: 8, padding: '10px 12px', marginTop: 8 }}>
-                  <div style={{ fontWeight: 600, color: '#991B1B', marginBottom: 6 }}>
-                    В кассе {fmtMoney(cashNegErr.have)}, нужно {fmtMoney(cashNegErr.need)}. Нужно разрешение на возврат в минус.
-                  </div>
-                  {canNegative && (
-                    <button onClick={() => executeRefund(selected, true)}
-                      style={{ padding: '6px 14px', background: '#EF4444', color: '#fff', border: 'none', borderRadius: 7, fontWeight: 600, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit' }}>
-                      Провести в минус
-                    </button>
-                  )}
-                </div>
-              )}
             </div>
             {/* Actions */}
             <div style={{ padding: '12px 20px', borderTop: '1px solid var(--border)', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -511,10 +473,9 @@ function RefundsKanban() {
                 </button>
               )}
               {selected.status === 'approved' && (
-                <button disabled={executing === selected.id} onClick={() => executeRefund(selected)}
-                  style={{ padding: '8px 16px', background: 'var(--success)', color: '#fff', border: 'none', borderRadius: 8, fontWeight: 600, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit', opacity: executing === selected.id ? 0.6 : 1 }}>
-                  {executing === selected.id ? '…' : 'Провести возврат'}
-                </button>
+                <div style={{ padding: '8px 12px', background: '#d1fae5', borderRadius: 8, fontSize: 13, color: '#065F46', fontWeight: 500, width: '100%' }}>
+                  Одобрено. Возврат проводит касса.
+                </div>
               )}
               {selected.status === 'approved' && canNegative && !selected.minus_allowed_at && (
                 <button onClick={() => allowNegative(selected.id)}

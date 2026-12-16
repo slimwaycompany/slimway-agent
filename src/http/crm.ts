@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import path from 'path';
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { supabase } from '../db/supabase';
@@ -18,10 +19,22 @@ import { notify } from '../lib/notify';
 import { skladStockMap } from './sklad';
 import { createZReportCard } from './bp';
 import { invalidateReportSourceCache } from '../lib/reportData';
+import { fillXlsxTemplate, xlsxToPrintHtml, amountInWords } from '../lib/xlsxTemplate';
 
 const BRANCH_ID         = '00000000-0000-0000-0000-000000000001';
 const GENERIC_CRM_ERROR = 'Ошибка кассы, сообщите администратору';
 const BCRYPT_RE         = /^\$2[aby]\$\d{2}\$.{53}$/;
+const REFUND_TEMPLATES  = path.resolve(process.cwd(), 'templates', 'kassa-docs');
+
+let _sql155Available: boolean | null = null;
+async function checkSql155Available(): Promise<boolean> {
+  if (_sql155Available !== null) return _sql155Available;
+  try {
+    const { error } = await supabase.from('crm_refund_requests').select('rko_printed_at').limit(0);
+    _sql155Available = !error || error.code !== '42703';
+  } catch { _sql155Available = false; }
+  return _sql155Available;
+}
 
 function isMasterConfigured(): boolean {
   const h = process.env.KASSA_MASTER_PASSWORD_HASH;
@@ -6077,20 +6090,31 @@ export function buildCrmRouter(): Router {
     }
     try {
       const { status, limit = '50', offset: off = '0', from, to,
-              client_id, created_by, decided_by, pay_kind, q: textQ,
+              client_id, created_by, decided_by, pay_kind, q: textQ, staff,
               amount_min, amount_max, fee, stale_days } = req.query as Record<string, string>;
       let q = supabase.from('crm_refund_requests')
         .select('*,crm_clients(full_name,phone),crm_sales(number,created_at),crm_sale_items(name)')
         .eq('branch_id', BRANCH_ID).order('created_at', { ascending: false })
         .range(Number(off), Number(off) + Number(limit) - 1);
-      if (status)      q = q.eq('status', status) as typeof q;
+      if (status) {
+        const statuses = status.split(',').map(s => s.trim()).filter(Boolean);
+        if (statuses.length === 1) q = q.eq('status', statuses[0]) as typeof q;
+        else if (statuses.length > 1) q = (q as any).in('status', statuses);
+      }
       if (from)        q = q.gte('created_at', from) as typeof q;
       if (to)          q = q.lte('created_at', to + 'T23:59:59') as typeof q;
       if (client_id)   q = q.eq('client_id', client_id) as typeof q;
       if (created_by)  q = q.eq('created_by', created_by) as typeof q;
       if (decided_by)  q = q.eq('decided_by', decided_by) as typeof q;
       if (pay_kind)    q = q.eq('pay_kind', pay_kind) as typeof q;
-      if (textQ)       q = q.ilike('reason', `%${textQ}%`) as typeof q;
+      if (staff) {
+        // filter by any staff name (created_by_name, decided_by_name, done_by_name)
+        q = (q as any).or(`created_by_name.ilike.%${staff}%,decided_by_name.ilike.%${staff}%,done_by_name.ilike.%${staff}%`);
+      }
+      if (textQ) {
+        // search in reason or client name
+        q = (q as any).or(`reason.ilike.%${textQ}%,crm_clients.full_name.ilike.%${textQ}%`);
+      }
       if (amount_min)  q = q.gte('calc_amount', Number(amount_min)) as typeof q;
       if (amount_max)  q = q.lte('calc_amount', Number(amount_max)) as typeof q;
       if (fee === 'true') q = q.eq('fee_on', true) as typeof q;
@@ -6204,14 +6228,166 @@ export function buildCrmRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
+  // GET /kviz/api/crm/refund-requests/:id/print/:doc — print RKO / statement / receipt
+  r.get('/kviz/api/crm/refund-requests/:id/print/:doc', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    const doc = req.params.doc as 'rko' | 'statement' | 'receipt';
+    if (!['rko', 'statement', 'receipt'].includes(doc)) { res.status(400).json({ error: 'doc must be rko|statement|receipt' }); return; }
+    // print requires kassa.refunds print OR reports.refunds print (for reprint from Reports)
+    const canPrint = canDo(session, 'kassa.refunds', 'print') || canDo(session, 'reports.refunds', 'print') || can(session, 'kassa.refunds', 'edit');
+    if (!canPrint) { if (!session) { res.status(401).json({ error: 'Не авторизован' }); return; } res.status(403).json({ error: 'Нет прав на печать' }); return; }
+    try {
+      const sql155 = await checkSql155Available();
+      if (!sql155) { res.status(503).json({ error: 'Не выполнен SQL-155' }); return; }
+
+      const { data: rq } = await supabase.from('crm_refund_requests')
+        .select('*,crm_clients(full_name,phone,iin,address),crm_sales(number,created_at),crm_sale_items(name)')
+        .eq('id', req.params.id).single();
+      if (!rq) { res.status(404).json({ error: 'Заявка не найдена' }); return; }
+      if (!['approved', 'done'].includes(String((rq as any).status))) {
+        res.status(400).json({ error: 'Печать доступна только для согласованных или проведённых заявок' }); return;
+      }
+
+      const { data: branch } = await supabase.from('crm_branches')
+        .select('legal_name,bin,city,address,director_name,chief_accountant_name').eq('id', BRANCH_ID).single();
+      const br = (branch as Record<string, unknown>) ?? {};
+      const client = ((rq as any).crm_clients ?? {}) as Record<string, unknown>;
+      const sale   = ((rq as any).crm_sales   ?? {}) as Record<string, unknown>;
+      const amount = Math.round(Number((rq as any).approved_amount ?? (rq as any).calc_amount ?? 0));
+
+      // Parse payments_plan to determine cash/card split
+      const plan: Record<string, unknown>[] = Array.isArray((rq as any).payments_plan) ? (rq as any).payments_plan : [];
+      let cashAmt = 0; let cardAmt = 0;
+      if (plan.length) {
+        const { data: methods } = await supabase.from('crm_payment_methods').select('id,kind');
+        const kindMap = new Map((methods ?? []).map((m: any) => [Number(m.id), String(m.kind)]));
+        for (const p of plan) {
+          const kind2 = kindMap.get(Number(p.method_id)) ?? '';
+          if (kind2 === 'cash') cashAmt += Number(p.amount); else cardAmt += Number(p.amount);
+        }
+      } else {
+        const { data: salePays } = await supabase.from('crm_sale_payments').select('payment_method_id,amount,crm_payment_methods(kind)').eq('sale_id', (rq as any).sale_id);
+        for (const p of (salePays ?? []) as any[]) {
+          const k = p.crm_payment_methods?.kind ?? '';
+          if (k === 'cash') cashAmt += Number(p.amount); else cardAmt += Number(p.amount);
+        }
+        // scale to refund amount
+        const totalPaid = cashAmt + cardAmt || 1;
+        cashAmt = Math.round(cashAmt / totalPaid * amount);
+        cardAmt = amount - cashAmt;
+      }
+
+      const fmtDate = (d: string) => { const dt = new Date(d); return `${String(dt.getDate()).padStart(2,'0')}.${String(dt.getMonth()+1).padStart(2,'0')}.${dt.getFullYear()}`; };
+      const docDate = fmtDate(new Date().toISOString());
+      const saleDate = sale.created_at ? fmtDate(String(sale.created_at)) : '';
+      const planName = (rq as any).crm_sale_items?.name ?? '';
+
+      const refundMethod = cashAmt > 0 && cardAmt > 0
+        ? `наличными ${cashAmt.toLocaleString('ru-KZ')} тенге и на карту ${cardAmt.toLocaleString('ru-KZ')} тенге`
+        : cashAmt > 0 ? 'наличными' : 'на карту';
+
+      let values: Record<string, string>;
+      if (doc === 'rko') {
+        values = {
+          org_name:         String(br.legal_name ?? ''),
+          bin:              String(br.bin ?? ''),
+          doc_no:           String((rq as any).number ?? ''),
+          doc_date:         docDate,
+          doc_date_long:    docDate,
+          amount:           amount.toLocaleString('ru-KZ'),
+          amount_words:     amountInWords(amount),
+          person_name:      String(client.full_name ?? ''),
+          person_doc:       String(client.iin ?? ''),
+          basis:            String((rq as any).reason ?? 'Возврат по заявке'),
+          attachment:       '',
+          corr_account:     '',
+          purpose_code:     '',
+          cash_account:     '1010',
+          director:         String(br.director_name ?? ''),
+          chief_accountant: String(br.chief_accountant_name ?? ''),
+          cashier:          session!.display_name,
+        };
+      } else if (doc === 'statement') {
+        values = {
+          org_name:            String(br.legal_name ?? ''),
+          client_fio:          String(client.full_name ?? ''),
+          client_iin:          String(client.iin ?? ''),
+          client_address:      String(client.address ?? ''),
+          client_phone:        String(client.phone ?? ''),
+          sale_date:           saleDate,
+          plan_name:           planName,
+          sale_price:          amount.toLocaleString('ru-KZ'),
+          sale_no:             String(sale.number ?? ''),
+          reason:              String((rq as any).reason ?? ''),
+          refund_amount:       amount.toLocaleString('ru-KZ'),
+          refund_amount_words: amountInWords(amount),
+          refund_method:       refundMethod,
+          doc_date:            docDate,
+        };
+      } else {
+        values = {
+          request_no:          String((rq as any).number ?? ''),
+          doc_date:            docDate,
+          org_name:            String(br.legal_name ?? ''),
+          bin:                 String(br.bin ?? ''),
+          client_fio:          String(client.full_name ?? ''),
+          client_phone:        String(client.phone ?? ''),
+          plan_name:           planName,
+          refund_amount:       amount.toLocaleString('ru-KZ'),
+          refund_amount_words: amountInWords(amount),
+          cash_amount:         cashAmt.toLocaleString('ru-KZ'),
+          card_amount:         cardAmt.toLocaleString('ru-KZ'),
+          cashier:             session!.display_name,
+        };
+      }
+
+      const templateFile = path.join(REFUND_TEMPLATES, doc === 'rko' ? 'rko.xlsx' : doc === 'statement' ? 'refund-statement.xlsx' : 'refund-receipt.xlsx');
+      const buffer = await fillXlsxTemplate(templateFile, values);
+
+      // Mark printed_at on first print
+      const col = `${doc}_printed_at` as const;
+      if (!(rq as any)[col]) {
+        await supabase.from('crm_refund_requests').update({
+          [`${doc}_printed_at`]:       new Date().toISOString(),
+          [`${doc}_printed_by_name`]:  session!.display_name,
+        } as Record<string, unknown>).eq('id', req.params.id);
+      }
+
+      const format = (req.query.format as string) || 'html';
+      if (format === 'xlsx') {
+        const filename = `${doc.toUpperCase()}_${(rq as any).number ?? req.params.id}.xlsx`;
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(filename)}"`);
+        res.send(buffer);
+      } else {
+        const html = await xlsxToPrintHtml(buffer);
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.send(html);
+      }
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
   // POST /kviz/api/crm/refund-requests/:id/execute — cashier executes approved refund
   r.post('/kviz/api/crm/refund-requests/:id/execute', async (req, res) => {
     const session = await getSessionWithPerms(req);
-    if (!requirePerm(req, res, 'kassa.refunds', 'edit', session)) return;
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!canDo(session, 'kassa.refunds', 'post') && !can(session, 'kassa.refunds', 'edit')) { res.status(403).json({ error: 'Нет прав на проведение возврата' }); return; }
     try {
       const { data: rq } = await supabase.from('crm_refund_requests').select('*').eq('id', req.params.id).single();
       if (!rq) { res.status(404).json({ error: 'Заявка не найдена' }); return; }
       if ((rq as any).status !== 'approved') { res.status(400).json({ error: 'Возврат можно провести только по согласованной заявке' }); return; }
+
+      // ТЗ 155: all 3 docs must be printed before execute
+      const sql155 = await checkSql155Available();
+      if (sql155) {
+        const missing: string[] = [];
+        if (!(rq as any).rko_printed_at)       missing.push('РКО');
+        if (!(rq as any).statement_printed_at)  missing.push('заявление');
+        if (!(rq as any).receipt_printed_at)    missing.push('возвратный чек');
+        if (missing.length) {
+          res.status(409).json({ code: 'DOCS_NOT_PRINTED', missing, error: `Сначала напечатайте: ${missing.join(', ')}` }); return;
+        }
+      }
       const amount = Math.round(Number((rq as any).approved_amount ?? (rq as any).calc_amount ?? 0));
       if (!(amount > 0)) { res.status(400).json({ error: 'Сумма возврата по заявке равна 0' }); return; }
       const { data: openShift } = await supabase.from('crm_cash_shifts')
@@ -6317,10 +6493,11 @@ export function buildCrmRouter(): Router {
   // GET /kviz/api/crm/refund-requests/:id
   r.get('/kviz/api/crm/refund-requests/:id', async (req, res) => {
     const session = await getSessionWithPerms(req);
-    if (!requirePerm(req, res, 'bp.refunds', 'view', session)) return;
+    const hasAccess = can(session, 'bp.refunds', 'view') || can(session, 'kassa.refunds', 'view') || can(session, 'reports.refunds', 'view');
+    if (!hasAccess) { if (!session) { res.status(401).json({ error: 'Не авторизован' }); return; } res.status(403).json({ error: 'Нет доступа' }); return; }
     try {
       const { data, error } = await supabase.from('crm_refund_requests')
-        .select('*,crm_clients(full_name,phone),crm_sales(number,created_at)').eq('id', req.params.id).single();
+        .select('*,crm_clients(full_name,phone,iin,address),crm_sales(number,created_at),crm_sale_items(name)').eq('id', req.params.id).single();
       if (error || !data) { res.status(404).json({ error: 'Заявка не найдена' }); return; }
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }

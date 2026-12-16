@@ -4924,53 +4924,149 @@ function DietitianWorkSection() {
 
 interface RefundRq {
   id: string; number: number; status: string;
-  approved_amount: number | null; calc_amount: number;
+  approved_amount: number | null; calc_amount: number; paid_amount: number;
   reason: string | null; created_by_name: string; created_at: string;
   decided_by_name: string | null; decided_at: string | null; decision_comment: string | null;
   done_by_name: string | null; done_at: string | null;
-  crm_clients: { full_name: string; phone: string } | null;
-  crm_sales: { number: number } | null;
+  rko_printed_at: string | null; rko_printed_by_name: string | null;
+  statement_printed_at: string | null; statement_printed_by_name: string | null;
+  receipt_printed_at: string | null; receipt_printed_by_name: string | null;
+  payments_plan: Record<string, unknown>[] | null;
+  crm_clients: { full_name: string; phone: string; iin?: string | null } | null;
+  crm_sales: { number: number; created_at: string } | null;
   crm_sale_items: { name: string } | null;
 }
+
+const STATUS_LABEL: Record<string, string> = { new: 'Новая', approved: 'Согласована', rejected: 'Отклонена', done: 'Проведена', cancelled: 'Отменена' };
+const STATUS_COLOR: Record<string, string> = { new: '#F59E0B', approved: '#3B82F6', rejected: '#EF4444', done: '#10B981', cancelled: '#9CA3AF' };
+const ALL_STATUSES = ['new', 'approved', 'rejected', 'done', 'cancelled'];
+const METHOD_LABELS: Record<string, string> = { cash: 'Наличные', card: 'Карта', transfer: 'Перевод', deposit: 'Депозит' };
 
 function fmtRefundDate(iso: string | null): string {
   if (!iso) return '—';
   return new Date(iso).toLocaleDateString('ru', { timeZone: 'Asia/Yekaterinburg', day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
+function RefundDocModal({ rq, onClose }: { rq: RefundRq; onClose: () => void }) {
+  const { role, access } = useContext(PermContext);
+  const canReprint = role === 'admin' || (access['reports.refunds']?.['print']?.scope ?? 'none') !== 'none';
+  const printFrame = useRef<HTMLIFrameElement>(null);
+  const [rqFull, setRqFull] = useState<RefundRq>(rq);
+
+  async function printDoc(doc: 'rko' | 'statement' | 'receipt') {
+    const r = await fetch(`/kviz/api/crm/refund-requests/${rq.id}/print/${doc}`, { credentials: 'include' });
+    if (!r.ok) { const d = await r.json().catch(() => ({})); toast.error(d.error || 'Ошибка печати'); return; }
+    const html = await r.text();
+    if (printFrame.current) {
+      printFrame.current.srcdoc = html;
+      printFrame.current.onload = () => {
+        printFrame.current?.contentWindow?.print();
+        setTimeout(() => fetch(`/kviz/api/crm/refund-requests/${rq.id}`, { credentials: 'include' }).then(r2 => r2.json()).then(d => { if (d?.id) setRqFull(d); }), 500);
+      };
+    }
+  }
+
+  const amount = Math.round(Number(rqFull.approved_amount ?? rqFull.calc_amount));
+  const fmtM = (n: number) => n.toLocaleString('ru') + ' ₸';
+  const fmtPrint = (at: string | null, by: string | null) => at
+    ? `✓ ${new Date(at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}${by ? `, ${by}` : ''}` : null;
+
+  return (
+    <Modal onClose={onClose} title={`Заявка на возврат #${rq.number}`}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13, minWidth: 320 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px 16px' }}>
+          <div><span style={{ color: 'var(--text-2)' }}>Статус</span>
+            <div style={{ fontWeight: 600, color: STATUS_COLOR[rqFull.status] ?? 'var(--text)' }}>{STATUS_LABEL[rqFull.status] ?? rqFull.status}</div>
+          </div>
+          <div><span style={{ color: 'var(--text-2)' }}>Сумма</span><div style={{ fontWeight: 700 }}>{fmtM(amount)}</div></div>
+          <div><span style={{ color: 'var(--text-2)' }}>Клиент</span><div>{rqFull.crm_clients?.full_name ?? '—'}</div></div>
+          <div><span style={{ color: 'var(--text-2)' }}>Телефон</span><div>{rqFull.crm_clients?.phone ?? '—'}</div></div>
+          <div><span style={{ color: 'var(--text-2)' }}>Абонемент</span><div>{rqFull.crm_sale_items?.name ?? '—'}</div></div>
+          <div><span style={{ color: 'var(--text-2)' }}>Продажа</span><div>{rqFull.crm_sales ? `#${rqFull.crm_sales.number}` : '—'}</div></div>
+          <div style={{ gridColumn: '1/-1' }}><span style={{ color: 'var(--text-2)' }}>Причина</span><div>{rqFull.reason ?? '—'}</div></div>
+          <div><span style={{ color: 'var(--text-2)' }}>Создал</span><div>{rqFull.created_by_name} · {fmtRefundDate(rqFull.created_at)}</div></div>
+          {rqFull.decided_by_name && <div><span style={{ color: 'var(--text-2)' }}>Решение</span><div>{rqFull.decided_by_name}{rqFull.decision_comment ? `: ${rqFull.decision_comment}` : ''}</div></div>}
+          {rqFull.done_by_name && <div><span style={{ color: 'var(--text-2)' }}>Провёл</span><div>{rqFull.done_by_name} · {fmtRefundDate(rqFull.done_at)}</div></div>}
+        </div>
+
+        {canReprint && (
+          <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 8 }}>ПОВТОРНАЯ ПЕЧАТЬ</div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              {(['rko', 'statement', 'receipt'] as const).map(doc => {
+                const atKey = `${doc}_printed_at` as keyof RefundRq;
+                const byKey = `${doc}_printed_by_name` as keyof RefundRq;
+                const label = { rko: 'РКО', statement: 'Заявление', receipt: 'Возвратный чек' }[doc];
+                const printed = fmtPrint(rqFull[atKey] as string | null, rqFull[byKey] as string | null);
+                return (
+                  <div key={doc} style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <button onClick={() => printDoc(doc)}
+                      style={{ padding: '7px 8px', borderRadius: 7, border: `1.5px solid ${printed ? 'var(--success)' : 'var(--border)'}`, background: 'var(--surface-2)', fontWeight: 600, fontSize: 11, cursor: 'pointer', fontFamily: 'inherit' }}>
+                      {label}
+                    </button>
+                    {printed && <div style={{ fontSize: 10, color: 'var(--text-2)', textAlign: 'center' }}>{printed}</div>}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+      <iframe ref={printFrame} style={{ display: 'none' }} title="refund-reprint" />
+    </Modal>
+  );
+}
+
 function RefundsSection() {
-  const [from, setFrom]     = useState(monthStart);
-  const [to, setTo]         = useState(today);
-  const [tab, setTab]       = useState<'done' | 'rejected'>('done');
-  const [rows, setRows]     = useState<RefundRq[]>([]);
-  const [loading, setLoading] = useState(false);
+  const { role, access } = useContext(PermContext);
+  const canExport = role === 'admin' || (access['reports.refunds']?.['export']?.scope ?? 'none') !== 'none';
+  const [from, setFrom]         = useState(monthStart);
+  const [to, setTo]             = useState(today);
+  const [statusFilter, setStatusFilter] = useState<string[]>([...ALL_STATUSES]);
+  const [clientQ, setClientQ]   = useState('');
+  const [staffQ, setStaffQ]     = useState('');
+  const [rows, setRows]         = useState<RefundRq[]>([]);
+  const [loading, setLoading]   = useState(false);
+  const [selected, setSelected] = useState<RefundRq | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const r = await fetch(`/kviz/api/crm/refund-requests?status=${tab}&from=${from}&to=${to}&limit=200`, { credentials: 'include' });
+      const params = new URLSearchParams({ from, to, limit: '500' });
+      if (statusFilter.length && statusFilter.length < ALL_STATUSES.length) params.set('status', statusFilter.join(','));
+      if (clientQ) params.set('q', clientQ);
+      if (staffQ) params.set('staff', staffQ);
+      const r = await fetch(`/kviz/api/crm/refund-requests?${params}`, { credentials: 'include' });
       setRows(r.ok ? await r.json() : []);
     } catch {} finally { setLoading(false); }
-  }, [tab, from, to]);
+  }, [from, to, statusFilter, clientQ, staffQ]);
 
   useEffect(() => { void load(); }, [load]);
 
-  const totalAmt = rows.reduce((s, r) => s + (r.approved_amount ?? r.calc_amount), 0);
+  const totalAmt = rows.reduce((s, r) => s + Math.round(Number(r.approved_amount ?? r.calc_amount)), 0);
   const fmtM = (n: number) => n.toLocaleString('ru') + ' ₸';
+
+  function toggleStatus(s: string) {
+    setStatusFilter(prev => prev.includes(s) ? prev.filter(x => x !== s) : [...prev, s]);
+  }
 
   return (
     <div style={{ padding: '0 16px 32px' }}>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16, alignItems: 'center' }}>
+      {/* Filters */}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12, alignItems: 'center' }}>
         <input type="date" value={from} onChange={e => setFrom(e.target.value)} style={cs.dateInp} />
         <span style={{ color: 'var(--text-2)' }}>—</span>
         <input type="date" value={to} onChange={e => setTo(e.target.value)} style={cs.dateInp} />
-        <div style={{ display: 'flex', gap: 4 }}>
-          {(['done', 'rejected'] as const).map(t => (
-            <button key={t} onClick={() => setTab(t)} style={{ ...cs.navBtn, background: tab === t ? 'var(--primary)' : 'var(--surface-2)', color: tab === t ? 'var(--surface)' : 'var(--text)', fontSize: 13 }}>
-              {t === 'done' ? 'Выполненные' : 'Отклонённые'}
-            </button>
-          ))}
-        </div>
+        <input placeholder="Клиент" value={clientQ} onChange={e => setClientQ(e.target.value)} style={{ ...cs.dateInp, width: 140 }} />
+        <input placeholder="Сотрудник" value={staffQ} onChange={e => setStaffQ(e.target.value)} style={{ ...cs.dateInp, width: 140 }} />
+      </div>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+        {ALL_STATUSES.map(s => (
+          <button key={s} onClick={() => toggleStatus(s)}
+            style={{ padding: '4px 10px', borderRadius: 20, border: `1.5px solid ${STATUS_COLOR[s]}`, background: statusFilter.includes(s) ? STATUS_COLOR[s] : 'transparent', color: statusFilter.includes(s) ? '#fff' : STATUS_COLOR[s], fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
+            {STATUS_LABEL[s]}
+          </button>
+        ))}
       </div>
 
       {loading && <div style={{ color: 'var(--text-2)', padding: '16px 0' }}>Загрузка…</div>}
@@ -4978,8 +5074,24 @@ function RefundsSection() {
 
       {!loading && rows.length > 0 && (
         <>
-          <div style={{ marginBottom: 12, fontWeight: 700, fontSize: 15 }}>
-            {rows.length} заявок · {fmtM(totalAmt)}
+          <div style={{ marginBottom: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontWeight: 700, fontSize: 15 }}>{rows.length} заявок · {fmtM(totalAmt)}</span>
+            {canExport && (
+              <button onClick={() => {
+                const ws = XLSX.utils.json_to_sheet(rows.map(r => ({
+                  '№': r.number, 'Дата': fmtRefundDate(r.created_at),
+                  'Клиент': r.crm_clients?.full_name ?? '',
+                  'Абонемент': r.crm_sale_items?.name ?? '',
+                  'Сумма': Math.round(Number(r.approved_amount ?? r.calc_amount)),
+                  'Статус': STATUS_LABEL[r.status] ?? r.status,
+                  'Причина': r.reason ?? '',
+                  'Согласовал': r.decided_by_name ?? '',
+                  'Провёл': r.done_by_name ?? '',
+                })));
+                const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Возвраты');
+                XLSX.writeFile(wb, `refunds_${from}_${to}.xlsx`);
+              }} style={{ ...cs.navBtn, background: 'var(--surface-2)', fontSize: 12 }}>Выгрузить</button>
+            )}
           </div>
           <div style={{ overflowX: 'auto' }}>
             <table style={cs.table}>
@@ -4988,33 +5100,40 @@ function RefundsSection() {
                   <th style={cs.th}>№</th>
                   <th style={cs.th}>Дата</th>
                   <th style={cs.th}>Клиент</th>
-                  <th style={cs.th}>Товар</th>
+                  <th style={cs.th}>Абонемент</th>
                   <th style={cs.th}>Сумма</th>
-                  <th style={cs.th}>Причина</th>
-                  <th style={cs.th}>{tab === 'done' ? 'Проведено' : 'Отклонено'}</th>
+                  <th style={cs.th}>Статус</th>
+                  <th style={cs.th}>Согласовал</th>
+                  <th style={cs.th}>Провёл</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map(r => (
-                  <tr key={r.id} style={cs.tr}>
+                  <tr key={r.id} style={{ ...cs.tr, cursor: 'pointer' }} onDoubleClick={() => setSelected(r)}>
                     <td style={cs.td}>{r.number}</td>
                     <td style={cs.td}>{fmtRefundDate(r.created_at)}</td>
                     <td style={cs.td}>{r.crm_clients?.full_name ?? '—'}</td>
                     <td style={cs.td}>{r.crm_sale_items?.name ?? '—'}</td>
-                    <td style={cs.td}>{fmtM(r.approved_amount ?? r.calc_amount)}</td>
-                    <td style={cs.td}>{r.reason ?? '—'}</td>
-                    <td style={cs.td}>
-                      {tab === 'done'
-                        ? (r.done_by_name ? `${r.done_by_name}, ${fmtRefundDate(r.done_at)}` : '—')
-                        : (r.decided_by_name ? `${r.decided_by_name}${r.decision_comment ? ': ' + r.decision_comment : ''}` : '—')}
-                    </td>
+                    <td style={{ ...cs.td, fontWeight: 600 }}>{fmtM(Math.round(Number(r.approved_amount ?? r.calc_amount)))}</td>
+                    <td style={cs.td}><span style={{ color: STATUS_COLOR[r.status] ?? 'var(--text)', fontWeight: 600, fontSize: 12 }}>{STATUS_LABEL[r.status] ?? r.status}</span></td>
+                    <td style={cs.td}>{r.decided_by_name ?? '—'}</td>
+                    <td style={cs.td}>{r.done_by_name ? `${r.done_by_name}, ${fmtRefundDate(r.done_at)}` : '—'}</td>
                   </tr>
                 ))}
               </tbody>
+              <tfoot>
+                <tr>
+                  <td colSpan={4} style={{ ...cs.td, fontWeight: 700, textAlign: 'right' }}>Итого:</td>
+                  <td style={{ ...cs.td, fontWeight: 700 }}>{fmtM(totalAmt)}</td>
+                  <td colSpan={3} style={cs.td} />
+                </tr>
+              </tfoot>
             </table>
           </div>
+          <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text-2)' }}>Двойной клик — открыть документ</div>
         </>
       )}
+      {selected && <RefundDocModal rq={selected} onClose={() => setSelected(null)} />}
     </div>
   );
 }

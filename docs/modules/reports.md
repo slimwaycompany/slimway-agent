@@ -37,6 +37,10 @@
 
 ## Сделано (верхние записи)
 
+### 16.12.2026 · task 155 · Журнал возвратов как в 1С
+
+**`kviz/client/src/pages/reports/ReportsPage.tsx`** (`RefundsSection`): переписан на журнал в стиле 1С. Единая таблица всех 5 статусов (new/approved/rejected/done/cancelled) с мультиселект-фильтрацией (цветные кнопки-таблетки). Колонки: №, Дата, Клиент, Абонемент, Сумма, Статус, Согласовал, Провёл. Поиск по клиенту и сотруднику. Строка итого в tfoot. Экспорт в Excel по `reports.refunds export`. Двойной клик → `RefundDocModal`: полные данные + 3 кнопки повторной печати (по `reports.refunds print`). Новый тип `RefundRq` добавлены поля `*_printed_at`, `*_printed_by_name`.
+
 ### 14.12.2026 · task 145 · Все отчёты на crm_* (слой reportData + source switch)
 
 **`src/lib/reportData.ts`** (новый) — data layer: `getReportSource()` (кэш 30 с, `crm_settings.reports.source`), `invalidateReportSourceCache()`, `salesInRange`, `refundsInRange`, `visitsInRange`, `leadsInRange`, `clientLeadMap`, `crmAllTrialVisits`, `crmContractsByFbClient`, `crmRevByDate`, `classifyCrmSale`, `loadPlanEnds`, `loadStaffKeyMap`.

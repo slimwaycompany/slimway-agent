@@ -651,6 +651,162 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
   );
 }
 
+// ── RefundExecuteModal ─────────────────────────────────────────────────────────
+
+interface RqFull {
+  id: string; number: number; status: string; reason: string;
+  approved_amount: number | null; calc_amount: number; paid_amount: number;
+  payments_plan: Record<string, unknown>[] | null;
+  created_by_name: string; created_at: string;
+  decided_by_name: string | null; decision_comment: string | null;
+  minus_allowed_at: string | null; minus_allowed_by_name: string | null;
+  rko_printed_at: string | null; rko_printed_by_name: string | null;
+  statement_printed_at: string | null; statement_printed_by_name: string | null;
+  receipt_printed_at: string | null; receipt_printed_by_name: string | null;
+  crm_clients: { full_name: string; phone: string; iin?: string | null; address?: string | null } | null;
+  crm_sales: { number: number; created_at: string } | null;
+  crm_sale_items: { name: string } | null;
+}
+
+function RefundExecuteModal({ rqId, onClose, onDone }: { rqId: string; onClose: () => void; onDone: () => void }) {
+  const canPost    = useCan('kassa.refunds', 'post') || usePerm('kassa.refunds', 'post');
+  const canNeg     = useCan('kassa.refund_negative', 'edit') || usePerm('kassa.refund_negative', 'edit');
+  const [rq, setRq]       = useState<RqFull | null>(null);
+  const [executing, setExecuting] = useState(false);
+  const [done, setDone]   = useState(false);
+  const [cashNegErr, setCashNegErr] = useState<{ have: number; need: number } | null>(null);
+  const printFrame = useRef<HTMLIFrameElement>(null);
+
+  useEffect(() => {
+    api('GET', `/kviz/api/crm/refund-requests/${rqId}`).then(({ data }) => { if (data?.id) setRq(data as RqFull); });
+  }, [rqId]);
+
+  async function printDoc(doc: 'rko' | 'statement' | 'receipt') {
+    const r = await fetch(`/kviz/api/crm/refund-requests/${rqId}/print/${doc}`, { credentials: 'include' });
+    if (!r.ok) { const d = await r.json().catch(() => ({})); toast.error(d.error || 'Ошибка печати'); return; }
+    const html = await r.text();
+    if (printFrame.current) {
+      printFrame.current.srcdoc = html;
+      printFrame.current.onload = () => {
+        printFrame.current?.contentWindow?.print();
+        // Reload rq to get updated printed_at
+        setTimeout(() => api('GET', `/kviz/api/crm/refund-requests/${rqId}`).then(({ data }) => { if (data?.id) setRq(data as RqFull); }), 500);
+      };
+    }
+  }
+
+  async function execute(allowNegative = false) {
+    setExecuting(true); setCashNegErr(null);
+    const body: Record<string, unknown> = {};
+    if (allowNegative) body.allow_negative = true;
+    const { ok, data } = await api('POST', `/kviz/api/crm/refund-requests/${rqId}/execute`, body);
+    setExecuting(false);
+    if (!ok) {
+      if (data.code === 'CASH_NEGATIVE') { setCashNegErr({ have: Number(data.have), need: Number(data.need) }); return; }
+      toast.error(data.error || 'Ошибка при проведении'); return;
+    }
+    setDone(true); onDone();
+  }
+
+  const amount = rq ? Math.round(Number(rq.approved_amount ?? rq.calc_amount)) : 0;
+  const rkoOk = !!(rq?.rko_printed_at);
+  const stmOk = !!(rq?.statement_printed_at);
+  const rcpOk = !!(rq?.receipt_printed_at);
+  const allPrinted = rkoOk && stmOk && rcpOk;
+
+  const fmtPrintedAt = (at: string | null, by: string | null) => at
+    ? `✓ ${new Date(at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}${by ? `, ${by}` : ''}`
+    : null;
+
+  const btnPrint = (label: string, doc: 'rko' | 'statement' | 'receipt', printed: boolean, printedAt: string | null, printedBy: string | null) => (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1 }}>
+      <button onClick={() => printDoc(doc)}
+        style={{ padding: '8px 10px', borderRadius: 8, border: `1.5px solid ${printed ? 'var(--success)' : 'var(--border)'}`, background: printed ? '#d1fae5' : 'var(--surface-2)', color: printed ? '#065F46' : 'var(--text)', fontWeight: 600, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' }}>
+        {label}
+      </button>
+      {printed && <div style={{ fontSize: 10, color: 'var(--text-2)', textAlign: 'center' }}>{fmtPrintedAt(printedAt, printedBy)}</div>}
+    </div>
+  );
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 400, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+      onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div style={{ background: 'var(--surface)', borderRadius: 16, width: '100%', maxWidth: 480, maxHeight: '90vh', overflowY: 'auto', boxShadow: '0 20px 60px rgba(0,0,0,.3)' }}>
+        <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ flex: 1, fontWeight: 700, fontSize: 16 }}>Проведение возврата</div>
+          <button onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', color: 'var(--text-2)', lineHeight: 1 }}>×</button>
+        </div>
+        {!rq && <div style={{ padding: 32, textAlign: 'center', color: 'var(--text-2)', fontSize: 14 }}>Загрузка…</div>}
+        {rq && (
+          <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px 12px' }}>
+              <div><span style={{ color: 'var(--text-2)' }}>Заявка</span><div style={{ fontWeight: 600 }}>#{rq.number}</div></div>
+              <div><span style={{ color: 'var(--text-2)' }}>Сумма</span><div style={{ fontWeight: 700, fontSize: 15, color: 'var(--danger)' }}>{fmtMoney(amount)}</div></div>
+              <div><span style={{ color: 'var(--text-2)' }}>Клиент</span><div>{rq.crm_clients?.full_name ?? '—'}</div></div>
+              <div><span style={{ color: 'var(--text-2)' }}>Телефон</span><div>{rq.crm_clients?.phone ?? '—'}</div></div>
+              <div><span style={{ color: 'var(--text-2)' }}>Абонемент</span><div>{rq.crm_sale_items?.name ?? '—'}</div></div>
+              <div><span style={{ color: 'var(--text-2)' }}>Продажа</span><div>{rq.crm_sales ? `#${rq.crm_sales.number}` : '—'}</div></div>
+              <div style={{ gridColumn: '1/-1' }}><span style={{ color: 'var(--text-2)' }}>Причина</span><div>{rq.reason}</div></div>
+              <div><span style={{ color: 'var(--text-2)' }}>Согласовал</span><div>{rq.decided_by_name ?? '—'}</div></div>
+              {rq.minus_allowed_by_name && <div><span style={{ color: 'var(--text-2)' }}>Возврат в минус</span><div>✓ {rq.minus_allowed_by_name}</div></div>}
+            </div>
+
+            {!done && (
+              <>
+                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+                  <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 8, fontWeight: 600 }}>1. НАПЕЧАТАЙТЕ ДОКУМЕНТЫ</div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    {btnPrint('РКО', 'rko', rkoOk, rq.rko_printed_at, rq.rko_printed_by_name)}
+                    {btnPrint('Заявление', 'statement', stmOk, rq.statement_printed_at, rq.statement_printed_by_name)}
+                    {btnPrint('Возвратный чек', 'receipt', rcpOk, rq.receipt_printed_at, rq.receipt_printed_by_name)}
+                  </div>
+                </div>
+
+                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+                  <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 8, fontWeight: 600 }}>2. ПРОВЕДИТЕ ВОЗВРАТ</div>
+                  {!allPrinted && (
+                    <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 8 }}>
+                      Осталось напечатать: {[!rkoOk && 'РКО', !stmOk && 'заявление', !rcpOk && 'возвратный чек'].filter(Boolean).join(', ')}
+                    </div>
+                  )}
+                  {cashNegErr && (
+                    <div style={{ background: '#FEE2E2', border: '1px solid #EF4444', borderRadius: 8, padding: '10px 12px', marginBottom: 8 }}>
+                      <div style={{ fontWeight: 600, color: '#991B1B', marginBottom: 6, fontSize: 13 }}>
+                        В кассе {fmtMoney(cashNegErr.have)}, нужно {fmtMoney(cashNegErr.need)}.
+                      </div>
+                      {canNeg && <button onClick={() => execute(true)} style={{ padding: '6px 14px', background: '#EF4444', color: '#fff', border: 'none', borderRadius: 7, fontWeight: 600, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit' }}>Провести в минус</button>}
+                    </div>
+                  )}
+                  {canPost && (
+                    <button onClick={() => execute()} disabled={!allPrinted || executing}
+                      title={!allPrinted ? `Напечатайте все документы перед проведением` : ''}
+                      style={{ width: '100%', padding: '10px', borderRadius: 9, border: 'none', background: allPrinted && !executing ? 'var(--success)' : 'var(--border)', color: allPrinted && !executing ? '#fff' : 'var(--text-2)', fontWeight: 700, fontSize: 14, cursor: allPrinted && !executing ? 'pointer' : 'not-allowed', fontFamily: 'inherit', transition: 'background .2s' }}>
+                      {executing ? 'Проводим…' : 'Провести'}
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+
+            {done && (
+              <div style={{ background: '#d1fae5', borderRadius: 10, padding: '12px 16px', textAlign: 'center' }}>
+                <div style={{ fontWeight: 700, color: '#065F46', fontSize: 15, marginBottom: 8 }}>Возврат проведён</div>
+                <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>Повторная печать документов:</div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  {btnPrint('РКО', 'rko', true, rq.rko_printed_at, rq.rko_printed_by_name)}
+                  {btnPrint('Заявление', 'statement', true, rq.statement_printed_at, rq.statement_printed_by_name)}
+                  {btnPrint('Возвратный чек', 'receipt', true, rq.receipt_printed_at, rq.receipt_printed_by_name)}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      <iframe ref={printFrame} style={{ display: 'none' }} title="refund-print" />
+    </div>
+  );
+}
+
 // ── ShiftOpen ──────────────────────────────────────────────────────────────────
 
 function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, kassaMode, onClosed, onNewSale }: {
@@ -664,7 +820,7 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
   const [shiftNow, setShiftNow] = useState<{ cash: number; noncash: number } | null>(null);
   const [showClose, setShowClose] = useState(false);
   const [cashDocKind, setCashDocKind] = useState<'rko' | 'pko' | null>(null);
-  const [executingId, setExecutingId] = useState<string | null>(null);
+  const [refundModalId, setRefundModalId] = useState<string | null>(null);
   const canRko = useCan('finance.rko', 'create') || usePerm('finance.rko', 'edit');
   const canPko = useCan('finance.pko', 'create') || usePerm('finance.pko', 'edit');
   const canCloseShift = useCan('kassa.shift_open_close', 'create') || usePerm('kassa.shift', 'edit');
@@ -683,14 +839,6 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
   }, [shift.id, kassaToken, isSalesMode]);
 
   useEffect(() => { load(); }, [load]);
-
-  async function executeRefund(id: string) {
-    setExecutingId(id);
-    const { ok, data } = await api('POST', `/kviz/api/crm/refund-requests/${id}/execute`);
-    setExecutingId(null);
-    if (!ok) { toast.error(data?.error || 'Ошибка проведения возврата'); return; }
-    load();
-  }
 
   async function printSaleReceipt(sale: SaleRow) {
     if (!historyReceiptRef.current) return;
@@ -797,7 +945,8 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
               const r = rq as Record<string, unknown>;
               const client = r.crm_clients as Record<string, unknown> | null;
               return (
-                <div key={String(r.id)} style={{ background: 'var(--surface)', borderRadius: 10, border: '1.5px solid var(--warning)', padding: '10px 14px', marginBottom: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div key={String(r.id)} style={{ background: 'var(--surface)', borderRadius: 10, border: '1.5px solid var(--warning)', padding: '10px 14px', marginBottom: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}
+                  onClick={() => setRefundModalId(String(r.id))}>
                   <div>
                     <div style={{ fontWeight: 600, fontSize: 14 }}>
                       Заявка #{String(r.number)} · {fmtMoney(Number(r.approved_amount ?? r.calc_amount))}
@@ -809,11 +958,9 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
                       Согласовал: {String(r.decided_by_name || '')}
                     </div>
                   </div>
-                  <button
-                    style={{ ...S.saveBtn, background: 'var(--warning)', fontSize: 13, padding: '6px 14px', flexShrink: 0 }}
-                    disabled={executingId === String(r.id)}
-                    onClick={() => executeRefund(String(r.id))}>
-                    {executingId === String(r.id) ? '…' : 'Провести'}
+                  <button style={{ ...S.saveBtn, background: 'var(--warning)', fontSize: 13, padding: '6px 14px', flexShrink: 0 }}
+                    onClick={e => { e.stopPropagation(); setRefundModalId(String(r.id)); }}>
+                    Открыть
                   </button>
                 </div>
               );
@@ -831,6 +978,7 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
         </div>
       )}
       {showClose && <CloseShiftWithDoc shift={shift} kassaToken={kassaToken} onDone={() => { setShowClose(false); onClosed(); }} onClose={() => setShowClose(false)} />}
+      {refundModalId && <RefundExecuteModal rqId={refundModalId} onClose={() => setRefundModalId(null)} onDone={() => { setRefundModalId(null); load(); }} />}
       <iframe ref={historyReceiptRef} style={{ display: 'none' }} title="receipt" />
     </div>
   );

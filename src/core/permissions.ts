@@ -552,7 +552,7 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'kassa.receipt_reprint': { label: 'Повторная печать чека',        block: 'kassa',    actions: { print: 'Перепечатать чек' } },
   'kassa.shift':           { label: 'Смена кассы',                  block: 'kassa',    actions: { view: 'Видеть журнал смены' } },
   'kassa.shift_open_close':{ label: 'Открыть и закрыть смену',      block: 'kassa',    actions: { create: 'Открыть или закрыть смену' } },
-  'kassa.refunds':         { label: 'Возвраты к выплате',           block: 'kassa',    owner: 'crm_refund_requests.created_by_user_id', actions: { view: 'Видеть', post: 'Выплатить согласованный возврат' } },
+  'kassa.refunds':         { label: 'Возвраты к выплате',           block: 'kassa',    owner: 'crm_refund_requests.created_by_user_id', actions: { view: 'Видеть', print: 'Печать бланков возврата', post: 'Выплатить согласованный возврат' } },
   'kassa.refund_minus':    { label: 'Разрешить возврат в минус',    block: 'kassa',    actions: { create: 'Нажать «Разрешить в минус»' } },
   'kassa.closings':        { label: 'Закрытия смены',               block: 'kassa',    actions: { view: 'Видеть', export: 'Выгрузка' } },
   // ── Финансы ───────────────────────────────────────────────────────────────
@@ -612,7 +612,7 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'reports.sales':              { label: 'Продажи',                  block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'reports.sales_cashier':      { label: 'Продажи: сменить кассира', block: 'reports', actions: { edit: 'Сменить кассира у продажи' } },
   'reports.renewals':           { label: 'Продления',                block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
-  'reports.refunds':            { label: 'Возвраты',                 block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
+  'reports.refunds':            { label: 'Возвраты',                 block: 'reports', actions: { view: 'Видеть', print: 'Повторная печать бланков', export: 'Выгрузка' } },
   'reports.payroll':            { label: 'Зарплата',                 block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'reports.tbu':                { label: 'ТБУ',                      block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'reports.measures':           { label: 'Замеры тела',              block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
