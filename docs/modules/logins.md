@@ -60,6 +60,42 @@
 
 ## Сделано
 
+### 16.12.2026 · task 154 · Права РКО/ПКО строго по действиям и охватам; галочка «Менять пароли»
+
+**`src/http/auth.ts`**:
+- `ExtendedSession.can_change_passwords?: boolean` — `undefined` = SQL-154 не выполнен, `false/true` = значение из базы.
+- `checkSql154Available()` — модульный флаг (аналог `checkV3Available`), кэшируется, проверяет наличие колонки `app_users.can_change_passwords`.
+- `scopeCoversDoc(session, item, action, doc)` — проверяет, покрывает ли охват v3-пользователя данный документ (`own` → автор, `branch`/`city` → из branches-списка, `network` → всегда). Для legacy всегда `true` (allow() уже проверил).
+- `getSessionWithPerms` — условно включает `can_change_passwords` в select только если SQL-154 выполнен (через `as any` из-за ограничений Supabase TS).
+
+**`src/http/finance.ts`**:
+- **Главный баг исправлен:** `POST /:id/post` — legacy-уровень `'view'` → `'edit'`; добавлена проверка `scopeCoversDoc` (с «Провести: Личное» нельзя провести чужой документ).
+- `POST /:id/unpost`, `DELETE /:id` — аналогично: `'view'` → `'edit'` + `scopeCoversDoc`.
+- GET list: `allow(..., 'view')` вместо голого `can()`; v3-пользователи фильтруются через `accessFilter` (branch + owner); `created_by_id` добавлен в select.
+- GET /:id, PATCH /:id: `allow()` + `scopeCoversDoc` вместо ручной `scopeOfAction === 'own'` проверки.
+- Импортированы `scopeCoversDoc`, `accessFilter`, `isV3User`.
+
+**`src/core/permissions.ts`**:
+- Удалены строки `finance.rko_post` и `finance.pko_post` из PERM_CATALOG — все действия РКО/ПКО теперь управляются через единые права `finance.rko` / `finance.pko` по действиям в v3.
+- `settings.staff_passwords` переименован: «Просмотр паролей» → «Менять пароли».
+
+**`src/http/staff.ts`**:
+- `POST /api/staff/:id/password`: не-admin — проверяет `can_change_passwords`; нельзя менять себе; нельзя менять пароль Разработчика; 503 если SQL-154 не выполнен.
+- `GET /api/staff`: возвращает `can_change_passwords` только для admin + SQL-154.
+- `PATCH /api/staff/:id`: admin может изменить `can_change_passwords`; аудит `grant_change_passwords` / `revoke_change_passwords`.
+
+**`src/http/kviz.ts`**: `/kviz/api/me` — добавлены `id` и `can_change_passwords`.
+
+**`kviz/client/src/lib/permContext.tsx`**: `userId`, `canChangePasswords` в `PermContextValue`; хуки `useUserId()`, `useCanChangePasswords()`; `useCanOnDoc(item, action, legacyKey, legacyLevel, doc)` — проверяет охват (own → по created_by_id; branch/city/network → разрешает, сервер фильтрует).
+
+**`kviz/client/src/App.tsx`**: `MeResponse` и `AuthState` дополнены `id`/`userId`/`canChangePasswords`; переданы в `PermContext.Provider`.
+
+**`kviz/client/src/pages/finance/CashDocsJournal.tsx`**: `CashDoc` дополнен `created_by_id`/`branch_id`; флаги `canPost`/`canUnpost`/`canDelete` → `useAllow(..., 'edit')`; в `DocForm` добавлены `useCanOnDoc` хуки → кнопки «Провести» / «Пометить на удаление» дополнительно проверяют охват на загруженном документе.
+
+**`kviz/client/src/pages/crm/StaffPage.tsx`**: `StaffMember.can_change_passwords?: boolean`; `StaffDetail` — хуки `useUserId`/`useCanChangePasswords`; checkbox «Может менять пароли» (только admin, кроме себя); поле пароля видно `isAdmin || (canChangePasswords && !isAdminMember && member.id !== currentUserId)`.
+
+**SQL-154 (выполнить до деплоя):** `ALTER TABLE app_users ADD COLUMN can_change_passwords boolean NOT NULL DEFAULT false;`
+
 ### 14.12.2026 · task 140.4.2 · Одно право = одно действие; охваты; исправлена скидка без права kassa.discounts
 
 **`src/http/auth.ts`** — `ownerFilterIds` возвращает `[session.id]` без подчинённых (scope 'own' = только себя). `allow()` используется вместо голого `canDo || can` там, где нужен v3+legacy fallback.

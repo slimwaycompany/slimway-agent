@@ -37,6 +37,7 @@ import './index.css';
 
 interface MeResponse {
   authed: boolean;
+  id?: string;
   login?: string;
   display_name?: string;
   role?: string;
@@ -47,6 +48,7 @@ interface MeResponse {
   units?: OrgUnit[];
   access?: Record<string, Record<string, { scope: AccessScope }>>;
   subordinates?: string[];
+  can_change_passwords?: boolean;
 }
 
 interface AuthState {
@@ -60,17 +62,19 @@ interface AuthState {
   units: OrgUnit[];
   access: Record<string, Record<string, { scope: AccessScope }>>;
   subordinates: string[];
+  userId: string;
+  canChangePasswords: boolean;
 }
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
   const [state, setState] = useState<AuthState>({
-    ok: null, role: '', perms: {}, display_name: '', departments: [], head_of: [], branches: [], units: [], access: {}, subordinates: [],
+    ok: null, role: '', perms: {}, display_name: '', departments: [], head_of: [], branches: [], units: [], access: {}, subordinates: [], userId: '', canChangePasswords: false,
   });
 
   useEffect(() => {
     const onFail = () => {
-      if (isEmbedded) { setState({ ok: false, role: '', perms: {}, display_name: '', departments: [], head_of: [], branches: [], units: [], access: {}, subordinates: [] }); }
+      if (isEmbedded) { setState({ ok: false, role: '', perms: {}, display_name: '', departments: [], head_of: [], branches: [], units: [], access: {}, subordinates: [], userId: '', canChangePasswords: false }); }
       else { window.location.href = '/window?returnTo=' + encodeURIComponent('/kviz/'); }
     };
     fetch('/kviz/api/me', { credentials: 'include' })
@@ -81,6 +85,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
           departments: d.departments ?? [], head_of: d.head_of ?? [],
           branches: d.branches ?? [], units: d.units ?? [],
           access: d.access ?? {}, subordinates: d.subordinates ?? [],
+          userId: d.id ?? '', canChangePasswords: d.can_change_passwords ?? false,
         });
         else onFail();
       })
@@ -94,7 +99,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
     </div>
   );
   return (
-    <PermContext.Provider value={{ role: state.role, perms: state.perms, display_name: state.display_name, departments: state.departments, head_of: state.head_of, branches: state.branches, units: state.units, access: state.access, subordinates: state.subordinates }}>
+    <PermContext.Provider value={{ role: state.role, perms: state.perms, display_name: state.display_name, departments: state.departments, head_of: state.head_of, branches: state.branches, units: state.units, access: state.access, subordinates: state.subordinates, userId: state.userId, canChangePasswords: state.canChangePasswords }}>
       {children}
     </PermContext.Provider>
   );

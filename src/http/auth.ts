@@ -35,6 +35,8 @@ export interface ExtendedSession extends TokenPayload {
   // v3 access (populated when SQL-140.3 is executed and user is in org tree)
   access: Record<string, Record<string, { scope: AccessScope; branches: string[] | 'all' }>>;
   subordinates: string[]; // user IDs of subordinates (all subtree members when user is head)
+  // SQL-154: undefined = column not yet added, false/true = actual value
+  can_change_passwords?: boolean;
 }
 
 // ── Org tree cache ──────────────────────────────────────────────────────────────
@@ -105,7 +107,18 @@ export async function checkV3Available(): Promise<boolean> {
   return _v3Available;
 }
 
-export function resetV3Cache(): void { _v3Available = null; _cityExpanded = null; }
+let _sql154Available: boolean | null = null;
+
+export async function checkSql154Available(): Promise<boolean> {
+  if (_sql154Available !== null) return _sql154Available;
+  try {
+    const { error } = await supabase.from('app_users').select('can_change_passwords').limit(0);
+    _sql154Available = !error || error.code !== '42703';
+  } catch { _sql154Available = false; }
+  return _sql154Available;
+}
+
+export function resetV3Cache(): void { _v3Available = null; _cityExpanded = null; _sql154Available = null; }
 
 let _cityExpanded: { map: Map<string, string[]>; exp: number } | null = null;
 
@@ -217,6 +230,25 @@ export function accessFilter(
   if (a.scope === 'network' || a.branches === 'all') return { all: true };
   if (a.scope === 'own') return { branchIds: a.branches as string[], ownerIds: [session.id] };
   return { branchIds: a.branches as string[], ownerIds: null };
+}
+
+/** Returns true if the session's access scope covers the given document. For v3 users only;
+ *  legacy users always return true (allow() already checked the perm). */
+export function scopeCoversDoc(
+  session: ExtendedSession | null,
+  item: string,
+  action: string,
+  doc: { branch_id?: string | null; created_by_id?: string | null },
+): boolean {
+  if (!session) return false;
+  if (session.role === 'admin') return true;
+  if (!isV3User(session)) return true;
+  const a = session.access[item]?.[action];
+  if (!a || a.scope === 'none') return false;
+  if (a.scope === 'own') return doc.created_by_id === session.id;
+  if (a.scope === 'network' || a.branches === 'all') return true;
+  if (!doc.branch_id) return true;
+  return (a.branches as string[]).includes(doc.branch_id);
 }
 
 export function ownerFilterIds(session: ExtendedSession, item: string, action: string): string[] | null {
@@ -335,9 +367,9 @@ export async function getSessionWithPerms(req: express.Request): Promise<Extende
     return cached.session;
   }
 
-  const { data: user } = await supabase
-    .from('app_users')
-    .select('auth_version, is_active, fired_at, position_id, custom_permissions, branch_id, all_branches, is_dietitian, full_name')
+  const sql154 = await checkSql154Available();
+  const { data: user } = await (supabase.from('app_users') as any)
+    .select(`auth_version, is_active, fired_at, position_id, custom_permissions, branch_id, all_branches, is_dietitian, full_name${sql154 ? ', can_change_passwords' : ''}`)
     .eq('id', base.id)
     .maybeSingle();
 
@@ -569,6 +601,7 @@ export async function getSessionWithPerms(req: express.Request): Promise<Extende
     units,
     access,
     subordinates,
+    can_change_passwords: sql154 ? Boolean((user as any).can_change_passwords) : undefined,
   };
   permCache.set(base.id, { session: extended, exp: Date.now() + 30_000 });
   return extended;

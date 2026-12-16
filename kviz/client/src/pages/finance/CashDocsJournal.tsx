@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { apiGet, apiPost, apiPatch } from '../../api';
-import { usePerm, useCan } from '../../lib/permContext';
+import { usePerm, useAllow, useCanOnDoc } from '../../lib/permContext';
 import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
 
@@ -15,6 +15,8 @@ type CashDoc = {
   status: 'draft' | 'posted' | 'deleted';
   posted_by?: string;
   expense_card_id?: string | null;
+  created_by_id?: string;
+  branch_id?: string;
 };
 
 const STATUS_LABEL: Record<string, string> = {
@@ -67,6 +69,10 @@ function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost, canUnp
   const [posting, setPosting] = useState(false);
   const [showExtra, setShowExtra] = useState(false);
   const printRef = useRef<HTMLIFrameElement>(null);
+
+  const canPostDoc   = useCanOnDoc(`finance.${kind}`, 'post',   `finance.${kind}_post`, 'edit', doc);
+  const canUnpostDoc = useCanOnDoc(`finance.${kind}`, 'unpost', `finance.${kind}_post`, 'edit', doc);
+  const canDeleteDoc = useCanOnDoc(`finance.${kind}`, 'delete', `finance.${kind}_post`, 'edit', doc);
 
   const basisOptions = kind === 'rko' ? RKO_BASIS : PKO_BASIS;
 
@@ -289,7 +295,7 @@ function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost, canUnp
             <button disabled={saving} onClick={() => save(false)} style={Sf.btnOutline}>
               {saving ? 'Сохранение…' : 'Записать'}
             </button>
-            {canPost && (
+            {canPost && canPostDoc && (
               <>
                 <button disabled={saving || posting} onClick={() => post(false)} style={Sf.btnPrimary}>
                   {posting ? 'Проведение…' : 'Провести'}
@@ -305,7 +311,7 @@ function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost, canUnp
           <>
             {canPrint && <button onClick={() => printDoc(doc!.id)} style={Sf.btnOutline}>Печать</button>}
             {canExport && <button onClick={() => downloadXlsx(doc!.id)} style={Sf.btnOutline}>Скачать Excel</button>}
-            {canUnpost && canDelete && (
+            {canUnpost && canDelete && canUnpostDoc && canDeleteDoc && (
               <button onClick={markDelete} style={{ ...Sf.btnOutline, color: 'var(--danger)', borderColor: 'var(--danger)' }}>
                 Пометить на удаление
               </button>
@@ -329,14 +335,14 @@ function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost, canUnp
 // ── Main journal component ─────────────────────────────────────────────────────
 
 export default function CashDocsJournal({ kind, initialNew }: { kind: 'rko' | 'pko'; initialNew?: Partial<CashDoc> & Record<string, unknown> }) {
-  const canView = usePerm(`finance.${kind}`, 'view');
-  const canCreate = useCan(`finance.${kind}`, 'create') || usePerm(`finance.${kind}`, 'edit');
-  const canEdit = useCan(`finance.${kind}`, 'edit') || usePerm(`finance.${kind}`, 'edit');
-  const canPost = useCan(`finance.${kind}`, 'post') || usePerm(`finance.${kind}_post`, 'view');
-  const canUnpost = useCan(`finance.${kind}`, 'unpost') || usePerm(`finance.${kind}_post`, 'view');
-  const canDelete = useCan(`finance.${kind}`, 'delete') || usePerm(`finance.${kind}_post`, 'view');
-  const canPrint = useCan(`finance.${kind}`, 'print') || canView;
-  const canExport = useCan(`finance.${kind}`, 'export') || canView;
+  const canView   = usePerm(`finance.${kind}`, 'view');
+  const canCreate = useAllow(`finance.${kind}`, 'create', `finance.${kind}`, 'edit');
+  const canEdit   = useAllow(`finance.${kind}`, 'edit',   `finance.${kind}`, 'edit');
+  const canPost   = useAllow(`finance.${kind}`, 'post',   `finance.${kind}_post`, 'edit');
+  const canUnpost = useAllow(`finance.${kind}`, 'unpost', `finance.${kind}_post`, 'edit');
+  const canDelete = useAllow(`finance.${kind}`, 'delete', `finance.${kind}_post`, 'edit');
+  const canPrint  = useAllow(`finance.${kind}`, 'print',  `finance.${kind}`, 'view');
+  const canExport = useAllow(`finance.${kind}`, 'export', `finance.${kind}`, 'view');
 
   const [from, to] = yekNow();
   const [dateFrom, setDateFrom] = useState(from);

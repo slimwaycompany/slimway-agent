@@ -161,7 +161,7 @@ export const PERM_CATALOG: PermBlock[] = [
     rows: [
       { key: 'settings.staff',          label: 'Сотрудники',          kind: 'row' },
       { key: 'settings.org',            label: 'Структура компании',  kind: 'row' },
-      { key: 'settings.staff_passwords', label: 'Просмотр паролей', kind: 'action', parent: 'settings.staff' },
+      { key: 'settings.staff_passwords', label: 'Менять пароли', kind: 'action', parent: 'settings.staff' },
       { key: 'settings.devices',      label: 'Аппараты',            kind: 'row' },
       { key: 'settings.abonements',   label: 'Абонементы',          kind: 'row' },
       { key: 'settings.services',     label: 'Услуги',              kind: 'row' },
@@ -211,10 +211,8 @@ export const PERM_CATALOG: PermBlock[] = [
   {
     key: 'finance', label: 'Финансы', icon: '💵',
     rows: [
-      { key: 'finance.rko',      label: 'РКО (расходный кассовый ордер)', kind: 'row' },
-      { key: 'finance.rko_post', label: 'РКО: проводить и удалять',       kind: 'row' },
-      { key: 'finance.pko',      label: 'ПКО (приходный кассовый ордер)', kind: 'row' },
-      { key: 'finance.pko_post', label: 'ПКО: проводить и удалять',       kind: 'row' },
+      { key: 'finance.rko', label: 'РКО (расходный кассовый ордер)', kind: 'row' },
+      { key: 'finance.pko', label: 'ПКО (приходный кассовый ордер)', kind: 'row' },
     ],
   },
 ];

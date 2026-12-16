@@ -16,12 +16,15 @@ interface PermContextValue {
   units: OrgUnit[];
   access: Record<string, Record<string, { scope: AccessScope }>>;
   subordinates: string[];
+  userId: string;
+  canChangePasswords: boolean;
 }
 
 export const PermContext = createContext<PermContextValue>({
   role: '', perms: {}, display_name: '',
   departments: [], head_of: [], branches: [], units: [],
   access: {}, subordinates: [],
+  userId: '', canChangePasswords: false,
 });
 
 export function usePerm(key: string, level: 'view' | 'edit' = 'view'): boolean {
@@ -83,4 +86,30 @@ export function useScope(item: string, action: string): AccessScope {
   const { role, access } = useContext(PermContext);
   if (role === 'admin') return 'network';
   return access[item]?.[action]?.scope ?? 'none';
+}
+
+export function useUserId(): string { return useContext(PermContext).userId; }
+export function useCanChangePasswords(): boolean { return useContext(PermContext).canChangePasswords; }
+
+/** Check both permission and document-level scope in one call.
+ *  For v3 users: scope 'own' requires doc.created_by_id === current userId.
+ *  branch/city/network: allow (server enforces branches; client can't). */
+export function useCanOnDoc(
+  item: string, action: string,
+  legacyKey: string, legacyLevel: 'view' | 'edit',
+  doc: { branch_id?: string | null; created_by_id?: string | null } | null,
+): boolean {
+  const { role, access, perms, userId } = useContext(PermContext);
+  if (role === 'admin') return true;
+  if (!doc) return false;
+  const isV3 = Object.keys(access).length > 0;
+  if (!isV3) {
+    const p = perms[legacyKey];
+    if (!p) return false;
+    return legacyLevel === 'view' ? true : p.level === 'edit';
+  }
+  const a = access[item]?.[action];
+  if (!a || a.scope === 'none') return false;
+  if (a.scope === 'own') return doc.created_by_id === userId;
+  return true; // branch/city/network: server enforces, client shows button
 }

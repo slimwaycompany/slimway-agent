@@ -1,7 +1,7 @@
 ﻿import { useState, useEffect, useCallback, useMemo } from 'react';
 import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
-import { useRole } from '../../lib/permContext';
+import { useRole, useUserId, useCanChangePasswords } from '../../lib/permContext';
 import { ACTION_COLUMNS } from '../../lib/accessLabels';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -13,6 +13,7 @@ interface StaffMember {
   position_id: string | null; position_name: string | null;
   custom_permissions: boolean; branch_id: string | null; all_branches: boolean;
   is_dietitian: boolean; departments: string[]; units: Array<{ id: string; path: string }>; has_password_enc: boolean;
+  can_change_passwords?: boolean;
 }
 
 interface Position {
@@ -617,6 +618,8 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
   member: StaffMember; catalog: PermBlock[]; allStaff: StaffMember[];
   positions: Position[]; positionsLoaded: boolean; onRefresh: () => void; isAdmin: boolean;
 }) {
+  const currentUserId = useUserId();
+  const canChangePasswords = useCanChangePasswords();
   const isAdminMember = member.role === 'admin';
   const isFired = !member.is_active;
   const [form, setForm] = useState({ display_name: member.display_name, full_name: member.full_name ?? '', iin: member.iin ?? '', phone: member.phone ?? '', login: member.login, role: member.role, position_id: member.position_id ?? '', is_dietitian: member.is_dietitian, is_active: member.is_active });
@@ -698,6 +701,12 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
     const r = await api('POST', `/api/staff/${member.id}/password`, { password: newPw });
     if (!r.ok) { setPwErr(r.data.error || 'Ошибка'); return; }
     setNewPw('');
+  }
+
+  async function toggleCanChangePasswords(val: boolean) {
+    const r = await api('PATCH', `/api/staff/${member.id}`, { can_change_passwords: val });
+    if (!r.ok) { toast.error(r.data.error || 'Ошибка'); return; }
+    onRefresh();
   }
 
   async function toggleCustomPerms(enable: boolean) {
@@ -907,15 +916,29 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
 
       <div style={S.section}>
         <div style={S.sectionTitle}>Пароль</div>
-        <div style={S.row}>
-          <div style={{ flex: 1 }}>
-            <input style={{ ...S.input, fontFamily: 'inherit' }} type={showPw ? 'text' : 'password'} value={newPw}
-              onChange={e => setNewPw(e.target.value)} placeholder="Новый пароль (мин. 6 симв.)" />
-          </div>
-          <button style={{ ...S.btn, ...S.btnSecondary }} onClick={() => setShowPw(v => !v)}>{showPw ? '👁' : '👁‍🗨'}</button>
-          <button style={{ ...S.btn, ...S.btnSecondary }} onClick={changePassword}>Задать</button>
-        </div>
-        {pwErr && <div style={S.err}>{pwErr}</div>}
+        {isAdmin && !isAdminMember && (
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, cursor: 'pointer', userSelect: 'none' as const }}>
+            <input type="checkbox" checked={Boolean(member.can_change_passwords)}
+              onChange={e => toggleCanChangePasswords(e.target.checked)} style={{ width: 14, height: 14 }} />
+            <span>
+              <span style={{ fontSize: 13, fontWeight: 600, display: 'block' }}>Может менять пароли</span>
+              <span style={{ fontSize: 11, color: 'var(--text-2)' }}>Может задавать пароли другим сотрудникам (кроме Разработчика)</span>
+            </span>
+          </label>
+        )}
+        {(isAdmin || (canChangePasswords && !isAdminMember && member.id !== currentUserId)) && (
+          <>
+            <div style={S.row}>
+              <div style={{ flex: 1 }}>
+                <input style={{ ...S.input, fontFamily: 'inherit' }} type={showPw ? 'text' : 'password'} value={newPw}
+                  onChange={e => setNewPw(e.target.value)} placeholder="Новый пароль (мин. 6 симв.)" />
+              </div>
+              <button style={{ ...S.btn, ...S.btnSecondary }} onClick={() => setShowPw(v => !v)}>{showPw ? '👁' : '👁‍🗨'}</button>
+              <button style={{ ...S.btn, ...S.btnSecondary }} onClick={changePassword}>Задать</button>
+            </div>
+            {pwErr && <div style={S.err}>{pwErr}</div>}
+          </>
+        )}
         {isAdmin && member.has_password_enc && (
           <div style={{ marginTop: 8 }}>
             {visiblePw

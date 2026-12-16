@@ -1,7 +1,7 @@
 import path from 'path';
 import { Router } from 'express';
 import { supabase } from '../db/supabase';
-import { getSessionWithPerms, can, canDo, scopeOfAction, allow } from './auth';
+import { getSessionWithPerms, can, canDo, scopeOfAction, allow, scopeCoversDoc, accessFilter, isV3User } from './auth';
 import { emitLive } from '../core/liveBus';
 import { cashInShift } from './crm';
 import { fillXlsxTemplate, xlsxToPrintHtml, amountInWords } from '../lib/xlsxTemplate';
@@ -92,7 +92,7 @@ export function buildFinanceRouter(): Router {
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const kind = String(req.query.kind ?? '');
     const permKey = kind === 'rko' ? 'finance.rko' : kind === 'pko' ? 'finance.pko' : 'finance.rko';
-    if (!can(session, permKey, 'view') && session.role !== 'admin') {
+    if (!allow(session, permKey, 'view', permKey, 'view')) {
       res.status(403).json({ error: 'Нет прав' }); return;
     }
     try {
@@ -105,14 +105,23 @@ export function buildFinanceRouter(): Router {
       const q      = req.query.q as string | undefined;
 
       let query = supabase.from('finance_cash_docs')
-        .select('id,kind,number,created_at,amount,person_name,basis,status,posted_by,posted_at,created_by,expense_card_id')
+        .select('id,kind,number,created_at,amount,person_name,basis,status,posted_by,posted_at,created_by,created_by_id,expense_card_id')
         .eq('branch_id', BRANCH_ID)
         .gte('created_at', from + 'T00:00:00+05:00')
         .lte('created_at', to   + 'T23:59:59+05:00')
         .order('created_at', { ascending: false });
 
-      // Own-scope filter: v3 user with 'own' view scope sees only their own docs
-      if (scopeOfAction(session, permKey, 'view') === 'own') query = query.eq('created_by_id', session.id);
+      // Scope filter: v3 → accessFilter; legacy → own-scope fallback
+      if (isV3User(session)) {
+        const f = accessFilter(session, permKey, 'view');
+        if (!('all' in f)) {
+          if (f.branchIds.length === 0) { res.json({ docs: [], total_posted: 0 }); return; }
+          query = query.in('branch_id', f.branchIds);
+          if (f.ownerIds) query = query.in('created_by_id', f.ownerIds);
+        }
+      } else if (scopeOfAction(session, permKey, 'view') === 'own') {
+        query = query.eq('created_by_id', session.id);
+      }
       if (kind) query = query.eq('kind', kind);
       if (status) query = query.eq('status', status);
       else query = query.neq('status', 'deleted');
@@ -147,12 +156,11 @@ export function buildFinanceRouter(): Router {
       }
       const doc = data as Row;
       const permKey = String(doc.kind) === 'pko' ? 'finance.pko' : 'finance.rko';
-      if (!can(session, permKey, 'view') && session.role !== 'admin') {
+      if (!allow(session, permKey, 'view', permKey, 'view')) {
         res.status(403).json({ error: 'Нет прав' }); return;
       }
-      // Own-scope: only own doc
-      if (scopeOfAction(session, permKey, 'view') === 'own' && String(doc.created_by_id ?? '') !== session.id) {
-        res.status(403).json({ error: 'Нет доступа к чужому документу' }); return;
+      if (!scopeCoversDoc(session, permKey, 'view', doc)) {
+        res.status(403).json({ error: 'Нет доступа к этому документу' }); return;
       }
       res.json({ ...doc, number: fmtNo(Number(doc.number ?? 0)) });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -229,8 +237,8 @@ export function buildFinanceRouter(): Router {
       if (!allow(session, permKey, 'edit', permKey, 'edit')) {
         res.status(403).json({ error: 'Нет прав' }); return;
       }
-      if (scopeOfAction(session, permKey, 'edit') === 'own' && String(doc.created_by_id ?? '') !== session.id) {
-        res.status(403).json({ error: 'Нет доступа к чужому документу' }); return;
+      if (!scopeCoversDoc(session, permKey, 'edit', doc)) {
+        res.status(403).json({ error: 'Нет доступа к этому документу' }); return;
       }
       if (doc.status !== 'draft') { res.status(409).json({ error: 'Редактировать можно только черновик' }); return; }
       const b = req.body as Row;
@@ -268,8 +276,11 @@ export function buildFinanceRouter(): Router {
       const kind = String(doc.kind);
       const permKey = kind === 'pko' ? 'finance.pko' : 'finance.rko';
       const postPerm = kind === 'pko' ? 'finance.pko_post' : 'finance.rko_post';
-      if (!allow(session, permKey, 'post', postPerm, 'view')) {
+      if (!allow(session, permKey, 'post', postPerm, 'edit')) {
         res.status(403).json({ error: 'Нет прав на проведение' }); return;
+      }
+      if (!scopeCoversDoc(session, permKey, 'post', doc)) {
+        res.status(403).json({ error: 'Нет права «Провести» для документов этого филиала' }); return;
       }
       if (doc.status !== 'draft') { res.status(409).json({ error: 'Провести можно только черновик' }); return; }
 
@@ -343,11 +354,11 @@ export function buildFinanceRouter(): Router {
       const kind = String(doc.kind);
       const permKey = kind === 'pko' ? 'finance.pko' : 'finance.rko';
       const postPerm = kind === 'pko' ? 'finance.pko_post' : 'finance.rko_post';
-      if (!allow(session, permKey, 'unpost', postPerm, 'view')) {
+      if (!allow(session, permKey, 'unpost', postPerm, 'edit')) {
         res.status(403).json({ error: 'Нет прав «Отменить проведение»' }); return;
       }
-      if (scopeOfAction(session, permKey, 'unpost') === 'own' && String(doc.created_by_id ?? '') !== session.id) {
-        res.status(403).json({ error: 'Нет доступа к чужому документу' }); return;
+      if (!scopeCoversDoc(session, permKey, 'unpost', doc)) {
+        res.status(403).json({ error: 'Нет доступа к этому документу' }); return;
       }
       if (doc.status === 'deleted') { res.status(409).json({ error: 'Уже помечен на удаление' }); return; }
 
@@ -391,11 +402,11 @@ export function buildFinanceRouter(): Router {
       const kind = String(doc.kind);
       const permKey = kind === 'pko' ? 'finance.pko' : 'finance.rko';
       const postPerm = kind === 'pko' ? 'finance.pko_post' : 'finance.rko_post';
-      if (!allow(session, permKey, 'delete', postPerm, 'view')) {
+      if (!allow(session, permKey, 'delete', postPerm, 'edit')) {
         res.status(403).json({ error: 'Нет прав «Удалить»' }); return;
       }
-      if (scopeOfAction(session, permKey, 'delete') === 'own' && String(doc.created_by_id ?? '') !== session.id) {
-        res.status(403).json({ error: 'Нет доступа к чужому документу' }); return;
+      if (!scopeCoversDoc(session, permKey, 'delete', doc)) {
+        res.status(403).json({ error: 'Нет доступа к этому документу' }); return;
       }
       if (doc.status === 'posted') {
         res.status(409).json({ error: 'Сначала «Отменить проведение», затем «Удалить»' }); return;

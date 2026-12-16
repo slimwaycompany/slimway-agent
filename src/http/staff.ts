@@ -297,25 +297,26 @@ export function mountStaffRoutes(app: Application): void {
   app.get('/api/staff', async (req, res) => {
     const r = await requireStaffAccess(req, res, 'view');
     if (!r) return;
-    let q = supabase
-      .from('app_users')
-      .select('id, login, display_name, full_name, role, phone, iin, is_active, fired_at, last_login_at, created_at, position_id, custom_permissions, branch_id, all_branches, is_dietitian, password_enc')
+    const sql154 = r.session.can_change_passwords !== undefined;
+    let q = (supabase.from('app_users') as any)
+      .select(`id, login, display_name, full_name, role, phone, iin, is_active, fired_at, last_login_at, created_at, position_id, custom_permissions, branch_id, all_branches, is_dietitian, password_enc${r.isAdmin && sql154 ? ', can_change_passwords' : ''}`)
       .order('display_name', { ascending: true });
     // Non-admin: only own branch, no admins
     if (!r.isAdmin) {
       if (!r.session.all_branches && r.session.branch_id) q = q.eq('branch_id', r.session.branch_id);
       q = q.eq('role', 'manager');
     }
-    const { data, error } = await q;
-    if (error) { res.status(500).json({ error: error.message }); return; }
+    const { data: rawData, error } = await q;
+    if (error) { res.status(500).json({ error: (error as any).message }); return; }
+    const data = (rawData || []) as any[];
     // Enrich with position names, departments
-    const posIds = [...new Set((data || []).map(u => u.position_id).filter(Boolean))] as string[];
+    const posIds = [...new Set(data.map((u: any) => u.position_id).filter(Boolean))] as string[];
     let posMap: Record<string, string> = {};
     if (posIds.length > 0) {
       const { data: positions } = await supabase.from('app_positions').select('id, name').in('id', posIds);
       for (const p of positions || []) posMap[p.id as string] = p.name as string;
     }
-    const userIds = (data || []).map(u => u.id as string);
+    const userIds = data.map((u: any) => u.id as string);
     // Load org units for all users
     let unitsByUser: Record<string, Array<{ id: string; path: string }>> = {};
     if (userIds.length > 0) {
@@ -333,7 +334,7 @@ export function mountStaffRoutes(app: Application): void {
       if (!iin || iin.length < 6) return iin;
       return iin.slice(0, 4) + '••••••' + iin.slice(-2);
     }
-    res.json((data || []).map(u => ({
+    res.json(data.map((u: any) => ({
       ...u,
       iin: maskIin(u.iin as string | null),
       position_name: u.position_id ? (posMap[u.position_id as string] || null) : null,
@@ -341,6 +342,7 @@ export function mountStaffRoutes(app: Application): void {
       units: unitsByUser[u.id as string] || [],
       has_password_enc: Boolean(u.password_enc),
       password_enc: undefined, // never expose the encrypted value in list
+      can_change_passwords: r.isAdmin && sql154 ? Boolean(u.can_change_passwords) : undefined,
     })));
   });
 
@@ -435,7 +437,7 @@ export function mountStaffRoutes(app: Application): void {
     if (!r.isAdmin && !r.session.all_branches && target.branch_id !== r.session.branch_id) {
       res.status(403).json({ error: 'Сотрудник другого филиала' }); return;
     }
-    const { display_name, full_name, phone, login, role, position_id, branch_id, all_branches, is_dietitian, iin, is_active, branch_ids } = req.body as Record<string, unknown>;
+    const { display_name, full_name, phone, login, role, position_id, branch_id, all_branches, is_dietitian, iin, is_active, branch_ids, can_change_passwords } = req.body as Record<string, unknown>;
     const patch: Record<string, unknown> = {};
     if (display_name !== undefined) patch.display_name = String(display_name).trim();
     if (full_name !== undefined) patch.full_name = full_name ? String(full_name).trim() : null;
@@ -488,6 +490,11 @@ export function mountStaffRoutes(app: Application): void {
     if (branch_id !== undefined && r.isAdmin) patch.branch_id = branch_id || null;
     if (all_branches !== undefined && r.isAdmin) patch.all_branches = Boolean(all_branches);
     if (is_dietitian !== undefined) patch.is_dietitian = Boolean(is_dietitian);
+    if (can_change_passwords !== undefined && r.isAdmin && r.session.can_change_passwords !== undefined) {
+      patch.can_change_passwords = Boolean(can_change_passwords);
+      const auditAction = Boolean(can_change_passwords) ? 'grant_change_passwords' : 'revoke_change_passwords';
+      await auditLog(r.session.display_name, auditAction, id, {});
+    }
     if (Object.keys(patch).length > 0) {
       patch.updated_at = new Date().toISOString();
       const { error } = await supabase.from('app_users').update(patch).eq('id', id);
@@ -514,8 +521,22 @@ export function mountStaffRoutes(app: Application): void {
     const r = await requireStaffAccess(req, res, 'edit');
     if (!r) return;
     const { id } = req.params;
-    if (!r.isAdmin && id === r.session.id) {
-      res.status(403).json({ error: 'Нельзя изменить свою учётную запись' }); return;
+    if (!r.isAdmin) {
+      // SQL-154 not yet executed
+      if (r.session.can_change_passwords === undefined) {
+        res.status(503).json({ error: 'Не выполнен SQL-154' }); return;
+      }
+      if (!r.session.can_change_passwords) {
+        res.status(403).json({ error: 'Нет права менять пароли' }); return;
+      }
+      if (id === r.session.id) {
+        res.status(403).json({ error: 'Свой пароль меняет только Разработчик' }); return;
+      }
+      // Target must not be admin
+      const { data: tgt } = await supabase.from('app_users').select('role').eq('id', id).maybeSingle();
+      if (tgt?.role === 'admin') {
+        res.status(403).json({ error: 'Пароль Разработчика может менять только он сам' }); return;
+      }
     }
     const { password } = req.body as Record<string, string>;
     if (!password || password.length < 6) {
