@@ -25,6 +25,12 @@
 
 ## Сделано
 
+### 17.12.2026 · ТЗ 158.1 · Хотфикс: шарики ДР цветом стадии; ДР в расписании
+
+**`kviz/client/src/pages/crm/SchedulePage.tsx`:** шарики ДР переведены с хардкодного `%23b8ece9` на CSS `maskImage`/`WebkitMaskImage` (белые SVG-фигуры как маска) + `background: color-mix(in srgb, var(--card-bg) 82%, #000 18%)` — цвет шариков теперь соответствует цвету стадии карточки, не бирюзовый. Opacity поднята до 0.5.
+
+**`src/core/clientAutoLabels.ts`:** `batchAutoLabelsForDay` теперь тоже рассчитывает метку `birthday` — добавлен query `crm_clients(id,birth_date)` в Round 1, построен `birthDateByClient` map, расчёт через `isBirthdayWindow(bd, daysBefore, daysAfter, b.booking_date)`.
+
 ### 17.12.2026 · ТЗ 158 · Перенос сегодня/завтра, окно неявки, правила отмены, ДР-шарики, фильтр меток
 
 **`src/core/permissions.ts`** — `schedule.reschedule_future` переименован в «Переносить на любой день (без задачи)»; добавлено новое право `schedule.reschedule_task` «Переносить на другой день с задачей»; добавлено в пресеты `branch_manager`, `company_manager`, `rop`, `ceo`.

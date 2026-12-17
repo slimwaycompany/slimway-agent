@@ -2130,7 +2130,15 @@ export function buildCrmRouter(): Router {
       const raw = String(req.query.ids ?? '');
       const ids = raw.split(',').map(s => s.trim()).filter(Boolean).slice(0, 200);
       if (ids.length === 0) { res.json({}); return; }
-      const labelsMap = await batchAutoLabelsToday(ids);
+      const { data: clientRows } = await supabase.from('crm_clients')
+        .select('id,profile_complete,birth_date').in('id', ids);
+      const extrasMap = new Map<string, ClientExtraData>(
+        (clientRows ?? []).map((c: Record<string,unknown>) => [
+          c.id as string,
+          { profile_complete: c.profile_complete as boolean, birth_date: c.birth_date as string | null }
+        ])
+      );
+      const labelsMap = await batchAutoLabelsToday(ids, extrasMap);
       const out: Record<string, unknown> = {};
       labelsMap.forEach((v, k) => { out[k] = v; });
       res.json(out);

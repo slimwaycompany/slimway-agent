@@ -46,6 +46,19 @@ function p(def: LabelDef, key: string, fallback: number): number {
   return Number((def.params as Record<string, unknown>)[key] ?? fallback);
 }
 
+function isBirthdayWindow(birthISO: string, daysBefore: number, daysAfter: number, todayISO: string): boolean {
+  const bdMD    = birthISO.slice(5); // MM-DD
+  const yr      = Number(todayISO.slice(0, 4));
+  const todayMs = Date.UTC(yr, Number(todayISO.slice(5, 7)) - 1, Number(todayISO.slice(8, 10)));
+  for (const y of [yr - 1, yr, yr + 1]) {
+    const isLeap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+    const md    = (bdMD === '02-29' && !isLeap) ? '02-28' : bdMD;
+    const bdMs  = Date.UTC(y, Number(md.slice(0, 2)) - 1, Number(md.slice(3, 5)));
+    if (todayMs >= bdMs - daysBefore * 86400_000 && todayMs <= bdMs + daysAfter * 86400_000) return true;
+  }
+  return false;
+}
+
 // Mode (a): per-booking labels for schedule/day view
 export async function batchAutoLabelsForDay(
   bookings: BookingInputForLabels[],
@@ -65,7 +78,7 @@ export async function batchAutoLabelsForDay(
   const installmentCutoff = new Date(Date.now() - installmentBlockDays * 86400_000).toISOString().slice(0, 10);
 
   // Round 1: parallel queries
-  const [attendedRes, histRes, plansRes, bodyClientsRes, bookedItemsRes, debtSalesRes, overdueInstallRes] = await Promise.all([
+  const [attendedRes, histRes, plansRes, bodyClientsRes, bookedItemsRes, debtSalesRes, overdueInstallRes, birthRes] = await Promise.all([
     supabase.from('crm_bookings')
       .select('client_id,client_plan_id,starts_at')
       .eq('branch_id', BRANCH_ID).eq('status', 'attended').in('client_id', clientIds),
@@ -84,6 +97,7 @@ export async function batchAutoLabelsForDay(
       : Promise.resolve({ data: [] as Record<string,unknown>[] }),
     supabase.from('crm_sales').select('client_id').eq('branch_id', BRANCH_ID).gt('debt_amount', 0).in('client_id', clientIds),
     supabase.from('crm_installments').select('client_id').in('status', ['pending', 'partial']).lt('due_date', installmentCutoff).in('client_id', clientIds),
+    supabase.from('crm_clients').select('id,birth_date').in('id', clientIds),
   ]);
 
   // Build maps from Round 1
@@ -138,6 +152,10 @@ export async function batchAutoLabelsForDay(
   const overdueInstallClientSet = new Set<string>(
     ((overdueInstallRes.data || []) as Record<string,unknown>[]).map(r => r.client_id as string)
   );
+
+  const birthDateByClient = new Map<string, string | null>();
+  for (const c of (birthRes.data || []) as Record<string,unknown>[])
+    birthDateByClient.set(c.id as string, (c.birth_date as string | null) ?? null);
 
   const clientPlanIds = [...new Set((plansRes.data || []).map((p: Record<string,unknown>) => p.plan_id as string).filter(Boolean))];
 
@@ -362,6 +380,17 @@ export async function batchAutoLabelsForDay(
     const dOverdue = defs.get('payment_overdue');
     if (dOverdue && overdueInstallClientSet.has(b.client_id)) pushLabel(labels, dOverdue);
 
+    // birthday
+    const dBirthdayF = defs.get('birthday');
+    if (dBirthdayF) {
+      const bd = birthDateByClient.get(b.client_id);
+      if (bd) {
+        const daysBefore = p(dBirthdayF, 'days_before', 5);
+        const daysAfter  = p(dBirthdayF, 'days_after',  5);
+        if (isBirthdayWindow(bd, daysBefore, daysAfter, b.booking_date)) pushLabel(labels, dBirthdayF);
+      }
+    }
+
     labels.sort((a, z) => a.sort - z.sort);
     result.set(b.id, labels);
   }
@@ -579,18 +608,8 @@ export async function batchAutoLabelsToday(
       if (bd) {
         const daysBefore = p(dBirthday, 'days_before', 5);
         const daysAfter  = p(dBirthday, 'days_after',  5);
-        const bdMD       = bd.slice(5); // MM-DD
-        const todayISO   = now.toISOString().slice(0, 10);
-        const yr         = Number(todayISO.slice(0, 4));
-        const todayMs    = Date.UTC(yr, Number(todayISO.slice(5, 7)) - 1, Number(todayISO.slice(8, 10)));
-        for (const y of [yr - 1, yr, yr + 1]) {
-          const isLeap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
-          const md = (bdMD === '02-29' && !isLeap) ? '02-28' : bdMD;
-          const bdMs = Date.UTC(y, Number(md.slice(0, 2)) - 1, Number(md.slice(3, 5)));
-          if (todayMs >= bdMs - daysBefore * 86400_000 && todayMs <= bdMs + daysAfter * 86400_000) {
-            pushLabel(labels, dBirthday); break;
-          }
-        }
+        if (isBirthdayWindow(bd, daysBefore, daysAfter, now.toISOString().slice(0, 10)))
+          pushLabel(labels, dBirthday);
       }
     }
 

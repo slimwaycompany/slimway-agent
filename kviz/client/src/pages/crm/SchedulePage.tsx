@@ -282,9 +282,15 @@ function BookingCard({ b, showTime, isWide, showPlan, onStatusChange }: {
       boxShadow: 'var(--sh-1)', height: '100%', boxSizing: 'border-box' as const,
       overflow: 'hidden', cursor: 'pointer', position: 'relative',
     } as React.CSSProperties}>
-      {/* Birthday balloon background */}
+      {/* Birthday balloon background — white shapes as mask so color inherits card stage */}
       {hasBirthday && (
-        <div style={{ position: 'absolute', inset: 0, backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='56'%3E%3Cellipse cx='22' cy='20' rx='10' ry='13' fill='%23b8ece9'/%3E%3Cpolygon points='18,33 22,33 20,38' fill='%23b8ece9'/%3E%3Cline x1='20' y1='38' x2='20' y2='50' stroke='%2399d5d2' stroke-width='1'/%3E%3C/svg%3E\")", backgroundRepeat: 'repeat', backgroundSize: '44px 56px', opacity: 0.4, pointerEvents: 'none', borderRadius: 9, zIndex: 0 }} />
+        <div style={{ position: 'absolute', inset: 0,
+          background: 'color-mix(in srgb, var(--card-bg) 82%, #000 18%)',
+          maskImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='56'%3E%3Cellipse cx='22' cy='20' rx='10' ry='13' fill='white'/%3E%3Cpolygon points='18,33 22,33 20,38' fill='white'/%3E%3Crect x='19.5' y='38' width='1' height='12' fill='white'/%3E%3C/svg%3E\")",
+          WebkitMaskImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='56'%3E%3Cellipse cx='22' cy='20' rx='10' ry='13' fill='white'/%3E%3Cpolygon points='18,33 22,33 20,38' fill='white'/%3E%3Crect x='19.5' y='38' width='1' height='12' fill='white'/%3E%3C/svg%3E\")",
+          maskRepeat: 'repeat', WebkitMaskRepeat: 'repeat',
+          maskSize: '44px 56px', WebkitMaskSize: '44px 56px',
+          opacity: 0.5, pointerEvents: 'none', borderRadius: 9, zIndex: 0 } as React.CSSProperties} />
       )}
       {/* Left stripe */}
       {leftStripe && (

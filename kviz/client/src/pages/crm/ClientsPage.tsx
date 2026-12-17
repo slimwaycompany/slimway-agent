@@ -142,6 +142,7 @@ interface FeedItem {
 }
 
 interface ClientTag { id: string; name: string; color: string; is_system?: boolean }
+interface AutoLabelDef { code: string; name: string; emoji: string | null; sort: number; is_active: boolean }
 interface SaleRow {
   id: string; number: number | null; total: number; status: string;
   created_at: string; cashier: string | null; discount_kind: string | null; source?: string;
@@ -993,6 +994,8 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
   const personalTagIds = new Set((summary?.personal_tags ?? []).map(t => t.id));
   const unassignedPersonalTags = allTags.filter(t => !t.is_system && !personalTagIds.has(t.id));
 
+  const hasBirthdayLabel = (summary?.auto_labels ?? []).some((a: { code: string }) => a.code === 'birthday');
+
   return (
     <>
       <div className="cp-overlay" onClick={onClose}>
@@ -1007,31 +1010,44 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
             {/* ── Left column ── */}
             <div className="cp-col cp-col-left">
 
-              {/* ФИО */}
-              <div style={{ marginBottom: 8, paddingRight: 28 }}>
-                <div style={{ fontSize: 23, fontWeight: 700, lineHeight: '1.25', wordBreak: 'break-word' }}>{client.full_name}</div>
-              </div>
+              {/* ФИО + phone header with optional birthday balloons */}
+              <div style={{ position: 'relative', overflow: 'hidden', borderRadius: 8, marginBottom: 2 }}>
+                {hasBirthdayLabel && (
+                  <div style={{ position: 'absolute', inset: 0,
+                    background: 'color-mix(in srgb, var(--primary) 15%, transparent)',
+                    maskImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='56'%3E%3Cellipse cx='22' cy='20' rx='10' ry='13' fill='white'/%3E%3Cpolygon points='18,33 22,33 20,38' fill='white'/%3E%3Crect x='19.5' y='38' width='1' height='12' fill='white'/%3E%3C/svg%3E\")",
+                    WebkitMaskImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='56'%3E%3Cellipse cx='22' cy='20' rx='10' ry='13' fill='white'/%3E%3Cpolygon points='18,33 22,33 20,38' fill='white'/%3E%3Crect x='19.5' y='38' width='1' height='12' fill='white'/%3E%3C/svg%3E\")",
+                    maskRepeat: 'repeat', WebkitMaskRepeat: 'repeat',
+                    maskSize: '44px 56px', WebkitMaskSize: '44px 56px',
+                    opacity: 0.6, pointerEvents: 'none', zIndex: 0 } as React.CSSProperties} />
+                )}
 
-              {/* Телефон */}
-              {client.phone && (
-                <div style={{ marginBottom: 8 }}>
-                  <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 5 }}>{fmtPhone(client.phone)}</div>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    <button className="cp-btn" style={{ fontSize: 12 }}
-                      onClick={() => navigator.clipboard.writeText(fmtPhone(client.phone!)).then(() => toast.info('Телефон скопирован'))}>
-                      ⎘ Копировать
-                    </button>
-                    <button className="cp-btn" style={{ fontSize: 12 }}
-                      onClick={() => window.parent.postMessage({ type: 'open-chats', path: `/kviz/crm/chats?phone=${client.phone}` }, '*')}>
-                      💬 Чат
-                    </button>
-                    <a href={`tel:+${client.phone}`}
-                      style={{ fontSize: 12, padding: '3px 8px', borderRadius: 6, background: 'var(--primary)', color: '#fff', textDecoration: 'none', fontWeight: 600, display: 'inline-flex', alignItems: 'center' }}>
-                      Позвонить
-                    </a>
-                  </div>
+                {/* ФИО */}
+                <div style={{ marginBottom: 8, paddingRight: 28, position: 'relative', zIndex: 1 }}>
+                  <div style={{ fontSize: 23, fontWeight: 700, lineHeight: '1.25', wordBreak: 'break-word' }}>{client.full_name}</div>
                 </div>
-              )}
+
+                {/* Телефон */}
+                {client.phone && (
+                  <div style={{ marginBottom: 8, position: 'relative', zIndex: 1 }}>
+                    <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 5 }}>{fmtPhone(client.phone)}</div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button className="cp-btn" style={{ fontSize: 12 }}
+                        onClick={() => navigator.clipboard.writeText(fmtPhone(client.phone!)).then(() => toast.info('Телефон скопирован'))}>
+                        ⎘ Копировать
+                      </button>
+                      <button className="cp-btn" style={{ fontSize: 12 }}
+                        onClick={() => window.parent.postMessage({ type: 'open-chats', path: `/kviz/crm/chats?phone=${client.phone}` }, '*')}>
+                        💬 Чат
+                      </button>
+                      <a href={`tel:+${client.phone}`}
+                        style={{ fontSize: 12, padding: '3px 8px', borderRadius: 6, background: 'var(--primary)', color: '#fff', textDecoration: 'none', fontWeight: 600, display: 'inline-flex', alignItems: 'center' }}>
+                        Позвонить
+                      </a>
+                    </div>
+                  </div>
+                )}
+              </div>
 
               {/* Баланс — всегда виден */}
               <div style={{ display: 'flex', gap: 12, marginBottom: 8, fontSize: 14 }}>
@@ -2167,6 +2183,7 @@ export default function ClientsPage() {
   const [filterLabel, setFilterLabel] = useState('');
   const [filterFrozen, setFilterFrozen] = useState(false);
   const [allClientTags, setAllClientTags] = useState<ClientTag[]>([]);
+  const [allAutoLabels, setAllAutoLabels] = useState<AutoLabelDef[]>([]);
   const [loading, setLoading]   = useState(false);
   const [popupId, setPopupId]   = useState<string | null>(() => {
     const m = window.location.hash.match(/^#client=(.+)$/);
@@ -2188,6 +2205,7 @@ export default function ClientsPage() {
   useEffect(() => {
     fetch('/kviz/api/crm/ad-sources', { credentials: 'include' }).then(r => r.json()).then(d => { if (Array.isArray(d)) setAdSources(d); }).catch(() => {});
     fetch('/kviz/api/crm/client-tags', { credentials: 'include' }).then(r => r.json()).then(d => { if (Array.isArray(d)) setAllClientTags(d); }).catch(() => {});
+    fetch('/kviz/api/crm/client-auto-labels', { credentials: 'include' }).then(r => r.ok ? r.json() : []).then(d => { if (Array.isArray(d)) setAllAutoLabels(d.filter((x: AutoLabelDef) => x.is_active).sort((a: AutoLabelDef, b: AutoLabelDef) => a.sort - b.sort)); }).catch(() => {});
     fetch('/kviz/api/me', { credentials: 'include' }).then(r => r.json()).then(d => {
       if (d.role) setRole(d.role);
       if (d.login) {
@@ -2370,15 +2388,11 @@ export default function ClientsPage() {
         </select>
         <select style={SL.filter} value={filterLabel} onChange={e => setFilterLabel(e.target.value)}>
           <option value="">Все метки</option>
-          <optgroup label="Автометки">
-            <option value="renewal_talk">🔁 Нужен разговор</option>
-            <option value="weight_stuck">📈 Вес стоит</option>
-            <option value="inbody_due">📊 InBody</option>
-            <option value="partial_paid">💰 Долг</option>
-            <option value="body_due">📏 Замер тела</option>
-            <option value="rare_visits">⏳ Редко ходит</option>
-            <option value="review_ask">⭐ Отзыв</option>
-          </optgroup>
+          {allAutoLabels.length > 0 && (
+            <optgroup label="Автометки">
+              {allAutoLabels.map(a => <option key={a.code} value={a.code}>{a.emoji ? `${a.emoji} ` : ''}{a.name}</option>)}
+            </optgroup>
+          )}
           {allClientTags.length > 0 && (
             <optgroup label="Личные метки">
               {allClientTags.map(t => <option key={t.id} value={`tag:${t.id}`}>{t.emoji ? `${t.emoji} ` : ''}{t.name}</option>)}

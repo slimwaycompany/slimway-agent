@@ -62,6 +62,14 @@
 
 ## Сделано
 
+### 17.12.2026 · ТЗ 158.1 · Хотфикс: фильтр меток из справочника, ДР в авто-метках
+
+**`src/core/clientAutoLabels.ts`:** вынесена `isBirthdayWindow(birthISO, daysBefore, daysAfter, todayISO)` — year-wrap, 29.02→28.02 в невисокосные годы. `batchAutoLabelsToday` использует её. `batchAutoLabelsForDay` добавлен query `crm_clients(id,birth_date)` в Round 1 → `birthDateByClient` map → расчёт метки `birthday` по `b.booking_date`.
+
+**`src/http/crm.ts`:** `GET /clients/auto-labels` теперь загружает `crm_clients(id,profile_complete,birth_date)` для запрошенных IDs и передаёт `extrasMap` в `batchAutoLabelsToday` (раньше extras не передавались — ДР и профиль не считались).
+
+**`kviz/client/src/pages/crm/ClientsPage.tsx`:** интерфейс `AutoLabelDef`; `allAutoLabels` state; на mount загружает `/crm/client-auto-labels` (фильтрует `is_active`, сортирует по `sort`); выпадающий список «Метки» заменён с хардкода на динамический. Попап клиента: `hasBirthdayLabel` из `summary.auto_labels`; блок ФИО+телефон обёрнут в `position:relative`, balloon overlay через CSS `maskImage` + `--primary`-цвет.
+
 ### 17.12.2026 · ТЗ 158 · Автометка birthday — окно дней; фильтр меток в списке клиентов
 
 **`src/core/clientAutoLabels.ts`:** день рождения теперь проверяет окно [ДР−days_before; ДР+days_after] вместо точного совпадения дня. По умолчанию 5 до + 5 после. Перебирает [год−1, год, год+1] для корректного year-wrap. 29 февраля нормализуется до 28 февраля в невисокосных годах.
