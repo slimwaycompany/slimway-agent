@@ -3975,63 +3975,374 @@ function ControlSettingsSection() {
 
 // ── Control Schedule ──────────────────────────────────────────────────────────
 
-function ControlScheduleSection() {
-  const todayISO = () => new Date(Date.now() + 5*3600_000).toISOString().slice(0, 10);
-  const [from, setFrom] = useState(todayISO);
-  const [to,   setTo]   = useState(todayISO);
-  const [rows, setRows] = useState<Record<string, unknown>[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [syncing, setSyncing] = useState(false);
-  const [msg, setMsg] = useState('');
+const CYCLE_LABELS: Record<string, string> = { '5_2': '5/2', '6_1': '6/1', '2_2': '2/2', '1_2': '1/2', '3_1': '3/1' };
+const CYCLE_DESCS: Record<string, string> = {
+  '5_2': '5 рабочих / 2 выходных',
+  '6_1': '6 рабочих / 1 выходной',
+  '2_2': '2 рабочих / 2 выходных',
+  '1_2': '1 рабочий / 2 выходных',
+  '3_1': '3 рабочих / 1 выходной',
+};
+const CYCLE_CODES = Object.keys(CYCLE_LABELS);
 
-  async function load() {
-    setLoading(true);
-    const r = await fetch(`/kviz/api/control/schedule?from=${from}&to=${to}`, { credentials: 'include' });
-    setLoading(false);
-    if (r.ok) setRows(await r.json());
+type StaffWithRule = {
+  id: string;
+  display_name: string;
+  flexible_schedule: boolean | null;
+  position_id: string | null;
+  app_positions: { name: string } | null;
+  active_rule: Record<string, unknown> | null;
+};
+
+type PreviewDay = { date: string; time_from: string | null; time_to: string | null; role: string | null; is_day_off: boolean; source: string };
+type ManualDay  = { shift_date: string; is_day_off: boolean; time_from: string | null; time_to: string | null; role: string | null };
+
+function todayISO() { return new Date(Date.now() + 5*3600_000).toISOString().slice(0, 10); }
+
+function addDaysClient(iso: string, n: number) {
+  const d = new Date(iso + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+function monthStart(iso: string) { return iso.slice(0, 7) + '-01'; }
+
+function ControlScheduleSection() {
+  const [staff, setStaff]       = useState<StaffWithRule[]>([]);
+  const [search, setSearch]     = useState('');
+  const [selected, setSelected] = useState<StaffWithRule | null>(null);
+
+  // Rule editor state
+  const [ruleMode, setRuleMode] = useState('');
+  const [cycleCode, setCycleCode] = useState('5_2');
+  const [cycleStart, setCycleStart] = useState(todayISO);
+  const [timeFrom, setTimeFrom] = useState('08:00');
+  const [timeTo,   setTimeTo]   = useState('20:00');
+  const [role,     setRole]     = useState('');
+  const [savingRule, setSavingRule] = useState(false);
+
+  // Calendar state
+  const [calMonth, setCalMonth] = useState(() => todayISO().slice(0, 7));
+  const [preview,  setPreview]  = useState<PreviewDay[]>([]);
+  const [manDays,  setManDays]  = useState<ManualDay[]>([]);
+  const [previewLoading, setPreviewLoading] = useState(false);
+
+  // Day editor modal
+  const [editDay,    setEditDay]    = useState<string | null>(null);
+  const [dayOff,     setDayOff]     = useState(false);
+  const [dayFrom,    setDayFrom]    = useState('08:00');
+  const [dayTo,      setDayTo]      = useState('20:00');
+  const [dayRole,    setDayRole]    = useState('');
+  const [savingDay,  setSavingDay]  = useState(false);
+
+  const [msg, setMsg] = useState('');
+  const [importing, setImporting] = useState(false);
+
+  async function loadStaff() {
+    const r = await fetch('/kviz/api/staff-schedule/users', { credentials: 'include' });
+    if (r.ok) setStaff(await r.json());
   }
 
-  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { loadStaff(); }, []);
 
-  async function sync() {
-    setSyncing(true); setMsg('');
-    const r = await api('POST', '/kviz/api/control/schedule/sync');
-    setSyncing(false);
-    if (r.ok) { setMsg(`Синхронизировано: ${r.data.marks ?? 0} отметок, ${r.data.schedule ?? 0} строк`); await load(); }
+  function selectUser(u: StaffWithRule) {
+    setSelected(u);
+    setMsg('');
+    const ar = u.active_rule;
+    if (ar) {
+      setRuleMode(String(ar.mode ?? 'cycle'));
+      setCycleCode(String(ar.cycle_code ?? '5_2'));
+      setCycleStart(String(ar.cycle_start ?? todayISO()));
+      setTimeFrom(String(ar.time_from ?? '08:00'));
+      setTimeTo(String(ar.time_to ?? '20:00'));
+      setRole(String(ar.role ?? ''));
+    } else {
+      setRuleMode('cycle');
+      setCycleCode('5_2');
+      setCycleStart(todayISO());
+      setTimeFrom('08:00');
+      setTimeTo('20:00');
+      setRole('');
+    }
+    loadCalendar(u.id, calMonth);
+  }
+
+  async function loadCalendar(userId: string, ym: string) {
+    setPreviewLoading(true);
+    const from = monthStart(ym + '-01');
+    const to   = addDaysClient(from, 41); // ~6 weeks
+    const toReal = to.slice(0, 7) > ym ? ym + '-' + String(new Date(ym + '-01T00:00:00Z').getUTCDate() - 1 + 31).padStart(2, '0') : to;
+    // last day of month
+    const lastDay = new Date(Number(ym.slice(0,4)), Number(ym.slice(5,7)), 0).getDate();
+    const toISO = ym + '-' + String(lastDay).padStart(2, '0');
+
+    const [pr, md] = await Promise.all([
+      fetch(`/kviz/api/staff/${userId}/schedule/preview?from=${from}&to=${toISO}`, { credentials: 'include' }).then(r => r.ok ? r.json() : []),
+      fetch(`/kviz/api/staff/${userId}/schedule?from=${from}&to=${toISO}`, { credentials: 'include' }).then(r => r.ok ? r.json().then((d: Record<string,unknown>) => d.days ?? []) : []),
+    ]);
+    setPreview(pr);
+    setManDays(md);
+    setPreviewLoading(false);
+    void toReal; // unused
+  }
+
+  function changeMonth(dir: number) {
+    const [y, m] = calMonth.split('-').map(Number);
+    const d = new Date(Date.UTC(y, m - 1 + dir, 1));
+    const ym = d.toISOString().slice(0, 7);
+    setCalMonth(ym);
+    if (selected) loadCalendar(selected.id, ym);
+  }
+
+  async function saveRule() {
+    if (!selected) return;
+    setSavingRule(true); setMsg('');
+    const r = await api('PUT', `/kviz/api/staff/${selected.id}/schedule/rule`, {
+      mode: 'cycle', cycle_code: cycleCode, cycle_start: cycleStart,
+      time_from: timeFrom, time_to: timeTo, role: role || null,
+      valid_from: todayISO(), replace_active: true,
+    });
+    setSavingRule(false);
+    if (r.ok) {
+      setMsg('График сохранён'); await loadStaff(); await loadCalendar(selected.id, calMonth);
+    } else setMsg(r.data?.error || 'Ошибка');
+  }
+
+  async function toggleFlexible() {
+    if (!selected) return;
+    const newVal = !selected.flexible_schedule;
+    const r = await api('PATCH', `/kviz/api/staff/${selected.id}`, { flexible_schedule: newVal });
+    if (r.ok) {
+      const updated = { ...selected, flexible_schedule: newVal };
+      setSelected(updated);
+      setStaff(prev => prev.map(u => u.id === selected.id ? updated : u));
+    } else setMsg(r.data?.error || 'Ошибка');
+  }
+
+  function openDayEdit(date: string) {
+    const existing = manDays.find(d => d.shift_date === date);
+    const prev     = preview.find(d => d.date === date);
+    setEditDay(date);
+    setDayOff(existing ? !!existing.is_day_off : (prev ? !!prev.is_day_off : false));
+    setDayFrom(existing?.time_from ?? prev?.time_from ?? timeFrom);
+    setDayTo(existing?.time_to     ?? prev?.time_to   ?? timeTo);
+    setDayRole(existing?.role      ?? prev?.role      ?? role);
+  }
+
+  async function saveDay() {
+    if (!selected || !editDay) return;
+    setSavingDay(true);
+    const r = await api('PUT', `/kviz/api/staff/${selected.id}/schedule/day`, {
+      shift_date: editDay, is_day_off: dayOff,
+      time_from: dayOff ? null : dayFrom, time_to: dayOff ? null : dayTo,
+      role: dayOff ? null : (dayRole || null),
+    });
+    setSavingDay(false);
+    if (r.ok) { setEditDay(null); await loadCalendar(selected.id, calMonth); }
     else setMsg(r.data?.error || 'Ошибка');
   }
 
-  const roleLabel = (v: unknown) => v === 'call_center' ? 'КЦ' : v === 'consultant' ? 'КОНС' : '—';
+  async function deleteDay(date: string) {
+    if (!selected) return;
+    const r = await api('DELETE', `/kviz/api/staff/${selected.id}/schedule/day/${date}`);
+    if (r.ok) await loadCalendar(selected.id, calMonth);
+    else setMsg(r.data?.error || 'Ошибка');
+  }
+
+  async function importLegacy() {
+    setImporting(true);
+    const r = await api('POST', '/kviz/api/staff-schedule/import-legacy');
+    setImporting(false);
+    setMsg(r.ok ? `Импортировано: ${r.data.imported ?? 0} записей` : r.data?.error || 'Ошибка');
+  }
+
+  const filtered = staff.filter(u =>
+    !search || u.display_name.toLowerCase().includes(search.toLowerCase()) ||
+    (u.app_positions?.name ?? '').toLowerCase().includes(search.toLowerCase())
+  );
+
+  // Calendar grid
+  const calDays = (() => {
+    const [y, m] = calMonth.split('-').map(Number);
+    const first = new Date(Date.UTC(y, m - 1, 1)).getUTCDay(); // 0=Sun
+    const dow = (first + 6) % 7; // 0=Mon
+    const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const cells: (string | null)[] = [];
+    for (let i = 0; i < dow; i++) cells.push(null);
+    for (let d = 1; d <= last; d++) cells.push(ym + '-' + String(d).padStart(2, '0'));
+    return cells;
+  })();
+  const ym = calMonth;
+
+  const previewMap = Object.fromEntries(preview.map(d => [d.date, d]));
+  const manMap     = Object.fromEntries(manDays.map(d => [d.shift_date, d]));
 
   return (
     <div style={S.section}>
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
-        <input type="date" value={from} onChange={e => setFrom(e.target.value)}
-          style={{ padding: '6px 10px', border: '1.5px solid var(--input-border)', borderRadius: 7, fontSize: 14 }} />
-        <span style={{ color: 'var(--text-2)' }}>—</span>
-        <input type="date" value={to} onChange={e => setTo(e.target.value)}
-          style={{ padding: '6px 10px', border: '1.5px solid var(--input-border)', borderRadius: 7, fontSize: 14 }} />
-        <button style={S.editBtn} onClick={load} disabled={loading}>{loading ? '…' : 'Показать'}</button>
-        <button style={S.addBtn} onClick={sync} disabled={syncing}>{syncing ? 'Синхронизация…' : 'Синхронизировать с таблицей'}</button>
-      </div>
-      {msg && <div style={{ marginBottom: 8, fontSize: 13, color: msg.startsWith('С') ? 'var(--success)' : 'var(--danger)' }}>{msg}</div>}
-      <div style={S.list}>
-        <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr 90px 90px 90px 90px 60px', gap: 0, background: 'var(--surface-2)', borderBottom: '1px solid var(--border)', padding: '8px 12px', fontSize: 12, fontWeight: 700, color: 'var(--text-2)' }}>
-          <span>Дата</span><span>Сотрудник</span><span>План (нач)</span><span>План (кон)</span><span>Факт (нач)</span><span>Факт (кон)</span><span>Роль</span>
-        </div>
-        {rows.length === 0 && !loading && <div style={S.empty}>Нет данных за период</div>}
-        {rows.map((r, i) => (
-          <div key={i} style={{ display: 'grid', gridTemplateColumns: '110px 1fr 90px 90px 90px 90px 60px', gap: 0, padding: '8px 12px', borderBottom: '1px solid var(--border)', fontSize: 13, alignItems: 'center' }}>
-            <span style={{ color: 'var(--text-2)' }}>{String(r.shift_date)}</span>
-            <span style={{ fontWeight: 600 }}>{String(r.user_name)}</span>
-            <span>{String(r.plan_start ?? '—')}</span>
-            <span>{String(r.plan_end   ?? '—')}</span>
-            <span style={{ color: r.fact_start ? 'var(--success)' : 'var(--text-3)' }}>{String(r.fact_start ?? '—')}</span>
-            <span style={{ color: r.fact_end   ? 'var(--success)' : 'var(--text-3)' }}>{String(r.fact_end   ?? '—')}</span>
-            <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--info)' }}>{roleLabel(r.role)}</span>
+      {!selected ? (
+        <>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+            <input style={{ ...S.inp, flex: 1, minWidth: 160 }} placeholder="Поиск сотрудника…"
+              value={search} onChange={e => setSearch(e.target.value)} />
+            <button style={S.csvBtn} onClick={loadStaff}>Обновить</button>
           </div>
-        ))}
-      </div>
+          <div style={S.list}>
+            {filtered.length === 0 && <div style={S.empty}>Нет сотрудников</div>}
+            {filtered.map(u => {
+              const ar = u.active_rule;
+              const ruleDesc = u.flexible_schedule ? 'Ненормированный' :
+                ar ? `${CYCLE_LABELS[String(ar.cycle_code)] ?? '?'} · ${String(ar.time_from ?? '')}–${String(ar.time_to ?? '')}` : 'Нет графика';
+              return (
+                <div key={u.id} style={{ ...S.row, cursor: 'pointer' }} onClick={() => selectUser(u)}>
+                  <div>
+                    <div style={{ fontSize: 14, fontWeight: 600 }}>{u.display_name}</div>
+                    <span style={S.meta}>{u.app_positions?.name ?? '—'} · {ruleDesc}</span>
+                  </div>
+                  <button style={S.editBtn}>Редактировать</button>
+                </div>
+              );
+            })}
+          </div>
+          <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--border)' }}>
+            <button style={{ ...S.csvBtn, fontSize: 12 }} onClick={importLegacy} disabled={importing}>
+              {importing ? 'Импорт…' : 'Импорт из таблиц (разработчик)'}
+            </button>
+            {msg && <span style={{ marginLeft: 10, fontSize: 13, color: 'var(--text-2)' }}>{msg}</span>}
+          </div>
+        </>
+      ) : (
+        <>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
+            <button style={S.csvBtn} onClick={() => { setSelected(null); setMsg(''); }}>← Назад</button>
+            <span style={{ fontWeight: 700, fontSize: 15 }}>{selected.display_name}</span>
+            <span style={{ color: 'var(--text-2)', fontSize: 13 }}>{selected.app_positions?.name ?? ''}</span>
+          </div>
+
+          {msg && <div style={{ marginBottom: 10, padding: '8px 12px', background: msg.startsWith('График') || msg.startsWith('Импорт') ? 'var(--success-soft)' : 'var(--danger-soft)', color: msg.startsWith('График') || msg.startsWith('Импорт') ? 'var(--success)' : 'var(--danger)', borderRadius: 7, fontSize: 13 }}>{msg}</div>}
+
+          {/* Flexible toggle */}
+          <div style={{ marginBottom: 16, display: 'flex', alignItems: 'center', gap: 10 }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 14 }}>
+              <input type="checkbox" checked={!!selected.flexible_schedule} onChange={toggleFlexible} style={{ width: 16, height: 16 }} />
+              Ненормированный график (факт вводится вручную)
+            </label>
+          </div>
+
+          {!selected.flexible_schedule && (
+            <div style={{ background: 'var(--surface-2)', borderRadius: 10, padding: 14, marginBottom: 16 }}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-2)', marginBottom: 10 }}>Шаблон цикла</div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+                {CYCLE_CODES.map(c => (
+                  <button key={c} onClick={() => setCycleCode(c)} style={{
+                    padding: '6px 14px', borderRadius: 7, border: '1.5px solid', fontSize: 13, fontWeight: 700, cursor: 'pointer',
+                    borderColor: cycleCode === c ? 'var(--primary)' : 'var(--border)',
+                    background: cycleCode === c ? 'var(--primary-soft, #e6faf9)' : 'var(--surface)',
+                    color: cycleCode === c ? 'var(--primary)' : 'var(--text-1)',
+                  }}>{CYCLE_LABELS[c]}</button>
+                ))}
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 12 }}>{CYCLE_DESCS[cycleCode]}</div>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <div>
+                  <label style={S.label}>Дата начала цикла</label>
+                  <input type="date" style={{ ...S.inp, width: 150 }} value={cycleStart} onChange={e => setCycleStart(e.target.value)} />
+                </div>
+                <div>
+                  <label style={S.label}>Начало смены</label>
+                  <input type="time" style={{ ...S.inp, width: 100 }} value={timeFrom} onChange={e => setTimeFrom(e.target.value)} />
+                </div>
+                <div>
+                  <label style={S.label}>Конец смены</label>
+                  <input type="time" style={{ ...S.inp, width: 100 }} value={timeTo} onChange={e => setTimeTo(e.target.value)} />
+                </div>
+                <div>
+                  <label style={S.label}>Должность (роль)</label>
+                  <input style={{ ...S.inp, width: 140 }} placeholder="call_center / consultant" value={role} onChange={e => setRole(e.target.value)} />
+                </div>
+              </div>
+              <div style={{ marginTop: 12 }}>
+                <button style={S.addBtn} onClick={saveRule} disabled={savingRule}>{savingRule ? 'Сохранение…' : 'Сохранить и применить'}</button>
+              </div>
+            </div>
+          )}
+
+          {/* Calendar */}
+          <div style={{ marginTop: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+              <button style={S.iconBtn} onClick={() => changeMonth(-1)}>‹</button>
+              <span style={{ fontWeight: 700, fontSize: 14 }}>
+                {new Date(calMonth + '-15').toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}
+              </span>
+              <button style={S.iconBtn} onClick={() => changeMonth(1)}>›</button>
+              {previewLoading && <span style={{ color: 'var(--text-3)', fontSize: 12 }}>загрузка…</span>}
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 3 }}>
+              {['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(d => (
+                <div key={d} style={{ textAlign: 'center', fontSize: 11, fontWeight: 700, color: 'var(--text-2)', padding: '4px 0' }}>{d}</div>
+              ))}
+              {calDays.map((date, i) => {
+                if (!date) return <div key={i} />;
+                const isManual = !!manMap[date];
+                const p = previewMap[date];
+                const isOff = p?.is_day_off;
+                const bg = isManual ? 'var(--warning-soft)' : isOff ? 'var(--surface-2)' : 'var(--success-soft)';
+                const color = isManual ? 'var(--warning)' : isOff ? 'var(--text-3)' : 'var(--success)';
+                return (
+                  <div key={date} onClick={() => openDayEdit(date)} style={{
+                    padding: '6px 4px', borderRadius: 6, background: bg, color, cursor: 'pointer',
+                    border: '1px solid ' + (isManual ? 'var(--warning)' : 'transparent'),
+                    textAlign: 'center', fontSize: 12, minHeight: 44,
+                  }}>
+                    <div style={{ fontWeight: 700 }}>{date.slice(8)}</div>
+                    {p && !p.is_day_off && <div style={{ fontSize: 10 }}>{String(p.time_from ?? '').slice(0,5)}–{String(p.time_to ?? '').slice(0,5)}</div>}
+                    {isManual && <div style={{ fontSize: 9, fontWeight: 700 }}>вручную</div>}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Day edit modal */}
+      {editDay && (
+        <div style={S.overlay} onClick={() => setEditDay(null)}>
+          <div style={{ ...S.modal, minWidth: 280 }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <span style={{ fontWeight: 700 }}>{editDay}</span>
+              <button style={S.iconBtn} onClick={() => setEditDay(null)}>✕</button>
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, cursor: 'pointer', fontSize: 14 }}>
+              <input type="checkbox" checked={dayOff} onChange={e => setDayOff(e.target.checked)} style={{ width: 16, height: 16 }} />
+              Выходной
+            </label>
+            {!dayOff && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+                <div>
+                  <label style={S.label}>Начало</label>
+                  <input type="time" style={{ ...S.inp, width: 100 }} value={dayFrom} onChange={e => setDayFrom(e.target.value)} />
+                </div>
+                <div>
+                  <label style={S.label}>Конец</label>
+                  <input type="time" style={{ ...S.inp, width: 100 }} value={dayTo} onChange={e => setDayTo(e.target.value)} />
+                </div>
+                <div>
+                  <label style={S.label}>Роль</label>
+                  <input style={{ ...S.inp, width: 120 }} value={dayRole} onChange={e => setDayRole(e.target.value)} />
+                </div>
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button style={S.addBtn} onClick={saveDay} disabled={savingDay}>{savingDay ? '…' : 'Сохранить'}</button>
+              {manMap[editDay] && (
+                <button style={{ ...S.delBtn }} onClick={async () => { await deleteDay(editDay!); setEditDay(null); }}>
+                  Удалить переопределение
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

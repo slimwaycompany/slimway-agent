@@ -205,6 +205,11 @@ export async function syncControlSheet(): Promise<{ ok: boolean; marks: number; 
 }
 
 export async function shouldSyncSheet(intervalMinutes = 30): Promise<boolean> {
+  // Sheet sync is disabled when control.sheet_sync_enabled = false (default: false)
+  const { data: flag } = await supabase.from('app_system_flags')
+    .select('value').eq('key', 'control.sheet_sync_enabled').maybeSingle();
+  if (!flag || flag.value === false || flag.value === 'false') return false;
+
   const { data } = await supabase.from('control_settings')
     .select('value').eq('branch_id', BRANCH_ID).eq('key', LAST_SYNC_KEY).maybeSingle();
   if (!data?.value) return true;

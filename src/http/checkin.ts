@@ -91,15 +91,23 @@ export async function getTodaySchedule(userName: string): Promise<{
   return { start, end, role };
 }
 
-// Get arrive_before_minutes setting
-export async function getArriveBeforeMinutes(): Promise<number> {
+// Get grace_minutes setting (minutes after plan start before counted as late)
+export async function getGraceMinutes(): Promise<number> {
   const { data } = await supabase
+    .from('control_settings')
+    .select('value')
+    .eq('branch_id', BRANCH_ID)
+    .eq('key', 'grace_minutes')
+    .maybeSingle();
+  if (data?.value !== undefined) return Number(data.value);
+  // Fall back to arrive_before_minutes (old key, same default 15)
+  const { data: d2 } = await supabase
     .from('control_settings')
     .select('value')
     .eq('branch_id', BRANCH_ID)
     .eq('key', 'arrive_before_minutes')
     .maybeSingle();
-  return Number((data?.value as number) ?? 15);
+  return Number((d2?.value as number) ?? 15);
 }
 
 // Get display_names of staff that have certain positions
@@ -283,7 +291,7 @@ export function buildCheckinRouter(): Router {
 
       // Get schedule for role + late/early calculation
       const schedule = await getTodaySchedule(s.display_name);
-      const arriveBeforeMin = await getArriveBeforeMinutes();
+      const graceMin = await getGraceMinutes();
 
       // Determine role
       let role: string | null = schedule?.role ?? null;
@@ -297,11 +305,12 @@ export function buildCheckinRouter(): Router {
       let leftEarlyMinutes: number | null = null;
 
       if (type === 'in' && schedule?.start) {
-        // Late = actual arrival - (scheduled start - arrive_before_min)
-        const scheduledStart = new Date(`${today}T${schedule.start}:00+05:00`).getTime();
-        const dueAt = scheduledStart - arriveBeforeMin * 60_000;
-        const arrivedAt = new Date(now).getTime();
-        lateMinutes = arrivedAt > dueAt ? Math.round((arrivedAt - dueAt) / 60_000) : 0;
+        // Late = arrived after (plan start + grace); minutes = arrivedAt - planStart
+        const planStart  = new Date(`${today}T${schedule.start}:00+05:00`).getTime();
+        const arrivedAt  = new Date(now).getTime();
+        lateMinutes = arrivedAt > planStart + graceMin * 60_000
+          ? Math.round((arrivedAt - planStart) / 60_000)
+          : 0;
       }
       if (type === 'out' && schedule?.end) {
         const scheduledEnd = new Date(`${today}T${schedule.end}:00+05:00`).getTime();

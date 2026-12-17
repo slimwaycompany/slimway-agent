@@ -60,6 +60,10 @@
 
 ## Сделано
 
+### 17.12.2026 · ТЗ 160 · Новые права для графика смен и план-факт отчёта
+
+**`src/core/permissions.ts`:** добавлены права `reports.shift_plan_fact`, `settings.control_schedule_edit`, `settings.control_schedule_past`, `settings.control_schedule_fact`, `settings.control_schedule_flexible` (action к `settings.control_schedule`). Пресет `okk` обновлён — добавлены `reports.shift_plan_fact`, edit/past/fact права. **`app_users.flexible_schedule`** (SQL-160) — флаг ненормированного графика; переключается в Настройках → График смен.
+
 ### 17.12.2026 · ТЗ 158 · Новое право schedule.reschedule_task; переименование reschedule_future
 
 **`src/core/permissions.ts`:** `schedule.reschedule_future` переименован «Переносить на любой день (без задачи)» (ключ не изменён). Добавлено `schedule.reschedule_task` «Переносить на другой день с задачей» (parent `schedule.main`). Выдано пресетам `branch_manager`, `company_manager`, `rop`, `ceo`.

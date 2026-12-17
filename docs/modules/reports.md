@@ -37,6 +37,10 @@
 
 ## Сделано (верхние записи)
 
+### 17.12.2026 · ТЗ 160 · Отчёт «Смены: план-факт»
+
+**`ReportsPage.tsx`** (`ShiftPlanFactSection`, новая): секция в колонке «ОКК». Фильтры: период + сотрудник. Загружает `GET /kviz/api/staff-schedule/plan-fact`. Таблица: дата, сотрудник, роль, план нач/кон, факт нач/кон, статус (ok/late/left_early/no_show/off_shift/flexible), минуты опоздания. Итоговая строка: кол-во опозданий, минут, неявок, ранних уходов. Экспорт Excel. Право `reports.shift_plan_fact`. Добавлена в `Section` тип и `REPORT_COLUMNS`.
+
 ### 17.12.2026 · ТЗ 157 · Повторная печать в отчёте «Продажи»
 
 **`ReportsPage.tsx` `SalesSection`:** `SalesOp` расширен полями `sale_id`, `client_id`, `pay_mode`, `has_plan`. Добавлена колонка «Печать» в таблицу операций: кнопка «Квитанция» (для не-возвратов, загружает `/kviz/api/docs/render/receipt?sale_id=`), кнопка «Договор» (если `has_plan && client_id`, загружает `contract` или `contract_partial` по `pay_mode`). Общий `salesPrintRef` iframe для печати.

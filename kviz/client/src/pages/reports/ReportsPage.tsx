@@ -38,7 +38,7 @@ interface SalesData {
   ops: SalesOp[];
 }
 
-type Section = 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'trial-peak' | 'dietitian' | 'dietitian_work' | 'refunds' | 'prepayments' | 'installments' | 'bp-checkin' | 'bp-z-report' | 'bp-shift-accept' | 'bp-expense' | 'bp-client-statement' | 'stock' | 'rko' | 'pko';
+type Section = 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'trial-peak' | 'dietitian' | 'dietitian_work' | 'refunds' | 'prepayments' | 'installments' | 'bp-checkin' | 'bp-z-report' | 'bp-shift-accept' | 'bp-expense' | 'bp-client-statement' | 'stock' | 'rko' | 'pko' | 'shift-plan-fact';
 
 interface TbuPeriod {
   label: string; from: string; to: string;
@@ -130,6 +130,7 @@ const REPORT_COLUMNS: { title: string; items: { id: Section; label: string; desc
       { id: 'control',             label: 'Контроль 5п',          desc: '5 стандартов работы менеджеров',         permKey: 'reports.control' },
       { id: 'control2',            label: 'Контроль 2.0 (тест)',  desc: 'Линейки ролей, пункты, оплата' },
       { id: 'stock',               label: 'Остатки товаров',      desc: 'Остаток на дату и время, Excel',         permKey: 'reports.stock' },
+      { id: 'shift-plan-fact',     label: 'Смены: план-факт',     desc: 'График vs факт, опоздания, Excel',       permKey: 'reports.shift_plan_fact' },
     ],
   },
   {
@@ -276,6 +277,7 @@ export default function ReportsPage() {
       {section === 'bp-expense'          && <BpReportSection process="expense" />}
       {section === 'bp-client-statement' && <BpReportSection process="client_statement" />}
       {section === 'stock'               && <StockSection />}
+      {section === 'shift-plan-fact'     && <ShiftPlanFactSection />}
       {section === 'rko'                 && <div style={{ ...s.section, padding: 0, overflow: 'hidden' }}><CashDocsJournal kind="rko" /></div>}
       {section === 'pko'                 && <div style={{ ...s.section, padding: 0, overflow: 'hidden' }}><CashDocsJournal kind="pko" /></div>}
     </div>
@@ -6066,3 +6068,154 @@ const cs = {
   dateInp: { padding: '6px 10px', border: '1.5px solid var(--input-border)', borderRadius: 8, fontSize: 13, fontFamily: 'inherit', outline: 'none' },
   navBtn:  { padding: '6px 10px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 14, fontWeight: 700 },
 };
+
+// ── Смены: план-факт ───────────────────────────────────────────────────────────
+
+type PfRow = {
+  shift_date: string;
+  user_name: string;
+  plan_start: string | null;
+  plan_end:   string | null;
+  fact_start: string | null;
+  fact_end:   string | null;
+  role:       string | null;
+  status:     string;
+  late_minutes:        number | null;
+  left_early_minutes:  number | null;
+};
+
+const PF_STATUS_LABEL: Record<string, string> = {
+  ok:         'Норма',
+  late:       'Опоздание',
+  left_early: 'Ушёл раньше',
+  no_show:    'Не пришёл',
+  off_shift:  'Нет смены',
+  flexible:   'Ненормированный',
+};
+const PF_STATUS_COLOR: Record<string, string> = {
+  ok:         'var(--success)',
+  late:       'var(--warning)',
+  left_early: 'var(--warning)',
+  no_show:    'var(--danger)',
+  off_shift:  'var(--text-3)',
+  flexible:   'var(--info)',
+};
+
+function todayISOPf() { return new Date(Date.now() + 5*3600_000).toISOString().slice(0, 10); }
+
+function ShiftPlanFactSection() {
+  const today = todayISOPf();
+  const firstOfMonth = today.slice(0, 7) + '-01';
+  const [from, setFrom] = useState(firstOfMonth);
+  const [to,   setTo]   = useState(today);
+  const [userId, setUserId] = useState('');
+  const [users,  setUsers]  = useState<{ id: string; display_name: string }[]>([]);
+  const [rows,   setRows]   = useState<PfRow[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    fetch('/kviz/api/staff-schedule/users', { credentials: 'include' })
+      .then(r => r.ok ? r.json() : [])
+      .then(d => setUsers(d));
+  }, []);
+
+  async function load() {
+    setLoading(true);
+    const qs = new URLSearchParams({ from, to });
+    if (userId) qs.set('user_id', userId);
+    const r = await fetch(`/kviz/api/staff-schedule/plan-fact?${qs}`, { credentials: 'include' });
+    setLoading(false);
+    if (r.ok) setRows(await r.json());
+  }
+
+  function exportXlsx() {
+    const data = rows.map(r => ({
+      Дата:        r.shift_date,
+      Сотрудник:   r.user_name,
+      Роль:        r.role ?? '',
+      'План (нач)': r.plan_start ?? '',
+      'План (кон)': r.plan_end   ?? '',
+      'Факт (нач)': r.fact_start ?? '',
+      'Факт (кон)': r.fact_end   ?? '',
+      Статус:      PF_STATUS_LABEL[r.status] ?? r.status,
+      'Опоздание, мин':     r.late_minutes       ?? '',
+      'Ушёл раньше, мин':   r.left_early_minutes ?? '',
+    }));
+    const ws = XLSX.utils.json_to_sheet(data);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Смены');
+    XLSX.writeFile(wb, `shifts_${from}_${to}.xlsx`);
+  }
+
+  // Totals
+  const totalLate    = rows.filter(r => r.status === 'late').length;
+  const totalNoShow  = rows.filter(r => r.status === 'no_show').length;
+  const totalEarly   = rows.filter(r => r.status === 'left_early').length;
+  const lateMinSum   = rows.reduce((s, r) => s + (r.late_minutes ?? 0), 0);
+
+  return (
+    <div style={{ padding: '0 16px 32px' }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16, alignItems: 'center' }}>
+        <input type="date" value={from} onChange={e => setFrom(e.target.value)} style={cs.dateInp} />
+        <span style={{ color: 'var(--text-2)' }}>—</span>
+        <input type="date" value={to} onChange={e => setTo(e.target.value)} style={cs.dateInp} />
+        <select value={userId} onChange={e => setUserId(e.target.value)} style={{ ...cs.dateInp, minWidth: 160 }}>
+          <option value="">Все сотрудники</option>
+          {users.map(u => <option key={u.id} value={u.id}>{u.display_name}</option>)}
+        </select>
+        <button onClick={load} disabled={loading} style={cs.navBtn}>{loading ? '…' : 'Показать'}</button>
+        {rows.length > 0 && <button onClick={exportXlsx} style={{ ...cs.navBtn, marginLeft: 'auto', fontSize: 12 }}>↓ Excel</button>}
+      </div>
+
+      {loading && <div style={{ color: 'var(--text-2)', fontSize: 14 }}>Загрузка…</div>}
+
+      {!loading && rows.length === 0 && <div style={{ color: 'var(--text-3)', fontSize: 14 }}>Нет данных — нажмите «Показать»</div>}
+
+      {!loading && rows.length > 0 && (
+        <>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={cs.table}>
+              <thead>
+                <tr>
+                  <th style={cs.th}>Дата</th>
+                  <th style={{ ...cs.th, textAlign: 'left' }}>Сотрудник</th>
+                  <th style={cs.th}>Роль</th>
+                  <th style={cs.th}>План нач.</th>
+                  <th style={cs.th}>План кон.</th>
+                  <th style={cs.th}>Факт нач.</th>
+                  <th style={cs.th}>Факт кон.</th>
+                  <th style={cs.th}>Статус</th>
+                  <th style={cs.th}>Опозд.</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r, i) => (
+                  <tr key={i} style={{ ...cs.tr, background: i % 2 ? 'var(--surface-2)' : 'var(--surface)' }}>
+                    <td style={cs.td}>{r.shift_date}</td>
+                    <td style={{ ...cs.td, textAlign: 'left', fontWeight: 600 }}>{r.user_name}</td>
+                    <td style={cs.td}>{r.role ?? '—'}</td>
+                    <td style={cs.td}>{r.plan_start ?? '—'}</td>
+                    <td style={cs.td}>{r.plan_end   ?? '—'}</td>
+                    <td style={{ ...cs.td, color: r.fact_start ? 'var(--success)' : 'var(--text-3)' }}>{r.fact_start ?? '—'}</td>
+                    <td style={{ ...cs.td, color: r.fact_end   ? 'var(--success)' : 'var(--text-3)' }}>{r.fact_end   ?? '—'}</td>
+                    <td style={{ ...cs.td, color: PF_STATUS_COLOR[r.status], fontWeight: 600, fontSize: 11 }}>{PF_STATUS_LABEL[r.status] ?? r.status}</td>
+                    <td style={{ ...cs.td, color: r.late_minutes ? 'var(--warning)' : 'var(--text-3)' }}>
+                      {r.late_minutes ? `+${r.late_minutes}` : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div style={{ marginTop: 12, fontSize: 13, color: 'var(--text-2)', display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+            <span>Всего строк: <b style={{ color: 'var(--text-1)' }}>{rows.length}</b></span>
+            {totalLate    > 0 && <span>Опозданий: <b style={{ color: 'var(--warning)' }}>{totalLate}</b> ({lateMinSum} мин)</span>}
+            {totalNoShow  > 0 && <span>Не пришли: <b style={{ color: 'var(--danger)' }}>{totalNoShow}</b></span>}
+            {totalEarly   > 0 && <span>Ушли раньше: <b style={{ color: 'var(--warning)' }}>{totalEarly}</b></span>}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

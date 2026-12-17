@@ -185,7 +185,10 @@
 - `control_shift_scores` (id, branch_id, shift_date, owner_name, standard_num, result ok/fixed/pending/fail/not_reviewed/off/**no_data**, violations_count, amount, is_final, created_at, updated_at)
 - `control_quality_reviews` (id, branch_id, shift_date, manager_name, client_key, pick_reason random/flagged, flag_no_facts, flag_no_outcome, flag_abandoned, c1_needs, c2_presented, c3_objections, c4_outcome, comment, reviewed_by, reviewed_at, created_at, updated_at)
 - `control_shift_marks` (id, branch_id, shift_date date, user_name text, marked_at, replacing, source) — кто был на смене (из Google-формы); управляемый источник для движка
-- `control_shift_schedule` (branch_id, shift_date, user_name [PK: branch_id+shift_date+user_name], plan_start, plan_end, fact_start, fact_end time, is_fact bool, source, synced_at) — часы смены из листа «График работы»
+- `control_shift_schedule` (branch_id, shift_date, user_name [PK: branch_id+shift_date+user_name], **user_id uuid** (SQL-160), plan_start, plan_end, fact_start, fact_end time, is_fact bool, source ('crm'|'sheet'|...), synced_at) — план/факт смен
+- `staff_work_schedules` (SQL-160) — правила цикла: user_id, mode cycle|manual, cycle_code ∈ 5_2|6_1|2_2|1_2|3_1, cycle_start date, time_from, time_to, role, valid_from, valid_to
+- `staff_schedule_days` (SQL-160) — ручные переопределения дней: user_id, shift_date, is_day_off, time_from, time_to, role, edited_by, edited_at; UK user_id+shift_date
+- `app_users.flexible_schedule bool` (SQL-160) — ненормированный график: нет плана, факт вводится вручную
 - SQL нужен: `ALTER TABLE control_shift_scores DROP CONSTRAINT IF EXISTS control_shift_scores_result_check; ALTER TABLE control_shift_scores ADD CONSTRAINT control_shift_scores_result_check CHECK (result IN ('ok','fixed','pending','fail','not_reviewed','off','no_data'));`
 
 ## Ключевые решения
@@ -203,6 +206,24 @@
 
 ## Сделано
 <!-- новые записи сверху -->
+### 17.12.2026 · ТЗ 160 · График смен в CRM, допуск опоздания, отчёт план-факт
+
+**Модель графика (`src/core/staffSchedule.ts`, новый):** `effectiveDay(userId, date)` — сначала `staff_schedule_days` (ручное переопределение), затем активное правило `staff_work_schedules` (цикловые коды 5/2, 6/1, 2/2, 1/2, 3/1); позиция в цикле = `(date - cycle_start) mod (work+off)`; возвращает `{time_from, time_to, role, is_day_off, source: manual|cycle|none}`. `materialize(opts)` — апсёртит строки `control_shift_schedule` (source='crm') для рабочих дней; удаляет crm-строки для выходных; не трогает `is_fact=true`. `materializeAllStaff()` — ночная задача, 60 дней вперёд для всех сотрудников с правилом.
+
+**HTTP (`src/http/staffSchedule.ts`, новый):** 8 эндпоинтов: `GET/PUT/DELETE /kviz/api/staff/:id/schedule/rule`, `PUT/DELETE /kviz/api/staff/:id/schedule/day`, `PUT /kviz/api/staff/:id/schedule/fact`, `POST /kviz/api/staff/:id/schedule/materialize`, `GET /kviz/api/staff/:id/schedule/preview`, `GET /kviz/api/staff-schedule/users`, `GET /kviz/api/staff-schedule/plan-fact`, `POST /kviz/api/staff-schedule/import-legacy`. Все мутации пишут `crm_audit_log`.
+
+**Крон (`src/index.ts`):** `/run/staff-schedule-night` (GET+POST, CRON_SECRET) → `materializeAllStaff()` с замком 10 мин.
+
+**Допуск опоздания (`src/http/checkin.ts`, `src/http/shifts.ts`):** `getArriveBeforeMinutes()` переименована в `getGraceMinutes()` (падбэк на старый ключ `arrive_before_minutes`). Формула: `lateMinutes = arrivedAt > planStart + graceMin * 60s ? arrivedAt - planStart : 0` (вместо `arrivedAt - (planStart - arriveBeforeMin * 60s)`). Оба файла обновлены.
+
+**Синк таблицы (`src/jobs/controlSheetSync.ts`):** `shouldSyncSheet()` теперь проверяет флаг `app_system_flags.control.sheet_sync_enabled` (default false); если флаг выключен — возвращает false. Google-таблица больше не источник по умолчанию.
+
+**Права (`src/core/permissions.ts`):** добавлены `reports.shift_plan_fact`; `settings.control_schedule_edit`, `settings.control_schedule_past`, `settings.control_schedule_fact`, `settings.control_schedule_flexible`. Пресет `okk` обновлён.
+
+**UI Настройки (`SettingsPage.tsx`):** `ControlScheduleSection` полностью переписан — список сотрудников с активным правилом; выбор сотрудника → пикер шаблона цикла (5/2…) + дата начала + время + роль; календарь с цветовой индикацией (зелёный = рабочий, серый = выходной, жёлтый = ручное переопределение); клик по дню — модалка переопределения (выходной / время / роль); переключатель «Ненормированный».
+
+**Отчёт (`ReportsPage.tsx`):** новая секция `ShiftPlanFactSection` в колонке «ОКК» — фильтры дата + сотрудник, таблица строк (план vs факт), статусы `ok/late/left_early/no_show/off_shift/flexible`, итоги, экспорт Excel. Право `reports.shift_plan_fact`.
+
 ### 18.11.2026 · task 66 · Control 2.0 этап 2: каталог проверок, линейки ролей, движок v2, конструктор
 
 **Ч.1 Фото только при «Пришла» (`src/http/checkin.ts`, `ManagerPage.tsx`):**

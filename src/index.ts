@@ -52,6 +52,8 @@ import { mirrorFitbaseOpsToCrm } from './jobs/fitbaseSalesMirror';
 import { runFitbaseToCrm, mirrorSalesLinks } from './jobs/fitbaseToCrm';
 import { mountVaultRoutes, buildMaintenanceMiddleware, buildPz1Middleware } from './http/vault';
 import { mountFeedRoutes, runFeedAuto } from './http/feed';
+import { buildStaffScheduleRouter } from './http/staffSchedule';
+import { materializeAllStaff } from './core/staffSchedule';
 
 const PROCESS_STARTED_AT = new Date().toISOString();
 
@@ -528,6 +530,23 @@ async function handleControl2(req: express.Request, res: express.Response): Prom
 app.get('/run/control2',  handleControl2);
 app.post('/run/control2', handleControl2);
 
+// staff-schedule-night: materialize schedule 60 days forward for all staff (nightly)
+async function handleStaffScheduleNight(req: express.Request, res: express.Response): Promise<void> {
+  if (!checkSecret(req)) { res.status(401).json({ error: 'Unauthorized' }); return; }
+  const locked = await acquireLock('staff-schedule-night', 10 * 60);
+  if (!locked) { res.json({ status: 'already_running' }); return; }
+  try {
+    const result = await materializeAllStaff();
+    res.json({ ok: true, ...result });
+  } catch (e) {
+    res.status(500).json({ error: String(e) });
+  } finally {
+    await releaseLock('staff-schedule-night');
+  }
+}
+app.get('/run/staff-schedule-night',  handleStaffScheduleNight);
+app.post('/run/staff-schedule-night', handleStaffScheduleNight);
+
 // probe-control: synchronous, read-only, Fitbase + Supabase exploration
 async function handleProbeControl(req: express.Request, res: express.Response): Promise<void> {
   if (!checkSecret(req)) { res.status(401).json({ error: 'Unauthorized' }); return; }
@@ -753,6 +772,7 @@ mountFeedRoutes(app);
 mountWindowRoutes(app);
 mountTelegramRoute(app);
 app.use(buildCheckinRouter());
+app.use(buildStaffScheduleRouter());
 app.use(buildPbxRouter());
 app.use(buildControl2Router());
 buildWebhookRoute(app);

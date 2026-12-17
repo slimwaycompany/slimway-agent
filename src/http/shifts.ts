@@ -3,7 +3,7 @@ import { supabase } from '../db/supabase';
 import { getSession, getSessionWithPerms, requireAdmin, can, canDo } from './auth';
 import { env } from '../config';
 import { postToControlSheet } from '../jobs/controlSheetSync';
-import { getTrustedDevice, uploadPhoto, getPhotoUrl, getTodaySchedule, getArriveBeforeMinutes } from './checkin';
+import { getTrustedDevice, uploadPhoto, getPhotoUrl, getTodaySchedule, getGraceMinutes } from './checkin';
 import { createCheckinCard, updateCheckinCard } from './bp';
 
 const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
@@ -300,7 +300,7 @@ export function buildShiftsRouter(): Router {
         deviceId = String(device.id);
         try { photoPath = await uploadPhoto(photoBase64, String(session.id), 'in'); } catch (e) { res.status(400).json({ error: String(e) }); return; }
         const schedule = await getTodaySchedule(session.display_name);
-        const arriveBeforeMin = await getArriveBeforeMinutes();
+        const graceMin = await getGraceMinutes();
         role = schedule?.role ?? null;
         if (!role && b.role) role = String(b.role).trim() || null;
         // Fallback: default position of the user
@@ -317,9 +317,10 @@ export function buildShiftsRouter(): Router {
           positionId = pd?.id ?? null;
         }
         if (schedule?.start) {
-          const dueAt = new Date(`${today}T${schedule.start}:00+05:00`).getTime() - arriveBeforeMin * 60_000;
+          const planStart = new Date(`${today}T${schedule.start}:00+05:00`).getTime();
           const arrivedAt = new Date(now).getTime();
-          lateMinutes = arrivedAt > dueAt ? Math.round((arrivedAt - dueAt) / 60_000) : 0;
+          lateMinutes = arrivedAt > planStart + graceMin * 60_000
+            ? Math.round((arrivedAt - planStart) / 60_000) : 0;
         }
       }
 
