@@ -59,6 +59,12 @@
 
 ## Сделано
 
+### 17.12.2026 · ТЗ 156.1 · Хотфикс WarehousesSection — URL, {ok,data}, Назначение, Остаток шт.
+
+**`SettingsPage.tsx` `WarehousesSection`**: исправлены 4 URL (`/api/` → `/kviz/api/`); обработка ответа через `{ok, data}` (вместо `Array.isArray(r)` и `r?.error`); убрана колонка «Сорт.» из таблицы; «Тип» → «Назначение»; добавлена «Остаток, шт.» из `stock_qty`. Тип `WhRow` расширен полем `stock_qty?: number`.
+
+**`src/http/sklad.ts` GET /kviz/api/sklad/warehouses**: добавлен `canDo(session, 'settings.sklad_warehouses', 'view')` в проверку доступа; добавлен `stock_qty` в ответ (сумма `crm_product_supplies.remaining > 0` по `warehouse_id`).
+
 ### 16.12.2026 · ТЗ 156 · Настройки → Склады (WarehousesSection)
 
 **`kviz/client/src/pages/crm/SettingsPage.tsx`**: новый раздел `WarehousesSection` в группе «Продажи». Таблица складов с колонками Название / Вид / Код (только admin) / Порядок; кнопка «Добавить», редактирование в модалке (name, kind из `WH_KIND_LABELS`, code (admin), sort), удаление с `showConfirm`. API: `POST/PATCH/DELETE /api/sklad/warehouses`. Право `settings.sklad_warehouses` (view/create/edit/delete). `WhRow` тип локально в компоненте.

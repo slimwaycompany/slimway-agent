@@ -1767,7 +1767,6 @@
     var SKLAD_ITEMS = [
       { label: 'Поступление',     path: '/kviz/crm/sklad/receipt',         perm: 'sklad.main' },
       { label: 'Перемещение',     path: '/kviz/crm/sklad/transfer',        perm: 'sklad.main' },
-      { label: 'Оприходование',   path: '/kviz/crm/sklad/surplus',         perm: 'sklad.main' },
       { label: 'Списание',        path: '/kviz/crm/sklad/writeoff',        perm: 'sklad.main' },
       { label: 'Переоценка',      path: '/kviz/crm/sklad/reprice',         perm: 'sklad.main' },
       { label: 'Межфилиальное',   path: '/kviz/crm/sklad/branch_transfer', perm: 'sklad.main' },

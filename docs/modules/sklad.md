@@ -86,6 +86,14 @@
 
 ## Сделано
 
+### 17.12.2026 · ТЗ 156.1 · Хотфикс — Настройки → Склады пустые; «Оприходование» из меню шапки
+
+**`SettingsPage.tsx` `WarehousesSection`:** исправлены 4 URL (`/api/sklad/warehouses` → `/kviz/api/sklad/warehouses`); исправлена обработка ответа (`{ ok, data }` вместо прямого массива и `r?.error`); убрана колонка «Сорт.» из таблицы; переименован заголовок «Тип» → «Назначение»; добавлена колонка «Остаток, шт.» (берётся из `stock_qty` в ответе сервера).
+
+**`src/http/sklad.ts` GET /kviz/api/sklad/warehouses:** добавлено право `settings.sklad_warehouses view` в проверку доступа; добавлен `stock_qty` в ответ (сумма `crm_product_supplies.remaining > 0` по `warehouse_id`).
+
+**`public/shell-app.js`:** убран пункт «Оприходование» (`/kviz/crm/sklad/surplus`) из `SKLAD_ITEMS`. Старая ссылка при прямом переходе показывает «Выберите раздел» — не белый экран.
+
 ### 16.12.2026 · ТЗ 156 · Убрать оприходование, склады в настройках, фильтры БП/склада, тип вместо кода
 
 **Удаление «Оприходования» (Part 1):** раздел `surplus` убран из `SkladPage.tsx` (KIND_LABEL, KIND_PREFIX, SECTIONS, DocForm, LinesRow, canPrintKind, buildPrintHtml, validateDoc, pickProduct). `surplusActHtml.ts` удалён. Из `permissions.ts` убрано `sklad.surplus`. В `sklad.ts` `surplus` заблокирован в POST. SQL-156 конвертирует старые записи → `receipt`.
@@ -167,7 +175,7 @@
 **`src/http/shell.ts`**: pane `sklad-pane` и iframe `sklad-iframe` → `/kviz/crm/sklad`.
 
 ## Открытые баги
-- **16.12.2026 (Сергей, после проверки 156, сделать позже)** — в выпадающем меню «Склад» в шапке остался пункт «Оприходование» — убрать (в SkladPage убран, а в меню оболочки — нет). Склады в Настройках пусты, пока не выполнен SQL-156 (список фильтрует `is_deleted`, колонки ещё нет) — старые склады не удаляются, после SQL появятся.
+- (нет)
 - (нет — только заглушки)
 
 ## Следующее

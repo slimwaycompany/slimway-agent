@@ -91,7 +91,7 @@ export function buildSkladRouter(): Router {
   r.get('/kviz/api/sklad/warehouses', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (!can(session, 'sklad.main', 'view') && session.role !== 'admin') {
+    if (!can(session, 'sklad.main', 'view') && !canDo(session, 'settings.sklad_warehouses', 'view') && session.role !== 'admin') {
       res.status(403).json({ error: 'Нет прав' }); return;
     }
     try {
@@ -103,11 +103,22 @@ export function buildSkladRouter(): Router {
         if (tableCheck(error)) { res.status(503).json({ error: 'Не выполнен SQL-135-A' }); return; }
         res.status(500).json({ error: error.message }); return;
       }
+      const whIds = (data || []).map((w: Row) => String(w.id));
+      const { data: supData } = whIds.length
+        ? await supabase.from('crm_product_supplies').select('warehouse_id,remaining').gt('remaining', 0).in('warehouse_id', whIds)
+        : { data: [] };
+      const stockByWh = new Map<string, number>();
+      for (const s of ((supData as Row[]) ?? [])) {
+        const wid = String(s.warehouse_id);
+        stockByWh.set(wid, (stockByWh.get(wid) ?? 0) + Number(s.remaining));
+      }
       const prefix = shortCode ? `${shortCode}_` : '';
       res.json((data || []).map((w: Row) => {
         const code = String(w.code ?? '');
         const label = isAdmin && code ? `${prefix}${code} · ${w.name}` : String(w.name ?? '');
-        return isAdmin ? { ...w, label } : { id: w.id, kind: w.kind, name: w.name, sort: w.sort, label };
+        const stock_qty = stockByWh.get(String(w.id)) ?? 0;
+        const base = { id: w.id, kind: w.kind, name: w.name, sort: w.sort, label, stock_qty };
+        return isAdmin ? { ...base, code } : base;
       }));
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });

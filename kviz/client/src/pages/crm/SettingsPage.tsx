@@ -915,7 +915,7 @@ function ProductsSection() {
 
 // ── Warehouses ─────────────────────────────────────────────────────────────────
 
-type WhRow = { id: string; code?: string; kind: string; name: string; sort: number; label?: string };
+type WhRow = { id: string; code?: string; kind: string; name: string; sort: number; label?: string; stock_qty?: number };
 const WH_KIND_LABELS: Record<string, string> = {
   sale: 'Витрина (продажа)', stock: 'Запасы', writeoff: 'К списанию',
   balance: 'Баланс (техника)', repair: 'Ремонт', temp: 'Временный', other: 'Другое',
@@ -930,8 +930,9 @@ function WarehousesSection() {
   const [saving, setSaving] = useState(false);
 
   async function load() {
-    const r = await api('GET', '/api/sklad/warehouses');
-    if (Array.isArray(r)) setRows(r);
+    const r = await api('GET', '/kviz/api/sklad/warehouses');
+    if (r.ok && Array.isArray(r.data)) setRows(r.data);
+    else if (!r.ok) toast.error((r.data as { error?: string }).error || 'Ошибка загрузки складов');
   }
   useEffect(() => { void load(); }, []);
 
@@ -940,18 +941,18 @@ function WarehousesSection() {
     if (!edit) return;
     const isNew = !edit.id;
     const r = isNew
-      ? await api('POST', '/api/sklad/warehouses', edit)
-      : await api('PATCH', `/api/sklad/warehouses/${edit.id}`, edit);
+      ? await api('POST', '/kviz/api/sklad/warehouses', edit)
+      : await api('PATCH', `/kviz/api/sklad/warehouses/${edit.id}`, edit);
     setSaving(false);
-    if (r?.error) { setErr(r.error); return; }
+    if (!r.ok) { setErr((r.data as { error?: string }).error || 'Ошибка'); return; }
     setEdit(null); void load();
   }
 
   async function del(id: string) {
     const ok = await showConfirm({ message: 'Удалить склад? Если есть история — он будет скрыт (мягкое удаление).', confirmText: 'Удалить' });
     if (!ok) return;
-    const r = await api('DELETE', `/api/sklad/warehouses/${id}`);
-    if (r?.error) { toast.error(r.error); return; }
+    const r = await api('DELETE', `/kviz/api/sklad/warehouses/${id}`);
+    if (!r.ok) { toast.error((r.data as { error?: string }).error || 'Ошибка'); return; }
     void load();
   }
 
@@ -967,8 +968,8 @@ function WarehousesSection() {
           <tr style={{ background: 'var(--surface)', borderBottom: '1px solid var(--border)' }}>
             {isAdmin && <th style={{ padding: '8px 12px', textAlign: 'left', fontSize: 12, color: 'var(--text-2)' }}>Код</th>}
             <th style={{ padding: '8px 12px', textAlign: 'left', fontSize: 12, color: 'var(--text-2)' }}>Название</th>
-            <th style={{ padding: '8px 12px', textAlign: 'left', fontSize: 12, color: 'var(--text-2)' }}>Тип</th>
-            <th style={{ padding: '8px 12px', textAlign: 'left', fontSize: 12, color: 'var(--text-2)' }}>Сорт.</th>
+            <th style={{ padding: '8px 12px', textAlign: 'left', fontSize: 12, color: 'var(--text-2)' }}>Назначение</th>
+            <th style={{ padding: '8px 12px', textAlign: 'right', fontSize: 12, color: 'var(--text-2)' }}>Остаток, шт.</th>
             <th />
           </tr>
         </thead>
@@ -978,7 +979,7 @@ function WarehousesSection() {
               {isAdmin && <td style={{ padding: '8px 12px' }}>{w.code ?? '—'}</td>}
               <td style={{ padding: '8px 12px', fontWeight: 600 }}>{w.name}</td>
               <td style={{ padding: '8px 12px', color: 'var(--text-2)' }}>{WH_KIND_LABELS[w.kind] ?? w.kind}</td>
-              <td style={{ padding: '8px 12px', color: 'var(--text-2)' }}>{w.sort}</td>
+              <td style={{ padding: '8px 12px', textAlign: 'right', color: 'var(--text-2)' }}>{w.stock_qty ?? 0}</td>
               <td style={{ padding: '8px 4px', textAlign: 'right' }}>
                 <button onClick={() => setEdit({ ...w })} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent)', fontSize: 12, padding: '2px 8px' }}>Изм.</button>
                 <button onClick={() => del(w.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#DC2626', fontSize: 12, padding: '2px 8px' }}>Удал.</button>
