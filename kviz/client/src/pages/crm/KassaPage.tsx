@@ -951,6 +951,26 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
   const canPko = useCan('finance.pko', 'create') || usePerm('finance.pko', 'edit');
   const canCloseShift = useCan('kassa.shift_open_close', 'create') || usePerm('kassa.shift', 'edit');
   const canTopup = useCan('kassa.sale_topup', 'edit') || usePerm('kassa.sale', 'edit');
+  const canCloseOverride = usePerm('kassa.shift_close_override', 'edit');
+
+  interface CloseGuardData { enabled: boolean; can_override: boolean; refunds: { id: string; client_name: string; amount: number }[]; bookings: { id: string; group_id: string; starts_at: string; client_name: string; device_type_code: string }[] }
+  const [closeGuardData, setCloseGuardData] = useState<CloseGuardData | null>(null);
+  const [closeGuardBusy, setCloseGuardBusy] = useState(false);
+  const [overrideComment, setOverrideComment] = useState('');
+
+  async function handleCloseShiftClick() {
+    setCloseGuardBusy(true);
+    const { ok, data } = await api('GET', `/kviz/api/crm/shifts/${shift.id}/close-check`, undefined, kassaToken);
+    setCloseGuardBusy(false);
+    if (!ok) { setShowClose(true); return; }
+    const d = data as CloseGuardData;
+    if (!d.enabled || (d.refunds.length === 0 && d.bookings.length === 0)) {
+      setShowClose(true);
+    } else {
+      setCloseGuardData(d);
+      setOverrideComment('');
+    }
+  }
   const historyReceiptRef = useRef<HTMLIFrameElement>(null);
   const isSalesMode = kassaMode === 'sales';
 
@@ -1017,7 +1037,7 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
             </div>
           )}
           {canCloseShift && (
-            <button style={{ ...S.outlineBtn, width: '100%', color: 'var(--danger)', borderColor: 'var(--danger)' }} onClick={() => setShowClose(true)}>Закрыть смену</button>
+            <button style={{ ...S.outlineBtn, width: '100%', color: 'var(--danger)', borderColor: 'var(--danger)' }} disabled={closeGuardBusy} onClick={handleCloseShiftClick}>{closeGuardBusy ? '…' : 'Закрыть смену'}</button>
           )}
         </div>
         {!isSalesMode && (
@@ -1134,6 +1154,64 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
         </div>
       )}
       {showClose && <CloseShiftWithDoc shift={shift} kassaToken={kassaToken} onDone={() => { setShowClose(false); onClosed(); }} onClose={() => setShowClose(false)} />}
+      {closeGuardData && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', zIndex: 400, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+          <div style={{ background: 'var(--surface,#fff)', borderRadius: 12, padding: 20, width: '100%', maxWidth: 480, boxShadow: '0 20px 60px rgba(0,0,0,.2)', fontFamily: "'Manrope',system-ui,sans-serif", maxHeight: '90vh', overflowY: 'auto', boxSizing: 'border-box' as const }}>
+            <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 14 }}>⚠️ Не закрыть смену</div>
+            {closeGuardData.refunds.length > 0 && (
+              <div style={{ marginBottom: 12 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2,#64748b)', marginBottom: 6 }}>ОЖИДАЮТ ВОЗВРАТ ({closeGuardData.refunds.length})</div>
+                {closeGuardData.refunds.map(r => (
+                  <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '7px 10px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 7, marginBottom: 5, fontSize: 13 }}>
+                    <span>{r.client_name}</span>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <span style={{ fontWeight: 700, color: 'var(--danger,#ef4444)' }}>{r.amount.toLocaleString('ru')} ₸</span>
+                      <button style={{ padding: '3px 8px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 5, fontSize: 11, background: 'var(--surface,#fff)', cursor: 'pointer' }}
+                        onClick={() => window.parent?.postMessage({ type: 'open-tab', tab: 'bp' }, location.origin)}>Открыть</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            {closeGuardData.bookings.length > 0 && (
+              <div style={{ marginBottom: 12 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2,#64748b)', marginBottom: 6 }}>ЗАПИСИ БЕЗ СТАТУСА ({closeGuardData.bookings.length})</div>
+                {closeGuardData.bookings.map(b => {
+                  const timeStr = new Date(b.starts_at).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Yekaterinburg' });
+                  return (
+                    <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '7px 10px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 7, marginBottom: 5, fontSize: 13 }}>
+                      <div>
+                        <div style={{ fontWeight: 600 }}>{b.client_name}</div>
+                        <div style={{ fontSize: 11, color: 'var(--text-2,#64748b)' }}>{timeStr} · {b.device_type_code}</div>
+                      </div>
+                      <button style={{ padding: '3px 8px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 5, fontSize: 11, background: 'var(--surface,#fff)', cursor: 'pointer' }}
+                        onClick={() => window.parent?.postMessage({ type: 'open-tab', tab: 'schedule' }, location.origin)}>Открыть</button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'space-between', flexWrap: 'wrap' as const, alignItems: 'center' }}>
+              <button style={{ padding: '7px 14px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 7, background: 'var(--surface,#fff)', fontSize: 13, cursor: 'pointer' }} onClick={async () => {
+                const { ok, data } = await api('GET', `/kviz/api/crm/shifts/${shift.id}/close-check`, undefined, kassaToken);
+                if (ok) setCloseGuardData(data as CloseGuardData);
+              }}>Обновить список</button>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' as const }}>
+                <button style={{ padding: '7px 14px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 7, background: 'var(--surface,#fff)', fontSize: 13, cursor: 'pointer' }} onClick={() => setCloseGuardData(null)}>Отмена</button>
+                {(canCloseOverride || closeGuardData.can_override) && (
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <input value={overrideComment} onChange={e => setOverrideComment(e.target.value)} placeholder="Комментарий (мин. 5 симв.)" style={{ padding: '6px 10px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 7, fontSize: 12, width: 200 }} />
+                    <button disabled={overrideComment.trim().length < 5} style={{ padding: '7px 14px', border: 'none', borderRadius: 7, background: overrideComment.trim().length >= 5 ? 'var(--danger,#ef4444)' : '#ccc', color: '#fff', fontSize: 13, fontWeight: 700, cursor: overrideComment.trim().length >= 5 ? 'pointer' : 'default' }}
+                      onClick={() => { setCloseGuardData(null); setShowClose(true); }}>
+                      Закрыть без проверки
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       {refundModalId && <RefundExecuteModal rqId={refundModalId} onClose={() => setRefundModalId(null)} onDone={() => { setRefundModalId(null); load(); }} />}
       {topupSale && <TopupModal sale={topupSale} kassaToken={kassaToken} payMethods={payMethods} shiftId={shift.id} onClose={() => setTopupSale(null)} onDone={() => { setTopupSale(null); load(); }} />}
       <iframe ref={historyReceiptRef} style={{ display: 'none' }} title="receipt" />

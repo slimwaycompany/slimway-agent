@@ -25,6 +25,16 @@
 
 ## Сделано
 
+### 17.12.2026 · ТЗ 161 · Окно неявки, ранняя отмена, шарики ДР (финальный вид)
+
+**`src/http/crm.ts`:** `GET /schedule/overdue-bookings` — возвращает записи на сегодня без статуса (booked/confirmed), чьё `starts_at ≤ now − noshow_popup_minutes`; дедупликация по `group_id`. `/cancel` поддерживает `early:true` — проверяет право `schedule.cancel_early`, validates порог `lessons.early_cancel_minutes`, передаёт `force_early:true` в RPC.
+
+**`kviz/client/src/pages/crm/SchedulePage.tsx`:** перми `canCancelEarly`/`canMinimizeNoshow`. State: `overdueBookings`, `noshowOpen`, `noshowMinimized`, `noshowBusy`, `noshowAction`, `noshowMoveDate/Time`, `rescheduleReasons`, `noshowReason/Comment`. Функции: `loadOverdueBookings`, `noshowSetStatus`, `noshowMove`, `noshowMoveWithTask`. JSX: главный попап — стек карточек (Пришёл/Не пришёл), second-modal с 3 вариантами (Неявка / Перенести / Перенести+задача с причиной). Минимизированный бейдж в правом нижнем углу. `setInterval` 60 с. BookingDetailModal: флажок «Ранняя отмена (сеанс не сгорит)» если `canCancelEarly`, заголовок «Отмена (поздняя)» без этого права.
+
+**`kviz/client/src/components/BirthdayBalloons.tsx`:** полный рерайт — SVG viewBox 0 0 100, пастельная палитра 8 цветов (независимо от stage_bg), 5–9 шариков, блик, rot ±15°, bias вправо, нет ниток.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx ClassesSection`:** toggles `noshow_popup_enabled`/`kassa.close_guard_enabled`, числовой ввод `noshow_popup_minutes` (15–240), редактируемый список причин переноса (Другое нельзя удалить).
+
 ### 17.12.2026 · ТЗ 158.2 · Статус на связку, фильтр автометок по чанкам, шарики ДР в разнобой
 
 **`src/core/clientAutoLabels.ts`:** `batchAutoLabelsToday` полностью переписан с чанкингом 100 ID × 4 параллельных чанка — устраняет обрыв PostgREST из-за длинного URL при `.in()` на ~1000 UUID. Внутри каждого чанка `fetchAllPages` (страницы по 1000 строк). Теперь ошибки запросов выбрасываются как исключения вместо молчаливого возврата пустоты. `batchAutoLabelsForDay` — аналогично: `fetchAllPages` для `crm_bookings.attended` и `crm_visit_history`.

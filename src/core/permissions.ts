@@ -38,6 +38,8 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'schedule.reschedule_future', label: 'Переносить на любой день (без задачи)', kind: 'action', parent: 'schedule.main' },
       { key: 'schedule.reschedule_task',   label: 'Переносить на другой день с задачей', kind: 'action', parent: 'schedule.main' },
       { key: 'schedule.attend',            label: 'Отмечать «Пришёл»',               kind: 'action', parent: 'schedule.main' },
+      { key: 'schedule.cancel_early',      label: 'Ранняя отмена',                   kind: 'action', parent: 'schedule.main' },
+      { key: 'schedule.noshow_popup_minimize', label: 'Сворачивать окно неявки',      kind: 'action', parent: 'schedule.main' },
     ],
   },
   {
@@ -95,7 +97,8 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'kassa.refund_negative',  label: 'Разрешать возврат в минус кассы', kind: 'row' },
       { key: 'kassa.sale_prepay',      label: 'Продать с предоплатой',           kind: 'row' },
       { key: 'kassa.sale_installment', label: 'Продать в рассрочку',             kind: 'row' },
-      { key: 'kassa.sale_topup',       label: 'Принять доплату / платёж рассрочки', kind: 'row' },
+      { key: 'kassa.sale_topup',          label: 'Принять доплату / платёж рассрочки', kind: 'row' },
+      { key: 'kassa.shift_close_override', label: 'Закрывать смену без проверки',       kind: 'action', parent: 'kassa.shift' },
     ],
   },
   {
@@ -256,7 +259,7 @@ function v(k: string, sa = false, sc?: PermScope): PresetPerm { return { perm_ke
 export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
   hall_admin: [
     e('manager.tasks'), e('manager.shift'), e('manager.cash_closing'),
-    e('schedule.main'), e('schedule.book'), e('schedule.attend'),
+    e('schedule.main'), e('schedule.book'), e('schedule.attend'), e('schedule.cancel_early'),
     e('clients.list'), e('clients.phone'), e('clients.plans'), e('clients.sales'),
     e('funnel.leads'), e('kassa.sale'), e('kassa.shift'),
     e('bp.refunds'), e('bp.checkin'), e('bp.z_report'), e('bp.shift_accept'), e('bp.expense'), e('bp.client_statement'),
@@ -309,12 +312,12 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
   ],
   branch_manager: [
     e('manager.tasks', true), e('manager.shift'), e('manager.cash_closing'), e('manager.templates'),
-    e('schedule.main'), e('schedule.book'), e('schedule.reschedule_future'), e('schedule.reschedule_task'), e('schedule.attend'),
+    e('schedule.main'), e('schedule.book'), e('schedule.reschedule_future'), e('schedule.reschedule_task'), e('schedule.attend'), e('schedule.cancel_early'), e('schedule.noshow_popup_minimize'),
     e('clients.list'), e('clients.phone'), e('clients.documents'), e('clients.export'),
     e('clients.plans'), e('clients.sales'), e('clients.import'),
     e('funnel.leads', true), e('funnel.lost'),
     e('kassa.sale'), e('kassa.shift'), e('kassa.refunds'), e('kassa.discounts'), e('kassa.bonus'), e('kassa.closings'), e('kassa.refund_negative'),
-    e('kassa.sale_prepay'), e('kassa.sale_installment'), e('kassa.sale_topup'),
+    e('kassa.sale_prepay'), e('kassa.sale_installment'), e('kassa.sale_topup'), e('kassa.shift_close_override'),
     e('bp.refunds'), e('bp.refunds_approve'),
     e('bp.checkin'), e('bp.checkin_approve'), e('bp.z_report'), e('bp.z_report_approve'),
     e('bp.shift_accept'), e('bp.shift_accept_approve'), e('bp.expense'), e('bp.expense_approve'),
@@ -377,11 +380,11 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
   })(),
   rop: [
     e('manager.tasks', true, 'all'), e('manager.shift'), e('manager.cash_closing'), e('manager.templates'),
-    e('schedule.main'), e('schedule.book'), e('schedule.reschedule_future'), e('schedule.reschedule_task'), e('schedule.attend'),
+    e('schedule.main'), e('schedule.book'), e('schedule.reschedule_future'), e('schedule.reschedule_task'), e('schedule.attend'), e('schedule.cancel_early'), e('schedule.noshow_popup_minimize'),
     e('clients.list', false, 'all'), e('clients.phone'), e('clients.documents'), e('clients.export'),
     e('clients.plans'), e('clients.sales'), e('clients.import'),
     e('funnel.leads', true, 'all'), e('funnel.lost'),
-    e('kassa.sale', false, 'all'), e('kassa.shift'), e('kassa.refunds', false, 'all'), e('kassa.discounts'), e('kassa.bonus'), e('kassa.closings', false, 'all'), e('kassa.refund_negative'),
+    e('kassa.sale', false, 'all'), e('kassa.shift'), e('kassa.refunds', false, 'all'), e('kassa.discounts'), e('kassa.bonus'), e('kassa.closings', false, 'all'), e('kassa.refund_negative'), e('kassa.shift_close_override'),
     e('bp.refunds'), e('bp.refunds_approve'),
     e('bp.checkin'), e('bp.checkin_approve'), e('bp.z_report'), e('bp.z_report_approve'),
     e('bp.shift_accept'), e('bp.shift_accept_approve'), e('bp.expense'), e('bp.expense_approve'),

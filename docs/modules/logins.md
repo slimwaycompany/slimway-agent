@@ -60,6 +60,15 @@
 
 ## Сделано
 
+### 17.12.2026 · ТЗ 161 · Права для окна неявки, ранней отмены, обхода гарда кассы
+
+**`src/core/permissions.ts`:** в блок `schedule` добавлены:
+- `schedule.cancel_early` «Ранняя отмена» (parent: schedule.main) — выдан `hall_admin`, `branch_manager`, `rop`
+- `schedule.noshow_popup_minimize` «Сворачивать окно неявки» (parent: schedule.main) — `branch_manager`, `rop`
+
+В блок `kassa` добавлено:
+- `kassa.shift_close_override` «Закрывать смену без проверки» (parent: kassa.shift) — `branch_manager`, `rop`
+
 ### 17.12.2026 · ТЗ 160 · Новые права для графика смен и план-факт отчёта
 
 **`src/core/permissions.ts`:** добавлены права `reports.shift_plan_fact`, `settings.control_schedule_edit`, `settings.control_schedule_past`, `settings.control_schedule_fact`, `settings.control_schedule_flexible` (action к `settings.control_schedule`). Пресет `okk` обновлён — добавлены `reports.shift_plan_fact`, edit/past/fact права. **`app_users.flexible_schedule`** (SQL-160) — флаг ненормированного графика; переключается в Настройках → График смен.

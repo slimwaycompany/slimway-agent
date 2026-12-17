@@ -5958,6 +5958,8 @@ function ClassesSection() {
   const [stepEdits, setStepEdits] = useState<Record<string, string>>({});
   const [editLabel, setEditLabel] = useState<BookingLabelRow | null | 'new'>(null);
   const [err, setErr] = useState('');
+  const [rescheduleReasons, setRescheduleReasons] = useState<string[]>(['Болезнь','Командировка/отъезд','Не успевает по времени','Передумал(а)','Не дозвонились','Другое']);
+  const [reasonInput, setReasonInput] = useState('');
 
   const load = useCallback(async () => {
     const [s, t, l] = await Promise.all([
@@ -5965,7 +5967,11 @@ function ClassesSection() {
       fetch('/kviz/api/crm/device-types', { credentials: 'include' }).then(r => r.json()),
       fetch('/kviz/api/crm/booking-labels', { credentials: 'include' }).then(r => r.json()),
     ]);
-    setSettings(s && typeof s === 'object' && !s.error ? s : {});
+    const ss = s && typeof s === 'object' && !s.error ? s : {};
+    setSettings(ss);
+    if (Array.isArray(ss['schedule.reschedule_reasons']) && (ss['schedule.reschedule_reasons'] as unknown[]).length) {
+      setRescheduleReasons(ss['schedule.reschedule_reasons'] as string[]);
+    }
     if (Array.isArray(t)) {
       setTypes(t);
       const init: Record<string, string> = {};
@@ -5985,6 +5991,10 @@ function ClassesSection() {
       'lessons.no_show_burns_session':  fd.get('no_show_burns_session') === 'on',
       'lessons.trial_minutes':          Number(fd.get('trial_minutes') || 20),
       'labels.renewal_sessions_left':   Number(fd.get('renewal_sessions_left') || 2),
+      'schedule.noshow_popup_enabled':  fd.get('noshow_popup_enabled') === 'on',
+      'schedule.noshow_popup_minutes':  Number(fd.get('noshow_popup_minutes') || 60),
+      'kassa.close_guard_enabled':      fd.get('close_guard_enabled') === 'on',
+      'schedule.reschedule_reasons':    rescheduleReasons,
     };
     const { ok, data } = await api('PUT', '/kviz/api/crm/settings/classes', body);
     setSaving(false);
@@ -6064,9 +6074,58 @@ function ClassesSection() {
           </div>
         </div>
 
+        <div style={{ marginTop: 20, marginBottom: 20 }}>
+          <div style={S.subTitle}>Окно неявки</div>
+          <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column' as const, gap: 8 }}>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, cursor: 'pointer' }}>
+              <input type="checkbox" name="noshow_popup_enabled" defaultChecked={bool('schedule.noshow_popup_enabled', true)} />
+              Показывать окно неявки в Расписании
+            </label>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+              <label style={S.label}>Показывать через (мин после начала)</label>
+              <input style={{ ...S.inp, width: 80 }} name="noshow_popup_minutes" type="number" min={15} max={240} defaultValue={v('schedule.noshow_popup_minutes', 60)} />
+            </div>
+          </div>
+        </div>
+
+        <div style={{ marginBottom: 20 }}>
+          <div style={S.subTitle}>Защита закрытия смены</div>
+          <div style={{ marginTop: 10 }}>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, cursor: 'pointer' }}>
+              <input type="checkbox" name="close_guard_enabled" defaultChecked={bool('kassa.close_guard_enabled', true)} />
+              Проверять записи без статуса и неисполненные возвраты при закрытии смены
+            </label>
+          </div>
+        </div>
+
         {err && <div style={S.errBox}>{err}</div>}
         <button type="submit" style={S.saveBtn} disabled={saving}>{saving ? 'Сохранение…' : 'Сохранить настройки'}</button>
       </form>
+
+      {/* Reschedule reasons */}
+      <div style={{ marginTop: 24 }}>
+        <div style={S.subTitle}>Причины переноса записи</div>
+        <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column' as const, gap: 4 }}>
+          {rescheduleReasons.map((r, i) => (
+            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 8px', border: '1px solid var(--border)', borderRadius: 7, fontSize: 13 }}>
+              <span style={{ flex: 1 }}>{r}</span>
+              {r !== 'Другое' && (
+                <button type="button" onClick={() => setRescheduleReasons(prev => prev.filter((_, j) => j !== i))}
+                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--danger,#ef4444)', fontSize: 15, padding: '0 4px' }}>✕</button>
+              )}
+            </div>
+          ))}
+          <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+            <input value={reasonInput} onChange={e => setReasonInput(e.target.value)} placeholder="Новая причина…"
+              style={{ ...S.inp, flex: 1 }} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (reasonInput.trim() && !rescheduleReasons.includes(reasonInput.trim())) { setRescheduleReasons(p => [...p.filter(r => r !== 'Другое'), reasonInput.trim(), 'Другое']); setReasonInput(''); } } }} />
+            <button type="button" style={S.saveBtn}
+              onClick={() => { if (reasonInput.trim() && !rescheduleReasons.includes(reasonInput.trim())) { setRescheduleReasons(p => [...p.filter(r => r !== 'Другое'), reasonInput.trim(), 'Другое']); setReasonInput(''); } }}>
+              Добавить
+            </button>
+          </div>
+          <div style={{ fontSize: 11, color: 'var(--text-3,#94a3b8)', marginTop: 2 }}>«Другое» нельзя удалить. Список сохраняется кнопкой выше.</div>
+        </div>
+      </div>
 
       {/* Grid step per device type */}
       {types.length > 0 && (

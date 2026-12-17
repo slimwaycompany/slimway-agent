@@ -2453,6 +2453,50 @@ export function buildCrmRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
+  // ── Close-check (guard before closing) ───────────────────────────────────────
+
+  async function getCloseCheckData(shiftId: string, session: Awaited<ReturnType<typeof getSessionWithPerms>>) {
+    const fmt = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Yekaterinburg' });
+    const today = fmt.format(new Date());
+    const nowISO = new Date().toISOString();
+    const [guardFlag, refundsRes, bookingsRes] = await Promise.all([
+      supabase.from('crm_settings').select('value').eq('key', 'kassa.close_guard_enabled').maybeSingle(),
+      supabase.from('crm_refund_requests').select('id,number,amount,approved_amount,calc_amount,reason,crm_clients(full_name)')
+        .eq('branch_id', BRANCH_ID).eq('status', 'approved'),
+      supabase.from('crm_bookings').select('id,group_id,starts_at,client_id,device_type_code,crm_clients(full_name)')
+        .eq('branch_id', BRANCH_ID).eq('booking_date', today)
+        .in('status', ['booked', 'confirmed'])
+        .lte('starts_at', nowISO),
+    ]);
+    const enabled = guardFlag?.data?.value !== false && guardFlag?.data?.value !== 'false';
+    const can_override = !!(session && canDo(session, 'kassa.shift_close_override', 'edit'));
+    const refunds = (refundsRes.data ?? []).map((r: Record<string,unknown>) => ({
+      id: r.id, number: r.number,
+      client_name: (r.crm_clients as Record<string,unknown> | null)?.full_name ?? '—',
+      amount: Number(r.approved_amount ?? r.calc_amount ?? r.amount ?? 0),
+      reason: r.reason,
+    }));
+    const seenGroups = new Set<string>();
+    const bookings = [];
+    for (const b of ((bookingsRes.data ?? []) as Record<string,unknown>[])) {
+      const gid = b.group_id as string;
+      if (!seenGroups.has(gid)) {
+        seenGroups.add(gid);
+        bookings.push({ id: b.id as string, group_id: gid, starts_at: b.starts_at as string, client_id: b.client_id as string, client_name: (b.crm_clients as Record<string,unknown> | null)?.full_name ?? '—', device_type_code: b.device_type_code as string });
+      }
+    }
+    return { enabled, can_override, refunds, bookings };
+  }
+
+  r.get('/kviz/api/crm/shifts/:id/close-check', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!canDo(session, 'kassa.shift_open_close', 'create') && !can(session, 'kassa.shift', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
+    try {
+      res.json(await getCloseCheckData(req.params.id, session));
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
   r.patch('/kviz/api/crm/shifts/:id/close', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
@@ -2463,12 +2507,20 @@ export function buildCrmRouter(): Router {
       if (!shift) { res.status(404).json({ error: 'Смена не найдена' }); return; }
       if (shift.status !== 'open') { res.status(409).json({ error: 'Смена уже закрыта' }); return; }
 
+      // Guard check
+      const b = req.body as Record<string, unknown>;
+      const checkResult = await getCloseCheckData(req.params.id, session);
+      if (checkResult.enabled && (checkResult.refunds.length || checkResult.bookings.length)) {
+        if (!b.force) { res.status(409).json({ error: 'Есть незавершённые дела', ...checkResult }); return; }
+        if (!checkResult.can_override) { res.status(403).json({ error: 'Нет права закрыть смену без проверки' }); return; }
+        await writeAudit('shift', req.params.id, `close_override: ${String(b.override_comment ?? '')}`, session.display_name);
+      }
+
       // Get expected cash from RPC
       const { data: expected, error: expErr } = await supabase.rpc('crm_shift_expected_cash', { p_shift: req.params.id });
       if (expErr) { res.status(500).json({ error: 'Не удалось рассчитать ожидаемые наличные' }); return; }
       const expected_cash = n0(expected);
 
-      const b = req.body as Record<string, unknown>;
       if (b.counted_cash === undefined) { res.status(400).json({ error: 'Укажите фактическую сумму' }); return; }
       const counted_cash = n0(b.counted_cash);
       const difference = counted_cash - expected_cash;
@@ -3825,7 +3877,9 @@ export function buildCrmRouter(): Router {
 
   const CLASSES_KEYS = ['schedule.day_start','schedule.day_end','lessons.early_cancel_minutes',
     'lessons.late_cancel_burns_session','lessons.no_show_burns_session','lessons.trial_minutes',
-    'labels.renewal_sessions_left','kassa.prepay_min_first','kassa.installment_block_days'];
+    'labels.renewal_sessions_left','kassa.prepay_min_first','kassa.installment_block_days',
+    'schedule.noshow_popup_enabled','schedule.noshow_popup_minutes',
+    'kassa.close_guard_enabled','schedule.reschedule_reasons'];
 
   r.get('/kviz/api/crm/settings/classes', async (req, res) => {
     const session = await getSessionWithPerms(req);
@@ -3866,8 +3920,12 @@ export function buildCrmRouter(): Router {
         'lessons.no_show_burns_session':  b['lessons.no_show_burns_session'] !== undefined ? Boolean(b['lessons.no_show_burns_session']) : undefined,
         'lessons.trial_minutes':          b['lessons.trial_minutes'] !== undefined ? Number(b['lessons.trial_minutes']) : undefined,
         'labels.renewal_sessions_left':   rsl !== undefined ? Number(rsl) : undefined,
-        'kassa.prepay_min_first':          b['kassa.prepay_min_first'] !== undefined ? Number(b['kassa.prepay_min_first']) : undefined,
-        'kassa.installment_block_days':    b['kassa.installment_block_days'] !== undefined ? Number(b['kassa.installment_block_days']) : undefined,
+        'kassa.prepay_min_first':              b['kassa.prepay_min_first'] !== undefined ? Number(b['kassa.prepay_min_first']) : undefined,
+        'kassa.installment_block_days':        b['kassa.installment_block_days'] !== undefined ? Number(b['kassa.installment_block_days']) : undefined,
+        'schedule.noshow_popup_enabled':       b['schedule.noshow_popup_enabled'] !== undefined ? Boolean(b['schedule.noshow_popup_enabled']) : undefined,
+        'schedule.noshow_popup_minutes':       b['schedule.noshow_popup_minutes'] !== undefined ? (() => { const v = Number(b['schedule.noshow_popup_minutes']); return (Number.isInteger(v) && v >= 15 && v <= 240) ? v : undefined; })() : undefined,
+        'kassa.close_guard_enabled':           b['kassa.close_guard_enabled'] !== undefined ? Boolean(b['kassa.close_guard_enabled']) : undefined,
+        'schedule.reschedule_reasons':         b['schedule.reschedule_reasons'] !== undefined ? b['schedule.reschedule_reasons'] : undefined,
       };
       for (const [key, value] of Object.entries(keyMap)) {
         if (value === undefined) continue;
@@ -5005,11 +5063,26 @@ export function buildCrmRouter(): Router {
     if (!requirePerm(req, res, 'schedule.book', 'edit', session)) return;
     try {
       const b = req.body as Record<string, unknown>;
+      const isEarlyCancel = Boolean(b.early);
       const forceEarly = Boolean(b.force_early) && session.role === 'admin';
-      const { data, error } = await supabase.rpc('crm_booking_cancel', { p: { booking_id: req.params.id, reason: b.reason, by: session.display_name, force_early: forceEarly, only_this: false } });
+      if (isEarlyCancel) {
+        if (!canDo(session, 'schedule.cancel_early', 'edit')) { res.status(403).json({ error: 'Нет права на раннюю отмену' }); return; }
+        // Verify threshold server-side
+        const { data: earlyMinFlag } = await supabase.from('crm_settings').select('value').eq('key', 'lessons.early_cancel_minutes').maybeSingle();
+        const earlyMinutes = Number(earlyMinFlag?.value ?? 720);
+        const { data: bk } = await supabase.from('crm_bookings').select('starts_at').eq('id', req.params.id).single();
+        if (bk) {
+          const startsAt = new Date((bk as Record<string,unknown>).starts_at as string).getTime();
+          const minutesUntil = (startsAt - Date.now()) / 60_000;
+          if (minutesUntil <= earlyMinutes) {
+            res.status(409).json({ error: `Ранняя отмена возможна не позднее чем за ${Math.round(earlyMinutes / 60)} ч до начала` }); return;
+          }
+        }
+      }
+      const { data, error } = await supabase.rpc('crm_booking_cancel', { p: { booking_id: req.params.id, reason: b.reason, by: session.display_name, force_early: forceEarly || isEarlyCancel, only_this: false } });
       if (error) { res.status(409).json({ error: translateScheduleRpcError(error.message) }); return; }
       const cancelledIds = (data as Record<string,unknown> | null)?.booking_ids as string[] | undefined;
-      await writeAudit('booking', req.params.id, 'cancel', session.display_name);
+      await writeAudit('booking', req.params.id, `cancel${isEarlyCancel ? ':early' : ''}`, session.display_name);
       supabase.from('crm_bookings').select('id, starts_at').in('id', (cancelledIds ?? [req.params.id])).then(r => {
         const dates = [...new Set(((r.data || []) as Record<string,unknown>[]).map(row => String(row.starts_at ?? '').slice(0, 10)).filter(d => d.length === 10))];
         for (const date of dates) emitLive({ topic: 'schedule', date });
@@ -5118,11 +5191,42 @@ export function buildCrmRouter(): Router {
           await supabase.from('crm_leads').update({ next_touch_at: b.date }).eq('id', (lead as Record<string,unknown>).id);
         }
       }
-      await writeAudit('booking', req.params.id, 'move_with_task', session.display_name);
+      const reason = b.reason ? String(b.reason) : null;
+      const comment = b.comment ? String(b.comment) : null;
+      const auditDetail = [reason, comment].filter(Boolean).join(': ');
+      await writeAudit('booking', req.params.id, `move_with_task${auditDetail ? ': ' + auditDetail : ''}`, session.display_name);
       emitLive({ topic: 'schedule', date: origDateActual });
       const newDate = String(b.date);
       if (newDate !== origDateActual) emitLive({ topic: 'schedule', date: newDate });
       res.json(data);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // Overdue bookings (для попапа неявки)
+  r.get('/kviz/api/crm/schedule/overdue-bookings', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'schedule.main', 'view', session)) return;
+    try {
+      const { data: enabledFlag } = await supabase.from('crm_settings').select('value').eq('key', 'schedule.noshow_popup_enabled').maybeSingle();
+      if (enabledFlag?.value === false || enabledFlag?.value === 'false') { res.json([]); return; }
+      const { data: minFlag } = await supabase.from('crm_settings').select('value').eq('key', 'schedule.noshow_popup_minutes').maybeSingle();
+      const popupMinutes = Number(minFlag?.value ?? 60);
+      const fmt = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Yekaterinburg' });
+      const today = fmt.format(new Date());
+      const thresholdISO = new Date(Date.now() - popupMinutes * 60_000).toISOString();
+      const { data: bkgs } = await supabase.from('crm_bookings')
+        .select('id,group_id,starts_at,booking_date,client_id,device_type_code,client_plan_id,session_no,sessions_total,crm_clients(full_name,phone)')
+        .eq('branch_id', BRANCH_ID).eq('booking_date', today)
+        .in('status', ['booked', 'confirmed'])
+        .lte('starts_at', thresholdISO)
+        .order('starts_at', { ascending: true });
+      const seenGroups = new Set<string>();
+      const result: Record<string,unknown>[] = [];
+      for (const b of ((bkgs ?? []) as Record<string,unknown>[])) {
+        const gid = b.group_id as string;
+        if (!seenGroups.has(gid)) { seenGroups.add(gid); result.push(b); }
+      }
+      res.json(result);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -5810,7 +5914,8 @@ export function buildCrmRouter(): Router {
     if (!requireKassaToken(req, res)) return;
     try {
       const shiftId = req.params.id;
-      const { counted_cash, cash_count, comment } = req.body as { counted_cash: number; cash_count?: Record<string, number>; comment?: string };
+      const bodyRaw = req.body as { counted_cash: number; cash_count?: Record<string, number>; comment?: string; force?: boolean; override_comment?: string };
+      const { counted_cash, cash_count, comment } = bodyRaw;
       if (counted_cash === undefined || counted_cash === null) { res.status(400).json({ error: 'counted_cash обязателен' }); return; }
 
       const { data: shift } = await supabase.from('crm_cash_shifts')
@@ -5818,6 +5923,14 @@ export function buildCrmRouter(): Router {
       if (!shift) { res.status(404).json({ error: 'Смена не найдена' }); return; }
       if ((shift.branch_id as string) !== BRANCH_ID) { res.status(403).json({ error: 'Нет доступа' }); return; }
       if ((shift.status as string) !== 'open') { res.status(400).json({ error: 'Смена уже закрыта' }); return; }
+
+      // Guard check
+      const checkResult = await getCloseCheckData(shiftId, session);
+      if (checkResult.enabled && (checkResult.refunds.length || checkResult.bookings.length)) {
+        if (!bodyRaw.force) { res.status(409).json({ error: 'Есть незавершённые дела', ...checkResult }); return; }
+        if (!checkResult.can_override) { res.status(403).json({ error: 'Нет права закрыть смену без проверки' }); return; }
+        await writeAudit('shift', shiftId, `close_override: ${String(bodyRaw.override_comment ?? '')}`, session.display_name);
+      }
 
       // Build totals
       const { data: salesInShift } = await supabase.from('crm_sales').select('id').eq('shift_id', shiftId);

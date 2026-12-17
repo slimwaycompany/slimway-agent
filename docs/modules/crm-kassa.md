@@ -27,6 +27,14 @@
 
 ## Сделано
 
+### 17.12.2026 · ТЗ 161 · Защита закрытия смены
+
+**`src/http/crm.ts`:** `getCloseCheckData(shiftId, session)` — читает `kassa.close_guard_enabled`, pending approved refunds, booking'и сегодня без статуса (starts_at ≤ now); `GET /shifts/:id/close-check`; guard в `PATCH /shifts/:id/close` и `close-with-doc`: если guard включён и списки непустые — 409 с `{guard:true,refunds,bookings}`, пропускает если `force:true` + право `kassa.shift_close_override` (аудит в `crm_audit_log`).
+
+**`kviz/client/src/pages/crm/KassaPage.tsx`:** `canCloseOverride = usePerm('kassa.shift_close_override','edit')`. `handleCloseShiftClick`: перед открытием `showClose` вызывает `/close-check`; если guard-данные непустые → показывает `CloseGuardModal` (список возвратов/записей, кнопки «Открыть в БП», «Открыть в Расписании», «Закрыть без проверки» с комментарием ≥5 симв.).
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx ClassesSection`:** toggle `kassa.close_guard_enabled` (по умолчанию `true`).
+
 ### 17.12.2026 · ТЗ 157 · Кнопка «Договор» после продажи
 
 **`KassaPage.tsx`:** `onDone` callback расширен параметрами `(num, html, saleId, clientId, hasPlan, payMode)`. Экран «done»: добавлена кнопка «Договор» (показывается если `hasPlan && clientId`); загружает `/kviz/api/docs/render/contract` или `contract_partial` (по `payMode`) через fetch → iframe → print. Кнопка «Печать квитанции» продолжает работать независимо; модальное окно не закрывается (как и было).
