@@ -731,6 +731,7 @@
           var d = JSON.parse(ev.data);
           broadcastLive({ type: 'live', topic: d.topic, id: d.id, action: d.action, by: d.by, date: d.date });
           if (d.topic === 'chats') pollChatsUnread();
+          if (d.topic === 'important' && window._impLoad) window._impLoad();
         } catch (e) {}
       });
       es.onerror = function () {
@@ -2196,6 +2197,188 @@
     document.addEventListener('visibilitychange', function () { if (!document.hidden) pollStatus(); });
     window.addEventListener('online',  function () { updateStatus(null); setTimeout(pollStatus, 500); });
     window.addEventListener('offline', function () { updateStatus(null); });
+  }());
+
+  // ── Important FAB + panel ─────────────────────────────────────────────────────
+  (function () {
+    if (!window.SW_HAS_IMPORTANT) return;
+    var fab      = $('imp-fab');
+    var backdrop = $('imp-backdrop');
+    var panel    = $('imp-panel');
+    var closeBtn = $('imp-close');
+    var list     = $('imp-list');
+    if (!fab) return;
+    fab.style.display = 'inline-flex';
+
+    var impData = null;
+    var impFilter = '';
+    var impLoading = false;
+    var impInterval = null;
+    var KIND_LABEL = { lead: 'Лид', touch: 'Касание', task: 'Задача', booking: 'Запись' };
+
+    function setFabBadge(n) {
+      var badge = $('imp-fab-badge');
+      if (!badge) return;
+      if (n > 0) { badge.textContent = n > 99 ? '99+' : String(n); badge.style.display = 'inline-flex'; }
+      else badge.style.display = 'none';
+    }
+
+    function renderList(data) {
+      if (!list) return;
+      var items = data.items || [];
+      if (impFilter) items = items.filter(function(i) { return i.kind === impFilter; });
+      var cnt = data.counts || {};
+      function setCnt(id, n) { var el = $(id); if (el) el.textContent = n > 0 ? '(' + n + ')' : ''; }
+      setCnt('imp-cnt-total', cnt.total || 0); setCnt('imp-cnt-lead', cnt.lead || 0);
+      setCnt('imp-cnt-touch', cnt.touch || 0); setCnt('imp-cnt-task', cnt.task || 0); setCnt('imp-cnt-booking', cnt.booking || 0);
+      setFabBadge(cnt.total || 0);
+      list.innerHTML = '';
+      if (!items.length) { list.innerHTML = '<div class="imp-empty">🎉 Всё сделано!<br>Нет активных дел</div>'; return; }
+      for (var i = 0; i < items.length; i++) {
+        (function(item) {
+          var el = document.createElement('div');
+          el.className = 'imp-item' + (item.overdue ? ' overdue' : '');
+          var top = document.createElement('div'); top.className = 'imp-item-top';
+          var title = document.createElement('div'); title.className = 'imp-item-title'; title.textContent = item.title;
+          var kindEl = document.createElement('span'); kindEl.className = 'imp-item-kind ' + item.kind; kindEl.textContent = KIND_LABEL[item.kind] || item.kind;
+          top.appendChild(title); top.appendChild(kindEl);
+          var sub = document.createElement('div'); sub.className = 'imp-item-sub'; sub.textContent = item.subtitle;
+          var go = document.createElement('button'); go.className = 'imp-go'; go.textContent = 'Перейти →';
+          go.addEventListener('click', function() {
+            closePanel();
+            if (item.link && item.link.section) {
+              showTab(item.link.section);
+              var frame = document.getElementById(item.link.section + '-iframe');
+              if (frame && frame.contentWindow && item.link.params) {
+                try { frame.contentWindow.postMessage({ type: 'sw-navigate', params: item.link.params }, origin); } catch(e2) {}
+              }
+            }
+          });
+          el.appendChild(top); el.appendChild(sub); el.appendChild(go);
+          list.appendChild(el);
+        })(items[i]);
+      }
+    }
+
+    function loadImportant() {
+      if (impLoading) return;
+      impLoading = true;
+      fetch('/kviz/api/important', { credentials: 'include' })
+        .then(function(r) { return r.ok ? r.json() : null; })
+        .then(function(d) {
+          impLoading = false;
+          if (!d) return;
+          impData = d;
+          setFabBadge(d.counts ? d.counts.total : 0);
+          if (panel && panel.classList.contains('open')) renderList(d);
+        })
+        .catch(function() { impLoading = false; });
+    }
+
+    window._impLoad = loadImportant;
+
+    function openPanel() {
+      if (!panel || !backdrop) return;
+      panel.classList.add('open'); backdrop.classList.add('open');
+      if (impData) renderList(impData);
+      else { if (list) list.innerHTML = '<div class="imp-empty">Загрузка…</div>'; loadImportant(); }
+      if (impInterval) clearInterval(impInterval);
+      impInterval = setInterval(loadImportant, 60000);
+    }
+
+    function closePanel() {
+      if (!panel || !backdrop) return;
+      panel.classList.remove('open'); backdrop.classList.remove('open');
+      if (impInterval) { clearInterval(impInterval); impInterval = null; }
+    }
+
+    fab.addEventListener('click', function(e) { e.stopPropagation(); openPanel(); });
+    if (closeBtn) closeBtn.addEventListener('click', closePanel);
+    if (backdrop) backdrop.addEventListener('click', closePanel);
+    document.addEventListener('keydown', function(e) { if (e.key === 'Escape') closePanel(); });
+
+    // Filter chips
+    var chips = document.querySelectorAll('.imp-chip');
+    for (var ci = 0; ci < chips.length; ci++) {
+      (function(chip) {
+        chip.addEventListener('click', function() {
+          impFilter = chip.dataset.kind || '';
+          for (var j = 0; j < chips.length; j++) chips[j].classList.remove('active');
+          chip.classList.add('active');
+          if (impData) renderList(impData);
+        });
+      })(chips[ci]);
+    }
+
+    loadImportant();
+  }());
+
+  // ── Summary modal ─────────────────────────────────────────────────────────────
+  (function () {
+    if (!window.SW_HAS_SUMMARY) return;
+    var sumBtn      = $('sum-btn');
+    var sumBackdrop = $('sum-backdrop');
+    var sumModal    = $('sum-modal');
+    var sumClose    = $('sum-close');
+    var sumBody     = $('sum-body');
+    if (!sumModal) return;
+
+    function renderSummary(d) {
+      if (!sumBody) return;
+      sumBody.innerHTML = '';
+      var greetEl = document.createElement('div');
+      greetEl.className = 'sum-greeting';
+      greetEl.textContent = d.greeting || 'Добро пожаловать!';
+      sumBody.appendChild(greetEl);
+      if (d.weather) {
+        var w = d.weather;
+        var wEl = document.createElement('div');
+        wEl.className = 'sum-weather';
+        wEl.innerHTML = '<div class="sum-w-icon">' + (w.icon || '🌤️') + '</div>'
+          + '<div><div class="sum-w-temp">' + w.temp + '°C</div>'
+          + '<div class="sum-w-desc">' + (w.description || '') + '</div></div>';
+        sumBody.appendChild(wEl);
+      }
+    }
+
+    function openSummary() {
+      if (!sumModal || !sumBackdrop) return;
+      sumBackdrop.classList.add('open'); sumModal.classList.add('open');
+      if (window.ui && window.ui.playSound) window.ui.playSound('summary_open');
+      fetch('/kviz/api/summary', { credentials: 'include' })
+        .then(function(r) { return r.ok ? r.json() : null; })
+        .then(function(d) { if (d) renderSummary(d); })
+        .catch(function() {});
+    }
+
+    function closeSummary() {
+      if (!sumModal || !sumBackdrop) return;
+      sumModal.classList.remove('open'); sumBackdrop.classList.remove('open');
+    }
+
+    if (sumBtn) sumBtn.addEventListener('click', function(e) { e.stopPropagation(); openSummary(); });
+    if (sumClose) sumClose.addEventListener('click', closeSummary);
+    if (sumBackdrop) sumBackdrop.addEventListener('click', closeSummary);
+    document.addEventListener('keydown', function(e) { if (e.key === 'Escape') closeSummary(); });
+
+    // Auto-open once per day
+    fetch('/kviz/api/me/prefs/summary', { credentials: 'include' })
+      .then(function(r) { return r.ok ? r.json() : {}; })
+      .then(function(prefs) {
+        if (prefs.enabled === false) return;
+        if (prefs.auto_open === false) return;
+        var tzMs = Date.now() + 5 * 3600000;
+        var d = new Date(tzMs);
+        var todayStr = d.getUTCFullYear() + '-'
+          + String(d.getUTCMonth() + 1).padStart(2, '0') + '-'
+          + String(d.getUTCDate()).padStart(2, '0');
+        if (prefs.last_auto_date === todayStr) return;
+        setTimeout(function() {
+          openSummary();
+          fetch('/kviz/api/me/prefs/summary', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ last_auto_date: todayStr }), credentials: 'include' }).catch(function() {});
+        }, 1000);
+      })
+      .catch(function() {});
   }());
 
 })();

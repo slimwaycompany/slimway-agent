@@ -26,6 +26,8 @@ import { buildSkladRouter } from './sklad';
 import { buildFinanceRouter } from './finance';
 import { buildDocsRouter } from './docs';
 import { getBuildInfo, getStartedAt } from '../core/serverBoots';
+import { buildImportantRouter, invalidateImportantCache } from './important';
+import { almatyNow } from '../core/almatyNow';
 
 const CLIENT_DIST = path.resolve(process.cwd(), 'kviz', 'client', 'dist');
 
@@ -53,6 +55,54 @@ function shareRateOk(ip: string): boolean {
 }
 
 const sseCounts = new Map<string, number>();
+
+let _weatherCache: { ts: number; data: { icon: string; temp: number; description: string } | null } | null = null;
+
+function weatherCodeToIcon(code: number): { icon: string; description: string } {
+  if (code === 0)   return { icon: '☀️',  description: 'Ясно' };
+  if (code <= 3)    return { icon: '⛅',  description: 'Облачно' };
+  if (code <= 48)   return { icon: '🌫️', description: 'Туман' };
+  if (code <= 57)   return { icon: '🌦️', description: 'Морось' };
+  if (code <= 67)   return { icon: '🌧️', description: 'Дождь' };
+  if (code <= 77)   return { icon: '❄️',  description: 'Снег' };
+  if (code <= 82)   return { icon: '🌧️', description: 'Ливень' };
+  if (code <= 86)   return { icon: '❄️',  description: 'Снегопад' };
+  return { icon: '⛈️', description: 'Гроза' };
+}
+
+async function fetchWeather(): Promise<{ icon: string; temp: number; description: string } | null> {
+  const now = Date.now();
+  if (_weatherCache && now - _weatherCache.ts < 30 * 60_000) return _weatherCache.data;
+  try {
+    const { data: branch } = await supabase.from('crm_branches')
+      .select('lat, lon').eq('id', '00000000-0000-0000-0000-000000000001').maybeSingle();
+    const lat = (branch as Record<string, unknown> | null)?.lat as number | null;
+    const lon = (branch as Record<string, unknown> | null)?.lon as number | null;
+    if (!lat || !lon) { _weatherCache = { ts: now, data: null }; return null; }
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weathercode&timezone=Asia%2FYekaterinburg`;
+    const _fetch = (globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<{ ok: boolean; json(): Promise<unknown> }>);
+    const resp = await _fetch(url, { signal: AbortSignal.timeout(5000) });
+    if (!resp.ok) { _weatherCache = { ts: now, data: null }; return null; }
+    const json = await resp.json() as Record<string, unknown>;
+    const current = json.current as Record<string, unknown>;
+    const temp = Math.round(current.temperature_2m as number);
+    const { icon, description } = weatherCodeToIcon(current.weathercode as number);
+    _weatherCache = { ts: now, data: { icon, temp, description } };
+    return _weatherCache.data;
+  } catch {
+    _weatherCache = { ts: now, data: null };
+    return null;
+  }
+}
+
+function getGreeting(): string {
+  const tz = almatyNow();
+  const h = tz.getUTCHours();
+  if (h >= 5 && h < 12) return 'Доброе утро';
+  if (h >= 12 && h < 18) return 'Добрый день';
+  if (h >= 18 && h < 23) return 'Добрый вечер';
+  return 'Доброй ночи';
+}
 
 function topicFromPath(p: string): string | null {
   if (/\/chats/.test(p)) return 'chats';
@@ -228,6 +278,60 @@ function buildRouter(): Router {
     res.json({ ok: true });
   });
 
+  // Personal sounds prefs
+  router.get('/kviz/api/me/prefs/sounds', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const { data } = await supabase.from('app_user_prefs').select('sounds').eq('user_id', session.id).maybeSingle();
+    res.json((data?.sounds as Record<string, unknown>) ?? {});
+  });
+
+  router.put('/kviz/api/me/prefs/sounds', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const body = req.body as Record<string, unknown>;
+    const sounds: Record<string, unknown> = {};
+    for (const k of ['enabled', 'new_lead', 'touch_due', 'task_due', 'booking_missed', 'shift_start', 'message', 'feed', 'summary_open'] as const) {
+      if (typeof body[k] === 'boolean') sounds[k] = body[k];
+    }
+    const { error } = await supabase.from('app_user_prefs')
+      .upsert({ user_id: session.id, sounds, updated_at: new Date().toISOString() }, { onConflict: 'user_id' });
+    if (error) { console.error('prefs/sounds', error); res.status(500).json({ error: 'Ошибка сохранения' }); return; }
+    res.json({ ok: true });
+  });
+
+  // Personal summary prefs
+  router.get('/kviz/api/me/prefs/summary', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const { data } = await supabase.from('app_user_prefs').select('summary').eq('user_id', session.id).maybeSingle();
+    res.json((data?.summary as Record<string, unknown>) ?? { enabled: true, auto_open: true });
+  });
+
+  router.put('/kviz/api/me/prefs/summary', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const body = req.body as Record<string, unknown>;
+    const { data: existing } = await supabase.from('app_user_prefs').select('summary').eq('user_id', session.id).maybeSingle();
+    const current = (existing?.summary as Record<string, unknown>) ?? {};
+    const patch = { ...current };
+    if (typeof body.enabled === 'boolean') patch.enabled = body.enabled;
+    if (typeof body.auto_open === 'boolean') patch.auto_open = body.auto_open;
+    if (typeof body.last_auto_date === 'string') patch.last_auto_date = body.last_auto_date;
+    const { error } = await supabase.from('app_user_prefs')
+      .upsert({ user_id: session.id, summary: patch, updated_at: new Date().toISOString() }, { onConflict: 'user_id' });
+    if (error) { console.error('prefs/summary', error); res.status(500).json({ error: 'Ошибка сохранения' }); return; }
+    res.json({ ok: true });
+  });
+
+  // Summary endpoint: weather + greeting
+  router.get('/kviz/api/summary', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const weather = await fetchWeather();
+    res.json({ greeting: getGreeting(), weather, server_time: new Date().toISOString() });
+  });
+
   // Public: permissions catalog
   router.get('/kviz/api/permissions/catalog', (_req, res) => {
     res.json(permCatalog);
@@ -278,6 +382,10 @@ function buildRouter(): Router {
         if (res.statusCode < 400) {
           const topic = topicFromPath(req.path);
           if (topic) emitLive({ topic, action: req.method });
+          if (topic && ['leads', 'lead_tasks', 'schedule'].includes(topic)) {
+            invalidateImportantCache();
+            emitLive({ topic: 'important', action: req.method });
+          }
         }
       });
     }
@@ -515,6 +623,7 @@ export function mountKvizRoutes(app: Application): void {
     app.use(buildSkladRouter());
     app.use(buildFinanceRouter());
     app.use(buildDocsRouter());
+    app.use(buildImportantRouter());
   } catch (e) {
     console.warn('[kviz] failed to mount routes:', (e as Error).message);
   }

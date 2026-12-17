@@ -137,6 +137,8 @@ const ICONS: Record<string, string> = {
   feed:      `<svg ${_S}><path d="M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8 9h8"/><path d="M8 13h8"/><path d="M8 17h4"/></svg>`,
   ideas:     `<svg ${_S}><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>`,
   bell:      `<svg ${_S}><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>`,
+  important: `<svg ${_S}><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>`,
+  summary:   `<svg ${_S}><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>`,
 };
 
 // ── Shell page HTML ──────────────────────────────────────────────────────────
@@ -154,6 +156,7 @@ const SHELL_HTML = `<!DOCTYPE html>
 <link rel="stylesheet" href="/ui/tokens.css">
 <script src="/ui/ui.js"></script>
 <script src="/ui/tips.js"></script>
+<script src="/ui/sounds.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;overflow:hidden;font-family:'Manrope',system-ui,sans-serif;background:var(--bg);color:var(--text)}
@@ -388,6 +391,87 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
 .sw-tip-bubble{position:fixed;z-index:9999;background:rgba(15,23,42,0.92);color:#fff;
   padding:5px 9px;border-radius:7px;font-size:12px;max-width:240px;
   line-height:1.4;pointer-events:none;white-space:pre-wrap}
+
+/* Important FAB + panel */
+#imp-fab{position:fixed;bottom:24px;right:24px;z-index:150;width:48px;height:48px;border-radius:50%;
+  background:linear-gradient(135deg,var(--brand),var(--accent));border:none;cursor:pointer;
+  box-shadow:0 4px 16px rgba(2,49,100,.22);display:none;align-items:center;justify-content:center;
+  color:var(--on-primary);transition:transform .15s,box-shadow .15s}
+#imp-fab:hover{transform:scale(1.08);box-shadow:0 6px 22px rgba(2,49,100,.32)}
+#imp-fab-badge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;border-radius:10px;
+  background:var(--red);color:#fff;font-size:11px;font-weight:700;display:none;
+  align-items:center;justify-content:center;padding:0 4px;border:2px solid var(--bg);font-family:inherit}
+#imp-backdrop{position:fixed;inset:0;z-index:148;display:none;background:rgba(26,32,44,.35);
+  backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px)}
+#imp-backdrop.open{display:block}
+#imp-panel{position:fixed;top:0;right:0;bottom:0;width:380px;z-index:149;
+  background:var(--surface);border-left:1px solid var(--border);
+  box-shadow:-4px 0 24px rgba(2,49,100,.13);display:flex;flex-direction:column;
+  transform:translateX(102%);transition:transform .25s ease;overflow:hidden}
+#imp-panel.open{transform:translateX(0)}
+.imp-head{display:flex;align-items:center;gap:8px;padding:14px 16px;
+  border-bottom:1px solid var(--border);flex-shrink:0}
+.imp-head-title{font-size:15px;font-weight:700;color:var(--text);flex:1}
+.imp-close{width:30px;height:30px;border-radius:8px;background:none;border:none;
+  cursor:pointer;font-size:18px;color:var(--text-2);display:flex;align-items:center;justify-content:center;
+  font-family:inherit}
+.imp-chips{display:flex;gap:6px;padding:10px 12px;overflow-x:auto;
+  scrollbar-width:none;flex-shrink:0;border-bottom:1px solid var(--border)}
+.imp-chips::-webkit-scrollbar{display:none}
+.imp-chip{padding:5px 12px;border-radius:16px;border:1.5px solid var(--border);
+  background:var(--surface);font-size:12px;font-weight:600;cursor:pointer;
+  font-family:inherit;color:var(--text-2);white-space:nowrap;transition:all .12s;flex-shrink:0}
+.imp-chip.active{border-color:var(--brand);color:var(--brand);background:rgba(2,189,182,.08)}
+.imp-list{flex:1;overflow-y:auto;padding:8px 12px;display:flex;flex-direction:column;gap:8px}
+.imp-item{background:var(--glass);border:1px solid var(--border);border-radius:12px;
+  padding:11px 13px;display:flex;flex-direction:column;gap:4px}
+.imp-item.overdue{border-color:rgba(239,68,68,.3);background:rgba(239,68,68,.04)}
+.imp-item-top{display:flex;align-items:center;gap:6px}
+.imp-item-title{font-size:13px;font-weight:700;color:var(--text);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.imp-item-kind{font-size:10px;font-weight:700;padding:2px 6px;border-radius:6px;flex-shrink:0;text-transform:uppercase}
+.imp-item-kind.lead{background:rgba(99,102,241,.12);color:#6366f1}
+.imp-item-kind.touch{background:rgba(234,179,8,.12);color:#ca8a04}
+.imp-item-kind.task{background:rgba(2,189,182,.12);color:var(--brand)}
+.imp-item-kind.booking{background:rgba(239,68,68,.12);color:var(--red)}
+.imp-item-sub{font-size:12px;color:var(--text-2)}
+.imp-item.overdue .imp-item-sub{color:var(--red)}
+.imp-go{align-self:flex-end;padding:4px 12px;border-radius:8px;border:none;
+  background:rgba(2,189,182,.1);color:var(--brand);font-size:12px;font-weight:700;
+  cursor:pointer;font-family:inherit;margin-top:2px;transition:background .12s}
+.imp-go:hover{background:rgba(2,189,182,.2)}
+.imp-empty{text-align:center;padding:40px 20px;color:var(--text-2);font-size:14px;line-height:1.6}
+@media(max-width:640px){
+  #imp-fab{bottom:70px}
+  #imp-panel{width:100%;top:auto;bottom:0;height:85dvh;border-radius:20px 20px 0 0;
+    border-left:none;border-top:1px solid var(--border);transform:translateY(102%)}
+  #imp-panel.open{transform:translateY(0)}
+}
+
+/* Summary modal */
+#sum-backdrop{position:fixed;inset:0;z-index:160;background:rgba(26,32,44,.4);
+  backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);display:none}
+#sum-backdrop.open{display:block}
+#sum-modal{position:fixed;top:50%;left:50%;
+  transform:translate(-50%,-50%) scale(.96);z-index:161;
+  width:min(360px,calc(100vw - 24px));
+  background:var(--glass);backdrop-filter:blur(20px) saturate(140%);
+  -webkit-backdrop-filter:blur(20px) saturate(140%);
+  border:1px solid var(--glass-border);border-radius:20px;
+  box-shadow:0 8px 32px rgba(2,49,100,.18);display:none;flex-direction:column;
+  overflow:hidden;opacity:0;transition:opacity .2s,transform .2s}
+#sum-modal.open{display:flex;opacity:1;transform:translate(-50%,-50%) scale(1)}
+.sum-head{display:flex;align-items:center;justify-content:space-between;
+  padding:14px 18px;border-bottom:1px solid var(--glass-border)}
+.sum-title{font-size:16px;font-weight:700;color:var(--text)}
+.sum-close{width:30px;height:30px;border-radius:8px;background:none;border:none;
+  cursor:pointer;font-size:18px;color:var(--text-2);font-family:inherit}
+.sum-body{padding:18px;display:flex;flex-direction:column;gap:14px}
+.sum-greeting{font-size:20px;font-weight:700;color:var(--text)}
+.sum-weather{display:flex;align-items:center;gap:12px;padding:12px 14px;
+  background:rgba(2,189,182,.07);border-radius:12px}
+.sum-w-icon{font-size:30px;line-height:1}
+.sum-w-temp{font-size:20px;font-weight:700;color:var(--text)}
+.sum-w-desc{font-size:13px;color:var(--text-2);margin-top:2px}
 </style>
 </head>
 <body>
@@ -418,6 +502,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
     </div>
     <button id="kb-btn" aria-label="База знаний" title="База знаний" style="width:34px;height:34px;border-radius:8px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text-2);flex-shrink:0;transition:background .15s,color .15s" onmouseover="this.style.background='rgba(2,189,182,0.1)';this.style.color='var(--text)'" onmouseout="this.style.background='none';this.style.color='var(--text-2)'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></button>
     <!--IDEAS_BTN-->
+    <!--SUMMARY_BTN-->
     <div id="bell-wrap" class="ua-wrap">
       <button id="bell-btn" aria-label="Уведомления" title="Уведомления" style="width:34px;height:34px;border-radius:8px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text-2);flex-shrink:0;position:relative;transition:background .15s,color .15s" onmouseover="this.style.background='rgba(2,189,182,0.1)';this.style.color='var(--text)'" onmouseout="this.style.background='none';this.style.color='var(--text-2)'">${ICONS.bell}<span id="bell-badge" style="display:none;position:absolute;top:-3px;right:-3px;min-width:16px;height:16px;border-radius:8px;background:var(--red);color:#fff;font-size:10px;font-weight:700;align-items:center;justify-content:center;padding:0 3px">0</span></button>
       <div id="bell-panel" style="display:none;position:absolute;right:0;top:calc(100% + 6px);width:min(360px,calc(100vw - 16px));background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:0 6px 24px rgba(2,49,100,.14);z-index:300;overflow:hidden">
@@ -570,6 +655,37 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
 
 <div id="shell-toast"></div>
 
+<!-- Important FAB + panel -->
+<button id="imp-fab" aria-label="Важное" title="Важное">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="22" height="22"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
+  <span id="imp-fab-badge"></span>
+</button>
+<div id="imp-backdrop"></div>
+<div id="imp-panel" role="dialog" aria-label="Важное">
+  <div class="imp-head">
+    <span class="imp-head-title">Важное</span>
+    <button class="imp-close" id="imp-close" aria-label="Закрыть">✕</button>
+  </div>
+  <div class="imp-chips">
+    <button class="imp-chip active" data-kind="">Все <span id="imp-cnt-total"></span></button>
+    <button class="imp-chip" data-kind="lead">Лиды <span id="imp-cnt-lead"></span></button>
+    <button class="imp-chip" data-kind="touch">Касания <span id="imp-cnt-touch"></span></button>
+    <button class="imp-chip" data-kind="task">Задачи <span id="imp-cnt-task"></span></button>
+    <button class="imp-chip" data-kind="booking">Записи <span id="imp-cnt-booking"></span></button>
+  </div>
+  <div id="imp-list" class="imp-list"></div>
+</div>
+
+<!-- Summary modal -->
+<div id="sum-backdrop"></div>
+<div id="sum-modal" role="dialog" aria-label="Сводка">
+  <div class="sum-head">
+    <span class="sum-title">Сводка</span>
+    <button class="sum-close" id="sum-close" aria-label="Закрыть">✕</button>
+  </div>
+  <div class="sum-body" id="sum-body"></div>
+</div>
+
 <!-- База знаний -->
 <div id="kb-overlay" style="display:none;position:fixed;inset:0;z-index:500;background:rgba(26,32,44,0.45);backdrop-filter:blur(2px)"></div>
 <div id="kb-popup" style="display:none;position:fixed;inset:0;z-index:501;display:none;flex-direction:column;background:var(--bg);font-family:'Manrope',system-ui,sans-serif">
@@ -717,7 +833,9 @@ export function mountShellRoutes(app: Application): void {
       ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M11 17l-5-5 5-5"/><path d="M18 17l-5-5 5-5"/></svg>`
       : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M13 17l5-5-5-5"/><path d="M6 17l5-5-5-5"/></svg>`;
     const collapseBtn    = `<button class="tab-btn tab-collapse-btn" id="tabs-collapse-btn" title="Свернуть / развернуть вкладки">${collapseIcon}</button>`;
-    const permsScript    = `<script>window.SW_PERMS=${swPerms};window.SW_ACCESS=${swAccess};window.SW_USER_ID=${JSON.stringify(session.id)};window.SW_TABS_COLLAPSED=${tabsCollapsed};window.SW_TIPS_ENABLED=${tipsEnabled};</script>`;
+    const hasImportant = isAdmin || can(session, 'shell.important', 'view');
+    const hasSummary   = isAdmin || can(session, 'shell.summary', 'view');
+    const permsScript    = `<script>window.SW_PERMS=${swPerms};window.SW_ACCESS=${swAccess};window.SW_USER_ID=${JSON.stringify(session.id)};window.SW_TABS_COLLAPSED=${tabsCollapsed};window.SW_TIPS_ENABLED=${tipsEnabled};window.SW_HAS_IMPORTANT=${hasImportant};window.SW_HAS_SUMMARY=${hasSummary};</script>`;
     const hasFeed  = isAdmin || can(session, 'feed.main', 'view');
     const hasIdeas = isAdmin || can(session, 'ideas.main', 'view');
     const hasCash  = isAdmin || canDo(session, 'kassa.window', 'view');
@@ -727,6 +845,7 @@ export function mountShellRoutes(app: Application): void {
     const feedChoiceBtn = hasFeed ? `<button class="choice-btn" id="choice-feed"><span class="choice-icon">${ICONS.feed}</span><span class="choice-label">Лента</span></button>` : '';
     const feedManLeftBtn = hasFeed ? `<button class="side-btn left" id="side-man-to-feed"><span class="side-text">Лента</span></button>` : '';
     const ideasBtn  = hasIdeas ? `<button id="ideas-btn" aria-label="Идеи" title="Идеи" style="width:34px;height:34px;border-radius:8px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text-2);flex-shrink:0;transition:background .15s,color .15s" onmouseover="this.style.background='rgba(2,189,182,0.1)';this.style.color='var(--text)'" onmouseout="this.style.background='none';this.style.color='var(--text-2)'">${ICONS.ideas}</button>` : '';
+    const summaryBtn = hasSummary ? `<button id="sum-btn" aria-label="Сводка" title="Сводка" style="width:34px;height:34px;border-radius:8px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text-2);flex-shrink:0;transition:background .15s,color .15s" onmouseover="this.style.background='rgba(2,189,182,0.1)';this.style.color='var(--text)'" onmouseout="this.style.background='none';this.style.color='var(--text-2)'">${ICONS.summary}</button>` : '';
     const ideasPane = hasIdeas ? `<div class="pane hidden" id="ideas-pane"></div>` : '';
     const cashierTabBtn    = hasCash ? `<button class="tab-btn" id="tab-btn-cashier">${ICONS.cashier}<span class="tab-label"> Касса</span></button>` : '';
     const cashierPane      = hasCash ? `<div class="pane hidden" id="cashier-pane"><!--CHATS_CASH_LEFT_BTN--><!--BP_CASH_RIGHT_BTN--></div>` : '';
@@ -811,6 +930,7 @@ export function mountShellRoutes(app: Application): void {
       .replace('<!--FEED_MAN_LEFT_BTN-->', feedManLeftBtn)
       .replace('<!--FEED_CHOICE_BTN-->',   feedChoiceBtn)
       .replace('<!--IDEAS_BTN-->',          ideasBtn)
+      .replace('<!--SUMMARY_BTN-->',        summaryBtn)
       .replace('<!--IDEAS_PANE-->',         ideasPane)
       .replace('<!--METRICS_TAB_BTN-->', '')
       .replace('<!--METRICS_PANE-->', '')

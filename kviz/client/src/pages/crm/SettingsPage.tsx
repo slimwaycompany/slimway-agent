@@ -29,6 +29,7 @@ import {
   Palette, Cpu, CalendarDays, Monitor, Ticket, Sparkles, Tag, Package, Truck,
   CreditCard, Banknote, Filter, Megaphone, XCircle, Hash, CheckSquare,
   MessageSquare, Users, CalendarCheck, BarChart2, Layers, Laptop, Link, Phone, Activity, User, Building2, Lock, RefreshCw, Shield, Receipt, Wrench, MapPin, FileText,
+  Volume2, Sun,
 } from 'lucide-react';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -45,7 +46,7 @@ interface PromoCode { id: string; code: string; discount_type: string; discount_
 interface PaymentMethod { id: string; name: string; kind: string; is_system: boolean; is_active: boolean; sort: number }
 interface AdSource { id: string; name: string; requires_referrer: boolean; is_active: boolean; sort: number }
 
-type Section = 'profile' | 'appearance' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs';
+type Section = 'profile' | 'appearance' | 'sounds' | 'summary' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -5075,6 +5076,124 @@ function AppearanceSection() {
   );
 }
 
+// ── SoundsSection ─────────────────────────────────────────────────────────────
+
+const SOUND_EVENTS = [
+  { key: 'new_lead',       label: 'Новая заявка' },
+  { key: 'touch_due',      label: 'Касание на сегодня' },
+  { key: 'task_due',       label: 'Задача просрочена' },
+  { key: 'booking_missed', label: 'Запись без статуса' },
+  { key: 'shift_start',    label: 'Начало смены' },
+  { key: 'message',        label: 'Новое сообщение в чате' },
+  { key: 'feed',           label: 'Новая публикация в ленте' },
+  { key: 'summary_open',   label: 'Открытие сводки' },
+];
+
+function SoundsSection() {
+  const [prefs, setPrefs] = useState<Record<string, boolean>>({});
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    fetch('/kviz/api/me/prefs/sounds', { credentials: 'include' })
+      .then(r => r.ok ? r.json() : {})
+      .then(d => setPrefs(d as Record<string, boolean>))
+      .catch(() => {});
+  }, []);
+
+  async function toggle(key: string, val: boolean) {
+    const updated = { ...prefs, [key]: val };
+    setPrefs(updated);
+    setBusy(true);
+    try {
+      const r = await fetch('/kviz/api/me/prefs/sounds', {
+        method: 'PUT', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updated),
+      });
+      if (!r.ok) throw new Error();
+    } catch { toast.error('Ошибка сохранения'); }
+    finally { setBusy(false); }
+  }
+
+  const enabled = !!prefs.enabled;
+  return (
+    <div style={S.section}>
+      <div style={S.subheader}><div style={S.subTitle}>Звуки</div></div>
+      <p style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 20 }}>Звуки генерируются браузером — файлы не загружаются.</p>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 360 }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', userSelect: 'none' as const }}>
+          <input type="checkbox" checked={enabled} onChange={e => toggle('enabled', e.target.checked)} disabled={busy}
+            style={{ width: 16, height: 16, cursor: 'pointer', accentColor: 'var(--primary)' }} />
+          <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--text)' }}>Включить звуки</span>
+        </label>
+        {enabled && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingLeft: 8, borderLeft: '2px solid var(--border)' }}>
+            {SOUND_EVENTS.map(ev => (
+              <label key={ev.key} style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', userSelect: 'none' as const }}>
+                <input type="checkbox" checked={prefs[ev.key] !== false} onChange={e => toggle(ev.key, e.target.checked)} disabled={busy}
+                  style={{ width: 16, height: 16, cursor: 'pointer', accentColor: 'var(--primary)' }} />
+                <span style={{ fontSize: 13, color: 'var(--text)' }}>{ev.label}</span>
+              </label>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── SummaryPrefsSection ───────────────────────────────────────────────────────
+
+function SummaryPrefsSection() {
+  const [prefs, setPrefs] = useState<Record<string, unknown>>({ enabled: true, auto_open: true });
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    fetch('/kviz/api/me/prefs/summary', { credentials: 'include' })
+      .then(r => r.ok ? r.json() : {})
+      .then(d => setPrefs(d as Record<string, unknown>))
+      .catch(() => {});
+  }, []);
+
+  async function update(patch: Record<string, unknown>) {
+    const updated = { ...prefs, ...patch };
+    setPrefs(updated);
+    setBusy(true);
+    try {
+      const r = await fetch('/kviz/api/me/prefs/summary', {
+        method: 'PUT', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updated),
+      });
+      if (!r.ok) throw new Error();
+    } catch { toast.error('Ошибка сохранения'); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <div style={S.section}>
+      <div style={S.subheader}><div style={S.subTitle}>Сводка</div></div>
+      <p style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 20 }}>
+        Показывает погоду и приветствие при входе в приложение.
+      </p>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 360 }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', userSelect: 'none' as const }}>
+          <input type="checkbox" checked={prefs.enabled !== false} onChange={e => update({ enabled: e.target.checked })} disabled={busy}
+            style={{ width: 16, height: 16, cursor: 'pointer', accentColor: 'var(--primary)' }} />
+          <span style={{ fontSize: 14, color: 'var(--text)' }}>Показывать сводку</span>
+        </label>
+        {prefs.enabled !== false && (
+          <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', userSelect: 'none' as const }}>
+            <input type="checkbox" checked={prefs.auto_open !== false} onChange={e => update({ auto_open: e.target.checked })} disabled={busy}
+              style={{ width: 16, height: 16, cursor: 'pointer', accentColor: 'var(--primary)' }} />
+            <span style={{ fontSize: 14, color: 'var(--text)' }}>Открывать автоматически один раз в день</span>
+          </label>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ── Main SettingsPage ──────────────────────────────────────────────────────────
 
 // ── CRM: Lead Rules ───────────────────────────────────────────────────────────
@@ -5857,6 +5976,8 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
   { id: 'mine',   label: 'Моё',           sections: [
     { id: 'profile',    label: 'Профиль',      Icon: User },
     { id: 'appearance', label: 'Оформление',   Icon: Palette },
+    { id: 'sounds',     label: 'Звуки',        Icon: Volume2 },
+    { id: 'summary',    label: 'Сводка',       Icon: Sun },
     { id: 'security',   label: 'Безопасность', Icon: Shield },
     { id: 'vault',      label: 'Сейф',         Icon: Lock, permKey: 'settings.vault' },
   ]},
@@ -5934,6 +6055,8 @@ const SYNONYMS: [string, string][] = [
   ['отделы',        'org'],        ['дерево',     'org'],
   ['документы',     'docs'],       ['договор',    'docs'],
   ['анкета',        'docs'],       ['шаблоны',    'docs'],
+  ['звуки',         'sounds'],     ['уведомления','sounds'],
+  ['сводка',        'summary'],    ['погода',     'summary'],
 ];
 
 // All sections flat (for label lookup)
@@ -6821,6 +6944,8 @@ export default function SettingsPage() {
         </div>
         {section === 'profile'    && <ProfileSection />}
         {section === 'appearance' && <AppearanceSection />}
+        {section === 'sounds'     && <SoundsSection />}
+        {section === 'summary'    && <SummaryPrefsSection />}
         {section === 'staff'      && <StaffPage />}
         {section === 'org'        && <OrgStructurePage />}
         {section === 'departments' && <OrgStructurePage />}

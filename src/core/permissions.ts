@@ -230,6 +230,13 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'finance.pko', label: 'ПКО (приходный кассовый ордер)', kind: 'row' },
     ],
   },
+  {
+    key: 'shell', label: 'Оболочка', icon: '🖥️',
+    rows: [
+      { key: 'shell.important', label: 'Панель «Важное»', kind: 'row' },
+      { key: 'shell.summary',   label: 'Сводка',          kind: 'row' },
+    ],
+  },
 ];
 
 // Shell tab name → PERM_CATALOG block key (cashier tab → kassa block)
@@ -268,14 +275,17 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     v('reports.tasks'), v('reports.shifts'), v('reports.measures'), v('reports.inbody'), v('reports.studio'),
     e('chats.main'),
     e('feed.main'), e('ideas.main'),
+    v('shell.important'), v('shell.summary'),
   ],
   trainer: [
     e('manager.tasks'), e('manager.shift'), e('bp.checkin'),
     e('feed.main'), e('ideas.main'),
+    v('shell.important'), v('shell.summary'),
   ],
   cleaner: [
     e('manager.tasks'), e('manager.shift'), e('bp.checkin'),
     e('feed.main'), e('ideas.main'),
+    v('shell.important'), v('shell.summary'),
   ],
   accountant: [
     e('manager.tasks'), e('manager.shift'), e('settings.finance'), e('settings.payments'),
@@ -284,6 +294,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     v('reports.shifts', true),
     v('settings.suppliers'), v('settings.products'),
     e('feed.main'), e('ideas.main'),
+    v('shell.important'), v('shell.summary'),
   ],
   qa: [
     e('manager.tasks'), e('manager.shift'), e('reports.control', true),
@@ -291,6 +302,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     v('clients.list'), e('clients.phone'),
     v('settings.scriptolog'), v('settings.control'),
     e('feed.main'), e('ideas.main'),
+    v('shell.important'), v('shell.summary'),
   ],
   okk: [
     e('manager.tasks'), e('manager.shift'),
@@ -301,6 +313,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     v('settings.control_schedule'),
     e('settings.control_schedule_edit'), e('settings.control_schedule_past'), e('settings.control_schedule_fact'),
     e('feed.main'), e('ideas.main'),
+    v('shell.important'), v('shell.summary'),
   ],
   dietitian: [
     e('reports.dietitian'),
@@ -309,6 +322,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     v('clients.list'), v('clients.phone'), v('clients.plans'),
     e('chats.main'),
     e('feed.main'), e('ideas.main'),
+    v('shell.important'), v('shell.summary'),
   ],
   branch_manager: [
     e('manager.tasks', true), e('manager.shift'), e('manager.cash_closing'), e('manager.templates'),
@@ -337,6 +351,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('reports.dietitian', true), v('reports.dietitian_work'), e('clients.dietitian'),
     e('chats.main'),
     e('feed.main'), e('feed.moderate'), e('ideas.main'), e('ideas.manage'),
+    v('shell.important'), v('shell.summary'),
   ],
   company_manager: [
     v('manager.tasks', true), v('manager.shift'), v('manager.cash_closing'), v('manager.templates'),
@@ -367,6 +382,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('reports.dietitian', true), v('reports.dietitian_work'), e('clients.dietitian'),
     e('chats.main'),
     e('feed.main'), e('feed.moderate'), e('ideas.main'), e('ideas.manage'),
+    v('shell.important'), v('shell.summary'),
   ],
   // ── New positions (ТЗ 140) ──────────────────────────────────────────────────
   ceo: (() => {
@@ -404,6 +420,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('reports.dietitian', true, 'all'), v('reports.dietitian_work'), e('clients.dietitian'),
     e('chats.main'),
     e('feed.main'), e('feed.moderate'), e('ideas.main'), e('ideas.manage'),
+    v('shell.important'), v('shell.summary'),
   ],
   rom: [
     e('manager.tasks'), e('manager.shift'),
@@ -411,6 +428,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     v('funnel.leads', true, 'all'),
     e('settings.sources'),
     e('feed.main'), e('ideas.main'),
+    v('shell.important'), v('shell.summary'),
   ],
   fin_director: [
     e('manager.tasks'), e('manager.shift'), e('settings.finance'), e('settings.payments'),
@@ -420,6 +438,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     v('settings.suppliers'), v('settings.products'),
     e('finance.rko', false, 'all'), e('finance.rko_post', false, 'all'), e('finance.pko', false, 'all'), e('finance.pko_post', false, 'all'),
     e('feed.main'), e('ideas.main'),
+    v('shell.important'), v('shell.summary'),
   ],
   senior_accountant: [
     e('manager.tasks'), e('manager.shift'), e('settings.finance'), e('settings.payments'),
@@ -429,6 +448,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     v('settings.suppliers'), v('settings.products'),
     e('finance.rko', false, 'all'), e('finance.rko_post', false, 'all'), e('finance.pko', false, 'all'), e('finance.pko_post', false, 'all'),
     e('feed.main'), e('ideas.main'),
+    v('shell.important'), v('shell.summary'),
   ],
   sb_head: [
     e('manager.tasks'), e('manager.shift'),
@@ -439,6 +459,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     v('bp.client_statement', false, 'all'), v('bp.client_statement_approve', false, 'all'),
     v('kassa.sale', false, 'all'), v('kassa.shift', false, 'all'), v('kassa.refunds', false, 'all'), v('kassa.closings', false, 'all'),
     e('feed.main'), e('ideas.main'),
+    v('shell.important'), v('shell.summary'),
   ],
   senior_auditor: [
     e('manager.tasks'), e('manager.shift'),
@@ -446,6 +467,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     v('reports.stock', false, 'all'),
     v('bp.z_report', false, 'all'), v('bp.shift_accept', false, 'all'),
     e('feed.main'), e('ideas.main'),
+    v('shell.important'), v('shell.summary'),
   ],
   sysadmin: [
     e('manager.tasks'), e('manager.shift'),
@@ -458,6 +480,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('settings.pbx'), e('settings.tv'), e('settings.automation'), e('settings.fb_sync'), e('settings.aggregator'),
     e('kb.edit'),
     e('feed.main'), e('ideas.main'),
+    v('shell.important'), v('shell.summary'),
   ],
   assistant: [
     e('manager.tasks'), e('manager.shift'), e('manager.cash_closing'),
@@ -469,6 +492,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     v('reports.tasks'), v('reports.shifts'), v('reports.measures'), v('reports.inbody'), v('reports.studio'),
     e('chats.main'),
     e('feed.main'), e('ideas.main'),
+    v('shell.important'), v('shell.summary'),
   ],
   consultant: [
     e('manager.tasks', false, 'own'), e('manager.shift'), e('manager.cash_closing'),
@@ -481,36 +505,43 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     v('reports.tasks', false, 'own'), v('reports.shifts', false, 'own'), v('reports.measures'), v('reports.inbody'), v('reports.studio'),
     e('chats.main'),
     e('feed.main'), e('ideas.main'),
+    v('shell.important'), v('shell.summary'),
   ],
   tech_staff: [
     e('manager.tasks'), e('manager.shift'), e('bp.checkin'),
     e('feed.main'), e('ideas.main'),
+    v('shell.important'), v('shell.summary'),
   ],
   call_center: [
     e('funnel.leads', false, 'own'), e('chats.main'),
     e('clients.list'), e('clients.phone'),
     e('schedule.main'), e('schedule.book'),
     e('feed.main'), e('ideas.main'),
+    v('shell.important'), v('shell.summary'),
   ],
   marketer: [
     e('manager.tasks'), e('manager.shift'),
     v('reports.fact_day', false, 'all'), v('reports.day_rhythm', false, 'all'), v('reports.daily_metrics', false, 'all'), v('reports.occupancy', false, 'all'),
     v('funnel.leads', true, 'all'),
     e('feed.main'), e('ideas.main'),
+    v('shell.important'), v('shell.summary'),
   ],
   merchandiser: [
     e('manager.tasks'), e('manager.shift'),
     e('sklad.main'), v('reports.stock'), e('settings.products'),
     e('feed.main'), e('ideas.main'),
+    v('shell.important'), v('shell.summary'),
   ],
   aho: [
     e('manager.tasks'), e('manager.shift'),
     v('sklad.main'), e('bp.expense'),
     e('feed.main'), e('ideas.main'),
+    v('shell.important'), v('shell.summary'),
   ],
   company_staff: [
     e('manager.tasks'), e('manager.shift'), e('bp.checkin'),
     e('feed.main'), e('ideas.main'),
+    v('shell.important'), v('shell.summary'),
   ],
 };
 
