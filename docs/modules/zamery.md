@@ -43,6 +43,17 @@
 - **Не сделано в задаче 34**: InBodyDialog full-screen на мобиле; bottom-sheet панель зоны в ClientPage — отложено.
 
 ## Сделано
+### 17.12.2026 · ТЗ 159 · QR InBody: пол/возраст/рост + карточка CRM; исправлен график InBody
+
+- **`src/core/inbodyQr.ts`** (новый): `parseInBodyMeta(raw)` — серверный парсер поля `IBData=` из QR InBody 270: высота (data[0:4]/10), возраст (data[4:7]), пол (data[8]='M'→male). Возвращает `null` если значения вне диапазона.
+- **`src/http/inbody.ts`**: `POST /inbody/qr` теперь кладёт `gender`, `age`, `height` в топ-уровень строки `inbody_tests` (раньше — только в JSON `data`). После сохранения ищет `body_clients.crm_client_id` по телефону → обновляет `crm_clients`: дозаполняет `gender` если пусто, дозаполняет `height_cm` (100–230) если пусто, возвращает `gender_conflict` если QR-пол ≠ карточка и не игнорируется. Аудит-лог fire-and-forget `.then(null, () => {})`. Новый эндпоинт `POST /kviz/api/inbody/backfill-qr-meta` (admin): перебирает QR-тесты с null в `gender`/`age`/`height`, парсит `raw_qr`, обновляет колонки и карточки CRM.
+- **`kviz/client/src/pages/crm/ClientsPage.tsx`**: в `ClientForm` поле «Рост, см» (number, 100–230). Возраст из InBody показывается рядом с датой рождения когда `birth_date` пустая (`≈N лет (по InBody)`). Баннер конфликта пола (жёлтый) появляется из `summary.gender_conflict` — кнопки «Принять QR» и «Оставить», дёргают `POST /crm/clients/:id/gender-from-inbody {accept, qr_gender}`. Рост в «Подробнее» — из `client.height_cm` или fallback `summary.inbody_latest.height` (серый «по InBody»).
+- **`src/http/crm.ts`**: `GET /crm/clients/:id/summary` возвращает `height_cm`, `gender_conflict`; `PATCH /crm/clients/:id` принимает `height_cm` (validate 100–230); новый `POST /crm/clients/:id/gender-from-inbody {accept,qr_gender}`: accept=true → update gender + audit; accept=false → update `gender_qr_ignored`.
+- **`kviz/client/src/pages/measure/ClientPage.tsx`**: переписан график InBody. Три кг-метрики (weight/smm/bfm) теперь на **общей** шкале `kgRange` (min/max по всем трём × всем тестам). Метрики без единиц (pbf/tbw/inbody_score) вынесены в отдельные мини-графики 70px с независимой шкалой. Hover-курсор синхронизирован через `hoverIdx` (одна точка на всех). Правильная разбивка линии на null-значениях (без соединения через пропуск).
+- **`kviz/client/src/pages/measure/InBodyImportPage.tsx`**: кнопка «Дозаполнить пол/возраст/рост из QR» вызывает backfill-эндпоинт; показывает счётчики (просмотрено / обновлено / конфликтов пола).
+
+**Требует SQL-159** (новые колонки `inbody_tests.gender/age/height`, `crm_clients.height_cm`, `crm_clients.gender_qr_ignored`).
+
 ### 14.12.2026 · task 152 · Замеры и InBody на клиентах CRM
 
 - **`src/http/measure.ts`**: экспортирована `ensureBodyClientForCrm(crmClientId)` — ищет/создаёт пару `body_clients` для CRM-клиента (сначала по `crm_client_id`, затем `phone_digits`, затем `fitbase_client_id`, иначе новая запись); `crm_link_method='manual'` не трогает. `runClientsSync` теперь тоже экспортирована. `GET /measure/clients` возвращает `source:'crm'` строки из `crm_clients`; `POST /measure/clients` принимает `crm_client_id`.

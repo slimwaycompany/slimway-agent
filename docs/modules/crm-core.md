@@ -16,7 +16,7 @@
 - `crm_branches` — филиалы (сейчас один `00000000-0000-0000-0000-000000000001`)
 - `crm_settings` — key/value настройки (`lessons.no_show_burns_session`, `schedule.day_start` 07:00, `schedule.day_end` 23:00, `schedule.step_minutes` 30)
 - `crm_ad_sources` — рекламные источники (`requires_referrer`)
-- `crm_clients` — клиенты: ФИО, phone (цифры 7XXXXXXXXXX), birth_date, ad_source_id, referrer_client_id, iin (12 цифр), id_issued_by, id_valid_until, photo_path (bucket `crm-client-photos`), contraindications, profile_complete, source (manual / fitbase_import), fitbase_client_id, is_deleted; **+ gender ('female'|'male'|null), address, skirt_size ('XS'|'S'|'M'|'L'|'XL'|'XXL'|'XXXL'|null), device_settings (jsonb {device_type_code:{vacu,ik}}), important_note, instagram, tiktok, email (task 87)**; **+ manager_user_id uuid, dietitian_user_id uuid, dietitian_assigned_at timestamptz (task 116)**
+- `crm_clients` — клиенты: ФИО, phone (цифры 7XXXXXXXXXX), birth_date, ad_source_id, referrer_client_id, iin (12 цифр), id_issued_by, id_valid_until, photo_path (bucket `crm-client-photos`), contraindications, profile_complete, source (manual / fitbase_import), fitbase_client_id, is_deleted; **+ gender ('female'|'male'|null), address, skirt_size ('XS'|'S'|'M'|'L'|'XL'|'XXL'|'XXXL'|null), device_settings (jsonb {device_type_code:{vacu,ik}}), important_note, instagram, tiktok, email (task 87)**; **+ manager_user_id uuid, dietitian_user_id uuid, dietitian_assigned_at timestamptz (task 116)**; **+ height_cm numeric(5,1), gender_qr_ignored 'male'|'female'|null (ТЗ 159, SQL-159)**
 - `crm_dietitian_notes` — заметки диетолога: id, branch_id, client_id, author_user_id, author_name, text, is_deleted bool, created_at, updated_at (task 116)
 - `crm_client_tags` — личные метки клиентов: id, branch_id, name, color, short_name, sort, card_style (none|fill|outline), only_dietitian bool, is_active, created_at; **+ emoji (task 116)**
 - `crm_client_tag_links` — id, client_id, tag_id, created_at (task 86)
@@ -61,6 +61,11 @@
 - Запрет записи без подписанной анкеты — решить с Сергеем (ТЗ 157, пометка: пока не делать)
 
 ## Сделано
+
+### 17.12.2026 · ТЗ 159 · Рост в карточке клиента; конфликт пола из QR InBody
+
+- **`src/http/crm.ts`**: `GET /clients/:id/summary` возвращает `height_cm`, `gender_conflict` (когда пол QR-теста ≠ пол карточки и не в `gender_qr_ignored`); `PATCH /clients/:id` принимает `height_cm` (проверка 100–230); новый `POST /clients/:id/gender-from-inbody {accept,qr_gender}` — accept=true обновляет `gender` + audit, accept=false обновляет `gender_qr_ignored`.
+- **`kviz/client/src/pages/crm/ClientsPage.tsx`**: поле «Рост, см» в форме клиента (number 100–230). Баннер конфликта пола — жёлтый блок над секцией «Подробнее», кнопки «Принять QR» / «Оставить». Возраст из последнего InBody показывается (≈N лет, по InBody) если нет birth_date. Рост в «Подробнее»: `client.height_cm` или fallback серым «по InBody».
 
 ### 17.12.2026 · ТЗ 158.2 · Фильтр автометок — чанкинг; шарики ДР — новый компонент
 

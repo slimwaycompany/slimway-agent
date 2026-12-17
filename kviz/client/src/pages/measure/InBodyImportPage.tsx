@@ -19,6 +19,7 @@ export default function InBodyImportPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [recalcResult, setRecalcResult] = useState<{ updated: number } | null>(null);
+  const [backfillResult, setBackfillResult] = useState<{ scanned: number; updated: number; client_gender_filled: number; client_height_filled: number; gender_conflicts: number } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   // Safe fetch: handles non-JSON 413/500 HTML responses
@@ -62,6 +63,22 @@ export default function InBodyImportPage() {
       const { ok, data: json } = await safePost('/kviz/api/inbody/recalculate', {});
       if (!ok) { setError(String(json.error || 'Ошибка пересчёта')); return; }
       setRecalcResult({ updated: Number(json.updated ?? 0) });
+    } catch (e) { setError(String(e)); }
+    finally { setLoading(false); }
+  }
+
+  async function doBackfillQrMeta() {
+    setLoading(true); setError(''); setBackfillResult(null);
+    try {
+      const { ok, data: json } = await safePost('/kviz/api/inbody/backfill-qr-meta', {});
+      if (!ok) { setError(String(json.error || 'Ошибка заполнения')); return; }
+      setBackfillResult({
+        scanned: Number(json.scanned ?? 0),
+        updated: Number(json.updated ?? 0),
+        client_gender_filled: Number(json.client_gender_filled ?? 0),
+        client_height_filled: Number(json.client_height_filled ?? 0),
+        gender_conflicts: Number(json.gender_conflicts ?? 0),
+      });
     } catch (e) { setError(String(e)); }
     finally { setLoading(false); }
   }
@@ -122,6 +139,24 @@ export default function InBodyImportPage() {
         {recalcResult && (
           <div style={{ background: 'var(--success-soft)', border: '1px solid var(--success)', borderRadius: 10, padding: '10px 16px', marginBottom: 16, fontSize: 14, color: 'var(--success)' }}>
             ✓ Пересчитано тестов: <b>{recalcResult.updated}</b>
+          </div>
+        )}
+        <button
+          style={{ padding: '10px 24px', background: 'var(--surface-2)', color: 'var(--text)', border: '1px solid var(--border)', borderRadius: 8,
+            fontWeight: 600, fontSize: 14, cursor: loading ? 'wait' : 'pointer', fontFamily: 'inherit',
+            width: '100%', marginBottom: backfillResult ? 8 : 16, opacity: loading ? 0.7 : 1 }}
+          onClick={doBackfillQrMeta}
+          disabled={loading}
+          title="Дозаполнить пол/возраст/рост из raw_qr для старых QR-тестов без этих полей"
+        >
+          Дозаполнить пол/возраст/рост из QR
+        </button>
+        {backfillResult && (
+          <div style={{ background: 'var(--success-soft)', border: '1px solid var(--success)', borderRadius: 10, padding: '10px 16px', marginBottom: 16, fontSize: 13, color: 'var(--success)' }}>
+            ✓ Просмотрено: <b>{backfillResult.scanned}</b>, обновлено тестов: <b>{backfillResult.updated}</b>
+            {backfillResult.client_gender_filled > 0 && `, пол в карточках: ${backfillResult.client_gender_filled}`}
+            {backfillResult.client_height_filled > 0 && `, рост в карточках: ${backfillResult.client_height_filled}`}
+            {backfillResult.gender_conflicts > 0 && <span style={{ color: 'var(--warning)' }}>, конфликтов пола: {backfillResult.gender_conflicts}</span>}
           </div>
         )}
         <input ref={fileRef} type="file" accept=".csv,text/csv" style={{ display: 'none' }} onChange={handleFile} />

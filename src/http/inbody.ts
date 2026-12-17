@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { supabase } from '../db/supabase';
 import { getSession } from './auth';
 import { recalcStudioResultForClient } from './measure';
+import { parseInBodyMeta } from '../core/inbodyQr';
 
 supabase.from('inbody_tests').select('id').limit(0)
   .then(({ error }) => error
@@ -21,6 +22,13 @@ function normalizeInbodyId(raw: string): string {
   if (d.length === 11 && d[0] === '8') return '7' + d.slice(1);
   if (d.length === 10) return '7' + d;
   return d;
+}
+
+function genderToCrm(g: string | undefined | null): 'male' | 'female' | null {
+  const s = String(g ?? '').trim().toLowerCase();
+  if (['m', 'male', 'мужской', 'муж'].includes(s)) return 'male';
+  if (['f', 'female', 'женский', 'жен'].includes(s)) return 'female';
+  return null;
 }
 
 interface InBodyRow {
@@ -105,6 +113,9 @@ export function buildInbodyRouter(): Router {
       const row: InBodyRow = {
         inbody_id, tested_at, phone, source: 'qr',
         raw_qr: rawQr,
+        gender: genderToCrm(ib.gender as string | undefined),
+        age:    ib.age       != null && Number(ib.age)       > 0 ? Number(ib.age)       : null,
+        height: ib.height_cm != null && Number(ib.height_cm) > 0 ? Number(ib.height_cm) : null,
         weight: ib.weight_kg != null ? Number(ib.weight_kg) : null,
         bfm:    ib.fat_kg     != null ? Number(ib.fat_kg)    : null,
         pbf:    ib.fat_pct    != null ? Number(ib.fat_pct)   : null,
@@ -163,15 +174,106 @@ export function buildInbodyRouter(): Router {
       if (error) { res.status(500).json({ error: error.message }); return; }
 
       let studioWarning: string | undefined;
+      let gender_conflict: { card: string; qr: string } | undefined;
       const pd = row.phone?.replace(/\D/g, '') ?? null;
       if (pd) {
-        const { data: bc } = await supabase.from('body_clients').select('id').eq('phone_digits', pd).maybeSingle();
-        if (bc?.id) {
-          const sr = await recalcStudioResultForClient(bc.id, session.display_name);
+        const { data: bc } = await supabase.from('body_clients').select('id,crm_client_id').eq('phone_digits', pd).maybeSingle();
+        if ((bc as Record<string,unknown> | null)?.id) {
+          const sr = await recalcStudioResultForClient((bc as Record<string,unknown>).id as string, session.display_name);
           if (sr.error) studioWarning = sr.error;
         }
+        const crmClientId = (bc as Record<string,unknown> | null)?.crm_client_id as string | null;
+        if (crmClientId) {
+          const qrGender = row.gender;
+          const qrHeight = row.height != null && row.height >= 100 && row.height <= 230 ? row.height : null;
+          const { data: crmRow } = await supabase.from('crm_clients')
+            .select('gender,height_cm,gender_qr_ignored').eq('id', crmClientId).single();
+          const cr = crmRow as Record<string,unknown> | null;
+          const cardGender = cr?.gender as string | null;
+          const cardHeight = cr?.height_cm as number | null;
+          const genderQrIgnored = cr?.gender_qr_ignored as string | null;
+          const upd: Record<string,unknown> = {};
+          if (qrGender) {
+            if (!cardGender) upd.gender = qrGender;
+            else if (cardGender !== qrGender && genderQrIgnored !== qrGender)
+              gender_conflict = { card: cardGender, qr: qrGender };
+          }
+          if (qrHeight && !cardHeight) upd.height_cm = qrHeight;
+          if (Object.keys(upd).length) {
+            await supabase.from('crm_clients').update(upd).eq('id', crmClientId);
+            supabase.from('crm_audit_log').insert({
+              entity_type: 'client', entity_id: crmClientId,
+              action: 'inbody_qr_update', actor: session.display_name, details: upd,
+            }).then(null, () => {});
+          }
+        }
       }
-      res.json({ ok: true, test: data, ...(studioWarning ? { studioWarning } : {}) });
+      res.json({ ok: true, test: data, ...(studioWarning ? { studioWarning } : {}), ...(gender_conflict ? { gender_conflict } : {}) });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Backfill gender/age/height from raw_qr (admin) ────────────────────────
+
+  r.post('/kviz/api/inbody/backfill-qr-meta', async (req, res) => {
+    const session = getSession(req);
+    if (!session || session.role !== 'admin') { res.status(403).json({ error: 'Только admin' }); return; }
+    try {
+      const { data: tests, error } = await supabase.from('inbody_tests')
+        .select('id,raw_qr,phone_digits,gender,age,height')
+        .eq('source', 'qr')
+        .not('raw_qr', 'is', null)
+        .or('gender.is.null,age.is.null,height.is.null');
+      if (error) { res.status(500).json({ error: error.message }); return; }
+
+      let scanned = 0, updated = 0, skipped_no_raw = 0, skipped_bad = 0;
+      let client_gender_filled = 0, client_height_filled = 0, gender_conflicts = 0;
+
+      for (const t of (tests || []) as Record<string,unknown>[]) {
+        const rawQr = t.raw_qr as string | null;
+        if (!rawQr) { skipped_no_raw++; continue; }
+        scanned++;
+        const meta = parseInBodyMeta(rawQr);
+        if (!meta) { skipped_bad++; continue; }
+
+        const updCols: Record<string,unknown> = {};
+        if (t.gender == null) updCols.gender = meta.gender;
+        if (t.age    == null) updCols.age    = meta.age;
+        if (t.height == null) updCols.height = meta.height_cm;
+
+        if (Object.keys(updCols).length) {
+          await supabase.from('inbody_tests').update(updCols).eq('id', t.id as string);
+          updated++;
+        }
+
+        // Update CRM client gender/height if newly resolved
+        const pd2 = t.phone_digits as string | null;
+        if (pd2 && (updCols.gender || updCols.height)) {
+          const { data: bcRow } = await supabase.from('body_clients')
+            .select('crm_client_id').eq('phone_digits', pd2).maybeSingle();
+          const crmClientId = (bcRow as Record<string,unknown> | null)?.crm_client_id as string | null;
+          if (crmClientId) {
+            const { data: crmRow } = await supabase.from('crm_clients')
+              .select('gender,height_cm,gender_qr_ignored').eq('id', crmClientId).single();
+            const cr = crmRow as Record<string,unknown> | null;
+            const cardGender = cr?.gender as string | null;
+            const cardHeight = cr?.height_cm as number | null;
+            const genderQrIgnored = cr?.gender_qr_ignored as string | null;
+            const crmUpd: Record<string,unknown> = {};
+            if (meta.gender) {
+              if (!cardGender) { crmUpd.gender = meta.gender; client_gender_filled++; }
+              else if (cardGender !== meta.gender && genderQrIgnored !== meta.gender) gender_conflicts++;
+            }
+            if (meta.height_cm >= 100 && meta.height_cm <= 230 && !cardHeight) {
+              crmUpd.height_cm = meta.height_cm; client_height_filled++;
+            }
+            if (Object.keys(crmUpd).length) {
+              await supabase.from('crm_clients').update(crmUpd).eq('id', crmClientId);
+            }
+          }
+        }
+      }
+
+      res.json({ scanned, updated, skipped_no_raw, skipped_bad, client_gender_filled, client_height_filled, gender_conflicts });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

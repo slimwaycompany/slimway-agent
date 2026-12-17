@@ -99,6 +99,8 @@ interface ClientFull extends ClientRow {
   main_client_plan_id: string | null;
   freeze_until: string | null;
   anketa_signed_at: string | null; anketa_signed_by: string | null; anketa_scan_path: string | null;
+  height_cm: number | null;
+  gender_qr_ignored: string | null;
 }
 
 interface DeviceType { code: string; name: string }
@@ -135,6 +137,8 @@ interface ClientSummary {
   body_client_id: string | null;
   auto_labels: { code: string; name: string; color: string }[];
   personal_tags: { id: string; name: string; color: string }[];
+  height_cm: number | null;
+  gender_conflict: { card: string; qr: string } | null;
 }
 
 interface FeedItem {
@@ -273,6 +277,7 @@ function ClientForm({ client, adSources, onSave, onCancel }: {
     tiktok: client?.tiktok ?? '',
     email: client?.email ?? '',
     profile_complete: client?.profile_complete ?? false,
+    height_cm: client?.height_cm != null ? String(client.height_cm) : '',
   });
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoUrl, setPhotoUrl]   = useState<string | null>(null);
@@ -331,6 +336,7 @@ function ClientForm({ client, adSources, onSave, onCancel }: {
       gender: form.gender || null, address: form.address || null,
       instagram: form.instagram || null, tiktok: form.tiktok || null, email: form.email || null,
       profile_complete: form.profile_complete,
+      height_cm: form.height_cm ? Number(form.height_cm) : null,
     };
     const url = isNew ? '/kviz/api/crm/clients' : `/kviz/api/crm/clients/${client!.id}`;
     const { ok, data } = await apiJSON(isNew ? 'POST' : 'PATCH', url, body);
@@ -381,6 +387,11 @@ function ClientForm({ client, adSources, onSave, onCancel }: {
             <option value="female">Женский</option>
             <option value="male">Мужской</option>
           </select>
+        </div>
+        <div>
+          <label style={SF.label}>Рост, см</label>
+          <input style={SF.inp} type="number" min={100} max={230} value={form.height_cm}
+            onChange={e => setForm(f => ({ ...f, height_cm: e.target.value }))} placeholder="170" />
         </div>
         <div>
           <label style={SF.label}>Рекламный источник</label>
@@ -1065,9 +1076,10 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
               {/* Дата рождения */}
               {(() => {
                 const bd = client.birth_date || (client.iin && client.iin.length >= 7 ? iinToDob(client.iin) : null);
+                const ibAge = !bd ? (summary?.inbody_latest?.age as number | null ?? null) : null;
                 return (
                   <div style={{ fontSize: 14, marginBottom: 8, color: bd ? 'var(--text)' : 'var(--text-3)' }}>
-                    {bd ? `${fmtDate(bd)} · ${ageFromDate(bd)}` : 'Дата рождения не указана'}
+                    {bd ? `${fmtDate(bd)} · ${ageFromDate(bd)}` : ibAge ? `≈${ibAge} лет (по InBody)` : 'Дата рождения не указана'}
                   </div>
                 );
               })()}
@@ -1253,6 +1265,31 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
                 </div>
               )}
 
+              {/* Gender conflict banner */}
+              {summary?.gender_conflict && (
+                <div style={{ background: 'rgba(249,115,22,0.08)', border: '1px solid rgba(249,115,22,0.3)', borderRadius: 8, padding: '8px 12px', marginTop: 8, fontSize: 13 }}>
+                  <div style={{ color: '#c2410c', fontWeight: 600, marginBottom: 6 }}>
+                    InBody: пол {summary.gender_conflict.qr === 'male' ? 'Мужской' : 'Женский'}, в карточке — {summary.gender_conflict.card === 'female' ? 'Женский' : 'Мужской'}
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button style={{ fontSize: 12, padding: '4px 10px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit' }}
+                      onClick={async () => {
+                        await apiJSON('POST', `/kviz/api/crm/clients/${clientId}/gender-from-inbody`, { accept: true, qr_gender: summary.gender_conflict!.qr });
+                        loadSummary();
+                      }}>
+                      Принять ({summary.gender_conflict.qr === 'male' ? 'Мужской' : 'Женский'})
+                    </button>
+                    <button style={{ fontSize: 12, padding: '4px 10px', background: 'var(--surface-2)', color: 'var(--text)', border: '1px solid var(--border)', borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit' }}
+                      onClick={async () => {
+                        await apiJSON('POST', `/kviz/api/crm/clients/${clientId}/gender-from-inbody`, { accept: false, qr_gender: summary.gender_conflict!.qr });
+                        loadSummary();
+                      }}>
+                      Оставить
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Details accordion */}
               <button className="cp-accord-btn" style={{ marginTop: 10 }} onClick={() => setInfoOpen(v => !v)}>
                 {infoOpen ? '▴' : '▾'} Подробнее
@@ -1264,6 +1301,22 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
                   {client.id_valid_until && <div className="cp-row"><span className="cp-row-key">Действует до</span><span className="cp-row-val">{fmtDate(client.id_valid_until)}</span></div>}
                   {client.address && <div className="cp-row"><span className="cp-row-key">Адрес</span><span className="cp-row-val">{client.address}</span></div>}
                   {client.gender && <div className="cp-row"><span className="cp-row-key">Пол</span><span className="cp-row-val">{client.gender === 'female' ? 'Женский' : 'Мужской'}</span></div>}
+                  {(() => {
+                    const cardH = client.height_cm;
+                    const ibH = !cardH ? (summary?.inbody_latest?.height as number | null ?? null) : null;
+                    const display = cardH ?? ibH;
+                    if (!display) return null;
+                    return (
+                      <div className="cp-row">
+                        <span className="cp-row-key">Рост</span>
+                        <span className="cp-row-val">
+                          {cardH
+                            ? `${display} см`
+                            : <span style={{ color: 'var(--text-3)' }}>{display} см (по InBody)</span>}
+                        </span>
+                      </div>
+                    );
+                  })()}
                   {client.notes && <div className="cp-row"><span className="cp-row-key">Заметки</span><span className="cp-row-val">{client.notes}</span></div>}
                 </div>
               )}

@@ -2184,6 +2184,11 @@ export function buildCrmRouter(): Router {
         if (g && !['female', 'male'].includes(g)) { res.status(400).json({ error: 'Пол: female или male' }); return; }
         upd.gender = g;
       }
+      if (b.height_cm !== undefined) {
+        const h = b.height_cm ? Number(b.height_cm) : null;
+        if (h !== null && (h < 100 || h > 230)) { res.status(400).json({ error: 'Рост: 100–230 см' }); return; }
+        upd.height_cm = h;
+      }
       if (b.instagram !== undefined) upd.instagram = normSocial(b.instagram);
       if (b.tiktok !== undefined) upd.tiktok = normSocial(b.tiktok);
       if (b.email !== undefined) upd.email = !b.email ? null : String(b.email).trim().toLowerCase() || null;
@@ -2231,6 +2236,25 @@ export function buildCrmRouter(): Router {
         await supabase.from('crm_client_comments').insert({ client_id: req.params.id, kind: 'dietitian', text, author: session.display_name });
       }
       res.json(data);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // Accept or ignore InBody QR gender for a client
+  r.post('/kviz/api/crm/clients/:id/gender-from-inbody', async (req, res) => {
+    if (!requireAuth(req, res)) return;
+    const session = getSession(req)!;
+    const { accept, qr_gender } = req.body as Record<string,unknown>;
+    if (typeof qr_gender !== 'string' || !['male', 'female'].includes(qr_gender)) {
+      res.status(400).json({ error: 'qr_gender обязателен (male/female)' }); return;
+    }
+    try {
+      if (accept) {
+        await supabase.from('crm_clients').update({ gender: qr_gender }).eq('id', req.params.id);
+        await writeAudit('client', req.params.id, 'gender_from_inbody', session.display_name);
+      } else {
+        await supabase.from('crm_clients').update({ gender_qr_ignored: qr_gender }).eq('id', req.params.id);
+      }
+      res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -5409,7 +5433,7 @@ export function buildCrmRouter(): Router {
 
       // Client base info
       const { data: client } = await supabase.from('crm_clients')
-        .select('phone,profile_complete,birth_date').eq('id', clientId).single();
+        .select('phone,profile_complete,birth_date,gender,height_cm,gender_qr_ignored').eq('id', clientId).single();
 
       // Cash/cashless payment method IDs for LTV
       const { data: pmRows } = await supabase.from('crm_payment_methods').select('id').in('kind', ['cash', 'cashless']);
@@ -5484,7 +5508,7 @@ export function buildCrmRouter(): Router {
       let inbody_first: string | null = null;
       if (phoneForInBody) {
         const { data: ibRows, error: ibErr } = await supabase.from('inbody_tests')
-          .select('tested_at,weight,pbf,smm,ffm,vfl,bfm,bmi,bmr,whr,inbody_score,data')
+          .select('tested_at,weight,pbf,smm,ffm,vfl,bfm,bmi,bmr,whr,inbody_score,data,gender,age,height,source')
           .eq('phone_digits', phoneForInBody).order('tested_at', { ascending: false });
         if (ibErr) console.error('[summary] inbody_tests error client_id:', clientId, ibErr.message);
         inbody_count = (ibRows ?? []).length;
@@ -5528,11 +5552,26 @@ export function buildCrmRouter(): Router {
         personal_tags = (ts ?? []) as Record<string,unknown>[];
       }
 
+      // Compute gender conflict: last QR test gender differs from card gender and isn't ignored
+      let gender_conflict: { card: string; qr: string } | null = null;
+      if (inbody_latest) {
+        const il = inbody_latest as Record<string,unknown>;
+        const qrGender = il.gender as string | null;
+        const qrSrc = il.source as string | null;
+        const cl = client as Record<string,unknown> | null;
+        const cardGender = cl?.gender as string | null;
+        const genderQrIgnored = cl?.gender_qr_ignored as string | null;
+        if (qrGender && cardGender && qrSrc === 'qr' && cardGender !== qrGender && genderQrIgnored !== qrGender)
+          gender_conflict = { card: cardGender, qr: qrGender };
+      }
+
       res.json({
         ltv, active_plan: activePlanWithName, visits_attended_total, last_visit_at,
         inbody_last, inbody_latest, inbody_prev, inbody_count, inbody_first,
         measure_last, measure_latest, measure_first, measure_count, measure_points, body_client_id,
         auto_labels, personal_tags,
+        height_cm: (client as Record<string,unknown> | null)?.height_cm ?? null,
+        gender_conflict,
       });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });

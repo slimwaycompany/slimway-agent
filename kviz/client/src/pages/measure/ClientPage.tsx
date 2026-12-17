@@ -1364,10 +1364,22 @@ function InBodyFullSheet({ tests, firstTest, onClose }: { tests: InBodyTest[]; f
   );
 }
 
+const KG_LINE_KEYS: IBChartKey[] = ['weight', 'smm', 'bfm'];
+const MINI_LINE_KEYS: IBChartKey[] = ['pbf', 'tbw', 'inbody_score'];
+
+function getLineValue(l: { key: IBChartKey; dataKey?: string }, t: InBodyTest): number | null {
+  const v = l.dataKey
+    ? (t.data as Record<string,unknown> | null)?.[l.dataKey]
+    : t[l.key as keyof InBodyTest];
+  return v != null ? Number(v) : null;
+}
+
 function InBodyBlock({ tests, onScan, onUnlink }: { tests: InBodyTest[]; onScan: () => void; onUnlink: () => void }) {
   const [expanded, setExpanded] = useState(false);
   const [ibLines, setIbLines] = useState<IBChartKey[]>(['weight', 'smm', 'bfm']);
   const [fullSheet, setFullSheet] = useState(false);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
 
   if (tests.length === 0) {
     return (
@@ -1384,26 +1396,87 @@ function InBodyBlock({ tests, onScan, onUnlink }: { tests: InBodyTest[]; onScan:
   const last = tests[tests.length - 1];
   const first = tests[0];
 
-  // Chart
+  // Chart layout constants
   const W = 560, H = 140, PL = 40, PR = 12, PT = 12, PB = 28;
   const iW = W - PL - PR, iH = H - PT - PB;
 
-  function ibChartRange(key: IBChartKey) {
-    const line = IB_CHART_LINES.find(l => l.key === key);
+  // Shared kg scale — computed over all three kg lines regardless of visibility
+  const kgRange = (() => {
     let mn = Infinity, mx = -Infinity;
-    for (const t of tests) {
-      const v = line?.dataKey
-        ? (t.data as Record<string,unknown> | null)?.[line.dataKey]
-        : t[key as keyof InBodyTest];
-      if (v != null) { mn = Math.min(mn, Number(v)); mx = Math.max(mx, Number(v)); }
+    for (const key of KG_LINE_KEYS) {
+      const line = IB_CHART_LINES.find(l => l.key === key)!;
+      for (const t of tests) {
+        const v = getLineValue(line, t);
+        if (v != null) { mn = Math.min(mn, v); mx = Math.max(mx, v); }
+      }
     }
     if (mn === Infinity) return null;
     const rng = mx - mn || 1;
     return { mn: mn - rng * 0.1, mx: mx + rng * 0.1 };
-  }
+  })();
+
+  // X tick indices (max 7)
+  const xTickIndices = (() => {
+    if (tests.length <= 7) return tests.map((_, i) => i);
+    const step = Math.ceil((tests.length - 1) / 6);
+    const idx: number[] = [];
+    for (let i = 0; i < tests.length; i += step) idx.push(i);
+    if (idx[idx.length - 1] !== tests.length - 1) idx.push(tests.length - 1);
+    return idx;
+  })();
 
   function tx(i: number) { return PL + (i / Math.max(tests.length - 1, 1)) * iW; }
   function ty(v: number, mn: number, mx: number) { return PT + iH - ((v - mn) / (mx - mn)) * iH; }
+
+  function handleChartMouseMove(e: React.MouseEvent<SVGSVGElement>) {
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const svgX = (e.clientX - rect.left) / rect.width * W;
+    let best = 0, bestDist = Infinity;
+    for (let i = 0; i < tests.length; i++) {
+      const d = Math.abs(tx(i) - svgX);
+      if (d < bestDist) { bestDist = d; best = i; }
+    }
+    setHoverIdx(best);
+  }
+
+  function renderKgLine(key: IBChartKey, range: { mn: number; mx: number }) {
+    const l = IB_CHART_LINES.find(ll => ll.key === key)!;
+    const pathParts: string[] = [];
+    let started = false;
+    for (let i = 0; i < tests.length; i++) {
+      const v = getLineValue(l, tests[i]);
+      if (v == null) { started = false; continue; }
+      pathParts.push(`${started ? 'L' : 'M'}${tx(i).toFixed(1)},${ty(v, range.mn, range.mx).toFixed(1)}`);
+      started = true;
+    }
+    return pathParts.length ? (
+      <path key={key} d={pathParts.join(' ')} fill="none" stroke={l.color} strokeWidth={2}
+        strokeLinejoin="round" strokeLinecap="round" strokeDasharray={l.dashed ? '5 3' : undefined} />
+    ) : null;
+  }
+
+  function renderKgDots(key: IBChartKey, range: { mn: number; mx: number }) {
+    const l = IB_CHART_LINES.find(ll => ll.key === key)!;
+    return tests.map((t, i) => {
+      const v = getLineValue(l, t);
+      if (v == null) return null;
+      const isLast = i === tests.length - 1;
+      const isHover = i === hoverIdx;
+      return (
+        <g key={`${key}-${i}`}>
+          <circle cx={tx(i)} cy={ty(v, range.mn, range.mx)} r={isHover ? 5 : isLast ? 4 : 2.5}
+            fill={l.color} stroke="var(--surface)" strokeWidth={1} />
+          {isLast && (
+            <text x={tx(i)} y={ty(v, range.mn, range.mx) - 6}
+              textAnchor="middle" fontSize={8} fontWeight="700" fill={l.color}>
+              {v.toFixed(1)}
+            </text>
+          )}
+        </g>
+      );
+    });
+  }
 
   return (
     <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, marginBottom: 14, overflow: 'hidden' }}>
@@ -1451,66 +1524,136 @@ function InBodyBlock({ tests, onScan, onUnlink }: { tests: InBodyTest[]; onScan:
       {/* Chart (2+ tests) */}
       {tests.length >= 2 && (
         <div style={{ padding: '0 16px 12px' }}>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
-            {IB_CHART_LINES.map(l => (
-              <label key={l.key} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, cursor: 'pointer',
-                padding: '2px 8px', borderRadius: 20, border: `1.5px solid ${ibLines.includes(l.key) ? l.color : 'var(--border)'}`,
-                background: ibLines.includes(l.key) ? l.color + '18' : 'var(--surface-2)', color: ibLines.includes(l.key) ? 'var(--text)' : 'var(--text-3)' }}>
-                <input type="checkbox" style={{ display: 'none' }} checked={ibLines.includes(l.key)}
-                  onChange={() => setIbLines(prev => prev.includes(l.key) ? prev.filter(k => k !== l.key) : [...prev, l.key])} />
-                <span style={{ width: 6, height: 6, borderRadius: '50%', background: l.color, flexShrink: 0 }} />
-                {l.label}
-              </label>
-            ))}
-          </div>
-          <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', display: 'block' }}>
-            {[0, 0.5, 1].map((f, i) => <line key={i} x1={PL} x2={W - PR} y1={PT + iH * (1 - f)} y2={PT + iH * (1 - f)} stroke="var(--border)" strokeWidth={0.7} />)}
-            {tests.map((t, i) => (
-              <text key={i} x={tx(i)} y={H - 4} textAnchor="middle" fontSize={8} fill="var(--text-3)">
-                {fmtShortDate(t.tested_at)}
-              </text>
-            ))}
-            {IB_CHART_LINES.filter(l => ibLines.includes(l.key)).map(l => {
-              const range = ibChartRange(l.key);
-              if (!range) return null;
-              const pathParts = tests.map((t, i) => {
-                const v = l.dataKey ? (t.data as Record<string,unknown> | null)?.[l.dataKey] : t[l.key as keyof InBodyTest];
-                if (v == null) return null;
-                return `${i === 0 ? 'M' : 'L'}${tx(i).toFixed(1)},${ty(Number(v), range.mn, range.mx).toFixed(1)}`;
-              }).filter(Boolean).join(' ');
-              return pathParts ? <path key={l.key} d={pathParts} fill="none" stroke={l.color} strokeWidth={2}
-                strokeLinejoin="round" strokeLinecap="round" strokeDasharray={l.dashed ? '5 3' : undefined} /> : null;
+          {/* Legend — kg group + separator + mini group */}
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8, alignItems: 'center' }}>
+            {KG_LINE_KEYS.map(key => {
+              const l = IB_CHART_LINES.find(ll => ll.key === key)!;
+              return (
+                <label key={key} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, cursor: 'pointer',
+                  padding: '2px 8px', borderRadius: 20, border: `1.5px solid ${ibLines.includes(key) ? l.color : 'var(--border)'}`,
+                  background: ibLines.includes(key) ? l.color + '18' : 'var(--surface-2)', color: ibLines.includes(key) ? 'var(--text)' : 'var(--text-3)' }}>
+                  <input type="checkbox" style={{ display: 'none' }} checked={ibLines.includes(key)}
+                    onChange={() => setIbLines(prev => prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key])} />
+                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: l.color, flexShrink: 0 }} />
+                  {l.label}
+                </label>
+              );
             })}
-            {IB_CHART_LINES.filter(l => ibLines.includes(l.key)).map(l => {
-              const range = ibChartRange(l.key);
-              if (!range) return null;
-              return tests.map((t, i) => {
-                const v = l.dataKey ? (t.data as Record<string,unknown> | null)?.[l.dataKey] : t[l.key as keyof InBodyTest];
-                if (v == null) return null;
-                const isLast = i === tests.length - 1;
+            <span style={{ color: 'var(--border)', fontSize: 14, margin: '0 2px' }}>|</span>
+            {MINI_LINE_KEYS.map(key => {
+              const l = IB_CHART_LINES.find(ll => ll.key === key)!;
+              return (
+                <label key={key} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, cursor: 'pointer',
+                  padding: '2px 8px', borderRadius: 20, border: `1.5px solid ${ibLines.includes(key) ? l.color : 'var(--border)'}`,
+                  background: ibLines.includes(key) ? l.color + '18' : 'var(--surface-2)', color: ibLines.includes(key) ? 'var(--text)' : 'var(--text-3)' }}>
+                  <input type="checkbox" style={{ display: 'none' }} checked={ibLines.includes(key)}
+                    onChange={() => setIbLines(prev => prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key])} />
+                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: l.color, flexShrink: 0 }} />
+                  {l.label}
+                </label>
+              );
+            })}
+          </div>
+
+          {/* Main kg chart */}
+          {kgRange && KG_LINE_KEYS.some(k => ibLines.includes(k)) && (
+            <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', display: 'block' }}
+              onMouseMove={handleChartMouseMove} onMouseLeave={() => setHoverIdx(null)}>
+              {/* Grid */}
+              {[0, 0.5, 1].map((f, i) => <line key={i} x1={PL} x2={W - PR} y1={PT + iH * (1 - f)} y2={PT + iH * (1 - f)} stroke="var(--border)" strokeWidth={0.7} />)}
+              {/* X labels */}
+              {xTickIndices.map(i => (
+                <text key={i} x={tx(i)} y={H - 4} textAnchor="middle" fontSize={8} fill="var(--text-3)">
+                  {fmtShortDate(tests[i].tested_at)}
+                </text>
+              ))}
+              {/* Y labels */}
+              {[0, 0.5, 1].map((f, i) => {
+                const v = kgRange.mn + f * (kgRange.mx - kgRange.mn);
+                return <text key={i} x={PL - 3} y={PT + iH * (1 - f) + 3} textAnchor="end" fontSize={8} fill="var(--text-3)">{v.toFixed(1)}</text>;
+              })}
+              {/* Hover line */}
+              {hoverIdx != null && <line x1={tx(hoverIdx)} x2={tx(hoverIdx)} y1={PT} y2={PT + iH} stroke="var(--text-3)" strokeWidth={1} strokeDasharray="3 2" />}
+              {/* Lines */}
+              {KG_LINE_KEYS.filter(k => ibLines.includes(k)).map(k => renderKgLine(k, kgRange))}
+              {/* Dots */}
+              {KG_LINE_KEYS.filter(k => ibLines.includes(k)).map(k => renderKgDots(k, kgRange))}
+              {/* Tooltip */}
+              {hoverIdx != null && (() => {
+                const vals = KG_LINE_KEYS.filter(k => ibLines.includes(k)).map(key => {
+                  const l = IB_CHART_LINES.find(ll => ll.key === key)!;
+                  const v = getLineValue(l, tests[hoverIdx]);
+                  return v != null ? `${l.label}: ${v.toFixed(1)}` : null;
+                }).filter(Boolean) as string[];
+                if (!vals.length) return null;
+                const x = tx(hoverIdx), y = PT + 4, isRight = x > W * 0.65;
+                const bx = isRight ? x - 92 : x + 6;
                 return (
-                  <g key={`${l.key}-${i}`}>
-                    <circle cx={tx(i)} cy={ty(Number(v), range.mn, range.mx)} r={isLast ? 4 : 2.5} fill={l.color} stroke="var(--surface)" strokeWidth={1} />
-                    {isLast && (
-                      <text x={tx(i)} y={ty(Number(v), range.mn, range.mx) - 6} textAnchor="middle" fontSize={8} fontWeight="700" fill={l.color}>
-                        {Number(v).toFixed(1)}
-                      </text>
-                    )}
+                  <g>
+                    <rect x={bx} y={y} width={86} height={vals.length * 14 + 8} rx={4}
+                      fill="var(--surface)" stroke="var(--border)" strokeWidth={0.8} opacity={0.95} />
+                    {vals.map((v, i) => (
+                      <text key={i} x={bx + 4} y={y + 12 + i * 14} fontSize={9} fill="var(--text)">{v}</text>
+                    ))}
                   </g>
                 );
-              });
-            })}
-            {(() => {
-              const firstKey = IB_CHART_LINES.find(l => ibLines.includes(l.key))?.key;
-              if (!firstKey) return null;
-              const range = ibChartRange(firstKey);
-              if (!range) return null;
-              return [0, 0.5, 1].map((f, i) => {
-                const v = range.mn + f * (range.mx - range.mn);
-                return <text key={i} x={PL - 3} y={PT + iH * (1 - f) + 3} textAnchor="end" fontSize={8} fill="var(--text-3)">{v.toFixed(1)}</text>;
-              });
-            })()}
-          </svg>
+              })()}
+            </svg>
+          )}
+
+          {/* Mini-charts for % / water / score */}
+          {MINI_LINE_KEYS.filter(k => ibLines.includes(k)).map(key => {
+            const l = IB_CHART_LINES.find(ll => ll.key === key)!;
+            const MH = 70, MPT = 8, MPB = 20, iMH = MH - MPT - MPB;
+            let mn = Infinity, mx = -Infinity;
+            for (const t of tests) {
+              const v = getLineValue(l, t);
+              if (v != null) { mn = Math.min(mn, v); mx = Math.max(mx, v); }
+            }
+            if (mn === Infinity) return null;
+            const rng = mx - mn || 1;
+            const mr = { mn: mn - rng * 0.1, mx: mx + rng * 0.1 };
+            function mty(v: number) { return MPT + iMH - ((v - mr.mn) / (mr.mx - mr.mn)) * iMH; }
+            const pathParts: string[] = [];
+            let started = false;
+            for (let i = 0; i < tests.length; i++) {
+              const v = getLineValue(l, tests[i]);
+              if (v == null) { started = false; continue; }
+              pathParts.push(`${started ? 'L' : 'M'}${tx(i).toFixed(1)},${mty(v).toFixed(1)}`);
+              started = true;
+            }
+            return (
+              <div key={key} style={{ marginTop: 10 }}>
+                <div style={{ fontSize: 11, color: l.color, fontWeight: 600, marginBottom: 2 }}>{l.label}</div>
+                <svg viewBox={`0 0 ${W} ${MH}`} style={{ width: '100%', display: 'block' }}>
+                  {[0, 0.5, 1].map((f, i) => <line key={i} x1={PL} x2={W - PR} y1={MPT + iMH * (1 - f)} y2={MPT + iMH * (1 - f)} stroke="var(--border)" strokeWidth={0.5} />)}
+                  {xTickIndices.map(i => (
+                    <text key={i} x={tx(i)} y={MH - 4} textAnchor="middle" fontSize={7} fill="var(--text-3)">
+                      {fmtShortDate(tests[i].tested_at)}
+                    </text>
+                  ))}
+                  {[0, 1].map((f, i) => {
+                    const v = mr.mn + f * (mr.mx - mr.mn);
+                    return <text key={i} x={PL - 3} y={MPT + iMH * (1 - f) + 3} textAnchor="end" fontSize={7} fill="var(--text-3)">{v.toFixed(1)}</text>;
+                  })}
+                  {hoverIdx != null && <line x1={tx(hoverIdx)} x2={tx(hoverIdx)} y1={MPT} y2={MPT + iMH} stroke="var(--text-3)" strokeWidth={1} strokeDasharray="3 2" />}
+                  {pathParts.length ? <path d={pathParts.join(' ')} fill="none" stroke={l.color} strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" /> : null}
+                  {tests.map((t, i) => {
+                    const v = getLineValue(l, t);
+                    if (v == null) return null;
+                    const isLast = i === tests.length - 1;
+                    const isHover = i === hoverIdx;
+                    return (
+                      <g key={i}>
+                        <circle cx={tx(i)} cy={mty(v)} r={isHover ? 4 : isLast ? 3 : 2} fill={l.color} stroke="var(--surface)" strokeWidth={0.8} />
+                        {isLast && <text x={tx(i)} y={mty(v) - 5} textAnchor="middle" fontSize={7} fontWeight="700" fill={l.color}>{v.toFixed(1)}</text>}
+                      </g>
+                    );
+                  })}
+                </svg>
+              </div>
+            );
+          })}
         </div>
       )}
 
