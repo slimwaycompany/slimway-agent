@@ -70,7 +70,8 @@ type ClientOptionsResp = { plans: ClientOption[]; free_services: { id: string; n
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-function todayISO(): string { return new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10); }
+function todayISO():    string { return new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10); }
+function tomorrowISO(): string { return new Date(Date.now() + 5 * 3600_000 + 86400_000).toISOString().slice(0, 10); }
 function pad2(n: number): string { return String(n).padStart(2, '0'); }
 function minsToStr(m: number): string { return pad2(Math.floor(m / 60)) + ':' + pad2(m % 60); }
 function strToMins(s: string): number { const [h, m] = s.split(':').map(Number); return h * 60 + m; }
@@ -208,6 +209,7 @@ function BookingCard({ b, showTime, isWide, showPlan, onStatusChange }: {
   const name2 = (b.client?.full_name ?? '—').trim().split(/\s+/).slice(0, 2).join(' ');
   const autoLabels = b.auto_labels || [];
   const tagLabels  = b.tags || [];
+  const hasBirthday = autoLabels.some(a => a.code === 'birthday');
   const autoWithEmoji = autoLabels.filter(a => a.emoji);
   const tagWithEmoji  = tagLabels.filter(t => t.emoji);
 
@@ -280,9 +282,13 @@ function BookingCard({ b, showTime, isWide, showPlan, onStatusChange }: {
       boxShadow: 'var(--sh-1)', height: '100%', boxSizing: 'border-box' as const,
       overflow: 'hidden', cursor: 'pointer', position: 'relative',
     } as React.CSSProperties}>
+      {/* Birthday balloon background */}
+      {hasBirthday && (
+        <div style={{ position: 'absolute', inset: 0, backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='56'%3E%3Cellipse cx='22' cy='20' rx='10' ry='13' fill='%23b8ece9'/%3E%3Cpolygon points='18,33 22,33 20,38' fill='%23b8ece9'/%3E%3Cline x1='20' y1='38' x2='20' y2='50' stroke='%2399d5d2' stroke-width='1'/%3E%3C/svg%3E\")", backgroundRepeat: 'repeat', backgroundSize: '44px 56px', opacity: 0.4, pointerEvents: 'none', borderRadius: 9, zIndex: 0 }} />
+      )}
       {/* Left stripe */}
       {leftStripe && (
-        <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, background: leftStripe, borderRadius: '9px 0 0 9px' }} />
+        <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, background: leftStripe, borderRadius: '9px 0 0 9px', zIndex: 1 }} />
       )}
       {/* Grid content */}
       <div style={{
@@ -290,7 +296,7 @@ function BookingCard({ b, showTime, isWide, showPlan, onStatusChange }: {
         gridTemplateRows: isShort ? 'repeat(3, 1fr)' : 'repeat(4, 1fr)',
         height: '100%', boxSizing: 'border-box',
         padding: `3px 5px 3px ${leftStripe ? 9 : 5}px`,
-        overflow: 'hidden',
+        overflow: 'hidden', position: 'relative', zIndex: 1,
       }}>
         {/* Row 1: Name (uppercase, color by status) */}
         <div style={{ ...rowSty, fontWeight: 700, fontSize: isWide ? 16 : 14, color: nameColor, textTransform: 'uppercase' }}>
@@ -686,11 +692,11 @@ function fmtDate(iso: string): string {
 }
 
 function BookingDetailModal({
-  booking, allBookings, canBook, canAttend, canRescheduleFuture, isAdmin,
+  booking, allBookings, canBook, canAttend, canRescheduleFuture, canRescheduleTask, isAdmin,
   onClose, onDone, onRefresh, onClientPopup, onOpenClientLead, onOpenDietReport,
 }: {
   booking: BookingData; allBookings: BookingData[];
-  canBook: boolean; canAttend: boolean; canRescheduleFuture: boolean; isAdmin: boolean;
+  canBook: boolean; canAttend: boolean; canRescheduleFuture: boolean; canRescheduleTask: boolean; isAdmin: boolean;
   onClose: () => void; onDone: (changed: boolean) => void; onRefresh: () => void;
   onClientPopup: () => void;
   onOpenClientLead: (clientId: string) => void;
@@ -704,11 +710,15 @@ function BookingDetailModal({
   const [busy, setBusy]           = useState<string | null>(null);
   const [onlyThis, setOnlyThis]   = useState(false);
   const [showMove, setShowMove]   = useState(false);
+  const [showNoShowPopup, setShowNoShowPopup] = useState(false);
+  const [showMoveWithTask, setShowMoveWithTask] = useState(false);
   const [showCancel, setShowCancel] = useState(false);
   const [showTrainer, setShowTrainer] = useState(false);
   const [showTagPicker, setShowTagPicker] = useState(false);
   const [moveDate, setMoveDate]   = useState(booking.booking_date);
   const [moveTime, setMoveTime]   = useState(bookingSlotTime(booking.starts_at));
+  const [moveTaskDate, setMoveTaskDate] = useState(booking.booking_date);
+  const [moveTaskTime, setMoveTaskTime] = useState(bookingSlotTime(booking.starts_at));
   const [cancelReason, setCancelReason] = useState('');
   const [forceEarly, setForceEarly]     = useState(false);
   const [allTags, setAllTags]     = useState<ClientTagData[]>([]);
@@ -749,6 +759,14 @@ function BookingDetailModal({
     const { ok, data } = await apiJ('POST', `/kviz/api/crm/schedule/bookings/${booking.id}/move`, { date: moveDate, time: moveTime });
     setBusy(null);
     if (ok) { toast.success('Запись перенесена'); onDone(true); }
+    else toast.error((data as { error: string }).error);
+  }
+
+  async function doMoveWithTask() {
+    setBusy('moveTask');
+    const { ok, data } = await apiJ('POST', `/kviz/api/crm/schedule/bookings/${booking.id}/move-with-task`, { date: moveTaskDate, time: moveTaskTime });
+    setBusy(null);
+    if (ok) { toast.success('Запись перенесена, касание поставлено'); onDone(true); }
     else toast.error((data as { error: string }).error);
   }
 
@@ -955,13 +973,16 @@ function BookingDetailModal({
               <button style={{ ...SS.smallBtn, background: 'var(--success,#22c55e)', color: '#fff' }} disabled={!!busy} onClick={() => setStatus('attended')}>Пришёл</button>
             )}
             {!isAttended && (
-              <button style={{ ...SS.smallBtn, background: 'var(--danger,#ef4444)', color: '#fff' }} disabled={!!busy} onClick={() => setStatus('no_show')}>Не пришёл</button>
+              <button style={{ ...SS.smallBtn, background: 'var(--danger,#ef4444)', color: '#fff' }} disabled={!!busy} onClick={() => setShowNoShowPopup(true)}>Не пришёл</button>
             )}
             {isAttended && (
               <button style={SS.smallBtn} disabled={!!busy} onClick={() => setStatus('booked')}>Вернуть в «Записан»</button>
             )}
             {canBook && !isAttended && !isCancelled && (
-              <button style={SS.smallBtn} onClick={() => setShowMove(!showMove)}>Перенести</button>
+              <button style={SS.smallBtn} onClick={() => { setShowMove(!showMove); setShowMoveWithTask(false); }}>Перенести</button>
+            )}
+            {canRescheduleTask && !isAttended && !isCancelled && (
+              <button style={{ ...SS.smallBtn, fontSize: 12 }} onClick={() => { setShowMoveWithTask(!showMoveWithTask); setShowMove(false); }}>Перенести + задача</button>
             )}
             {canBook && !isCancelled && (
               <div style={{ position: 'relative', display: 'inline-block' }}>
@@ -1019,7 +1040,7 @@ function BookingDetailModal({
             <div>
               <label style={SS.lbl}>Дата</label>
               <input type="date" style={SS.inp} value={moveDate} onChange={e => setMoveDate(e.target.value)}
-                {...(!canRescheduleFuture ? { min: todayISO(), max: todayISO() } : {})} />
+                {...(!canRescheduleFuture ? { min: todayISO(), max: tomorrowISO() } : {})} />
             </div>
             <div>
               <label style={SS.lbl}>Время</label>
@@ -1028,6 +1049,41 @@ function BookingDetailModal({
             <button style={{ ...SS.smallBtn, background: 'var(--primary,#02BDB6)', color: '#fff' }} disabled={busy === 'move'} onClick={doMove}>
               {busy === 'move' ? '…' : 'Перенести'}
             </button>
+          </div>
+        )}
+
+        {/* Move-with-task panel */}
+        {showMoveWithTask && canRescheduleTask && !isCancelled && !isAttended && (
+          <div style={{ marginBottom: 10, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+            <div>
+              <label style={SS.lbl}>Дата</label>
+              <input type="date" style={SS.inp} value={moveTaskDate} onChange={e => setMoveTaskDate(e.target.value)} min={tomorrowISO()} />
+            </div>
+            <div>
+              <label style={SS.lbl}>Время</label>
+              <input type="time" step={60} style={SS.inp} value={moveTaskTime} onChange={e => setMoveTaskTime(e.target.value)} />
+            </div>
+            <button style={{ ...SS.smallBtn, background: 'var(--accent,#263CD9)', color: '#fff' }} disabled={busy === 'moveTask'} onClick={doMoveWithTask}>
+              {busy === 'moveTask' ? '…' : 'Перенести + задача'}
+            </button>
+          </div>
+        )}
+
+        {/* No-show popup */}
+        {showNoShowPopup && (
+          <div style={{ marginBottom: 10, padding: '12px 14px', background: 'var(--surface-2,#f8fafc)', borderRadius: 10, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ fontWeight: 600, fontSize: 14 }}>Клиент не пришёл. Что делать?</div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button style={{ ...SS.smallBtn, background: 'var(--success,#22c55e)', color: '#fff' }} disabled={!!busy} onClick={() => { setShowNoShowPopup(false); setStatus('attended'); }}>Пришёл</button>
+              {canBook && (
+                <button style={SS.smallBtn} onClick={() => { setShowNoShowPopup(false); setShowMove(true); }}>Перенести</button>
+              )}
+              {canRescheduleTask && (
+                <button style={{ ...SS.smallBtn, fontSize: 12 }} onClick={() => { setShowNoShowPopup(false); setShowMoveWithTask(true); }}>Перенести + задача</button>
+              )}
+              <button style={{ ...SS.smallBtn, background: 'var(--danger,#ef4444)', color: '#fff' }} disabled={!!busy} onClick={() => { setShowNoShowPopup(false); setStatus('no_show'); }}>Подтвердить неявку</button>
+              <button style={SS.smallBtn} onClick={() => setShowNoShowPopup(false)}>Закрыть</button>
+            </div>
           </div>
         )}
 
@@ -1186,6 +1242,7 @@ export default function SchedulePage() {
   const canBook              = usePerm('schedule.book', 'edit');
   const canAttend            = usePerm('schedule.attend', 'edit');
   const canRescheduleFuture  = usePerm('schedule.reschedule_future', 'edit');
+  const canRescheduleTask    = usePerm('schedule.reschedule_task', 'edit');
   const isAdmin              = role === 'admin';
 
   type UiPrefs = { schedule_view: 'default' | 'dynamic' | 'wide'; card_style: 'fill' | 'stripe' | 'sticker'; progress_pos: 'top' | 'left'; show_plan?: boolean };
@@ -1809,7 +1866,7 @@ export default function SchedulePage() {
       )}
       {detail && dayData && (
         <BookingDetailModal booking={detail} allBookings={dayData.bookings}
-          canBook={canBook} canAttend={canAttend} canRescheduleFuture={canRescheduleFuture} isAdmin={isAdmin}
+          canBook={canBook} canAttend={canAttend} canRescheduleFuture={canRescheduleFuture} canRescheduleTask={canRescheduleTask} isAdmin={isAdmin}
           onClose={() => setDetail(null)}
           onDone={(ch) => { if (ch) loadDay(date); setDetail(null); }}
           onRefresh={() => loadDay(date)}

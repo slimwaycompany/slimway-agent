@@ -35,7 +35,8 @@ export const PERM_CATALOG: PermBlock[] = [
     rows: [
       { key: 'schedule.main',              label: 'Расписание',                      kind: 'row' },
       { key: 'schedule.book',              label: 'Записывать и переносить',          kind: 'action', parent: 'schedule.main' },
-      { key: 'schedule.reschedule_future', label: 'Переносить запись на другой день', kind: 'action', parent: 'schedule.main' },
+      { key: 'schedule.reschedule_future', label: 'Переносить на любой день (без задачи)', kind: 'action', parent: 'schedule.main' },
+      { key: 'schedule.reschedule_task',   label: 'Переносить на другой день с задачей', kind: 'action', parent: 'schedule.main' },
       { key: 'schedule.attend',            label: 'Отмечать «Пришёл»',               kind: 'action', parent: 'schedule.main' },
     ],
   },
@@ -301,7 +302,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
   ],
   branch_manager: [
     e('manager.tasks', true), e('manager.shift'), e('manager.cash_closing'), e('manager.templates'),
-    e('schedule.main'), e('schedule.book'), e('schedule.reschedule_future'), e('schedule.attend'),
+    e('schedule.main'), e('schedule.book'), e('schedule.reschedule_future'), e('schedule.reschedule_task'), e('schedule.attend'),
     e('clients.list'), e('clients.phone'), e('clients.documents'), e('clients.export'),
     e('clients.plans'), e('clients.sales'), e('clients.import'),
     e('funnel.leads', true), e('funnel.lost'),
@@ -330,7 +331,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
   company_manager: [
     v('manager.tasks', true), v('manager.shift'), v('manager.cash_closing'), v('manager.templates'),
     v('agent.window'),
-    v('schedule.main'), v('schedule.book'), v('schedule.reschedule_future'), v('schedule.attend'),
+    v('schedule.main'), v('schedule.book'), v('schedule.reschedule_future'), v('schedule.reschedule_task'), v('schedule.attend'),
     v('clients.list'), v('clients.phone'), v('clients.documents'), v('clients.export'),
     v('clients.plans'), v('clients.sales'), v('clients.import'),
     v('funnel.leads', true), v('funnel.lost'),
@@ -369,7 +370,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
   })(),
   rop: [
     e('manager.tasks', true, 'all'), e('manager.shift'), e('manager.cash_closing'), e('manager.templates'),
-    e('schedule.main'), e('schedule.book'), e('schedule.reschedule_future'), e('schedule.attend'),
+    e('schedule.main'), e('schedule.book'), e('schedule.reschedule_future'), e('schedule.reschedule_task'), e('schedule.attend'),
     e('clients.list', false, 'all'), e('clients.phone'), e('clients.documents'), e('clients.export'),
     e('clients.plans'), e('clients.sales'), e('clients.import'),
     e('funnel.leads', true, 'all'), e('funnel.lost'),

@@ -25,6 +25,20 @@
 
 ## Сделано
 
+### 17.12.2026 · ТЗ 158 · Перенос сегодня/завтра, окно неявки, правила отмены, ДР-шарики, фильтр меток
+
+**`src/core/permissions.ts`** — `schedule.reschedule_future` переименован в «Переносить на любой день (без задачи)»; добавлено новое право `schedule.reschedule_task` «Переносить на другой день с задачей»; добавлено в пресеты `branch_manager`, `company_manager`, `rop`, `ceo`.
+
+**`src/http/crm.ts`** — `POST /schedule/bookings/:id/move`: новая логика — сегодня или завтра переносит любой с правом `schedule.book`, на другой день — только с `schedule.reschedule_future`; иначе 403 «На другой день переносит управляющий. Нажмите «Перенести и поставить задачу»». Убран старый механизм `reschedule_days` из `crm_settings`. Новый эндпоинт `POST /schedule/bookings/:id/move-with-task` (право `schedule.reschedule_task`): переносит бронь через `crm_booking_move`, ставит `next_touch_at` на последний активный лид клиента, пишет `crm_audit_log`, эмитит `emitLive`. `CLASSES_KEYS` и PUT-валидация в `/settings/classes` очищены от `schedule.reschedule_days`.
+
+**`kviz/client/src/pages/crm/SchedulePage.tsx`** — добавлена `tomorrowISO()`; ограничение даты переноса без права: мин = сегодня, макс = завтра (было только сегодня); кнопка «Перенести + задача» и панель для `schedule.reschedule_task`; попап неявки (`showNoShowPopup`): при клике «Не пришёл» — окно с кнопками «Пришёл» / «Перенести» / «Перенести + задача» / «Подтвердить неявку» / «Закрыть»; SVG-шарики фоном карточки брони при наличии auto_label `birthday`.
+
+**`src/core/clientAutoLabels.ts`** — день рождения: вместо точного совпадения MM-DD теперь окно [ДР−days_before; ДР+days_after] (по умолчанию 5+5), учёт 29 февраля в невисокосных годах, год-переход через перебор [год−1, год, год+1].
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`** — `ClassesSection`: убрано поле «Срок переноса без права», обновлены подписи правил отмены («списывает сеанс»). `AUTO_LABEL_PARAM_LABELS`: добавлена `birthday` с полями `days_before`/`days_after`.
+
+**Баг фильтра меток**: `crm.ts` — `filterTagId` и `filterAutoLabel` вынесены перед условием `if (ALL_SCAN_SORTS.has(sortBy) || minDays != null)`, теперь добавлены в условие. Фильтр работает на любом порядке сортировки, не только в `ALL_SCAN_SORTS`.
+
 ### 14.12.2026 · task 140.4.2 · Статус на связанные записи; срок переноса N дней
 
 **`kviz/client/src/pages/crm/SchedulePage.tsx`** — контекстное меню «Изменить статус»: теперь шлёт `only_this: false` (ранее `true`), т.е. статус применяется ко всем записям с одним `group_id`.

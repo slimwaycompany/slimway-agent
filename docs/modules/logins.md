@@ -60,6 +60,10 @@
 
 ## Сделано
 
+### 17.12.2026 · ТЗ 158 · Новое право schedule.reschedule_task; переименование reschedule_future
+
+**`src/core/permissions.ts`:** `schedule.reschedule_future` переименован «Переносить на любой день (без задачи)» (ключ не изменён). Добавлено `schedule.reschedule_task` «Переносить на другой день с задачей» (parent `schedule.main`). Выдано пресетам `branch_manager`, `company_manager`, `rop`, `ceo`.
+
 ### 17.12.2026 · ТЗ 157 · Новое право clients.anketa
 
 **`src/core/permissions.ts`:** в блок `clients` добавлено право-действие `clients.anketa` («Отметить анкету», parent: `clients.list`). По умолчанию выдаётся тем, у кого есть «Изменить» клиента.

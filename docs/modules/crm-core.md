@@ -62,6 +62,14 @@
 
 ## Сделано
 
+### 17.12.2026 · ТЗ 158 · Автометка birthday — окно дней; фильтр меток в списке клиентов
+
+**`src/core/clientAutoLabels.ts`:** день рождения теперь проверяет окно [ДР−days_before; ДР+days_after] вместо точного совпадения дня. По умолчанию 5 до + 5 после. Перебирает [год−1, год, год+1] для корректного year-wrap. 29 февраля нормализуется до 28 февраля в невисокосных годах.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`:** `AUTO_LABEL_PARAM_LABELS` — добавлена запись `birthday: { days_before, days_after }`. `ClassesSection` — удалено поле «Срок переноса без права», обновлены подписи («списывает сеанс»).
+
+**Баг `crm.ts` — фильтр меток не работал:** `filterTagId` и `filterAutoLabel` вынесены перед условием вхождения в «all-scan path» и добавлены в него; теперь фильтр работает при любом порядке сортировки.
+
 ### 17.12.2026 · ТЗ 157 · Анкета, договоры, Настройки → Документы
 
 **Сервер (`src/http/docs.ts`, новый файл):** роутер `buildDocsRouter()` — CRUD шаблонов (`crm_doc_templates`, `crm_doc_template_versions`), рендер (`/render/:code`), квитанция (`/render/receipt?sale_id=`), превью (`/sample/:code` GET/POST). Переменные собирает `buildVars()`: загружает `crm_branches`, `crm_clients`, `crm_sales`, `crm_plans`, `crm_installments`. Смонтирован в `mountKvizRoutes`.

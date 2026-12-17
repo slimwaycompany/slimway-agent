@@ -7,6 +7,10 @@
 
 ## Сделано
 
+### 17.12.2026 · ТЗ 158 · Касание next_touch_at из переноса с задачей
+
+**`src/http/crm.ts`:** `POST /schedule/bookings/:id/move-with-task` ставит `next_touch_at = b.date` на последний активный (не `lost`) лид клиента. Право `schedule.reschedule_task`.
+
 ### 14.12.2026 · task 151 · Связать/Создать карточку клиента из заявки
 
 **`src/http/crm.ts`** — экспортирована функция `createCrmClient(input, session)` → `CreateCrmClientResult`; `POST /crm/clients` делегирует ей. При телефонном дубле возвращает `{ ok:false, error:'client_exists', client_id, client_full_name }`.

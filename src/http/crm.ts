@@ -1788,7 +1788,10 @@ export function buildCrmRouter(): Router {
       const { data: adSrcRows } = await supabase.from('crm_ad_sources').select('id,name');
       const adSourceMap = new Map<string,string>((adSrcRows ?? []).map((s: Record<string,unknown>) => [s.id as string, s.name as string]));
 
-      if (ALL_SCAN_SORTS.has(sortBy) || minDays != null) {
+      const filterTagId    = req.query.filter_tag as string | undefined;
+      const filterAutoLabel = req.query.filter_auto_label as string | undefined;
+
+      if (ALL_SCAN_SORTS.has(sortBy) || minDays != null || filterTagId || filterAutoLabel) {
         // ── All-scan path ────────────────────────────────────────────────────
         const { data: allBase } = await (applyFilters(
           supabase.from('crm_clients').select('id,ad_source_id').eq('branch_id', BRANCH_ID).eq('is_deleted', false)
@@ -1807,8 +1810,6 @@ export function buildCrmRouter(): Router {
         const needDeposit = sortBy === 'deposit';
         const needPlan    = sortBy === 'plan' || sortBy === 'sessions';
 
-        // Personal tag pre-filter
-        const filterTagId = req.query.filter_tag as string | undefined;
         const filterFrozen = req.query.filter_frozen === '1';
         let filteredIds = allIds;
         if (filterTagId) {
@@ -1938,7 +1939,6 @@ export function buildCrmRouter(): Router {
         }
 
         // Auto-label filter (post-filter, runs batchAutoLabelsToday for filtered set)
-        const filterAutoLabel = req.query.filter_auto_label as string | undefined;
         if (filterAutoLabel) {
           let extrasForFilter: Map<string, ClientExtraData> | undefined;
           if (filterAutoLabel === 'incomplete_profile' || filterAutoLabel === 'birthday') {
@@ -3791,7 +3791,7 @@ export function buildCrmRouter(): Router {
 
   // ── Settings: classes ─────────────────────────────────────────────────────────
 
-  const CLASSES_KEYS = ['schedule.day_start','schedule.day_end','schedule.reschedule_days','lessons.early_cancel_minutes',
+  const CLASSES_KEYS = ['schedule.day_start','schedule.day_end','lessons.early_cancel_minutes',
     'lessons.late_cancel_burns_session','lessons.no_show_burns_session','lessons.trial_minutes',
     'labels.renewal_sessions_left','kassa.prepay_min_first','kassa.installment_block_days'];
 
@@ -3826,15 +3826,9 @@ export function buildCrmRouter(): Router {
         const v = Number(rsl);
         if (!Number.isInteger(v) || v < 0 || v > 20) { res.status(400).json({ error: 'Порог продления: 0–20' }); return; }
       }
-      const rdays = b['schedule.reschedule_days'];
-      if (rdays !== undefined) {
-        const v = Number(rdays);
-        if (!Number.isInteger(v) || v < 0 || v > 30) { res.status(400).json({ error: 'Срок переноса: 0–30 дней' }); return; }
-      }
       const keyMap: Record<string, unknown> = {
         'schedule.day_start':             ds !== undefined ? ds : undefined,
         'schedule.day_end':               de !== undefined ? de : undefined,
-        'schedule.reschedule_days':       rdays !== undefined ? Number(rdays) : undefined,
         'lessons.early_cancel_minutes':   ecm !== undefined ? Number(ecm) : undefined,
         'lessons.late_cancel_burns_session': b['lessons.late_cancel_burns_session'] !== undefined ? Boolean(b['lessons.late_cancel_burns_session']) : undefined,
         'lessons.no_show_burns_session':  b['lessons.no_show_burns_session'] !== undefined ? Boolean(b['lessons.no_show_burns_session']) : undefined,
@@ -4993,31 +4987,20 @@ export function buildCrmRouter(): Router {
     if (!requirePerm(req, res, 'schedule.book', 'edit', session)) return;
     try {
       const b = req.body as Record<string, unknown>;
-      const todayUTC5 = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Yekaterinburg' }).format(new Date());
+      const fmt = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Yekaterinburg' });
+      const todayUTC5    = fmt.format(new Date());
+      const tomorrowUTC5 = fmt.format(new Date(Date.now() + 86400_000));
       let origDate = todayUTC5;
       if (b.date || b.time) {
         const destDate = String(b.date ?? '');
         const { data: origBk } = await supabase.from('crm_bookings').select('starts_at').eq('id', req.params.id).single();
         origDate = origBk ? String((origBk as Record<string,unknown>).starts_at).slice(0, 10) : todayUTC5;
-        const needsFuture = (destDate && destDate !== todayUTC5) || origDate !== todayUTC5;
+        const isTodayOrTomorrow = (d: string) => d === todayUTC5 || d === tomorrowUTC5;
+        const needsRight = !(isTodayOrTomorrow(destDate || origDate) && isTodayOrTomorrow(origDate));
         const hasRescheduleRight = allow(session, 'schedule.reschedule', 'edit', 'schedule.reschedule_future', 'edit');
-        if (needsFuture && !hasRescheduleRight) {
-          // Enforce configurable window
-          const { data: daySetting } = await supabase.from('crm_settings')
-            .select('value').eq('branch_id', BRANCH_ID).eq('key', 'schedule.reschedule_days').maybeSingle();
-          const maxDays = Number((daySetting as Record<string,unknown> | null)?.value ?? 0);
-          if (maxDays <= 0) {
-            res.status(403).json({ error: 'Перенести на другой день может управляющий. Можно перенести только на сегодня' });
-            return;
-          }
-          const maxDate = new Date(Date.now() + 5 * 3600_000);
-          maxDate.setUTCDate(maxDate.getUTCDate() + maxDays);
-          const maxDateStr = maxDate.toISOString().slice(0, 10);
-          if (destDate > maxDateStr) {
-            const fmt = maxDateStr.split('-').reverse().join('.');
-            res.status(403).json({ error: `Перенос возможен только до ${fmt}. Дальше — у управляющего` });
-            return;
-          }
+        if (needsRight && !hasRescheduleRight) {
+          res.status(403).json({ error: 'На другой день переносит управляющий. Нажмите «Перенести и поставить задачу»' });
+          return;
         }
       }
       const { data, error } = await supabase.rpc('crm_booking_move', { p: { booking_id: req.params.id, date: b.date, time: b.time, device_id: b.device_id ?? null } });
@@ -5061,6 +5044,36 @@ export function buildCrmRouter(): Router {
       const { data, error } = await supabase.from('crm_bookings').update(upd).eq('id', req.params.id).select('id, starts_at').single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       emitLive({ topic: 'schedule', date: String((data as Record<string,unknown>).starts_at ?? '').slice(0, 10) });
+      res.json(data);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.post('/kviz/api/crm/schedule/bookings/:id/move-with-task', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'schedule.reschedule_task', 'edit', session)) return;
+    try {
+      const b = req.body as Record<string, unknown>;
+      if (!b.date || !b.time) { res.status(400).json({ error: 'Укажите дату и время' }); return; }
+      const fmt = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Yekaterinburg' });
+      const origDate = fmt.format(new Date());
+      const { data: origBk } = await supabase.from('crm_bookings').select('starts_at, client_id').eq('id', req.params.id).single();
+      const origDateActual = origBk ? String((origBk as Record<string,unknown>).starts_at).slice(0, 10) : origDate;
+      const clientId = (origBk as Record<string,unknown> | null)?.client_id as string | null;
+      const { data, error } = await supabase.rpc('crm_booking_move', { p: { booking_id: req.params.id, date: b.date, time: b.time, device_id: b.device_id ?? null } });
+      if (error) { res.status(409).json({ error: translateScheduleRpcError(error.message) }); return; }
+      // Set next_touch_at on the client's most recent active lead
+      if (clientId) {
+        const { data: lead } = await supabase.from('crm_leads')
+          .select('id').eq('client_id', clientId).eq('branch_id', BRANCH_ID)
+          .neq('status', 'lost').order('fb_created_at', { ascending: false }).limit(1).maybeSingle();
+        if (lead) {
+          await supabase.from('crm_leads').update({ next_touch_at: b.date }).eq('id', (lead as Record<string,unknown>).id);
+        }
+      }
+      await writeAudit('booking', req.params.id, 'move_with_task', session.display_name);
+      emitLive({ topic: 'schedule', date: origDateActual });
+      const newDate = String(b.date);
+      if (newDate !== origDateActual) emitLive({ topic: 'schedule', date: newDate });
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });

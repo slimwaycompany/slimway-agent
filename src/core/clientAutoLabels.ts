@@ -571,14 +571,26 @@ export async function batchAutoLabelsToday(
       if (extra?.profile_complete === false) pushLabel(labels, dIncompletePrfl);
     }
 
-    // birthday — MM-DD match in UTC+5
+    // birthday — window [ДР−N; ДР+M] in UTC+5
     const dBirthday = defs.get('birthday');
     if (dBirthday) {
       const extra = extras?.get(clientId);
       const bd = extra?.birth_date;
       if (bd) {
-        const todayMD = now.toISOString().slice(5, 10); // MM-DD
-        if (bd.slice(5) === todayMD) pushLabel(labels, dBirthday);
+        const daysBefore = p(dBirthday, 'days_before', 5);
+        const daysAfter  = p(dBirthday, 'days_after',  5);
+        const bdMD       = bd.slice(5); // MM-DD
+        const todayISO   = now.toISOString().slice(0, 10);
+        const yr         = Number(todayISO.slice(0, 4));
+        const todayMs    = Date.UTC(yr, Number(todayISO.slice(5, 7)) - 1, Number(todayISO.slice(8, 10)));
+        for (const y of [yr - 1, yr, yr + 1]) {
+          const isLeap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+          const md = (bdMD === '02-29' && !isLeap) ? '02-28' : bdMD;
+          const bdMs = Date.UTC(y, Number(md.slice(0, 2)) - 1, Number(md.slice(3, 5)));
+          if (todayMs >= bdMs - daysBefore * 86400_000 && todayMs <= bdMs + daysAfter * 86400_000) {
+            pushLabel(labels, dBirthday); break;
+          }
+        }
       }
     }
 

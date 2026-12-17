@@ -5630,6 +5630,7 @@ const AUTO_LABEL_PARAM_LABELS: Record<string, Record<string, string>> = {
   no_visits:     { days: 'Дней без визитов' },
   weight_plateau: { kg: 'Порог разницы кг' },
   irregular:     { per_week: 'Визитов/нед', weeks: 'Недель' },
+  birthday:      { days_before: 'Дней до ДР', days_after: 'Дней после ДР' },
 };
 
 function textOnHexSimple(hex: string): string {
@@ -5668,7 +5669,6 @@ function ClassesSection() {
     e.preventDefault(); setSaving(true); setErr('');
     const fd = new FormData(e.currentTarget);
     const body: Record<string, unknown> = {
-      'schedule.reschedule_days':       Number(fd.get('reschedule_days') ?? 0),
       'lessons.early_cancel_minutes':   Number(fd.get('early_cancel_minutes') || 12) * 60,
       'lessons.late_cancel_burns_session': fd.get('late_cancel_burns_session') === 'on',
       'lessons.no_show_burns_session':  fd.get('no_show_burns_session') === 'on',
@@ -5729,7 +5729,7 @@ function ClassesSection() {
           <div style={S.subTitle}>Правила отмены</div>
           <div style={{ display: 'flex', gap: 16, marginTop: 10, flexWrap: 'wrap' }}>
             <div style={{ flex: 1, minWidth: 160 }}>
-              <label style={S.label}>Ранняя отмена до (ч)</label>
+              <label style={S.label}>Ранняя отмена (не позднее, ч) — сеанс не списывается</label>
               <input style={S.inp} name="early_cancel_minutes" type="number" min={1} max={168} defaultValue={Math.round(Number(v('lessons.early_cancel_minutes', 720)) / 60)} />
             </div>
             <div style={{ flex: 1, minWidth: 160 }}>
@@ -5740,19 +5740,15 @@ function ClassesSection() {
               <label style={S.label}>Порог продления (сеансов)</label>
               <input style={S.inp} name="renewal_sessions_left" type="number" min={0} max={20} defaultValue={v('labels.renewal_sessions_left', 2)} />
             </div>
-            <div style={{ flex: 1, minWidth: 160 }}>
-              <label style={S.label}>Срок переноса без права (дн, 0 = только сегодня)</label>
-              <input style={S.inp} name="reschedule_days" type="number" min={0} max={30} defaultValue={v('schedule.reschedule_days', 0)} />
-            </div>
           </div>
           <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
             <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, cursor: 'pointer' }}>
               <input type="checkbox" name="late_cancel_burns_session" defaultChecked={bool('lessons.late_cancel_burns_session', true)} />
-              Поздняя отмена сжигает сеанс
+              Поздняя отмена списывает сеанс
             </label>
             <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, cursor: 'pointer' }}>
               <input type="checkbox" name="no_show_burns_session" defaultChecked={bool('lessons.no_show_burns_session', false)} />
-              Неявка сжигает сеанс
+              Неявка списывает сеанс
             </label>
           </div>
         </div>
