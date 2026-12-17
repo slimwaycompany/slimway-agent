@@ -25,6 +25,18 @@
 
 ## Сделано
 
+### 17.12.2026 · ТЗ 158.2 · Статус на связку, фильтр автометок по чанкам, шарики ДР в разнобой
+
+**`src/core/clientAutoLabels.ts`:** `batchAutoLabelsToday` полностью переписан с чанкингом 100 ID × 4 параллельных чанка — устраняет обрыв PostgREST из-за длинного URL при `.in()` на ~1000 UUID. Внутри каждого чанка `fetchAllPages` (страницы по 1000 строк). Теперь ошибки запросов выбрасываются как исключения вместо молчаливого возврата пустоты. `batchAutoLabelsForDay` — аналогично: `fetchAllPages` для `crm_bookings.attended` и `crm_visit_history`.
+
+**`src/http/crm.ts`:** `POST /schedule/bookings/:id/status` — `emitLive` теперь для дат ВСЕХ затронутых броней (`booking_ids` из RPC, не только исходной); `POST /schedule/bookings/:id/cancel` — добавлен `only_this: false` в params RPC; `PATCH /schedule/bookings/:id` — если `only_this: false` и есть `group_id`, применяет `note`/`trainer` ко всем некancelled записям группы.
+
+**`kviz/client/src/pages/crm/SchedulePage.tsx`:** «Не пришёл» — статус `no_show` ставится сразу при нажатии (`setNoShow()`), попап появляется после успеха (убран `setStatus('no_show')` из «Подтвердить неявку», кнопка удалена). Сохранение заметки/тренера теперь передаёт `only_this: onlyThis`. Шарики ДР — переведены на новый компонент `BirthdayBalloons`.
+
+**`kviz/client/src/components/BirthdayBalloons.tsx`:** новый компонент. Детерминированные шарики из client_id (FNV-1a + xorshift32): 6–9 штук 14–28 px, rot ±15°, 3 цветовых оттенка от stage_bg (пастельный +12%/base/−12%), строчка, блик. Смещение вправо (bias правый край). `zIndex:0, pointerEvents:none, opacity:0.55`.
+
+**`kviz/client/src/pages/crm/ClientsPage.tsx`:** ошибка `batchAutoLabelsToday` возвращает 500 — `load/loadMore` теперь проверяют `!r.ok` и показывают `toast.error`; шарики ДР переведены на `BirthdayBalloons`.
+
 ### 17.12.2026 · ТЗ 158.1 · Хотфикс: шарики ДР цветом стадии; ДР в расписании
 
 **`kviz/client/src/pages/crm/SchedulePage.tsx`:** шарики ДР переведены с хардкодного `%23b8ece9` на CSS `maskImage`/`WebkitMaskImage` (белые SVG-фигуры как маска) + `background: color-mix(in srgb, var(--card-bg) 82%, #000 18%)` — цвет шариков теперь соответствует цвету стадии карточки, не бирюзовый. Opacity поднята до 0.5.

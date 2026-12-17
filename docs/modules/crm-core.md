@@ -62,6 +62,14 @@
 
 ## Сделано
 
+### 17.12.2026 · ТЗ 158.2 · Фильтр автометок — чанкинг; шарики ДР — новый компонент
+
+**`src/core/clientAutoLabels.ts`:** `batchAutoLabelsToday` полностью переписан — чанки по 100 ID, 4 параллельных чанка, `fetchAllPages` для `crm_bookings.attended` и `crm_visit_history` внутри каждого чанка. Ошибки DB теперь бросают исключение (500) вместо молчаливого возврата пустых результатов. Добавлены хелперы `chunkArray<T>` и `fetchAllPages<T>` (общие для `batchAutoLabelsForDay`). Это устраняет баг фильтра автометок — ранее PostgREST обрывал `.in()` запросы с ~1000 UUID из-за превышения длины URL.
+
+**`kviz/client/src/components/BirthdayBalloons.tsx`:** новый общий компонент. `seededRng(seed)` — FNV-1a + xorshift32 для детерминированного PRNG из client_id. 6–9 шариков 14–28px, rot ±15°, 3 цвета (пастельный ±12% от stage_bg), строчка, блик. Смещение вправо. `opacity: 0.55, zIndex: 0, pointerEvents: none`.
+
+**`kviz/client/src/pages/crm/ClientsPage.tsx`:** `load/loadMore` теперь проверяют `!r.ok` → `toast.error`. Шарики ДР — переведены на `BirthdayBalloons`.
+
 ### 17.12.2026 · ТЗ 158.1 · Хотфикс: фильтр меток из справочника, ДР в авто-метках
 
 **`src/core/clientAutoLabels.ts`:** вынесена `isBirthdayWindow(birthISO, daysBefore, daysAfter, todayISO)` — year-wrap, 29.02→28.02 в невисокосные годы. `batchAutoLabelsToday` использует её. `batchAutoLabelsForDay` добавлен query `crm_clients(id,birth_date)` в Round 1 → `birthDateByClient` map → расчёт метки `birthday` по `b.booking_date`.

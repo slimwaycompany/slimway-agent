@@ -4965,11 +4965,12 @@ export function buildCrmRouter(): Router {
       for (const id of (ids ?? [req.params.id])) {
         await writeAudit('booking', id, `status:${b.status}`, session.display_name);
       }
-      supabase.from('crm_bookings').select('client_id, starts_at').eq('id', req.params.id).maybeSingle().then(r => {
-        const row = r.data as Record<string,unknown> | null;
-        const cid = row?.client_id as string | null;
-        if (cid && ['attended','no_show'].includes(b.status as string)) runAutomation({ clientIds: [cid] }).catch(console.error);
-        emitLive({ topic: 'schedule', date: String(row?.starts_at ?? '').slice(0, 10) });
+      supabase.from('crm_bookings').select('id, client_id, starts_at').in('id', (ids ?? [req.params.id])).then(r => {
+        const rows = (r.data || []) as Record<string,unknown>[];
+        const cids = [...new Set(rows.map(row => row.client_id as string).filter(Boolean))];
+        if (cids.length && ['attended','no_show'].includes(b.status as string)) runAutomation({ clientIds: cids }).catch(console.error);
+        const dates = [...new Set(rows.map(row => String(row.starts_at ?? '').slice(0, 10)).filter(d => d.length === 10))];
+        for (const date of dates) emitLive({ topic: 'schedule', date });
       }, () => {});
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -4981,11 +4982,14 @@ export function buildCrmRouter(): Router {
     try {
       const b = req.body as Record<string, unknown>;
       const forceEarly = Boolean(b.force_early) && session.role === 'admin';
-      const { data, error } = await supabase.rpc('crm_booking_cancel', { p: { booking_id: req.params.id, reason: b.reason, by: session.display_name, force_early: forceEarly } });
+      const { data, error } = await supabase.rpc('crm_booking_cancel', { p: { booking_id: req.params.id, reason: b.reason, by: session.display_name, force_early: forceEarly, only_this: false } });
       if (error) { res.status(409).json({ error: translateScheduleRpcError(error.message) }); return; }
+      const cancelledIds = (data as Record<string,unknown> | null)?.booking_ids as string[] | undefined;
       await writeAudit('booking', req.params.id, 'cancel', session.display_name);
-      supabase.from('crm_bookings').select('starts_at').eq('id', req.params.id).maybeSingle()
-        .then(r => emitLive({ topic: 'schedule', date: String((r.data as Record<string,unknown>|null)?.starts_at ?? '').slice(0, 10) }), () => {});
+      supabase.from('crm_bookings').select('id, starts_at').in('id', (cancelledIds ?? [req.params.id])).then(r => {
+        const dates = [...new Set(((r.data || []) as Record<string,unknown>[]).map(row => String(row.starts_at ?? '').slice(0, 10)).filter(d => d.length === 10))];
+        for (const date of dates) emitLive({ topic: 'schedule', date });
+      }, () => {});
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -5049,10 +5053,22 @@ export function buildCrmRouter(): Router {
       if (b.note    !== undefined) upd.note    = b.note;
       if (b.trainer !== undefined) upd.trainer = b.trainer;
       if (!Object.keys(upd).length) { res.status(400).json({ error: 'Нечего обновлять' }); return; }
-      const { data, error } = await supabase.from('crm_bookings').update(upd).eq('id', req.params.id).select('id, starts_at').single();
-      if (error) { res.status(500).json({ error: error.message }); return; }
-      emitLive({ topic: 'schedule', date: String((data as Record<string,unknown>).starts_at ?? '').slice(0, 10) });
-      res.json(data);
+      const onlyThis = Boolean(b.only_this);
+      const { data: bk } = await supabase.from('crm_bookings').select('group_id, starts_at').eq('id', req.params.id).single();
+      const groupId = (bk as Record<string,unknown> | null)?.group_id as string | null;
+      const bkDate  = String((bk as Record<string,unknown> | null)?.starts_at ?? '').slice(0, 10);
+      let bookingIds = [req.params.id];
+      if (!onlyThis && groupId) {
+        const { data: grp } = await supabase.from('crm_bookings')
+          .select('id').eq('group_id', groupId).not('status', 'in', '("cancelled","late_cancel")');
+        if (grp?.length) bookingIds = (grp as { id: string }[]).map(bx => bx.id);
+      }
+      for (const bid of bookingIds) {
+        const { error } = await supabase.from('crm_bookings').update(upd).eq('id', bid);
+        if (error) { res.status(500).json({ error: error.message }); return; }
+      }
+      emitLive({ topic: 'schedule', date: bkDate });
+      res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

@@ -30,6 +30,34 @@ type LabelDef = {
 function nowUTC5(): Date { return new Date(Date.now() + 5 * 3600_000); }
 function daysDiff(from: Date, to: Date): number { return (to.getTime() - from.getTime()) / 86_400_000; }
 
+function chunkArray<T>(arr: T[], n: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n));
+  return out;
+}
+
+// Fetches all PostgREST rows via range pagination (default limit=1000)
+async function fetchAllPages<T>(
+  makeQ: (from: number, to: number) => Promise<{ data: T[] | null; error: { message: string } | null }>,
+  label: string
+): Promise<T[]> {
+  const rows: T[] = [];
+  let from = 0;
+  const PAGE = 1000;
+  for (;;) {
+    const { data, error } = await makeQ(from, from + PAGE - 1);
+    if (error) {
+      console.error(`[autoLabels] ${label}: ${error.message}`);
+      throw new Error(`[autoLabels] ${label}: ${error.message}`);
+    }
+    if (!data || data.length === 0) break;
+    rows.push(...data);
+    if (data.length < PAGE) break;
+    from += PAGE;
+  }
+  return rows;
+}
+
 async function loadDefs(): Promise<Map<string, LabelDef>> {
   const { data } = await supabase.from('crm_client_auto_labels')
     .select('code,name,short_name,color,sort,params,emoji,card_style,description,appear_text,disappear_text')
@@ -77,13 +105,18 @@ export async function batchAutoLabelsForDay(
   const installmentBlockDays = blockDaysRow ? Number((blockDaysRow as Record<string,unknown>).value ?? 3) : 3;
   const installmentCutoff = new Date(Date.now() - installmentBlockDays * 86400_000).toISOString().slice(0, 10);
 
-  // Round 1: parallel queries
-  const [attendedRes, histRes, plansRes, bodyClientsRes, bookedItemsRes, debtSalesRes, overdueInstallRes, birthRes] = await Promise.all([
-    supabase.from('crm_bookings')
-      .select('client_id,client_plan_id,starts_at')
-      .eq('branch_id', BRANCH_ID).eq('status', 'attended').in('client_id', clientIds),
-    supabase.from('crm_visit_history')
-      .select('client_id,visit_at').eq('status', 'attended').in('client_id', clientIds),
+  // Round 1: parallel queries (attended/history use pagination to bypass PostgREST 1000-row limit)
+  const [attendedData, histData, plansRes, bodyClientsRes, bookedItemsRes, debtSalesRes, overdueInstallRes, birthRes] = await Promise.all([
+    fetchAllPages<Record<string,unknown>>(
+      (f, t) => supabase.from('crm_bookings').select('client_id,client_plan_id,starts_at')
+        .eq('branch_id', BRANCH_ID).eq('status', 'attended').in('client_id', clientIds).range(f, t) as any,
+      'forDay.bookings.attended'
+    ).then(data => ({ data, error: null })),
+    fetchAllPages<Record<string,unknown>>(
+      (f, t) => supabase.from('crm_visit_history').select('client_id,visit_at')
+        .eq('status', 'attended').in('client_id', clientIds).range(f, t) as any,
+      'forDay.visit_history'
+    ).then(data => ({ data, error: null })),
     supabase.from('crm_client_plans')
       .select('id,client_id,plan_id,status,sessions_left,valid_until,extra_until,activated_at')
       .in('client_id', clientIds).in('status', ['active', 'not_activated']),
@@ -99,6 +132,8 @@ export async function batchAutoLabelsForDay(
     supabase.from('crm_installments').select('client_id').in('status', ['pending', 'partial']).lt('due_date', installmentCutoff).in('client_id', clientIds),
     supabase.from('crm_clients').select('id,birth_date').in('id', clientIds),
   ]);
+  const attendedRes = { data: attendedData.data, error: attendedData.error };
+  const histRes     = { data: histData.data,     error: histData.error };
 
   // Build maps from Round 1
   const attendedTsByClient = new Map<string, string[]>();
@@ -411,269 +446,281 @@ export async function batchAutoLabelsToday(
   if (defs.size === 0) return result;
 
   const now = nowUTC5();
-
   const todayIso = now.toISOString().slice(0, 10);
   const { data: blockDaysRowT } = await supabase.from('crm_settings').select('value').eq('key', 'kassa.installment_block_days').maybeSingle();
   const installmentBlockDaysT = blockDaysRowT ? Number((blockDaysRowT as Record<string,unknown>).value ?? 3) : 3;
   const installmentCutoffT = new Date(Date.now() - installmentBlockDaysT * 86400_000).toISOString().slice(0, 10);
 
-  const [attendedRes, histRes, plansRes, bodyClientsRes, payNeededRes, debtSalesResT, overdueInstallResT] = await Promise.all([
-    supabase.from('crm_bookings')
-      .select('client_id,client_plan_id,starts_at')
-      .eq('branch_id', BRANCH_ID).eq('status', 'attended').in('client_id', clientIds),
-    supabase.from('crm_visit_history')
-      .select('client_id,visit_at').eq('status', 'attended').in('client_id', clientIds),
-    supabase.from('crm_client_plans')
-      .select('id,client_id,plan_id,status,sessions_left,valid_until,extra_until,activated_at')
-      .in('client_id', clientIds).in('status', ['active', 'not_activated']),
-    supabase.from('body_clients').select('id,crm_client_id,phone_digits')
-      .in('crm_client_id', clientIds).not('crm_client_id', 'is', null),
-    supabase.from('crm_bookings')
-      .select('client_id')
-      .eq('branch_id', BRANCH_ID)
-      .in('status', ['booked', 'confirmed'])
-      .is('client_plan_id', null)
-      .neq('kind', 'free')
-      .gte('starts_at', todayIso)
-      .in('client_id', clientIds),
-    supabase.from('crm_sales').select('client_id').eq('branch_id', BRANCH_ID).gt('debt_amount', 0).in('client_id', clientIds),
-    supabase.from('crm_installments').select('client_id').in('status', ['pending', 'partial']).lt('due_date', installmentCutoffT).in('client_id', clientIds),
-  ]);
+  const chunks = chunkArray(clientIds, 100);
 
-  const visitsByClient = new Map<string, string[]>();
-  for (const b of (attendedRes.data || []) as Record<string,unknown>[]) {
-    const cid = b.client_id as string;
-    if (!visitsByClient.has(cid)) visitsByClient.set(cid, []);
-    visitsByClient.get(cid)!.push(b.starts_at as string);
-  }
-  for (const v of (histRes.data || []) as Record<string,unknown>[]) {
-    const cid = v.client_id as string;
-    if (!visitsByClient.has(cid)) visitsByClient.set(cid, []);
-    visitsByClient.get(cid)!.push(v.visit_at as string);
-  }
+  async function processChunk(chunk: string[]): Promise<void> {
+    const [attendedData, histData] = await Promise.all([
+      fetchAllPages<Record<string,unknown>>(
+        (f, t) => supabase.from('crm_bookings').select('client_id,client_plan_id,starts_at')
+          .eq('branch_id', BRANCH_ID).eq('status', 'attended').in('client_id', chunk).range(f, t) as any,
+        'today.bookings.attended'
+      ),
+      fetchAllPages<Record<string,unknown>>(
+        (f, t) => supabase.from('crm_visit_history').select('client_id,visit_at')
+          .eq('status', 'attended').in('client_id', chunk).range(f, t) as any,
+        'today.visit_history'
+      ),
+    ]);
 
-  const plansByClient = new Map<string, Record<string,unknown>[]>();
-  for (const p of (plansRes.data || []) as Record<string,unknown>[]) {
-    const cid = p.client_id as string;
-    if (!plansByClient.has(cid)) plansByClient.set(cid, []);
-    plansByClient.get(cid)!.push(p);
-  }
+    const [plansRes, bodyClientsRes, payNeededRes, debtSalesResT, overdueInstallResT] = await Promise.all([
+      supabase.from('crm_client_plans')
+        .select('id,client_id,plan_id,status,sessions_left,valid_until,extra_until,activated_at')
+        .in('client_id', chunk).in('status', ['active', 'not_activated']),
+      supabase.from('body_clients').select('id,crm_client_id,phone_digits')
+        .in('crm_client_id', chunk).not('crm_client_id', 'is', null),
+      supabase.from('crm_bookings')
+        .select('client_id')
+        .eq('branch_id', BRANCH_ID)
+        .in('status', ['booked', 'confirmed'])
+        .is('client_plan_id', null)
+        .neq('kind', 'free')
+        .gte('starts_at', todayIso)
+        .in('client_id', chunk),
+      supabase.from('crm_sales').select('client_id').eq('branch_id', BRANCH_ID).gt('debt_amount', 0).in('client_id', chunk),
+      supabase.from('crm_installments').select('client_id').in('status', ['pending', 'partial']).lt('due_date', installmentCutoffT).in('client_id', chunk),
+    ]);
 
-  const bodyClientByClient = new Map<string, Record<string,unknown>>();
-  const bodyClientIds: string[] = [];
-  const phoneDigitsList: string[] = [];
-  for (const bc of (bodyClientsRes.data || []) as Record<string,unknown>[]) {
-    if (!bc.crm_client_id) continue;
-    bodyClientByClient.set(bc.crm_client_id as string, bc);
-    bodyClientIds.push(bc.id as string);
-    if (bc.phone_digits) phoneDigitsList.push(bc.phone_digits as string);
-  }
+    if (plansRes.error) throw new Error(`[autoLabels] today.plans: ${plansRes.error.message}`);
+    if (bodyClientsRes.error) throw new Error(`[autoLabels] today.bodyClients: ${bodyClientsRes.error.message}`);
+    if (payNeededRes.error) throw new Error(`[autoLabels] today.payNeeded: ${payNeededRes.error.message}`);
+    if (debtSalesResT.error) throw new Error(`[autoLabels] today.debtSales: ${debtSalesResT.error.message}`);
+    if (overdueInstallResT.error) throw new Error(`[autoLabels] today.overdueInstall: ${overdueInstallResT.error.message}`);
 
-  const payNeededSet = new Set<string>(
-    ((payNeededRes.data || []) as Record<string,unknown>[]).map(r => r.client_id as string)
-  );
+    const visitsByClient = new Map<string, string[]>();
+    for (const b of attendedData) {
+      const cid = b.client_id as string;
+      if (!visitsByClient.has(cid)) visitsByClient.set(cid, []);
+      visitsByClient.get(cid)!.push(b.starts_at as string);
+    }
+    for (const v of histData) {
+      const cid = v.client_id as string;
+      if (!visitsByClient.has(cid)) visitsByClient.set(cid, []);
+      visitsByClient.get(cid)!.push(v.visit_at as string);
+    }
 
-  const debtClientSetT = new Set<string>(
-    ((debtSalesResT.data || []) as Record<string,unknown>[]).map(r => r.client_id as string)
-  );
-  const overdueInstallClientSetT = new Set<string>(
-    ((overdueInstallResT.data || []) as Record<string,unknown>[]).map(r => r.client_id as string)
-  );
+    const plansByClient = new Map<string, Record<string,unknown>[]>();
+    for (const pl of (plansRes.data || []) as Record<string,unknown>[]) {
+      const cid = pl.client_id as string;
+      if (!plansByClient.has(cid)) plansByClient.set(cid, []);
+      plansByClient.get(cid)!.push(pl);
+    }
 
-  const clientPlanIds = [...new Set((plansRes.data || []).map((p: Record<string,unknown>) => p.plan_id as string).filter(Boolean))];
+    const bodyClientByClient = new Map<string, Record<string,unknown>>();
+    const bodyClientIds: string[] = [];
+    const phoneDigitsList: string[] = [];
+    for (const bc of (bodyClientsRes.data || []) as Record<string,unknown>[]) {
+      if (!bc.crm_client_id) continue;
+      bodyClientByClient.set(bc.crm_client_id as string, bc);
+      bodyClientIds.push(bc.id as string);
+      if (bc.phone_digits) phoneDigitsList.push(bc.phone_digits as string);
+    }
 
-  const [inbodyRes, bodyMeasRes, crmPlansRes] = await Promise.all([
-    phoneDigitsList.length
-      ? supabase.from('inbody_tests').select('phone_digits,tested_at,weight')
-          .in('phone_digits', phoneDigitsList).order('tested_at', { ascending: false })
-      : Promise.resolve({ data: [] as Record<string,unknown>[] }),
-    bodyClientIds.length
-      ? supabase.from('body_measurements').select('client_id,measured_at')
-          .in('client_id', bodyClientIds).order('measured_at', { ascending: false })
-      : Promise.resolve({ data: [] as Record<string,unknown>[] }),
-    clientPlanIds.length
-      ? supabase.from('crm_plans').select('id,validity_days').in('id', clientPlanIds)
-      : Promise.resolve({ data: [] as Record<string,unknown>[] }),
-  ]);
+    const payNeededSet = new Set<string>(
+      ((payNeededRes.data || []) as Record<string,unknown>[]).map(r => r.client_id as string)
+    );
+    const debtClientSetT = new Set<string>(
+      ((debtSalesResT.data || []) as Record<string,unknown>[]).map(r => r.client_id as string)
+    );
+    const overdueInstallClientSetT = new Set<string>(
+      ((overdueInstallResT.data || []) as Record<string,unknown>[]).map(r => r.client_id as string)
+    );
 
-  const inbodyByPhone = new Map<string, { tested_at: string; weight: number | null }[]>();
-  for (const t of (inbodyRes.data || []) as Record<string,unknown>[]) {
-    const ph = t.phone_digits as string;
-    if (!inbodyByPhone.has(ph)) inbodyByPhone.set(ph, []);
-    inbodyByPhone.get(ph)!.push({ tested_at: t.tested_at as string, weight: t.weight as number | null });
-  }
-  const bodyMeasByBodyClient = new Map<string, string[]>();
-  for (const m of (bodyMeasRes.data || []) as Record<string,unknown>[]) {
-    const cid = m.client_id as string;
-    if (!bodyMeasByBodyClient.has(cid)) bodyMeasByBodyClient.set(cid, []);
-    bodyMeasByBodyClient.get(cid)!.push(m.measured_at as string);
-  }
-  const validityDaysById = new Map<string, number | null>();
-  for (const p of (crmPlansRes.data || []) as Record<string,unknown>[]) {
-    validityDaysById.set(p.id as string, (p.validity_days as number | null) ?? null);
-  }
+    const clientPlanIds = [...new Set((plansRes.data || []).map((pl: Record<string,unknown>) => pl.plan_id as string).filter(Boolean))];
 
-  for (const clientId of clientIds) {
-    const labels: AutoLabelResult[] = [];
-    const bodyClient  = bodyClientByClient.get(clientId);
-    const bodyClId    = bodyClient?.id as string | undefined;
-    const phoneDig    = bodyClient?.phone_digits as string | undefined;
-    const clientPlans = plansByClient.get(clientId) || [];
-    const visits      = visitsByClient.get(clientId) || [];
+    const [inbodyRes, bodyMeasRes, crmPlansRes] = await Promise.all([
+      phoneDigitsList.length
+        ? supabase.from('inbody_tests').select('phone_digits,tested_at,weight')
+            .in('phone_digits', phoneDigitsList).order('tested_at', { ascending: false })
+        : Promise.resolve({ data: [] as Record<string,unknown>[], error: null }),
+      bodyClientIds.length
+        ? supabase.from('body_measurements').select('client_id,measured_at')
+            .in('client_id', bodyClientIds).order('measured_at', { ascending: false })
+        : Promise.resolve({ data: [] as Record<string,unknown>[], error: null }),
+      clientPlanIds.length
+        ? supabase.from('crm_plans').select('id,validity_days').in('id', clientPlanIds)
+        : Promise.resolve({ data: [] as Record<string,unknown>[], error: null }),
+    ]);
 
-    const dNew = defs.get('new_client');
-    if (dNew && visits.length < p(dNew, 'visits', 3)) pushLabel(labels, dNew);
+    if (inbodyRes.error) throw new Error(`[autoLabels] today.inbody: ${inbodyRes.error.message}`);
+    if (bodyMeasRes.error) throw new Error(`[autoLabels] today.bodyMeas: ${bodyMeasRes.error.message}`);
+    if (crmPlansRes.error) throw new Error(`[autoLabels] today.crmPlans: ${crmPlansRes.error.message}`);
 
-    const dEnding = defs.get('plan_ending');
-    if (dEnding && clientPlans.length > 0) {
-      for (const plan of clientPlans) {
-        const sessLeft = (plan.sessions_left as number | null) ?? null;
-        let ending = sessLeft !== null && sessLeft <= p(dEnding, 'sessions', 2);
-        if (!ending) {
-          const expiry = (plan.extra_until ?? plan.valid_until) as string | null;
-          if (expiry) ending = daysDiff(now, new Date(expiry + 'T00:00:00+05:00')) <= p(dEnding, 'days', 7);
+    const inbodyByPhone = new Map<string, { tested_at: string; weight: number | null }[]>();
+    for (const t of (inbodyRes.data || []) as Record<string,unknown>[]) {
+      const ph = t.phone_digits as string;
+      if (!inbodyByPhone.has(ph)) inbodyByPhone.set(ph, []);
+      inbodyByPhone.get(ph)!.push({ tested_at: t.tested_at as string, weight: t.weight as number | null });
+    }
+    const bodyMeasByBodyClient = new Map<string, string[]>();
+    for (const m of (bodyMeasRes.data || []) as Record<string,unknown>[]) {
+      const cid = m.client_id as string;
+      if (!bodyMeasByBodyClient.has(cid)) bodyMeasByBodyClient.set(cid, []);
+      bodyMeasByBodyClient.get(cid)!.push(m.measured_at as string);
+    }
+    const validityDaysById = new Map<string, number | null>();
+    for (const pl of (crmPlansRes.data || []) as Record<string,unknown>[]) {
+      validityDaysById.set(pl.id as string, (pl.validity_days as number | null) ?? null);
+    }
+
+    for (const clientId of chunk) {
+      const labels: AutoLabelResult[] = [];
+      const bodyClient  = bodyClientByClient.get(clientId);
+      const bodyClId    = bodyClient?.id as string | undefined;
+      const phoneDig    = bodyClient?.phone_digits as string | undefined;
+      const clientPlans = plansByClient.get(clientId) || [];
+      const visits      = visitsByClient.get(clientId) || [];
+
+      const dNew = defs.get('new_client');
+      if (dNew && visits.length < p(dNew, 'visits', 3)) pushLabel(labels, dNew);
+
+      const dEnding = defs.get('plan_ending');
+      if (dEnding && clientPlans.length > 0) {
+        for (const plan of clientPlans) {
+          const sessLeft = (plan.sessions_left as number | null) ?? null;
+          let ending = sessLeft !== null && sessLeft <= p(dEnding, 'sessions', 2);
+          if (!ending) {
+            const expiry = (plan.extra_until ?? plan.valid_until) as string | null;
+            if (expiry) ending = daysDiff(now, new Date(expiry + 'T00:00:00+05:00')) <= p(dEnding, 'days', 7);
+          }
+          if (ending) { pushLabel(labels, dEnding); break; }
         }
-        if (ending) { pushLabel(labels, dEnding); break; }
       }
-    }
 
-    const dEnded = defs.get('plan_ended');
-    if (dEnded && clientPlans.length > 0 && !clientPlans.some(p => ((p.sessions_left as number | null) ?? 0) > 0))
-      pushLabel(labels, dEnded);
+      const dEnded = defs.get('plan_ended');
+      if (dEnded && clientPlans.length > 0 && !clientPlans.some(pl => ((pl.sessions_left as number | null) ?? 0) > 0))
+        pushLabel(labels, dEnded);
 
-    const dNoVisits = defs.get('no_visits');
-    if (dNoVisits && clientPlans.some(p => p.status === 'active')) {
-      const lastTs = visits.length > 0 ? [...visits].sort().pop() : null;
-      const daysAgo = lastTs ? daysDiff(new Date(lastTs), now) : Infinity;
-      if (daysAgo > p(dNoVisits, 'days', 7)) pushLabel(labels, dNoVisits);
-    }
+      const dNoVisits = defs.get('no_visits');
+      if (dNoVisits && clientPlans.some(pl => pl.status === 'active')) {
+        const lastTs = visits.length > 0 ? [...visits].sort().pop() : null;
+        const daysAgo = lastTs ? daysDiff(new Date(lastTs), now) : Infinity;
+        if (daysAgo > p(dNoVisits, 'days', 7)) pushLabel(labels, dNoVisits);
+      }
 
-    const dInbody = defs.get('measure_inbody');
-    if (dInbody && bodyClient && phoneDig) {
-      const tests = inbodyByPhone.get(phoneDig) || [];
-      const need = tests.length === 0 || daysDiff(new Date(tests[0].tested_at), now) >= p(dInbody, 'days', 7);
-      if (need) pushLabel(labels, dInbody);
-    }
+      const dInbody = defs.get('measure_inbody');
+      if (dInbody && bodyClient && phoneDig) {
+        const tests = inbodyByPhone.get(phoneDig) || [];
+        const need = tests.length === 0 || daysDiff(new Date(tests[0].tested_at), now) >= p(dInbody, 'days', 7);
+        if (need) pushLabel(labels, dInbody);
+      }
 
-    const dBody = defs.get('measure_body');
-    if (dBody && bodyClient && bodyClId && clientPlans.length > 0) {
-      const hasLongPlan = clientPlans.some(cp => {
-        const vd = cp.plan_id ? (validityDaysById.get(cp.plan_id as string) ?? null) : null;
-        return vd !== null && vd >= p(dBody, 'min_plan_days', 31);
-      });
-      if (hasLongPlan) {
+      const dBody = defs.get('measure_body');
+      if (dBody && bodyClient && bodyClId && clientPlans.length > 0) {
+        const hasLongPlan = clientPlans.some(cp => {
+          const vd = cp.plan_id ? (validityDaysById.get(cp.plan_id as string) ?? null) : null;
+          return vd !== null && vd >= p(dBody, 'min_plan_days', 31);
+        });
+        if (hasLongPlan) {
+          const meas = bodyMeasByBodyClient.get(bodyClId) || [];
+          const need = meas.length === 0 || daysDiff(new Date(meas[0]), now) >= p(dBody, 'days', 30);
+          if (need) pushLabel(labels, dBody);
+        }
+      }
+
+      const dPlateau = defs.get('weight_plateau');
+      if (dPlateau && phoneDig) {
+        const tests = inbodyByPhone.get(phoneDig) || [];
+        if (tests.length >= 2 && tests[0].weight !== null && tests[1].weight !== null) {
+          if (Math.abs(tests[0].weight - tests[1].weight) < p(dPlateau, 'kg', 0.3))
+            pushLabel(labels, dPlateau);
+        }
+      }
+
+      const dIrr = defs.get('irregular');
+      if (dIrr) {
+        const perWeek = p(dIrr, 'per_week', 2);
+        const weeks   = p(dIrr, 'weeks', 2);
+        const windowMs = weeks * 7 * 86_400_000;
+        const hasOld = clientPlans.some(pl =>
+          pl.status === 'active' && pl.activated_at &&
+          daysDiff(new Date(pl.activated_at as string), now) >= weeks * 7
+        );
+        if (hasOld) {
+          const windowStart = new Date(now.getTime() - windowMs).toISOString();
+          const recentCount = visits.filter(ts => ts >= windowStart).length;
+          if (recentCount < perWeek * weeks) pushLabel(labels, dIrr);
+        }
+      }
+
+      const dIncompletePrfl = defs.get('incomplete_profile');
+      if (dIncompletePrfl) {
+        const extra = extras?.get(clientId);
+        if (extra?.profile_complete === false) pushLabel(labels, dIncompletePrfl);
+      }
+
+      const dBirthday = defs.get('birthday');
+      if (dBirthday) {
+        const extra = extras?.get(clientId);
+        const bd = extra?.birth_date;
+        if (bd) {
+          const daysBefore = p(dBirthday, 'days_before', 5);
+          const daysAfter  = p(dBirthday, 'days_after',  5);
+          if (isBirthdayWindow(bd, daysBefore, daysAfter, now.toISOString().slice(0, 10)))
+            pushLabel(labels, dBirthday);
+        }
+      }
+
+      const dPayNeeded = defs.get('payment_needed');
+      if (dPayNeeded && payNeededSet.has(clientId)) pushLabel(labels, dPayNeeded);
+
+      const dRenewal = defs.get('renewal_talk');
+      if (dRenewal && clientPlans.length > 0) {
+        for (const plan of clientPlans) {
+          const sessLeft = (plan.sessions_left as number | null) ?? 0;
+          if (sessLeft <= p(dRenewal, 'sessions_left', 4)) { pushLabel(labels, dRenewal); break; }
+        }
+      }
+
+      const dWeightStuck = defs.get('weight_stuck');
+      if (dWeightStuck && phoneDig) {
+        const tests = inbodyByPhone.get(phoneDig) || [];
+        if (tests.length >= 2 && tests[0].weight !== null && tests[1].weight !== null) {
+          const diff = tests[1].weight - tests[0].weight;
+          if (diff < p(dWeightStuck, 'grams', 300) / 1000) pushLabel(labels, dWeightStuck);
+        }
+      }
+
+      const dInbodyDue = defs.get('inbody_due');
+      if (dInbodyDue && phoneDig) {
+        const tests = inbodyByPhone.get(phoneDig) || [];
+        const need = tests.length === 0 || daysDiff(new Date(tests[0].tested_at), now) >= p(dInbodyDue, 'days', 7);
+        if (need) pushLabel(labels, dInbodyDue);
+      }
+
+      const dBodyDue = defs.get('body_due');
+      if (dBodyDue && bodyClId) {
         const meas = bodyMeasByBodyClient.get(bodyClId) || [];
-        const need = meas.length === 0 || daysDiff(new Date(meas[0]), now) >= p(dBody, 'days', 30);
-        if (need) pushLabel(labels, dBody);
+        const need = meas.length === 0 || daysDiff(new Date(meas[0]), now) >= p(dBodyDue, 'days', 7);
+        if (need) pushLabel(labels, dBodyDue);
       }
-    }
 
-    const dPlateau = defs.get('weight_plateau');
-    if (dPlateau && phoneDig) {
-      const tests = inbodyByPhone.get(phoneDig) || [];
-      if (tests.length >= 2 && tests[0].weight !== null && tests[1].weight !== null) {
-        if (Math.abs(tests[0].weight - tests[1].weight) < p(dPlateau, 'kg', 0.3))
-          pushLabel(labels, dPlateau);
+      const dRareVisits = defs.get('rare_visits');
+      if (dRareVisits && clientPlans.some(cp => cp.status === 'active')) {
+        const weekAgo = new Date(now.getTime() - 7 * 86_400_000).toISOString();
+        const recentCount = visits.filter(ts => ts >= weekAgo).length;
+        if (recentCount <= p(dRareVisits, 'per_week', 1)) pushLabel(labels, dRareVisits);
       }
+
+      // review_ask and partial_paid not applicable in "today" mode (per-booking only)
+
+      const dDebtT = defs.get('debt');
+      if (dDebtT && debtClientSetT.has(clientId)) pushLabel(labels, dDebtT);
+
+      const dOverdueT = defs.get('payment_overdue');
+      if (dOverdueT && overdueInstallClientSetT.has(clientId)) pushLabel(labels, dOverdueT);
+
+      labels.sort((a, z) => a.sort - z.sort);
+      result.set(clientId, labels);
     }
+  }
 
-    const dIrr = defs.get('irregular');
-    if (dIrr) {
-      const perWeek = p(dIrr, 'per_week', 2);
-      const weeks   = p(dIrr, 'weeks', 2);
-      const windowMs = weeks * 7 * 86_400_000;
-      const hasOld = clientPlans.some(p =>
-        p.status === 'active' && p.activated_at &&
-        daysDiff(new Date(p.activated_at as string), now) >= weeks * 7
-      );
-      if (hasOld) {
-        const windowStart = new Date(now.getTime() - windowMs).toISOString();
-        const recentCount = visits.filter(ts => ts >= windowStart).length;
-        if (recentCount < perWeek * weeks) pushLabel(labels, dIrr);
-      }
-    }
-
-    // incomplete_profile
-    const dIncompletePrfl = defs.get('incomplete_profile');
-    if (dIncompletePrfl) {
-      const extra = extras?.get(clientId);
-      if (extra?.profile_complete === false) pushLabel(labels, dIncompletePrfl);
-    }
-
-    // birthday — window [ДР−N; ДР+M] in UTC+5
-    const dBirthday = defs.get('birthday');
-    if (dBirthday) {
-      const extra = extras?.get(clientId);
-      const bd = extra?.birth_date;
-      if (bd) {
-        const daysBefore = p(dBirthday, 'days_before', 5);
-        const daysAfter  = p(dBirthday, 'days_after',  5);
-        if (isBirthdayWindow(bd, daysBefore, daysAfter, now.toISOString().slice(0, 10)))
-          pushLabel(labels, dBirthday);
-      }
-    }
-
-    // payment_needed: has future booking without plan
-    const dPayNeeded = defs.get('payment_needed');
-    if (dPayNeeded && payNeededSet.has(clientId)) pushLabel(labels, dPayNeeded);
-
-    // ── New v2 labels ────────────────────────────────────────────────────
-
-    // renewal_talk: active plan with ≤ sessions_left sessions
-    const dRenewal = defs.get('renewal_talk');
-    if (dRenewal && clientPlans.length > 0) {
-      for (const plan of clientPlans) {
-        const sessLeft = (plan.sessions_left as number | null) ?? 0;
-        if (sessLeft <= p(dRenewal, 'sessions_left', 4)) { pushLabel(labels, dRenewal); break; }
-      }
-    }
-
-    // weight_stuck: last two InBody weight diff < params.grams decrease
-    const dWeightStuck = defs.get('weight_stuck');
-    if (dWeightStuck && phoneDig) {
-      const tests = inbodyByPhone.get(phoneDig) || [];
-      if (tests.length >= 2 && tests[0].weight !== null && tests[1].weight !== null) {
-        const diff = tests[1].weight - tests[0].weight;
-        if (diff < p(dWeightStuck, 'grams', 300) / 1000) pushLabel(labels, dWeightStuck);
-      }
-    }
-
-    // inbody_due: ≥ days since last InBody
-    const dInbodyDue = defs.get('inbody_due');
-    if (dInbodyDue && phoneDig) {
-      const tests = inbodyByPhone.get(phoneDig) || [];
-      const need = tests.length === 0 || daysDiff(new Date(tests[0].tested_at), now) >= p(dInbodyDue, 'days', 7);
-      if (need) pushLabel(labels, dInbodyDue);
-    }
-
-    // body_due: ≥ days since last body measurement
-    const dBodyDue = defs.get('body_due');
-    if (dBodyDue && bodyClId) {
-      const meas = bodyMeasByBodyClient.get(bodyClId) || [];
-      const need = meas.length === 0 || daysDiff(new Date(meas[0]), now) >= p(dBodyDue, 'days', 7);
-      if (need) pushLabel(labels, dBodyDue);
-    }
-
-    // rare_visits: ≤ per_week visits in last 7 days with active plan
-    const dRareVisits = defs.get('rare_visits');
-    if (dRareVisits && clientPlans.some(cp => cp.status === 'active')) {
-      const weekAgo = new Date(now.getTime() - 7 * 86_400_000).toISOString();
-      const recentCount = visits.filter(ts => ts >= weekAgo).length;
-      if (recentCount <= p(dRareVisits, 'per_week', 1)) pushLabel(labels, dRareVisits);
-    }
-
-    // review_ask and partial_paid not applicable in "today" mode (per-booking only)
-
-    // debt: client has sales with unpaid balance
-    const dDebtT = defs.get('debt');
-    if (dDebtT && debtClientSetT.has(clientId)) pushLabel(labels, dDebtT);
-
-    // payment_overdue: client has overdue installment
-    const dOverdueT = defs.get('payment_overdue');
-    if (dOverdueT && overdueInstallClientSetT.has(clientId)) pushLabel(labels, dOverdueT);
-
-    labels.sort((a, z) => a.sort - z.sort);
-    result.set(clientId, labels);
+  for (let i = 0; i < chunks.length; i += 4) {
+    await Promise.all(chunks.slice(i, i + 4).map(processChunk));
   }
 
   return result;

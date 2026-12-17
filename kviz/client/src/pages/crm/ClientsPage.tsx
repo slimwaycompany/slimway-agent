@@ -10,6 +10,7 @@ import { usePerm } from '../../lib/permContext';
 import { formatPlanRestriction } from '../../lib/planRestriction';
 import PlanWindow from './PlanWindow';
 import { useLive } from '../../lib/live';
+import { BirthdayBalloons } from '../../components/BirthdayBalloons';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -1012,15 +1013,7 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
 
               {/* ФИО + phone header with optional birthday balloons */}
               <div style={{ position: 'relative', overflow: 'hidden', borderRadius: 8, marginBottom: 2 }}>
-                {hasBirthdayLabel && (
-                  <div style={{ position: 'absolute', inset: 0,
-                    background: 'color-mix(in srgb, var(--primary) 15%, transparent)',
-                    maskImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='56'%3E%3Cellipse cx='22' cy='20' rx='10' ry='13' fill='white'/%3E%3Cpolygon points='18,33 22,33 20,38' fill='white'/%3E%3Crect x='19.5' y='38' width='1' height='12' fill='white'/%3E%3C/svg%3E\")",
-                    WebkitMaskImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='56'%3E%3Cellipse cx='22' cy='20' rx='10' ry='13' fill='white'/%3E%3Cpolygon points='18,33 22,33 20,38' fill='white'/%3E%3Crect x='19.5' y='38' width='1' height='12' fill='white'/%3E%3C/svg%3E\")",
-                    maskRepeat: 'repeat', WebkitMaskRepeat: 'repeat',
-                    maskSize: '44px 56px', WebkitMaskSize: '44px 56px',
-                    opacity: 0.6, pointerEvents: 'none', zIndex: 0 } as React.CSSProperties} />
-                )}
+                {hasBirthdayLabel && <BirthdayBalloons seed={client.id} bg="#02BDB6" />}
 
                 {/* ФИО */}
                 <div style={{ marginBottom: 8, paddingRight: 28, position: 'relative', zIndex: 1 }}>
@@ -2246,6 +2239,7 @@ export default function ClientsPage() {
     if (filterFrozen) params.set('filter_frozen', '1');
     const r = await fetch(`/kviz/api/crm/clients?${params}`, { credentials: 'include' });
     const d = await r.json();
+    if (!r.ok) { toast.error((d as { error?: string })?.error || 'Ошибка загрузки клиентов'); setLoading(false); return; }
     const items: ClientRow[] = d?.items ?? (Array.isArray(d) ? d : []);
     setClients(items); setTotal(d?.total ?? items.length); setOffset(items.length);
     setLoading(false);
@@ -2265,6 +2259,7 @@ export default function ClientsPage() {
     if (filterFrozen) params.set('filter_frozen', '1');
     const r = await fetch(`/kviz/api/crm/clients?${params}`, { credentials: 'include' });
     const d = await r.json();
+    if (!r.ok) { toast.error((d as { error?: string })?.error || 'Ошибка загрузки клиентов'); setLoading(false); return; }
     const items: ClientRow[] = d?.items ?? (Array.isArray(d) ? d : []);
     setClients(prev => [...prev, ...items]); setOffset(prev => prev + items.length);
     setLoading(false);
