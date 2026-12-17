@@ -22,11 +22,12 @@ import type { SlideTemplateData } from '../../components/tv/SlideTemplate';
 import type { FreeLayout, ScreenLayout, SlideTemplate as SlideTemplateType, SlideTemplates, TemplateKind } from '../../lib/tvScreenLayout';
 import { migrateFreeLayoutToV2, TEMPLATE_KIND_LABELS, defaultSlideTemplates, defaultScreenLayout, resolveScreenFx, CAROUSEL_ASPECT } from '../../lib/tvScreenLayout';
 import { compressForUpload } from '../../lib/tvImage';
+import { useBreakpoint } from '../../lib/useBreakpoint';
 import type { LucideIcon } from 'lucide-react';
 import {
   Palette, Cpu, CalendarDays, Monitor, Ticket, Sparkles, Tag, Package, Truck,
   CreditCard, Banknote, Filter, Megaphone, XCircle, Hash, CheckSquare,
-  MessageSquare, Users, CalendarCheck, BarChart2, Layers, Laptop, Link, Phone, Activity, User, Building2, Lock, RefreshCw, Shield, Receipt, Wrench, MapPin,
+  MessageSquare, Users, CalendarCheck, BarChart2, Layers, Laptop, Link, Phone, Activity, User, Building2, Lock, RefreshCw, Shield, Receipt, Wrench, MapPin, FileText,
 } from 'lucide-react';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -43,7 +44,7 @@ interface PromoCode { id: string; code: string; discount_type: string; discount_
 interface PaymentMethod { id: string; name: string; kind: string; is_system: boolean; is_active: boolean; sort: number }
 interface AdSource { id: string; name: string; requires_referrer: boolean; is_active: boolean; sort: number }
 
-type Section = 'profile' | 'appearance' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security';
+type Section = 'profile' | 'appearance' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -5543,6 +5544,7 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
     { id: 'devices',  label: 'Аппараты',               Icon: Cpu,          permKey: 'settings.devices' },
     { id: 'classes',  label: 'Занятия и расписание',   Icon: CalendarDays, permKey: 'settings.classes' },
     { id: 'tv',       label: 'ТВ-экран',               Icon: Monitor,      permKey: 'settings.tv' },
+    { id: 'docs',     label: 'Документы',              Icon: FileText,     permKey: 'settings.docs' },
   ]},
   { id: 'sell',   label: 'Что продаём',   sections: [
     { id: 'abonements', label: 'Абонементы',    Icon: Ticket,   permKey: 'settings.abonements' },
@@ -5608,6 +5610,8 @@ const SYNONYMS: [string, string][] = [
   ['totp',          'security'],   ['аутентификация', 'security'],
   ['структура',     'org'],        ['узлы',       'org'],
   ['отделы',        'org'],        ['дерево',     'org'],
+  ['документы',     'docs'],       ['договор',    'docs'],
+  ['анкета',        'docs'],       ['шаблоны',    'docs'],
 ];
 
 // All sections flat (for label lookup)
@@ -5913,6 +5917,234 @@ function CitiesSection() {
   );
 }
 
+// ── DocumentsSection ──────────────────────────────────────────────────────────
+
+interface DocTpl { code: string; name: string; version?: number; updated_by?: string | null; updated_at?: string | null }
+interface DocVersion { version: number; html: string; created_by: string | null; created_at: string | null }
+
+const DOC_VARS: { key: string; label: string }[] = [
+  { key: 'fio',                   label: 'ФИО клиента' },
+  { key: 'phone',                 label: 'Телефон' },
+  { key: 'birth_day',             label: 'Дата рождения' },
+  { key: 'passport_address',      label: 'Адрес' },
+  { key: 'client_iin',            label: 'ИИН' },
+  { key: 'contract_today_date',   label: 'Дата договора' },
+  { key: 'contract_price',        label: 'Сумма продажи' },
+  { key: 'contract_template_name',label: 'Абонементы' },
+  { key: 'contract_end_date',     label: 'Дата окончания' },
+  { key: 'contract_plans_table',  label: 'Таблица абонементов' },
+  { key: 'contract_legal_name',   label: 'Юрлицо' },
+  { key: 'contract_legal_bin',    label: 'БИН' },
+  { key: 'branch_address',        label: 'Адрес филиала' },
+  { key: 'branch_hours',          label: 'Часы работы' },
+  { key: 'paid_amount',           label: 'Оплачено' },
+  { key: 'debt_amount',           label: 'Остаток долга' },
+  { key: 'pay_mode_label',        label: 'Вид оплаты' },
+  { key: 'installments_table',    label: 'График рассрочки' },
+];
+
+function DocumentsSection() {
+  const [templates, setTemplates]   = useState<DocTpl[]>([]);
+  const [selCode, setSelCode]       = useState<string | null>(null);
+  const [html, setHtml]             = useState('');
+  const [preview, setPreview]       = useState('');
+  const [loading, setLoading]       = useState(false);
+  const [saving, setSaving]         = useState(false);
+  const [versions, setVersions]     = useState<DocVersion[] | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const previewIframeRef = useRef<HTMLIFrameElement>(null);
+  const previewDebounce = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bp = useBreakpoint();
+  const isMobile = bp === 'phone';
+
+  useEffect(() => {
+    fetch('/kviz/api/docs/templates', { credentials: 'include' })
+      .then(r => r.ok ? r.json() : null).then((d: DocTpl[] | null) => { if (Array.isArray(d)) setTemplates(d); });
+  }, []);
+
+  async function loadTemplate(code: string) {
+    setLoading(true); setSelCode(code); setVersions(null); setShowHistory(false);
+    try {
+      const r = await fetch(`/kviz/api/docs/templates/${code}`, { credentials: 'include' });
+      if (r.ok) { const d = await r.json() as { html: string }; setHtml(d.html ?? ''); }
+    } finally { setLoading(false); }
+  }
+
+  useEffect(() => {
+    if (!selCode) return;
+    if (previewDebounce.current) clearTimeout(previewDebounce.current);
+    previewDebounce.current = setTimeout(async () => {
+      const r = await fetch(`/kviz/api/docs/sample/${selCode}`, {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ html }),
+      });
+      if (r.ok) setPreview(await r.text());
+    }, 300);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [html, selCode]);
+
+  useEffect(() => {
+    const f = previewIframeRef.current;
+    if (!f || !preview) return;
+    f.srcdoc = preview;
+  }, [preview]);
+
+  async function save() {
+    if (!selCode) return;
+    setSaving(true);
+    try {
+      const r = await fetch(`/kviz/api/docs/templates/${selCode}`, {
+        method: 'PUT', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ html }),
+      });
+      if (!r.ok) { const d = await r.json().catch(() => ({})) as { error?: string }; toast.error(d.error || 'Ошибка сохранения'); return; }
+      toast.success('Шаблон сохранён');
+      const updated = await fetch('/kviz/api/docs/templates', { credentials: 'include' }).then(res => res.ok ? res.json() : null) as DocTpl[] | null;
+      if (Array.isArray(updated)) setTemplates(updated);
+    } finally { setSaving(false); }
+  }
+
+  async function loadHistory() {
+    if (!selCode) return;
+    const r = await fetch(`/kviz/api/docs/templates/${selCode}/versions`, { credentials: 'include' });
+    if (r.ok) { const d = await r.json() as DocVersion[]; if (Array.isArray(d)) { setVersions(d); setShowHistory(true); } }
+  }
+
+  async function restoreVersion(version: number) {
+    if (!selCode) return;
+    const confirmed = await showConfirm({ title: 'Вернуть эту версию?', message: `Текущий шаблон будет заменён версией ${version}.` });
+    if (!confirmed) return;
+    const r = await fetch(`/kviz/api/docs/templates/${selCode}/restore/${version}`, { method: 'POST', credentials: 'include' });
+    if (!r.ok) { toast.error('Ошибка отката'); return; }
+    toast.success(`Восстановлена версия ${version}`);
+    await loadTemplate(selCode);
+    setShowHistory(false);
+  }
+
+  async function resetToSource() {
+    if (!selCode) return;
+    const confirmed = await showConfirm({ title: 'Сбросить к исходнику?', message: 'Шаблон будет заменён исходником из templates/docs.' });
+    if (!confirmed) return;
+    const r = await fetch(`/kviz/api/docs/templates/${selCode}/reset`, { method: 'POST', credentials: 'include' });
+    if (!r.ok) { toast.error('Ошибка сброса'); return; }
+    toast.success('Сброшено к исходнику');
+    await loadTemplate(selCode);
+  }
+
+  function printSample() {
+    if (!selCode) return;
+    fetch(`/kviz/api/docs/render/${selCode}`, { credentials: 'include' })
+      .then(r => r.ok ? r.text() : Promise.reject())
+      .then(h => { const f = document.createElement('iframe'); f.style.display='none'; f.srcdoc=h; document.body.appendChild(f); f.onload=()=>{ f.contentWindow?.print(); setTimeout(()=>f.remove(), 2000); }; })
+      .catch(() => toast.error('Ошибка предпросмотра'));
+  }
+
+  function insertVar(key: string) {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    const start = ta.selectionStart ?? html.length;
+    const end   = ta.selectionEnd   ?? html.length;
+    const insert = `{{${key}}}`;
+    setHtml(html.slice(0, start) + insert + html.slice(end));
+    setTimeout(() => { ta.focus(); ta.setSelectionRange(start + insert.length, start + insert.length); }, 0);
+  }
+
+  const selTpl = templates.find(t => t.code === selCode);
+
+  if (!selCode) {
+    return (
+      <div>
+        <div style={{ fontSize: 20, fontWeight: 700, marginBottom: 16 }}>Документы</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 480 }}>
+          {templates.map(t => (
+            <div key={t.code} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--surface)', borderRadius: 10, padding: '10px 16px', border: '1px solid var(--border)', cursor: 'pointer' }}
+              onClick={() => loadTemplate(t.code)}>
+              <div>
+                <div style={{ fontWeight: 600 }}>{t.name}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-2)' }}>
+                  Версия {t.version}{t.updated_by ? ` · ${t.updated_by}` : ''}{t.updated_at ? ` · ${new Date(t.updated_at).toLocaleDateString('ru')}` : ''}
+                </div>
+              </div>
+              <span style={{ color: 'var(--primary)', fontSize: 13 }}>Открыть →</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (loading) return <div style={{ padding: 20, color: 'var(--text-3)' }}>Загрузка…</div>;
+
+  return (
+    <div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+        <button onClick={() => setSelCode(null)} style={{ background: 'none', border: 'none', color: 'var(--primary)', cursor: 'pointer', fontSize: 13, padding: 0 }}>← Документы</button>
+        <span style={{ color: 'var(--text-3)' }}>/</span>
+        <span style={{ fontWeight: 600 }}>{selTpl?.name}</span>
+        <span style={{ fontSize: 12, color: 'var(--text-3)', marginLeft: 'auto' }}>Версия {selTpl?.version ?? '—'}</span>
+      </div>
+
+      <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+        {!isMobile && <button style={{ padding: '6px 14px', background: 'var(--primary)', color: 'var(--on-primary, #fff)', border: 'none', borderRadius: 8, fontWeight: 600, cursor: 'pointer', fontSize: 13 }} onClick={save} disabled={saving}>{saving ? 'Сохраняю…' : 'Сохранить'}</button>}
+        <button style={{ padding: '6px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 13 }} onClick={printSample}>Печать пробная</button>
+        {!isMobile && <button style={{ padding: '6px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 13 }} onClick={loadHistory}>История</button>}
+        {!isMobile && <button style={{ padding: '6px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 13 }} onClick={resetToSource}>Сбросить к исходнику</button>}
+      </div>
+
+      {showHistory && versions && (
+        <div style={{ marginBottom: 16, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: 12, maxWidth: 500 }}>
+          <div style={{ fontWeight: 600, marginBottom: 8 }}>История версий</div>
+          {versions.length === 0 && <div style={{ color: 'var(--text-3)', fontSize: 13 }}>Нет сохранённых версий</div>}
+          {versions.map(v => (
+            <div key={v.version} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0', borderBottom: '1px solid var(--border)' }}>
+              <div style={{ fontSize: 13 }}>
+                <strong>v{v.version}</strong>{v.created_by ? ` · ${v.created_by}` : ''}{v.created_at ? ` · ${new Date(v.created_at).toLocaleDateString('ru')}` : ''}
+              </div>
+              <button onClick={() => restoreVersion(v.version)} style={{ fontSize: 12, padding: '2px 8px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 6, cursor: 'pointer' }}>Вернуть</button>
+            </div>
+          ))}
+          <button onClick={() => setShowHistory(false)} style={{ marginTop: 8, fontSize: 12, padding: '2px 8px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 6, cursor: 'pointer' }}>Закрыть</button>
+        </div>
+      )}
+
+      <div style={{ display: isMobile ? 'block' : 'flex', gap: 16, minHeight: isMobile ? undefined : 500 }}>
+        {!isMobile && (
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+            <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 4 }}>HTML-код</div>
+            <textarea
+              ref={textareaRef}
+              value={html}
+              onChange={e => setHtml(e.target.value)}
+              style={{ flex: 1, minHeight: 440, fontFamily: 'monospace', fontSize: 12, padding: 8, border: '1px solid var(--border)', borderRadius: 8, resize: 'vertical', background: 'var(--surface)', color: 'var(--text)', lineHeight: 1.5 }}
+            />
+            <div style={{ marginTop: 8 }}>
+              <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 4 }}>Переменные</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                {DOC_VARS.map(dv => (
+                  <button key={dv.key} onClick={() => insertVar(dv.key)}
+                    title={`{{${dv.key}}}`}
+                    style={{ fontSize: 11, padding: '2px 8px', background: 'var(--accent-soft, #ede9fe)', color: 'var(--accent)', border: '1px solid var(--accent)33', borderRadius: 20, cursor: 'pointer' }}>
+                    {dv.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+          <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 4 }}>Превью (тестовые данные)</div>
+          <iframe
+            ref={previewIframeRef}
+            style={{ flex: 1, minHeight: isMobile ? 400 : 440, border: '1px solid var(--border)', borderRadius: 8, background: '#fff' }}
+            title="doc-preview"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function BranchSection() {
   const [branch, setBranch]   = useState<Record<string, unknown>>({});
   const [hours, setHours]     = useState<{ weekday: number; is_open: boolean; open_time: string; close_time: string }[]>([]);
@@ -5970,7 +6202,7 @@ function BranchSection() {
     const fd = new FormData(e.currentTarget);
     const branchBody: Record<string, unknown> = {};
     // nullable fields
-    for (const k of ['name', 'legal_name', 'bin', 'country', 'city', 'address', 'phone', 'short_code', 'director_name', 'chief_accountant_name']) {
+    for (const k of ['name', 'legal_name', 'bin', 'country', 'city', 'address', 'phone', 'short_code', 'director_name', 'chief_accountant_name', 'work_hours']) {
       branchBody[k] = fd.get(k) || null;
     }
     // NOT NULL fields — only send if non-empty
@@ -6044,6 +6276,10 @@ function BranchSection() {
           <div style={{ marginTop: 8 }}>
             <label style={S.label}>Адрес</label>
             <input style={S.inp} name="address" defaultValue={sv('address')} />
+          </div>
+          <div style={{ marginTop: 8 }}>
+            <label style={S.label}>Часы работы (для договора)</label>
+            <input style={S.inp} name="work_hours" defaultValue={sv('work_hours')} placeholder="ПН-СБ 08:00-22:00, ВС выходной" />
           </div>
           <div style={{ display: 'flex', gap: 16, marginTop: 8, flexWrap: 'wrap' }}>
             <div style={{ flex: 1, minWidth: 160 }}>
@@ -6247,6 +6483,7 @@ export default function SettingsPage() {
         {section === 'aggregator'       && <AggregatorSection />}
         {section === 'vault'            && <VaultSection />}
         {section === 'security'         && <SecuritySection />}
+        {section === 'docs'             && <DocumentsSection />}
       </div>
     </div>
   );

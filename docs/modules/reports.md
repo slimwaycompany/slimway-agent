@@ -37,6 +37,10 @@
 
 ## Сделано (верхние записи)
 
+### 17.12.2026 · ТЗ 157 · Повторная печать в отчёте «Продажи»
+
+**`ReportsPage.tsx` `SalesSection`:** `SalesOp` расширен полями `sale_id`, `client_id`, `pay_mode`, `has_plan`. Добавлена колонка «Печать» в таблицу операций: кнопка «Квитанция» (для не-возвратов, загружает `/kviz/api/docs/render/receipt?sale_id=`), кнопка «Договор» (если `has_plan && client_id`, загружает `contract` или `contract_partial` по `pay_mode`). Общий `salesPrintRef` iframe для печати.
+
 ### 16.12.2026 · task 106 · Отчёты «Предоплаты» и «Рассрочки»
 
 **`kviz/client/src/pages/reports/ReportsPage.tsx`**: два новых раздела в отделе «Финансов». `PrepaymentsSection` — загружает `GET /kviz/api/crm/sales/with-debt`, показывает таблицу предоплат (клиент, сумма, оплачено, долг, дата). `InstallmentsSection` — загружает `GET /kviz/api/crm/installments`, показывает платёжный график рассрочек с подсветкой просроченных строк; статусы через `INSTALL_STATUS_LABEL`/`INSTALL_STATUS_COLOR`. Права: `reports.prepayments` и `reports.installments`.

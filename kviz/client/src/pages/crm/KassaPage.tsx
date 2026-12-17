@@ -219,7 +219,7 @@ function CloseShiftWithDoc({ shift, kassaToken, onDone, onClose }: { shift: Shif
 function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, kassaMode, onCancel, onDone }: {
   shift: Shift; role: string; displayName: string;
   payMethods: PM[]; users: AppUser[]; kassaToken: string; kassaMode: string;
-  onCancel: () => void; onDone: (num: number, receiptHtml: string) => void;
+  onCancel: () => void; onDone: (num: number, receiptHtml: string, saleId: string, clientId: string | null, hasPlan: boolean, payMode: string) => void;
 }) {
   const [tab, setTab] = useState<'abonement' | 'service' | 'product' | 'deposit' | 'bonus'>('abonement');
   const [plans, setPlans] = useState<Plan[]>([]);
@@ -415,7 +415,7 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
       amount: p.amount,
     }));
     const html = receiptHtml({ number: data.number as number, date: new Date().toISOString(), cashier: displayName, manager: manager !== displayName ? manager : null, items: receiptItems, payments: receiptPays, total: data.total as number });
-    onDone(data.number as number, html);
+    onDone(data.number as number, html, data.sale_id as string, (payload.client_id as string | null) ?? null, items.some(it => it.type === 'plan'), payMode);
   }
 
   const dtNameMap = Object.fromEntries(deviceTypes.map(t => [t.code, t.name]));
@@ -1197,7 +1197,12 @@ export default function KassaPage() {
   const [users, setUsers] = useState<AppUser[]>([]);
   const [lastSaleNum, setLastSaleNum] = useState<number | null>(null);
   const [lastReceiptHtml, setLastReceiptHtml] = useState('');
+  const [lastSaleId, setLastSaleId] = useState<string | null>(null);
+  const [lastClientId, setLastClientId] = useState<string | null>(null);
+  const [lastHasPlan, setLastHasPlan] = useState(false);
+  const [lastPayMode, setLastPayMode] = useState('full');
   const doneReceiptRef = useRef<HTMLIFrameElement>(null);
+  const doneContractRef = useRef<HTMLIFrameElement>(null);
   const [kassaToken, setKassaToken] = useState<string | null>(null);
   const [kassaMode, setKassaMode] = useState('');
 
@@ -1244,8 +1249,20 @@ export default function KassaPage() {
             doneReceiptRef.current.onload = () => doneReceiptRef.current?.contentWindow?.print();
           }}>Печать квитанции</button>
         )}
+        {lastHasPlan && lastClientId && lastSaleId && (
+          <button style={{ ...S.outlineBtn, width: '100%', marginTop: 8 }} onClick={async () => {
+            const code = (lastPayMode === 'prepay' || lastPayMode === 'installment') ? 'contract_partial' : 'contract';
+            const r = await fetch(`/kviz/api/docs/render/${code}?sale_id=${lastSaleId}&client_id=${lastClientId}`, { credentials: 'include' });
+            if (!r.ok) { toast.error('Ошибка загрузки договора'); return; }
+            const html = await r.text();
+            if (!doneContractRef.current) return;
+            doneContractRef.current.srcdoc = html;
+            doneContractRef.current.onload = () => doneContractRef.current?.contentWindow?.print();
+          }}>Договор</button>
+        )}
         <button style={{ ...S.cancelBtn, width: '100%', marginTop: 8 }} onClick={() => setScreen('sale')}>Ещё продажа</button>
         <iframe ref={doneReceiptRef} style={{ display: 'none' }} title="receipt" />
+        <iframe ref={doneContractRef} style={{ display: 'none' }} title="contract" />
       </div>
     </div>
   );
@@ -1258,7 +1275,7 @@ export default function KassaPage() {
     <SaleScreen shift={shift} role={role} displayName={displayName} payMethods={payMethods} users={users}
       kassaToken={kassaToken} kassaMode={kassaMode}
       onCancel={() => setScreen('open')}
-      onDone={(num, html) => { setLastSaleNum(num); setLastReceiptHtml(html); setScreen('done'); }}
+      onDone={(num, html, saleId, clientId, hasPlan, payMode) => { setLastSaleNum(num); setLastReceiptHtml(html); setLastSaleId(saleId); setLastClientId(clientId); setLastHasPlan(hasPlan); setLastPayMode(payMode); setScreen('done'); }}
     />
   );
 

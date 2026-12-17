@@ -42,7 +42,7 @@ const COLS: ColDef[] = [
   { key: 'ltv',        label: 'LTV ₸',         width: 100, sortable: true,  hideable: true },
   { key: 'created',    label: 'Создан',        width: 90,  sortable: true,  hideable: true },
   { key: 'birth',      label: 'Дата рожд.',    width: 90,  sortable: true,  hideable: true },
-  { key: 'profile',    label: 'Анкета',        width: 65,  sortable: true,  hideable: true },
+  { key: 'profile',    label: 'Профиль',       width: 65,  sortable: true,  hideable: true },
   { key: 'deposit',    label: 'Депозит ₸',     width: 100, sortable: true,  hideable: true },
   { key: 'fitbase',    label: 'Fitbase ID',    width: 90,  sortable: true,  hideable: true },
 ];
@@ -97,6 +97,7 @@ interface ClientFull extends ClientRow {
   dietitian_assigned_at: string | null;
   main_client_plan_id: string | null;
   freeze_until: string | null;
+  anketa_signed_at: string | null; anketa_signed_by: string | null; anketa_scan_path: string | null;
 }
 
 interface DeviceType { code: string; name: string }
@@ -741,8 +742,15 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
   const [dietitianUsers, setDietitianUsers] = useState<{ id: string; display_name: string; is_active_dietitian?: boolean }[]>([]);
   const [allUsers, setAllUsers] = useState<{ id: string; display_name: string }[]>([]);
 
+  const [anketaSignOpen, setAnketaSignOpen] = useState(false);
+  const [anketaDate, setAnketaDate] = useState('');
+  const [anketaFile, setAnketaFile] = useState<File | null>(null);
+  const [anketaSaving, setAnketaSaving] = useState(false);
+  const anketaPrintRef = useRef<HTMLIFrameElement>(null);
+
   const canEdit = role === 'admin' || role === 'manager';
   const canAssignDietitian = usePerm('clients.dietitian', 'edit');
+  const canSignAnketa = usePerm('clients.anketa', 'edit');
 
   const loadSummary = useCallback(() => {
     fetch(`/kviz/api/crm/clients/${clientId}/summary`, { credentials: 'include' })
@@ -895,6 +903,43 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
     const { ok, data } = await apiJSON('DELETE', `/kviz/api/crm/clients/${clientId}/tags/${tagId}`);
     if (!ok) { toast.error(data.error || 'Ошибка'); return; }
     loadSummary();
+  }
+
+  function printAnketa() {
+    const iframe = anketaPrintRef.current;
+    if (!iframe) return;
+    fetch(`/kviz/api/docs/render/anketa?client_id=${clientId}`, { credentials: 'include' })
+      .then(r => r.ok ? r.text() : Promise.reject(r))
+      .then(html => { iframe.srcdoc = html; iframe.onload = () => iframe.contentWindow?.print(); })
+      .catch(() => toast.error('Не удалось загрузить анкету'));
+  }
+
+  async function signAnketa() {
+    setAnketaSaving(true);
+    try {
+      const body: Record<string, unknown> = { signed_at: anketaDate || new Date().toISOString().slice(0, 10) };
+      if (anketaFile) {
+        const compressed = await compressImage(anketaFile, 1200, 0.85);
+        const buf = await compressed.arrayBuffer();
+        body.scan_data = btoa(String.fromCharCode(...new Uint8Array(buf)));
+        body.scan_mime = compressed.type;
+      }
+      const { ok, data } = await apiJSON('POST', `/kviz/api/crm/clients/${clientId}/anketa`, body);
+      if (!ok) { toast.error(data.error || 'Ошибка'); return; }
+      toast.success('Анкета отмечена как подписанная');
+      setAnketaSignOpen(false);
+      setAnketaFile(null);
+      loadClient();
+    } finally { setAnketaSaving(false); }
+  }
+
+  async function removeAnketa() {
+    const confirmed = await showConfirm({ title: 'Снять отметку об анкете?', message: 'Статус «Анкета подписана» будет убран.' });
+    if (!confirmed) return;
+    const { ok, data } = await apiJSON('DELETE', `/kviz/api/crm/clients/${clientId}/anketa`);
+    if (!ok) { toast.error(data.error || 'Ошибка'); return; }
+    toast.success('Отметка снята');
+    loadClient();
   }
 
   useEffect(() => {
@@ -1074,7 +1119,26 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
                   <span style={{ fontSize: 12, background: 'var(--accent-soft, #ede9fe)', color: 'var(--accent)', padding: '1px 7px', borderRadius: 4 }}>Fitbase #{client.fitbase_client_id}</span>
                 )}
                 {canEdit && <button className="cp-btn" style={{ fontSize: 12 }} onClick={onEdit}>✎ Редактировать</button>}
+                <button className="cp-btn" style={{ fontSize: 12 }} onClick={printAnketa}>📋 Анкета</button>
               </div>
+
+              {/* Anketa sign status */}
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
+                {client.anketa_signed_at ? (
+                  <span style={{ fontSize: 12, color: 'var(--success, #16a34a)', background: '#dcfce7', padding: '2px 8px', borderRadius: 20, fontWeight: 500 }}>
+                    ✓ Анкета подписана {client.anketa_signed_at.slice(0, 10).split('-').reverse().join('.')}{client.anketa_signed_by ? ` · ${client.anketa_signed_by}` : ''}
+                  </span>
+                ) : (
+                  <span style={{ fontSize: 12, color: 'var(--text-3)', background: 'var(--surface-2)', padding: '2px 8px', borderRadius: 20 }}>Анкета не подписана</span>
+                )}
+                {canSignAnketa && !client.anketa_signed_at && (
+                  <button className="cp-btn" style={{ fontSize: 12 }} onClick={() => { setAnketaDate(new Date().toISOString().slice(0, 10)); setAnketaSignOpen(true); }}>Отметить подписанной</button>
+                )}
+                {canSignAnketa && client.anketa_signed_at && (
+                  <button className="cp-btn" style={{ fontSize: 12, color: 'var(--error, #dc2626)' }} onClick={removeAnketa}>Снять отметку</button>
+                )}
+              </div>
+              <iframe ref={anketaPrintRef} style={{ display: 'none' }} title="anketa-print" />
 
               {/* Freeze status / button */}
               {canEdit && (() => {
@@ -1734,6 +1798,31 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
           </div>
         </div>
       </div>
+
+      {/* Anketa sign modal */}
+      {anketaSignOpen && (
+        <div className="cp-overlay" onClick={() => setAnketaSignOpen(false)}>
+          <div className="cp-popup" style={{ maxWidth: 420, padding: 24 }} onClick={e => e.stopPropagation()}>
+            <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 16 }}>Отметить анкету подписанной</div>
+            <div style={{ marginBottom: 12 }}>
+              <label style={{ display: 'block', fontSize: 13, color: 'var(--text-2)', marginBottom: 4 }}>Дата подписания</label>
+              <input type="date" value={anketaDate} onChange={e => setAnketaDate(e.target.value)}
+                style={{ width: '100%', padding: '6px 10px', borderRadius: 8, border: '1px solid var(--border)', fontSize: 14, background: 'var(--surface)' }} />
+            </div>
+            <div style={{ marginBottom: 16 }}>
+              <label style={{ display: 'block', fontSize: 13, color: 'var(--text-2)', marginBottom: 4 }}>Скан / фото анкеты (необязательно)</label>
+              <input type="file" accept="image/*" onChange={e => setAnketaFile(e.target.files?.[0] ?? null)}
+                style={{ fontSize: 13 }} />
+            </div>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button className="cp-btn" onClick={() => setAnketaSignOpen(false)} disabled={anketaSaving}>Отмена</button>
+              <button className="cp-btn cp-btn--primary" onClick={signAnketa} disabled={anketaSaving}>
+                {anketaSaving ? 'Сохранение…' : 'Сохранить'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Client freeze dialog */}
       {clientFreezeOpen && (() => {

@@ -183,7 +183,7 @@ export function buildCashRouter(): Router {
       // Load sales with payments
       const { data: salesData, error: salesErr } = await supabase
         .from('crm_sales')
-        .select('id, cashier, manager, total, paid_at, created_at, source, fitbase_order_id, crm_sale_items(item_type, name), crm_sale_payments(payment_method_id, amount)')
+        .select('id, client_id, pay_mode, cashier, manager, total, paid_at, created_at, source, fitbase_order_id, crm_sale_items(item_type, name), crm_sale_payments(payment_method_id, amount)')
         .gte('paid_at', fromUtc).lte('paid_at', toUtc)
         .eq('status', 'completed')
         .order('paid_at', { ascending: true });
@@ -205,6 +205,7 @@ export function buildCashRouter(): Router {
       type OpRow = {
         id: string; pay_ts: string; amount: number; is_refund: boolean; op_type: string;
         payment_type: string; item_type: string; cashier: string; manager: string; client: string; source: string;
+        sale_id: string | null; client_id: string | null; pay_mode: string | null; has_plan: boolean;
       };
       const ops: OpRow[] = [];
 
@@ -240,6 +241,10 @@ export function buildCashRouter(): Router {
           id: sale.id as string, pay_ts: payTs, amount: saleAmt, is_refund: false, op_type: 'sale',
           payment_type: pmNames.join(','), item_type: itemType,
           cashier, manager, client: '', source,
+          sale_id: sale.id as string,
+          client_id: (sale.client_id as string | null) ?? null,
+          pay_mode: (sale.pay_mode as string | null) ?? null,
+          has_plan: saleItems.some(it => it.item_type === 'plan'),
         });
       }
 
@@ -256,6 +261,8 @@ export function buildCashRouter(): Router {
           amount: amt, is_refund: true, op_type: 'refund',
           payment_type: '', item_type: '',
           cashier, manager, client: '', source: 'crm',
+          sale_id: (refund.sale_id as string | null) ?? null,
+          client_id: null, pay_mode: null, has_plan: false,
         });
       }
 

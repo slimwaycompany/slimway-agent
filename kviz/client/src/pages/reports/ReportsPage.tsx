@@ -28,6 +28,7 @@ interface TaskDone {
 interface SalesOp {
   id: string; pay_ts: string; amount: number; is_refund: boolean;
   payment_type: string; item_type: string; cashier: string; manager: string; client: string; op_type: string;
+  sale_id?: string | null; client_id?: string | null; pay_mode?: string | null; has_plan?: boolean;
 }
 interface SalesData {
   from: string; to: string;
@@ -486,6 +487,13 @@ function SalesSection() {
   const [cshNames, setCshNames] = useState<string[]>([]);
   const [cshPick, setCshPick]   = useState('');
   const [cshSaving, setCshSaving] = useState(false);
+  const salesPrintRef = useRef<HTMLIFrameElement>(null);
+  function printDoc(url: string) {
+    fetch(url, { credentials: 'include' })
+      .then(r => r.ok ? r.text() : Promise.reject())
+      .then(html => { const f = salesPrintRef.current; if (!f) return; f.srcdoc = html; f.onload = () => f.contentWindow?.print(); })
+      .catch(() => toast.error('Не удалось загрузить документ'));
+  }
   async function openCshEdit(op: SalesOp) {
     setCshEdit(op); setCshPick(op.cashier);
     if (!cshNames.length) {
@@ -682,7 +690,7 @@ function SalesSection() {
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
               <thead><tr style={{ background: 'var(--surface-2)' }}>
-                {['Время','Тип','Клиент','Менеджер','Кассир','Товар','Сумма','Оплата'].map(h => (
+                {['Время','Тип','Клиент','Менеджер','Кассир','Товар','Сумма','Оплата','Печать'].map(h => (
                   <th key={h} style={{ padding: '6px 8px', textAlign: 'left', fontWeight: 600, color: 'var(--text-2)', borderBottom: '1px solid var(--border)' }}>{h}</th>
                 ))}
               </tr></thead>
@@ -705,10 +713,25 @@ function SalesSection() {
                     <td style={{ padding: '5px 8px' }}>{op.item_type}</td>
                     <td style={{ padding: '5px 8px', fontWeight: 600 }}>{op.is_refund ? '-' : ''}{fmt(op.amount)}</td>
                     <td style={{ padding: '5px 8px' }}>{op.payment_type}</td>
+                    <td style={{ padding: '5px 8px' }}>
+                      {!op.is_refund && op.sale_id && (
+                        <button onClick={() => printDoc(`/kviz/api/docs/render/receipt?sale_id=${op.sale_id}`)}
+                          style={{ fontSize: 11, padding: '2px 6px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 6, cursor: 'pointer', marginRight: 4 }}>
+                          Квитанция
+                        </button>
+                      )}
+                      {!op.is_refund && op.has_plan && op.sale_id && op.client_id && (
+                        <button onClick={() => { const code = (op.pay_mode === 'prepay' || op.pay_mode === 'installment') ? 'contract_partial' : 'contract'; printDoc(`/kviz/api/docs/render/${code}?sale_id=${op.sale_id}&client_id=${op.client_id}`); }}
+                          style={{ fontSize: 11, padding: '2px 6px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 6, cursor: 'pointer' }}>
+                          Договор
+                        </button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            <iframe ref={salesPrintRef} style={{ display: 'none' }} title="sales-print" />
           </div>
         </>
       )}

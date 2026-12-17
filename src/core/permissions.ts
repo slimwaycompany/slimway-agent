@@ -52,6 +52,7 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'clients.import',     label: 'Импорт из Fitbase',     kind: 'row' },
       { key: 'clients.log',        label: 'Системный журнал',      kind: 'row' },
       { key: 'clients.dietitian',  label: 'Назначать диетолога',   kind: 'action', parent: 'clients.list' },
+      { key: 'clients.anketa',    label: 'Отметить анкету',       kind: 'action', parent: 'clients.list' },
     ],
   },
   {

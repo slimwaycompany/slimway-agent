@@ -27,6 +27,10 @@
 
 ## Сделано
 
+### 17.12.2026 · ТЗ 157 · Кнопка «Договор» после продажи
+
+**`KassaPage.tsx`:** `onDone` callback расширен параметрами `(num, html, saleId, clientId, hasPlan, payMode)`. Экран «done»: добавлена кнопка «Договор» (показывается если `hasPlan && clientId`); загружает `/kviz/api/docs/render/contract` или `contract_partial` (по `payMode`) через fetch → iframe → print. Кнопка «Печать квитанции» продолжает работать независимо; модальное окно не закрывается (как и было).
+
 ### 16.12.2026 · task 106 · Предоплата, рассрочка, доплаты, метки, отчёты
 
 **`src/http/crm.ts`**: переключатель `pay_mode` (full/prepay/installment) в `POST /checkout` — проверка прав `kassa.sale_prepay/installment`, передача `prepay_min`/`installment_months/day` в RPC. Новый `POST /sale-pay` — принимает доплату/платёж рассрочки через `crm_sale_pay` RPC (право `kassa.sale_topup`). Новый `GET /installments` — график платежей рассрочки с `crm_sales` join (право `reports.installments`). Новый `GET /sales/with-debt` — продажи с `debt_amount > 0` (право `reports.prepayments`). `GET /shifts/:id/payments` — доплаты/рассрочки за смену. `GET /shifts/:id/sales` — добавлены `paid_amount`, `debt_amount`, `pay_mode`. `POST /schedule/bookings` — блок записи если `debt_amount > 0` или просрочены installments (> `kassa.installment_block_days` дней). `calcRefund` / создание заявки — используют `paid_amount` вместо `total`; item-level пропорционально. Убран заглушечный 400 из `PATCH /client-auto-labels/:code`. `CLASSES_KEYS` и PUT settings: добавлены `kassa.prepay_min_first`, `kassa.installment_block_days`. 9 новых строк `RPC_ERROR_MAP`.

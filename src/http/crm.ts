@@ -2270,6 +2270,47 @@ export function buildCrmRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
+  // ── Client anketa ─────────────────────────────────────────────────────────
+  r.post('/kviz/api/crm/clients/:id/anketa', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'clients.anketa', 'edit', session)) return;
+    try {
+      const b = req.body as Record<string, unknown>;
+      const signedAt = b.signed_at ? String(b.signed_at) : new Date().toISOString().slice(0,10);
+      const upd: Record<string,unknown> = {
+        anketa_signed_at: signedAt,
+        anketa_signed_by: session!.display_name,
+        updated_at: new Date().toISOString(),
+      };
+      if (b.scan_data && b.scan_mime) {
+        const base64 = String(b.scan_data).replace(/^data:[^,]+,/, '');
+        const buf = Buffer.from(base64, 'base64');
+        if (buf.length > 10 * 1024 * 1024) { res.status(413).json({ error: 'Скан не более 10 МБ' }); return; }
+        const scanPath = `clients/${req.params.id}/anketa_${signedAt}.jpg`;
+        const { error: upErr } = await supabase.storage.from('bp-files').upload(scanPath, buf, { contentType: String(b.scan_mime), upsert: true });
+        if (upErr) { console.error('[anketa] upload:', upErr); res.status(500).json({ error: 'Не удалось загрузить скан' }); return; }
+        upd.anketa_scan_path = scanPath;
+      }
+      const { error } = await supabase.from('crm_clients').update(upd).eq('id', req.params.id);
+      if (error) { console.error('[anketa] update:', error); res.status(500).json({ error: 'Не удалось сохранить' }); return; }
+      await supabase.from('crm_audit_log').insert({ table_name: 'crm_clients', record_id: req.params.id, action: 'anketa_sign', changed_by: session!.display_name, diff: { signed_at: signedAt } });
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.delete('/kviz/api/crm/clients/:id/anketa', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'clients.anketa', 'edit', session)) return;
+    try {
+      const { error } = await supabase.from('crm_clients').update({
+        anketa_signed_at: null, anketa_signed_by: null, anketa_scan_path: null, updated_at: new Date().toISOString(),
+      }).eq('id', req.params.id);
+      if (error) { console.error('[anketa] clear:', error); res.status(500).json({ error: 'Не удалось снять отметку' }); return; }
+      await supabase.from('crm_audit_log').insert({ table_name: 'crm_clients', record_id: req.params.id, action: 'anketa_unsign', changed_by: session!.display_name, diff: {} });
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
   // ── Recalculate profile_complete for all clients ───────────────────────────
   r.post('/kviz/api/crm/clients/recalculate-profiles', async (req, res) => {
     if (!requireAdmin(req, res)) return;
@@ -3986,7 +4027,7 @@ export function buildCrmRouter(): Router {
     if (!requirePerm(req, res, 'settings.branch', 'edit', session)) return;
     try {
       const { branch, hours } = req.body as { branch: Record<string, unknown>; hours?: unknown[] };
-      const allowed = ['name','legal_name','bin','country','city','address','phone','timezone','currency','language','socials','short_code','director_name','chief_accountant_name'];
+      const allowed = ['name','legal_name','bin','country','city','address','phone','timezone','currency','language','socials','short_code','director_name','chief_accountant_name','work_hours'];
       const branchUpd: Record<string, unknown> = {};
       for (const k of allowed) if (branch && k in branch) branchUpd[k] = branch[k];
 

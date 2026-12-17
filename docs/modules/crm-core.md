@@ -57,7 +57,30 @@
 - **Фаза строки состава (task 90, 24.11):** у КАЖДОЙ строки состава, включая пул Cross, фаза выбирается вручную (Активная / Завершающая). Значения по умолчанию нет — без фазы не сохранить. Автоподстановки по типу аппарата нет. Для Cross-пула — одно поле фазы на весь пул (рядом с «Сеансов в пуле»). В `validateItems` (сервер) и в форме (клиент) обязательная проверка.
 - **Дубли аппаратов в составе (task 90, 24.11):** один аппарат не может повторяться ни внутри пула, ни между пулом и обычной строкой. Проверяется и на клиенте (`savePlan`, `SplitDialog`), и на сервере (`validateItems`, `/split`).
 
+## Следующее
+- Запрет записи без подписанной анкеты — решить с Сергеем (ТЗ 157, пометка: пока не делать)
+
 ## Сделано
+
+### 17.12.2026 · ТЗ 157 · Анкета, договоры, Настройки → Документы
+
+**Сервер (`src/http/docs.ts`, новый файл):** роутер `buildDocsRouter()` — CRUD шаблонов (`crm_doc_templates`, `crm_doc_template_versions`), рендер (`/render/:code`), квитанция (`/render/receipt?sale_id=`), превью (`/sample/:code` GET/POST). Переменные собирает `buildVars()`: загружает `crm_branches`, `crm_clients`, `crm_sales`, `crm_plans`, `crm_installments`. Смонтирован в `mountKvizRoutes`.
+
+**Шаблон `templates/docs/dogovor.html`:** заменены хардкод в обоих экземплярах: адрес → `{{branch_address}}`, часы → `{{branch_hours}}`, БИН → `{{contract_legal_bin}}`, строки таблицы дат/пакета → `{{contract_plans_table}}` + итог `{{contract_price}}`.
+
+**`src/core/permissions.ts`:** добавлено право `clients.anketa` («Отметить анкету»).
+
+**`src/http/crm.ts`:** `work_hours` добавлен в разрешённые поля PATCH филиала; добавлены `POST /kviz/api/crm/clients/:id/anketa` и `DELETE` — сохранение/снятие статуса подписания анкеты, загрузка скана в bucket `bp-files`.
+
+**`src/http/cash.ts`:** в ответ `/reports/sales` добавлены поля `client_id`, `pay_mode`, `has_plan`, `sale_id` для каждой операции.
+
+**`ClientsPage.tsx`:** колонка «Анкета» → «Профиль»; `ClientFull` расширен полями `anketa_signed_at/by/scan_path`; кнопка «Анкета» (печать), статус подписания зелёным/серым, кнопки «Отметить подписанной» и «Снять отметку» с модалкой; скрытый iframe для печати.
+
+**`KassaPage.tsx`:** `onDone` расширен параметрами `saleId/clientId/hasPlan/payMode`; в экране «done» добавлена кнопка «Договор» (contract / contract_partial по pay_mode); отдельный iframe.
+
+**`ReportsPage.tsx`:** `SalesOp` расширен полями для печати; в таблице Продаж — колонка «Печать» с кнопками «Квитанция» и «Договор»; общий `salesPrintRef` iframe.
+
+**`SettingsPage.tsx`:** `Section` += `'docs'`; `FileText` из lucide-react; `useBreakpoint` import; `docs` в группе «Студия» с `permKey: 'settings.docs'`; синонимы поиска; `DocumentsSection` — список шаблонов, редактор textarea + live preview iframe (debounce 300ms, POST sample), чипы переменных, история версий, откат, сброс к исходнику; `work_hours` в BranchSection (поле + сохранение).
 
 ### 17.12.2026 · ТЗ 156.1 · Хотфикс WarehousesSection — URL, {ok,data}, Назначение, Остаток шт.
 
