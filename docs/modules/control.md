@@ -206,6 +206,10 @@
 
 ## Сделано
 <!-- новые записи сверху -->
+### 17.12.2026 · ТЗ 160.1 · Хотфикс: «График смен» падает (TDZ + 404)
+
+**`SettingsPage.tsx` `ControlScheduleSection`:** убрана `const ym = calMonth` после IIFE — переменная использовалась внутри IIFE до объявления (TDZ). Заменено прямым использованием `calMonth` в строке `cells.push(...)`. `loadStaff` получил `else setMsg(...)` при не-ok ответе. `loadCalendar` — оба fetch получили `.catch(() => [])`. Роутинг (`src/index.ts` line 775) конфликтов нет: `mountStaffRoutes` (line 768) использует `/api/staff/*`, а `buildStaffScheduleRouter` — `/kviz/api/staff/*`.
+
 ### 17.12.2026 · ТЗ 160 · График смен в CRM, допуск опоздания, отчёт план-факт
 
 **Модель графика (`src/core/staffSchedule.ts`, новый):** `effectiveDay(userId, date)` — сначала `staff_schedule_days` (ручное переопределение), затем активное правило `staff_work_schedules` (цикловые коды 5/2, 6/1, 2/2, 1/2, 3/1); позиция в цикле = `(date - cycle_start) mod (work+off)`; возвращает `{time_from, time_to, role, is_day_off, source: manual|cycle|none}`. `materialize(opts)` — апсёртит строки `control_shift_schedule` (source='crm') для рабочих дней; удаляет crm-строки для выходных; не трогает `is_fact=true`. `materializeAllStaff()` — ночная задача, 60 дней вперёд для всех сотрудников с правилом.

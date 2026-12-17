@@ -4041,6 +4041,7 @@ function ControlScheduleSection() {
   async function loadStaff() {
     const r = await fetch('/kviz/api/staff-schedule/users', { credentials: 'include' });
     if (r.ok) setStaff(await r.json());
+    else setMsg(`Не удалось загрузить сотрудников: ${r.status}`);
   }
 
   useEffect(() => { loadStaff(); }, []);
@@ -4077,8 +4078,8 @@ function ControlScheduleSection() {
     const toISO = ym + '-' + String(lastDay).padStart(2, '0');
 
     const [pr, md] = await Promise.all([
-      fetch(`/kviz/api/staff/${userId}/schedule/preview?from=${from}&to=${toISO}`, { credentials: 'include' }).then(r => r.ok ? r.json() : []),
-      fetch(`/kviz/api/staff/${userId}/schedule?from=${from}&to=${toISO}`, { credentials: 'include' }).then(r => r.ok ? r.json().then((d: Record<string,unknown>) => d.days ?? []) : []),
+      fetch(`/kviz/api/staff/${userId}/schedule/preview?from=${from}&to=${toISO}`, { credentials: 'include' }).then(r => r.ok ? r.json() : []).catch(() => []),
+      fetch(`/kviz/api/staff/${userId}/schedule?from=${from}&to=${toISO}`, { credentials: 'include' }).then(r => r.ok ? r.json().then((d: Record<string,unknown>) => d.days ?? []) : []).catch(() => []),
     ]);
     setPreview(pr);
     setManDays(md);
@@ -4169,10 +4170,9 @@ function ControlScheduleSection() {
     const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
     const cells: (string | null)[] = [];
     for (let i = 0; i < dow; i++) cells.push(null);
-    for (let d = 1; d <= last; d++) cells.push(ym + '-' + String(d).padStart(2, '0'));
+    for (let d = 1; d <= last; d++) cells.push(calMonth + '-' + String(d).padStart(2, '0'));
     return cells;
   })();
-  const ym = calMonth;
 
   const previewMap = Object.fromEntries(preview.map(d => [d.date, d]));
   const manMap     = Object.fromEntries(manDays.map(d => [d.shift_date, d]));
