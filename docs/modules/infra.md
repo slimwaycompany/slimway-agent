@@ -18,6 +18,7 @@
 ## Таблицы
 - `app_users` — сотрудники, `display_name`, роль `admin` / `manager`; пароль проверяет `app_check_login` (PostgreSQL function)
 - `job_runs`, `job_locks` — запуски и блокировки задач
+- `server_boots` — журнал запусков сервера: `id, started_at, last_seen_at, ended_at, ended_clean, version, instance` (task 162)
 
 ## Ключевые решения
 - **Мобильная версия — сразу в каждой задаче (04.11.2026).** Любой новый или изменённый экран сразу верстается под телефон (≤640), планшет и компьютер; задача без мобильной вёрстки не считается выполненной. Проверка `npm run check:mobile`, скриншоты 375 и 1440 в отчёте.
@@ -38,6 +39,24 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 17.12.2026 · task 162 · Журнал запусков сервера, статус-эндпоинт, футер, свёрнутые вкладки, открытые окна, подсказки
+
+**`scripts/write-build-info.js`** — запускается в `npm run build` перед `tsc`; пишет `dist/build-info.json` и `src/buildInfo.json` с `{commit, built_at, number}`.
+
+**`src/core/serverBoots.ts`** (новый) — `initServerBoots()`: помечает незакрытые строки `server_boots` как краш (`ended_clean=false`), вставляет новую строку, раз в 60 с обновляет `last_seen_at`; `markCleanShutdown()`: `ended_at=now`, `ended_clean=true`; `getBuildVersion()`/`getBuildInfo()`/`getStartedAt()`.
+
+**`src/index.ts`** — подключает `initServerBoots`, `markCleanShutdown`, обработчики `SIGTERM/SIGINT/uncaughtException/unhandledRejection`.
+
+**`src/http/kviz.ts`** — `GET /kviz/api/me` возвращает `ui_tabs_collapsed`, `ui_tips_enabled`; `PUT /kviz/api/me/ui {ui_tabs_collapsed?, ui_tips_enabled?}`; `GET /kviz/api/status` (кэш 10 с) → `{ok, version, commit, built_at, started_at, uptime_s, db_ms, last_crash_at, last_crash_ago_s}`.
+
+**`src/http/shell.ts`** — футер `#shell-footer` с версией и точкой статуса (скрыт ≤1024, в drawer); полоса `#win-bar` открытых окон; кнопка свёртки вкладок; `window.SW_TABS_COLLAPSED`, `window.SW_TIPS_ENABLED`; `<script src="/ui/tips.js">`.
+
+**`public/shell-app.js`** — 3 новых IIFE: (1) свёрнутые вкладки (`collapsed` class на `.tabs`, LocalStorage + PUT /kviz/api/me/ui); (2) открытые окна как в 1С 8 (`win:open/update/close` postMessage, LocalStorage по user_id, max 12, `renderWinBar`, `renderDrawerWins`); (3) статус-футер (полинг `/kviz/api/status` каждые 30 с, точка зел/жёлт/красн, тултип).
+
+**`public/ui/ui.js`** — добавлены `window.ui.tip(el, text)` и `window.ui.removeTip(el)` (ванильный тултип, singleton `<div>`).
+
+**`public/ui/tips.js`** (новый) — `window.SW_TIPS = {id: text, ...}` — ванильная копия tip-текстов.
+
 ### 04.12.2026 · 736f568 · task 128 · Server-Timing, gzip, refCache справочников, shell live-relay date
 
 **`src/http/kviz.ts`** — middleware `router.use('/kviz/api', ...)` добавляет `Server-Timing: total;dur=N` и логирует `[slow]` при >500 мс; SSE (`/live`) исключён.

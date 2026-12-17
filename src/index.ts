@@ -54,6 +54,7 @@ import { mountVaultRoutes, buildMaintenanceMiddleware, buildPz1Middleware } from
 import { mountFeedRoutes, runFeedAuto } from './http/feed';
 import { buildStaffScheduleRouter } from './http/staffSchedule';
 import { materializeAllStaff } from './core/staffSchedule';
+import { initServerBoots, markCleanShutdown } from './core/serverBoots';
 
 const PROCESS_STARTED_AT = new Date().toISOString();
 
@@ -1188,6 +1189,28 @@ async function clearStaleLocks(): Promise<void> {
 }
 
 // ── Start ─────────────────────────────────────────────────────────────────────
+
+// Server boots tracking
+initServerBoots().catch((e: Error) => console.error('[serverBoots] init:', e.message));
+
+// Clean shutdown on SIGTERM/SIGINT (Render deploy, Ctrl+C)
+async function gracefulShutdown(signal: string): Promise<void> {
+  console.log(`[server] ${signal} received, shutting down`);
+  await markCleanShutdown();
+  process.exit(0);
+}
+process.on('SIGTERM', () => { gracefulShutdown('SIGTERM').catch(() => process.exit(0)); });
+process.on('SIGINT',  () => { gracefulShutdown('SIGINT').catch(() => process.exit(0)); });
+
+// Log unhandled errors, mark boot as crashed, then exit
+process.on('uncaughtException', (err: Error) => {
+  console.error('[uncaughtException]', err);
+  markCleanShutdown().catch(() => {}).finally(() => process.exit(1));
+});
+process.on('unhandledRejection', (reason: unknown) => {
+  console.error('[unhandledRejection]', reason);
+  markCleanShutdown().catch(() => {}).finally(() => process.exit(1));
+});
 
 clearStaleLocks().catch(() => {/* already logged inside */});
 cleanLegacyPermKeys().catch(() => {/* already logged inside */});

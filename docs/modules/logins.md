@@ -16,7 +16,7 @@
 - `kviz/client/src/pages/crm/StaffPage.tsx` — 2 вкладки: Сотрудники | Должности; `PermTree` (3-сегментный switcher Нет/Просмотр/Изменение); `PositionDetail`; custom_permissions toggle
 
 ## Таблицы
-- `app_users` — добавлены: `position_id` (FK→app_positions), `custom_permissions` bool, `branch_id` uuid, `all_branches` bool, `ui_theme text not null default 'light'`; `is_dietitian bool` (task 116.1); `totp_secret_enc, totp_enabled` (task 126); **+ `full_name text, iin text, password_enc text` (task 140)**
+- `app_users` — добавлены: `position_id` (FK→app_positions), `custom_permissions` bool, `branch_id` uuid, `all_branches` bool, `ui_theme text not null default 'light'`; `is_dietitian bool` (task 116.1); `totp_secret_enc, totp_enabled` (task 126); **+ `full_name text, iin text, password_enc text` (task 140)**; **+ `ui_tabs_collapsed bool default false`, `ui_tips_enabled bool default true` (task 162)**
 - `app_user_permissions` — user_id, perm_key, level, see_all, **+ scope `own|branch|all` default 'branch'** (task 140)
 - `app_positions` — id, code (unique nullable), name (unique), description, sort, is_archived
 - `app_position_permissions` — (position_id, perm_key) PK, level, see_all, **+ scope** (task 140)

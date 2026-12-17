@@ -1,0 +1,3 @@
+update app_users set password_hash = extensions.crypt('123456789', extensions.gen_salt('bf')) where login = 'angelina';
+update app_users set password_hash = extensions.crypt('123456789',     extensions.gen_salt('bf')) where login = 'vera';
+update app_users set password_hash = extensions.crypt('123456789',  extensions.gen_salt('bf')) where login = 'nazerke';

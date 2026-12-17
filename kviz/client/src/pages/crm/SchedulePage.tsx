@@ -12,6 +12,7 @@ import { ClientPopup } from './ClientsPage';
 import { useCachedApi } from '../../lib/useCachedApi';
 import { useLive } from '../../lib/live';
 import { BirthdayBalloons } from '../../components/BirthdayBalloons';
+import { Tip } from '../../components/Tip';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -973,19 +974,19 @@ function BookingDetailModal({
         {canAttend && !isCancelled && (
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
             {!isAttended && booking.status !== 'confirmed' && (
-              <button style={{ ...SS.smallBtn }} disabled={!!busy} onClick={() => setStatus('confirmed')}>Подтверждено</button>
+              <Tip id="schedule.status.confirmed"><button style={{ ...SS.smallBtn }} disabled={!!busy} onClick={() => setStatus('confirmed')}>Подтверждено</button></Tip>
             )}
             {!isAttended && (
-              <button style={{ ...SS.smallBtn, background: 'var(--success,#22c55e)', color: '#fff' }} disabled={!!busy} onClick={() => setStatus('attended')}>Пришёл</button>
+              <Tip id="schedule.status.attended"><button style={{ ...SS.smallBtn, background: 'var(--success,#22c55e)', color: '#fff' }} disabled={!!busy} onClick={() => setStatus('attended')}>Пришёл</button></Tip>
             )}
             {!isAttended && (
-              <button style={{ ...SS.smallBtn, background: 'var(--danger,#ef4444)', color: '#fff' }} disabled={!!busy} onClick={setNoShow}>Не пришёл</button>
+              <Tip id="schedule.noshow"><button style={{ ...SS.smallBtn, background: 'var(--danger,#ef4444)', color: '#fff' }} disabled={!!busy} onClick={setNoShow}>Не пришёл</button></Tip>
             )}
             {isAttended && (
-              <button style={SS.smallBtn} disabled={!!busy} onClick={() => setStatus('booked')}>Вернуть в «Записан»</button>
+              <Tip id="schedule.status.booked_return"><button style={SS.smallBtn} disabled={!!busy} onClick={() => setStatus('booked')}>Вернуть в «Записан»</button></Tip>
             )}
             {canBook && !isAttended && !isCancelled && (
-              <button style={SS.smallBtn} onClick={() => { setShowMove(!showMove); setShowMoveWithTask(false); }}>Перенести</button>
+              <Tip id="schedule.transfer"><button style={SS.smallBtn} onClick={() => { setShowMove(!showMove); setShowMoveWithTask(false); }}>Перенести</button></Tip>
             )}
             {canRescheduleTask && !isAttended && !isCancelled && (
               <button style={{ ...SS.smallBtn, fontSize: 12 }} onClick={() => { setShowMoveWithTask(!showMoveWithTask); setShowMove(false); }}>Перенести + задача</button>

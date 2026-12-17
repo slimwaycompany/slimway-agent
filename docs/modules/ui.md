@@ -190,6 +190,30 @@
 
 ## Сделано
 <!-- новые записи сверху -->
+### 17.12.2026 · task 162 · Футер статуса, свёрнутые вкладки, открытые окна, подсказки
+
+**`src/http/shell.ts`** — футер `#shell-footer` (≈26 px): версия сборки + точка статуса (зел/жёлт/красн); скрыт ≤1024, данные дублируются в drawer. Полоса `#win-bar` под вкладками (прокрутка, до 12 чипов). Кнопка `#tabs-collapse-btn` — переключает `.tabs.collapsed` (только иконки). `window.SW_TABS_COLLAPSED`, `window.SW_TIPS_ENABLED` инжектируются server-side.
+
+**`public/shell-app.js`** — 3 новых IIFE: (1) свёрнутые вкладки + `window.ui.tip` на иконках; (2) открытые окна: `openWin/closeWin/activateWin`, LocalStorage по user_id, `win:open/close/update/activate` postMessage, drawer-список; (3) статус-футер: полинг `/kviz/api/status` каждые 30 с, hover/click тултип, offline-обработка.
+
+**`kviz/client/src/components/Tip.tsx`** (новый) — `<Tip id="...">` / `<Tip text="...">`: "?" кнопка, тём. тултип max 240 px, pos top/bottom/left/right, скрывается если `tipsEnabled=false`.
+
+**`kviz/client/src/tips/tips.ts`** (новый) — все тексты `Record<string, string>` по экранам: Касса, Расписание, Клиенты, БП, Склад, Отчёты, Настройки.
+
+**`kviz/client/src/lib/tipsContext.tsx`** (новый) — `TipsContext { enabled, setEnabled }`. App.tsx читает из `/kviz/api/me`, `setEnabled` сохраняет через `PUT /kviz/api/me/ui`.
+
+**`kviz/client/src/lib/useShellWindow.ts`** (новый) — `useShellWindow(meta)`: на mount `win:open`, на unmount `win:close`; возвращает `update(upd)` для смены заголовка.
+
+**GroupedNav.tsx** — `GroupedNavItem.tip?: string`; NavRow рендерит `<Tip text={item.tip}>`.
+
+**SettingsPage.tsx ProfileSection** — чекбокс «Показывать подсказки» через `useTips().setEnabled`.
+
+**KassaPage.tsx** — `<Tip>` на ПКО/РКО/«Закрыть смену». **SchedulePage.tsx** — `<Tip>` на статусных кнопках и «Перенести».
+
+**`public/ui/ui.js`** — `window.ui.tip(el, text)` / `window.ui.removeTip(el)` (singleton tooltip div).
+
+**`public/ui/tips.js`** (новый) — `window.SW_TIPS = {...}` ванильная копия tip-текстов.
+
 ### 19.11.2026 · 957ffa7 · task 71 — меню кружка поверх iframe
 
 - `src/http/shell.ts`: `#top-bar` → `position:relative;z-index:10`; корень: `backdrop-filter` на `#top-bar` создавал stacking context с `z-index:auto=0`; `#panes` шёл после в DOM на том же уровне — его iframes перекрывали `.ua-menu`. `.ua-wrap` с `z-index:50` внутри `#top-bar` не мог «победить» `#panes` — их сравнение шло на уровне `#work-area`, где `#top-bar` имел `auto` (0).

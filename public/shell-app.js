@@ -1893,4 +1893,309 @@
     setupDropdown('tab-btn-measure', 'measure', MEASURE_ITEMS);
   }());
 
+  // ── Collapsed tabs ────────────────────────────────────────────────────────────
+  (function () {
+    var tabsRow = $('tabs-row');
+    var collapseBtn = $('tabs-collapse-btn');
+    var COLLAPSE_KEY = 'sw-tabs-collapsed';
+    var ICON_IN  = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M11 17l-5-5 5-5"/><path d="M18 17l-5-5 5-5"/></svg>';
+    var ICON_OUT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M13 17l5-5-5-5"/><path d="M6 17l5-5-5-5"/></svg>';
+
+    if (!tabsRow || !collapseBtn) return;
+
+    // Apply initial state from server-injected window.SW_TABS_COLLAPSED
+    var collapsed = !!window.SW_TABS_COLLAPSED;
+    // localStorage takes precedence (immediate local override before server syncs)
+    try { var ls = localStorage.getItem(COLLAPSE_KEY); if (ls !== null) collapsed = ls === 'true'; } catch (e) {}
+    function applyCollapsed(val) {
+      collapsed = val;
+      if (val) tabsRow.classList.add('collapsed'); else tabsRow.classList.remove('collapsed');
+      collapseBtn.innerHTML = val ? ICON_OUT : ICON_IN;
+      // Attach/remove tips on tab buttons when collapsed
+      var tabBtns = tabsRow.querySelectorAll('.tab-btn:not(.tab-collapse-btn)');
+      var tabLabel = { manager: 'Менеджер', agent: 'Агент', schedule: 'Расписание', clients: 'Клиенты', funnel: 'Воронка', chats: 'Чаты', cashier: 'Касса', bp: 'Бизнес-процессы', sklad: 'Склад', kviz: 'Квалификация', measure: 'Замеры', reports: 'Отчёты', settings: 'Настройки', feed: 'Лента', ideas: 'Идеи' };
+      for (var i = 0; i < tabBtns.length; i++) {
+        var btn = tabBtns[i];
+        var id = btn.id.replace('tab-btn-', '');
+        if (val && window.ui && window.ui.tip) window.ui.tip(btn, tabLabel[id] || id);
+        else if (!val) window.ui && window.ui.removeTip && window.ui.removeTip(btn);
+      }
+    }
+    applyCollapsed(collapsed);
+
+    collapseBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var next = !collapsed;
+      applyCollapsed(next);
+      try { localStorage.setItem(COLLAPSE_KEY, String(next)); } catch (e2) {}
+      // Save to server (fire-and-forget)
+      fetch('/kviz/api/me/ui', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ui_tabs_collapsed: next }), credentials: 'include' }).catch(function () {});
+    });
+  }());
+
+  // ── Open Windows (like 1С 8) ─────────────────────────────────────────────────
+  (function () {
+    var winBar = $('win-bar');
+    if (!winBar) return;
+    var userId = window.SW_USER_ID || 'anon';
+    var LS_KEY = 'sw-wins-' + userId;
+    var MAX_WINS = 12;
+
+    // Window: { id, section, kind, title, subtitle, icon, payload }
+    var wins = [];
+    var activeWinId = null;
+
+    function loadWins() {
+      try { wins = JSON.parse(localStorage.getItem(LS_KEY) || '[]'); } catch (e) { wins = []; }
+    }
+    function saveWins() {
+      try { localStorage.setItem(LS_KEY, JSON.stringify(wins)); } catch (e) {}
+    }
+    loadWins();
+
+    function renderWinBar() {
+      // Show bar if >1 windows or any non-section kind
+      var showBar = wins.length > 1 || (wins.length === 1 && wins[0].kind !== 'section');
+      winBar.style.display = showBar ? 'flex' : 'none';
+      winBar.innerHTML = '';
+      for (var i = 0; i < wins.length; i++) {
+        (function (win) {
+          var chip = document.createElement('button');
+          chip.className = 'wb-chip' + (win.id === activeWinId ? ' active' : '');
+          chip.title = win.subtitle ? win.title + ' — ' + win.subtitle : win.title;
+          var txt = document.createElement('span');
+          txt.textContent = win.title;
+          txt.style.maxWidth = '160px';
+          txt.style.overflow = 'hidden';
+          txt.style.textOverflow = 'ellipsis';
+          var close = document.createElement('button');
+          close.className = 'wb-chip-close';
+          close.textContent = '×';
+          close.title = 'Закрыть';
+          close.addEventListener('click', function (e) {
+            e.stopPropagation();
+            closeWin(win.id);
+          });
+          chip.appendChild(txt);
+          chip.appendChild(close);
+          chip.addEventListener('click', function () { activateWin(win.id); });
+          // Middle mouse = close
+          chip.addEventListener('auxclick', function (e) { if (e.button === 1) { e.preventDefault(); closeWin(win.id); } });
+          winBar.appendChild(chip);
+        })(wins[i]);
+      }
+    }
+
+    function findWin(id) {
+      for (var i = 0; i < wins.length; i++) if (wins[i].id === id) return i;
+      return -1;
+    }
+
+    function openWin(w) {
+      var idx = findWin(w.id);
+      if (idx >= 0) {
+        // Update title/subtitle/payload if changed
+        wins[idx].title = w.title || wins[idx].title;
+        if (w.subtitle !== undefined) wins[idx].subtitle = w.subtitle;
+        if (w.payload !== undefined) wins[idx].payload = w.payload;
+        activateWin(w.id);
+        return;
+      }
+      // Enforce max: remove oldest non-active section or non-active window
+      if (wins.length >= MAX_WINS) {
+        for (var i = 0; i < wins.length; i++) {
+          if (wins[i].id !== activeWinId) { wins.splice(i, 1); break; }
+        }
+      }
+      wins.push({ id: w.id, section: w.section, kind: w.kind || 'doc', title: w.title, subtitle: w.subtitle || '', payload: w.payload || null });
+      saveWins();
+      activateWin(w.id);
+    }
+
+    function activateWin(id) {
+      activeWinId = id;
+      var idx = findWin(id);
+      if (idx < 0) return;
+      var win = wins[idx];
+      // Switch to section tab
+      if (win.section && win.section !== currentTab) showTab(win.section);
+      // Notify iframe
+      var frameId = (win.section || 'unknown') + '-iframe';
+      var frame = document.getElementById(frameId);
+      if (frame && frame.contentWindow) {
+        try { frame.contentWindow.postMessage({ type: 'win:activate', id: win.id, payload: win.payload }, origin); } catch (e) {}
+      }
+      renderWinBar();
+    }
+
+    function closeWin(id) {
+      var idx = findWin(id);
+      if (idx < 0) return;
+      var win = wins[idx];
+      // Send close to iframe
+      var frameId = (win.section || 'unknown') + '-iframe';
+      var frame = document.getElementById(frameId);
+      if (frame && frame.contentWindow) {
+        try { frame.contentWindow.postMessage({ type: 'win:close', id: id }, origin); } catch (e) {}
+      }
+      wins.splice(idx, 1);
+      if (activeWinId === id) activeWinId = wins.length ? wins[wins.length - 1].id : null;
+      saveWins();
+      renderWinBar();
+    }
+
+    // Add section window when tab is switched
+    window._winAddSection = function (tabName) {
+      var label = { manager: 'Менеджер', agent: 'Агент', schedule: 'Расписание', clients: 'Клиенты', funnel: 'Воронка', chats: 'Чаты', cashier: 'Касса', bp: 'Бизнес-процессы', sklad: 'Склад', kviz: 'Квалификация', measure: 'Замеры', reports: 'Отчёты', settings: 'Настройки', feed: 'Лента', ideas: 'Идеи' };
+      var title = label[tabName] || tabName;
+      var idx = findWin('section:' + tabName);
+      if (idx >= 0) { activeWinId = 'section:' + tabName; renderWinBar(); return; }
+      openWin({ id: 'section:' + tabName, section: tabName, kind: 'section', title: title });
+    };
+
+    // Handle win:open/win:close/win:update from iframes
+    window.addEventListener('message', function (e) {
+      if (e.origin !== origin) return;
+      var d = e.data;
+      if (!d || !d.type) return;
+      if (d.type === 'win:open')   openWin(d);
+      if (d.type === 'win:close')  closeWin(d.id);
+      if (d.type === 'win:update') {
+        var idx = findWin(d.id);
+        if (idx >= 0) { wins[idx].title = d.title || wins[idx].title; if (d.subtitle !== undefined) wins[idx].subtitle = d.subtitle; saveWins(); renderWinBar(); }
+      }
+    });
+
+    // Drawer open windows section (mobile)
+    function renderDrawerWins() {
+      var container = document.getElementById('drawer-wins-list');
+      if (!container) return;
+      container.innerHTML = '';
+      var nonSection = wins.filter(function (w) { return w.kind !== 'section'; });
+      var drawerWins = document.getElementById('drawer-wins');
+      if (drawerWins) drawerWins.style.display = nonSection.length ? '' : 'none';
+      for (var i = 0; i < nonSection.length; i++) {
+        (function (win) {
+          var item = document.createElement('button');
+          item.className = 'drawer-item';
+          item.textContent = win.title;
+          item.onclick = function () { activateWin(win.id); closeDrawer(); };
+          container.appendChild(item);
+        })(nonSection[i]);
+      }
+    }
+
+    // Patch showTab to track section windows
+    var _origShowTab = window._showTabOrig || null;
+    // We hook into the existing updateBadges call chain via a postMessage trick
+    // Actually we patch by wrapping the tab click handlers
+    // Simpler: listen to hashchange and currentTab changes
+    var _prevTab = null;
+    setInterval(function () {
+      if (currentTab && currentTab !== _prevTab) {
+        _prevTab = currentTab;
+        window._winAddSection(currentTab);
+        renderWinBar();
+        renderDrawerWins();
+      }
+    }, 200);
+
+    renderWinBar();
+  }());
+
+  // Add drawer wins section HTML dynamically
+  (function () {
+    var drawerItems = $('drawer-items');
+    if (!drawerItems) return;
+    var winsSection = document.createElement('div');
+    winsSection.id = 'drawer-wins';
+    winsSection.style.display = 'none';
+    winsSection.innerHTML = '<div style="padding:8px 18px 4px;font-size:11px;font-weight:700;color:var(--text-2);letter-spacing:.05em;text-transform:uppercase">Открытые окна</div><div id="drawer-wins-list"></div><div style="margin:4px 18px 4px;border-top:1px solid rgba(2,189,182,0.1)"></div>';
+    drawerItems.parentNode.insertBefore(winsSection, drawerItems.nextSibling);
+  }());
+
+  // ── Footer status strip ───────────────────────────────────────────────────────
+  (function () {
+    var sfVersion   = $('sf-version');
+    var sfDot       = $('sf-dot');
+    var sfTooltip   = $('sf-tooltip');
+    var sfVersionDr = $('sf-version-drawer');
+    var sfDotDr     = $('sf-dot-drawer');
+    var sfStatusDr  = $('sf-status-drawer');
+
+    function setDot(el, state, label) {
+      if (!el) return;
+      el.className = 'sf-dot ' + state;
+      el.title = label || '';
+    }
+
+    function formatUptime(s) {
+      if (!s || s < 0) return null;
+      var h = Math.floor(s / 3600);
+      var m = Math.floor((s % 3600) / 60);
+      if (h >= 24) return Math.floor(h / 24) + ' д ' + (h % 24) + ' ч';
+      if (h > 0)   return h + ' ч ' + m + ' мин';
+      return m + ' мин';
+    }
+
+    function fmtDate(iso) {
+      if (!iso) return null;
+      var d = new Date(iso);
+      return String(d.getDate()).padStart(2,'0') + '.' + String(d.getMonth()+1).padStart(2,'0') + '.' + d.getFullYear() + ' ' + String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
+    }
+
+    function updateStatus(data) {
+      var ver = (data && data.version) || '—';
+      if (sfVersion) sfVersion.textContent = ver;
+      if (sfVersionDr) sfVersionDr.textContent = ver;
+
+      if (!data || !data.ok) {
+        setDot(sfDot, 'red', 'Нет ответа от сервера');
+        setDot(sfDotDr, 'red');
+        if (sfStatusDr) sfStatusDr.textContent = 'Нет ответа';
+        if (sfTooltip)  sfTooltip.textContent = 'Нет ответа от сервера';
+        return;
+      }
+      var state = (data.db_ms === null || !data.ok) ? 'red' : (data.db_ms >= 1500 ? 'yellow' : 'green');
+      var uptime = formatUptime(data.uptime_s);
+      var lastCrash = data.last_crash_at ? fmtDate(data.last_crash_at) : 'сбоев не было';
+      var tooltipText = 'Сервер работает. Отклик: ' + (data.db_ms !== null ? data.db_ms + ' мс' : '—') + '\nБез перезапуска: ' + (uptime || '—') + '\nПоследний сбой: ' + lastCrash;
+      setDot(sfDot, state, tooltipText);
+      setDot(sfDotDr, state);
+      if (sfStatusDr) sfStatusDr.textContent = data.db_ms !== null ? data.db_ms + ' мс' : 'ок';
+      if (sfTooltip)  sfTooltip.textContent = tooltipText;
+    }
+
+    function pollStatus() {
+      if (!navigator.onLine) { updateStatus(null); return; }
+      var t = Date.now();
+      fetch('/kviz/api/status', { credentials: 'include' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          var elapsed = Date.now() - t;
+          if (d && elapsed > 3000) d.db_ms = elapsed; // treat slow response as slow db
+          updateStatus(d);
+        })
+        .catch(function () { updateStatus(null); });
+    }
+
+    // Tooltip hover/tap on dot
+    if (sfDot && sfTooltip) {
+      sfDot.addEventListener('mouseenter', function () { sfTooltip.style.display = 'block'; });
+      sfDot.addEventListener('mouseleave', function () { sfTooltip.style.display = 'none'; });
+      sfDot.addEventListener('click', function () {
+        sfTooltip.style.display = sfTooltip.style.display === 'block' ? 'none' : 'block';
+      });
+      document.addEventListener('click', function (e) {
+        if (e.target !== sfDot) sfTooltip.style.display = 'none';
+      });
+    }
+
+    pollStatus();
+    setInterval(pollStatus, 30000);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) pollStatus(); });
+    window.addEventListener('online',  function () { updateStatus(null); setTimeout(pollStatus, 500); });
+    window.addEventListener('offline', function () { updateStatus(null); });
+  }());
+
 })();

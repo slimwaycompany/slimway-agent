@@ -153,6 +153,7 @@ const SHELL_HTML = `<!DOCTYPE html>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/ui/tokens.css">
 <script src="/ui/ui.js"></script>
+<script src="/ui/tips.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;overflow:hidden;font-family:'Manrope',system-ui,sans-serif;background:var(--bg);color:var(--text)}
@@ -343,6 +344,50 @@ iframe.frame{flex:1;border:none;min-width:0;height:100%;display:block}
 .ua-theme-btn.active{border-color:var(--primary);background:var(--primary-soft);color:var(--primary)}
 /* Minimal dark shell background */
 html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:var(--text)}
+
+/* Open Windows bar */
+#win-bar{height:30px;flex-shrink:0;display:none;align-items:center;gap:4px;
+  padding:0 8px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;
+  background:var(--glass);backdrop-filter:blur(8px);
+  border-bottom:1px solid var(--glass-border)}
+#win-bar::-webkit-scrollbar{display:none}
+.wb-chip{height:24px;padding:0 10px;border-radius:12px;border:1px solid var(--border);
+  background:var(--surface);font-size:12px;font-weight:600;cursor:pointer;
+  font-family:inherit;color:var(--text-2);display:inline-flex;align-items:center;gap:5px;
+  flex-shrink:0;white-space:nowrap;transition:background .12s,border-color .12s}
+.wb-chip:hover{background:rgba(2,189,182,0.08)}
+.wb-chip.active{background:rgba(2,189,182,0.13);border-color:var(--brand);color:var(--brand)}
+.wb-chip-close{opacity:.5;font-size:10px;padding:0 2px;margin-left:1px;line-height:1;
+  background:none;border:none;cursor:pointer;color:inherit;font-family:inherit}
+.wb-chip-close:hover{opacity:1}
+@media(max-width:1024px){#win-bar{display:none!important}}
+
+/* Footer strip */
+#shell-footer{height:26px;flex-shrink:0;display:flex;align-items:center;gap:6px;
+  padding:0 12px;background:var(--glass);backdrop-filter:blur(8px);
+  border-top:1px solid var(--glass-border);font-size:11px;color:var(--text-2);
+  position:relative;user-select:none}
+@media(max-width:1024px){#shell-footer{display:none!important}}
+.sf-dot{cursor:pointer;font-size:13px;line-height:1}
+.sf-dot.green{color:#22c55e}.sf-dot.yellow{color:#f59e0b}
+.sf-dot.red{color:var(--red)}.sf-dot.gray{color:var(--border)}
+.sf-sep{color:var(--border);margin:0 2px}
+.sf-tt{position:absolute;bottom:calc(100% + 6px);left:12px;
+  background:rgba(15,23,42,0.92);color:#fff;padding:7px 11px;
+  border-radius:8px;font-size:12px;line-height:1.5;white-space:pre;
+  pointer-events:none;display:none;z-index:400;min-width:200px;max-width:360px}
+
+/* Collapsed tabs */
+.tab-collapse-btn{color:var(--text-2);padding:7px 8px!important;flex-shrink:0;opacity:.7}
+.tab-collapse-btn:hover{opacity:1}
+.tabs.collapsed .tab-btn .tab-label{display:none}
+.tabs.collapsed .tab-btn{padding:7px 8px}
+
+/* Tooltip component */
+.sw-tip-wrap{display:inline-flex;align-items:center;vertical-align:middle}
+.sw-tip-bubble{position:fixed;z-index:9999;background:rgba(15,23,42,0.92);color:#fff;
+  padding:5px 9px;border-radius:7px;font-size:12px;max-width:240px;
+  line-height:1.4;pointer-events:none;white-space:pre-wrap}
 </style>
 </head>
 <body>
@@ -353,19 +398,20 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
   <div id="top-bar">
     <button id="ham-btn" aria-label="Меню">☰<span class="ham-dot" id="ham-dot"></span></button>
     <span id="tab-label"></span>
-    <div class="tabs">
+    <div class="tabs<!--TABS_COLLAPSED_CLASS-->" id="tabs-row">
+      <!--TABS_COLLAPSE_BTN-->
       <!--FEED_TAB_BTN-->
-      <button class="tab-btn" id="tab-btn-manager">${ICONS.manager} Менеджер<span class="tbadge" id="badge-tab-manager">0</span></button>
-      <button class="tab-btn active" id="tab-btn-agent">${ICONS.agent} Агент<span class="tbadge" id="badge-tab-agent">0</span></button>
-      <button class="tab-btn" id="tab-btn-schedule">${ICONS.schedule} Расписание</button>
-      <button class="tab-btn" id="tab-btn-clients">${ICONS.clients} Клиенты</button>
-      <button class="tab-btn" id="tab-btn-funnel">${ICONS.funnel} Воронка</button>
+      <button class="tab-btn" id="tab-btn-manager">${ICONS.manager}<span class="tab-label"> Менеджер</span><span class="tbadge" id="badge-tab-manager">0</span></button>
+      <button class="tab-btn active" id="tab-btn-agent">${ICONS.agent}<span class="tab-label"> Агент</span><span class="tbadge" id="badge-tab-agent">0</span></button>
+      <button class="tab-btn" id="tab-btn-schedule">${ICONS.schedule}<span class="tab-label"> Расписание</span></button>
+      <button class="tab-btn" id="tab-btn-clients">${ICONS.clients}<span class="tab-label"> Клиенты</span></button>
+      <button class="tab-btn" id="tab-btn-funnel">${ICONS.funnel}<span class="tab-label"> Воронка</span></button>
       <!--CHATS_TAB_BTN-->
       <!--CASHIER_TAB_BTN-->
       <!--BP_TAB_BTN-->
       <!--SKLAD_TAB_BTN-->
       <!--KVIZ_TAB_BTN-->
-      <button class="tab-btn" id="tab-btn-measure">${ICONS.measure} Замеры</button>
+      <button class="tab-btn" id="tab-btn-measure">${ICONS.measure}<span class="tab-label"> Замеры</span></button>
       <!--REPORTS_TAB_BTN-->
       <!--METRICS_TAB_BTN-->
       <!--SETTINGS_TAB_BTN-->
@@ -391,6 +437,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
       </div>
     </div>
   </div>
+  <div id="win-bar"></div>
   <div id="panes">
     <!--FEED_PANE-->
     <div class="pane hidden" id="manager-pane">
@@ -447,6 +494,12 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
     <!--SETTINGS_PANE-->
     <!--IDEAS_PANE-->
   </div>
+  <div id="shell-footer">
+    <span id="sf-version"></span>
+    <span class="sf-sep">·</span>
+    <span class="sf-dot gray" id="sf-dot" title="">●</span>
+    <div id="sf-tooltip" class="sf-tt" role="tooltip" aria-hidden="true"></div>
+  </div>
 </div>
 
 <div id="drawer-backdrop"></div>
@@ -457,6 +510,10 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
   </div>
   <div class="drawer-items" id="drawer-items"></div>
   <div class="drawer-foot">
+    <div id="drawer-status" style="font-size:11px;color:var(--text-2);margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid rgba(2,189,182,0.1)">
+      <div id="sf-version-drawer" style="margin-bottom:3px"></div>
+      <div>Сервер: <span class="sf-dot gray" id="sf-dot-drawer">●</span> <span id="sf-status-drawer">—</span></div>
+    </div>
     <div class="ua-theme" role="group" aria-label="Тема" style="margin-bottom:10px">
       <button class="ua-theme-btn" data-theme-val="light">Светлая</button>
       <button class="ua-theme-btn" data-theme-val="dark">Тёмная</button>
@@ -604,7 +661,7 @@ export function mountShellRoutes(app: Application): void {
     const isAdmin = session.role === 'admin';
 
     // Fetch user theme + profile for ua-menu
-    const { data: themeRow } = await supabase.from('app_users').select('ui_theme, full_name, position_id').eq('id', session.id).maybeSingle();
+    const { data: themeRow } = await supabase.from('app_users').select('ui_theme, full_name, position_id, ui_tabs_collapsed, ui_tips_enabled').eq('id', session.id).maybeSingle();
     const userTheme = (themeRow?.ui_theme as string) || 'light';
     // Build ua-menu identity block
     let positionName = '';
@@ -651,21 +708,27 @@ export function mountShellRoutes(app: Application): void {
 
     // Settings tab is visible to ALL users; inside the page, users without settings.* see only "Оформление"
     const reportsPane    = `<div class="pane hidden" id="reports-pane"><button class="side-btn left" id="side-to-measure2"><span class="side-text">Замеры</span></button><button class="side-btn" id="side-to-settings"><span class="side-text">Настройки</span></button></div>`;
-    const settingsBtn    = `<button class="tab-btn" id="tab-btn-settings">${ICONS.settings} Настройки</button>`;
+    const settingsBtn    = `<button class="tab-btn" id="tab-btn-settings">${ICONS.settings}<span class="tab-label"> Настройки</span></button>`;
     const settingsPane   = '<div class="pane hidden" id="settings-pane"><button class="side-btn left" id="side-set-to-reports"><span class="side-text">Отчёты</span></button></div>';
     const settingsCh     = `<button class="choice-btn" id="choice-settings"><span class="choice-icon">${ICONS.settings}</span><span class="choice-label">Настройки</span></button>`;
-    const permsScript    = `<script>window.SW_PERMS=${swPerms};window.SW_ACCESS=${swAccess};</script>`;
+    const tabsCollapsed  = !!(themeRow?.ui_tabs_collapsed);
+    const tipsEnabled    = themeRow?.ui_tips_enabled !== false;
+    const collapseIcon   = tabsCollapsed
+      ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M11 17l-5-5 5-5"/><path d="M18 17l-5-5 5-5"/></svg>`
+      : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M13 17l5-5-5-5"/><path d="M6 17l5-5-5-5"/></svg>`;
+    const collapseBtn    = `<button class="tab-btn tab-collapse-btn" id="tabs-collapse-btn" title="Свернуть / развернуть вкладки">${collapseIcon}</button>`;
+    const permsScript    = `<script>window.SW_PERMS=${swPerms};window.SW_ACCESS=${swAccess};window.SW_USER_ID=${JSON.stringify(session.id)};window.SW_TABS_COLLAPSED=${tabsCollapsed};window.SW_TIPS_ENABLED=${tipsEnabled};</script>`;
     const hasFeed  = isAdmin || can(session, 'feed.main', 'view');
     const hasIdeas = isAdmin || can(session, 'ideas.main', 'view');
     const hasCash  = isAdmin || canDo(session, 'kassa.window', 'view');
 
-    const feedTabBtn    = hasFeed ? `<button class="tab-btn" id="tab-btn-feed">${ICONS.feed} Лента</button>` : '';
+    const feedTabBtn    = hasFeed ? `<button class="tab-btn" id="tab-btn-feed">${ICONS.feed}<span class="tab-label"> Лента</span></button>` : '';
     const feedPane      = hasFeed ? `<div class="pane hidden" id="feed-pane"><button class="side-btn" id="side-feed-to-manager"><span class="side-text">Менеджер</span></button></div>` : '';
     const feedChoiceBtn = hasFeed ? `<button class="choice-btn" id="choice-feed"><span class="choice-icon">${ICONS.feed}</span><span class="choice-label">Лента</span></button>` : '';
     const feedManLeftBtn = hasFeed ? `<button class="side-btn left" id="side-man-to-feed"><span class="side-text">Лента</span></button>` : '';
     const ideasBtn  = hasIdeas ? `<button id="ideas-btn" aria-label="Идеи" title="Идеи" style="width:34px;height:34px;border-radius:8px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text-2);flex-shrink:0;transition:background .15s,color .15s" onmouseover="this.style.background='rgba(2,189,182,0.1)';this.style.color='var(--text)'" onmouseout="this.style.background='none';this.style.color='var(--text-2)'">${ICONS.ideas}</button>` : '';
     const ideasPane = hasIdeas ? `<div class="pane hidden" id="ideas-pane"></div>` : '';
-    const cashierTabBtn    = hasCash ? `<button class="tab-btn" id="tab-btn-cashier">${ICONS.cashier} Касса</button>` : '';
+    const cashierTabBtn    = hasCash ? `<button class="tab-btn" id="tab-btn-cashier">${ICONS.cashier}<span class="tab-label"> Касса</span></button>` : '';
     const cashierPane      = hasCash ? `<div class="pane hidden" id="cashier-pane"><!--CHATS_CASH_LEFT_BTN--><!--BP_CASH_RIGHT_BTN--></div>` : '';
     const cashierChoiceBtn = hasCash ? `<button class="choice-btn" id="choice-cashier"><span class="choice-icon">${ICONS.cashier}</span><span class="choice-label">Касса</span></button>` : '';
 
@@ -673,7 +736,7 @@ export function mountShellRoutes(app: Application): void {
       || Object.keys(session.access).some(k => k.startsWith('bp.') && Object.values(session.access[k]).some(v => v.scope !== 'none'));
     const hasSklad = isAdmin || can(session, 'sklad.main', 'view')
       || Object.keys(session.access).some(k => k.startsWith('sklad.') && Object.values(session.access[k]).some(v => v.scope !== 'none'));
-    const bpTabBtn    = hasBp ? `<button class="tab-btn" id="tab-btn-bp">${ICONS.bp} Бизнес-процессы<span class="tbadge" id="badge-tab-bp">0</span></button>` : '';
+    const bpTabBtn    = hasBp ? `<button class="tab-btn" id="tab-btn-bp">${ICONS.bp}<span class="tab-label"> Бизнес-процессы</span><span class="tbadge" id="badge-tab-bp">0</span></button>` : '';
     const bpCashRight = hasBp
       ? `<button class="side-btn" id="side-cash-to-bp"><span class="sbadge" id="badge-side-bp">0</span><span class="side-text">Бизнес-процессы</span></button>`
       : (hasSklad
@@ -701,14 +764,14 @@ export function mountShellRoutes(app: Application): void {
     const skladRightBtn = KVIZ_TAB_VISIBLE
       ? `<button class="side-btn" id="side-sklad-to-kviz"><span class="side-text">Квалификация</span></button>`
       : `<button class="side-btn" id="side-sklad-to-measure"><span class="side-text">Замеры</span></button>`;
-    const skladTabBtn    = hasSklad ? `<button class="tab-btn" id="tab-btn-sklad">${ICONS.warehouse} Склад</button>` : '';
+    const skladTabBtn    = hasSklad ? `<button class="tab-btn" id="tab-btn-sklad">${ICONS.warehouse}<span class="tab-label"> Склад</span></button>` : '';
     const skladPane      = hasSklad ? `<div class="pane hidden" id="sklad-pane">${skladLeftBtn}${skladRightBtn}</div>` : '';
     const skladChoiceBtn = hasSklad ? `<button class="choice-btn" id="choice-sklad"><span class="choice-icon">${ICONS.warehouse}</span><span class="choice-label">Склад</span></button>` : '';
 
     // KVIZ pane left: → Склад (if hasSklad), else BP or Cashier
     const kvizLeftId   = hasSklad ? 'side-kviz-to-sklad' : (hasBp ? 'side-kviz-to-bp' : 'side-kviz-to-cashier');
     const kvizLeftText = hasSklad ? 'Склад' : (hasBp ? 'Бизнес-процессы' : 'Касса');
-    const kvizTabBtn     = KVIZ_TAB_VISIBLE ? `<button class="tab-btn" id="tab-btn-kviz">${ICONS.kviz} <span id="kviz-tab-text">Квалификация</span><span class="tbadge" id="badge-tab-kviz">0</span></button>` : '';
+    const kvizTabBtn     = KVIZ_TAB_VISIBLE ? `<button class="tab-btn" id="tab-btn-kviz">${ICONS.kviz}<span class="tab-label"> <span id="kviz-tab-text">Квалификация</span></span><span class="tbadge" id="badge-tab-kviz">0</span></button>` : '';
     const kvizPane       = KVIZ_TAB_VISIBLE ? `<div class="pane hidden" id="kviz-pane"><button class="side-btn left" id="${kvizLeftId}"><span class="side-text">${kvizLeftText}</span></button><button class="side-btn" id="side-to-measure"><span class="side-text">Замеры</span></button></div>` : '';
     const kvizMeasLeft   = KVIZ_TAB_VISIBLE
       ? `<button class="side-btn left" id="side-to-kviz2"><span class="side-text">Квалификация</span></button>`
@@ -720,7 +783,7 @@ export function mountShellRoutes(app: Application): void {
     const kvizChoiceBtn  = KVIZ_TAB_VISIBLE ? `<button class="choice-btn" id="choice-kviz"><span class="cbadge" id="badge-choice-kviz">0</span><span class="choice-icon">${ICONS.kviz}</span><span class="choice-label">Квалификация</span></button>` : '';
 
     const hasChats    = isAdmin || can(session, 'chats.main', 'view');
-    const chatsTabBtn    = hasChats ? `<button class="tab-btn" id="tab-btn-chats">${ICONS.chats} Чаты<span class="tbadge" id="badge-tab-chats">0</span></button>` : '';
+    const chatsTabBtn    = hasChats ? `<button class="tab-btn" id="tab-btn-chats">${ICONS.chats}<span class="tab-label"> Чаты</span><span class="tbadge" id="badge-tab-chats">0</span></button>` : '';
     const chatsFnRight   = hasChats
       ? `<button class="side-btn" id="side-fn-to-chats"><span class="sbadge" id="badge-side-chats">0</span><span class="side-text">Чаты</span></button>`
       : `<button class="side-btn" id="side-fn-to-cashier"><span class="side-text">Касса</span></button>`;
@@ -739,7 +802,7 @@ export function mountShellRoutes(app: Application): void {
       .replace('<!--META_COLOR-->', metaColor)
       .replace('<!--INITIAL-->', initial)
       .replace('<!--DNAME-->', uaMenuName)
-      .replace('<!--REPORTS_TAB_BTN-->', `<button class="tab-btn" id="tab-btn-reports">${ICONS.reports} Отчёты</button>`)
+      .replace('<!--REPORTS_TAB_BTN-->', `<button class="tab-btn" id="tab-btn-reports">${ICONS.reports}<span class="tab-label"> Отчёты</span></button>`)
       .replace('<!--REPORTS_SIDE_FROM_MEASURE-->', '<button class="side-btn" id="side-to-reports"><span class="side-text">Отчёты</span></button>')
       .replace('<!--REPORTS_PANE-->', reportsPane)
       .replace('<!--REPORTS_CHOICE_BTN-->', `<button class="choice-btn" id="choice-reports"><span class="choice-icon">${ICONS.reports}</span><span class="choice-label">Отчёты</span></button>`)
@@ -774,6 +837,8 @@ export function mountShellRoutes(app: Application): void {
       .replace('<!--SETTINGS_TAB_BTN-->', settingsBtn)
       .replace('<!--SETTINGS_PANE-->', settingsPane)
       .replace('<!--SETTINGS_CHOICE_BTN-->', settingsCh)
+      .replace('<!--TABS_COLLAPSE_BTN-->', collapseBtn)
+      .replace('<!--TABS_COLLAPSED_CLASS-->', tabsCollapsed ? ' collapsed' : '')
       .replace('<script src="/shell-app.js"></script>', `${permsScript}<script src="/shell-app.js"></script>`);
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(html);

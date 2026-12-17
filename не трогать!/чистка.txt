@@ -1,0 +1,9 @@
+select id, tested_at, source, bmr, whr, data->>'weight_control' as ctrl
+from inbody_tests
+where phone_digits like '%7777770806'
+order by tested_at desc
+limit 3;
+
+
+delete from inbody_tests
+where id = '<id>';

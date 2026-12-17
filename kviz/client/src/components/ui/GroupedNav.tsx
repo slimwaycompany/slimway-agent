@@ -2,11 +2,13 @@ import { useState, useEffect } from 'react';
 import { ChevronRight, ChevronDown, X } from 'lucide-react';
 import { useBreakpoint } from '../../lib/useBreakpoint';
 import type { LucideIcon } from 'lucide-react';
+import { Tip } from '../Tip';
 
 export interface GroupedNavItem {
   id: string;
   label: string;
   Icon: LucideIcon;
+  tip?: string;
 }
 
 export interface GroupedNavGroup {
@@ -179,7 +181,9 @@ function NavRow({ item, active, isMobile, onSelect }: {
       }}
     >
       <Icon size={15} strokeWidth={1.75} style={{ flexShrink: 0, color: active ? 'var(--primary)' : 'var(--text-2)' }} />
-      <span style={{ flex: 1 }}>{item.label}</span>
+      <span style={{ flex: 1 }}>
+        {item.tip ? <Tip text={item.tip} pos="right">{item.label}</Tip> : item.label}
+      </span>
       {isMobile && <ChevronRight size={13} strokeWidth={2} style={{ color: 'var(--text-3)', flexShrink: 0 }} />}
     </button>
   );

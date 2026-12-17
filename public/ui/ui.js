@@ -69,5 +69,61 @@
     });
   }
 
-  window.ui = { toast: toast, confirm: uiConfirm };
+  // ── Vanilla tooltip (for shell: collapsed tab labels, etc.) ──────────────────
+  var _tipEl = null;
+  function getTipEl() {
+    if (!_tipEl) {
+      _tipEl = document.createElement('div');
+      _tipEl.style.cssText = 'display:none;position:fixed;z-index:9001;padding:7px 11px;' +
+        'background:#1e293b;color:#f8fafc;border-radius:7px;font-size:12px;line-height:1.5;' +
+        'max-width:240px;box-shadow:0 2px 12px rgba(0,0,0,.2);pointer-events:none;' +
+        'white-space:pre-wrap;font-family:inherit';
+      document.body.appendChild(_tipEl);
+    }
+    return _tipEl;
+  }
+
+  function uiShowTipAt(el, text) {
+    var t = getTipEl();
+    t.textContent = text;
+    t.style.display = 'block';
+    var rect = el.getBoundingClientRect();
+    t.style.left = '-9999px'; t.style.top = '-9999px'; // measure off-screen
+    var w = t.offsetWidth || 180, h = t.offsetHeight || 30;
+    var left = rect.left + rect.width / 2 - w / 2;
+    var top  = rect.top - h - 8;
+    if (left < 8) left = 8;
+    if (left + w > window.innerWidth - 8) left = window.innerWidth - 8 - w;
+    if (top < 8) top = rect.bottom + 8;
+    t.style.left = left + 'px';
+    t.style.top  = top  + 'px';
+  }
+
+  function uiHideTip() { if (_tipEl) _tipEl.style.display = 'none'; }
+
+  function uiTip(el, text) {
+    if (!text) return;
+    if (el._tipText !== undefined) { el._tipText = text; return; } // update text only
+    el._tipText = text;
+    var show = function() { uiShowTipAt(el, el._tipText); };
+    el.addEventListener('mouseenter', show);
+    el.addEventListener('mouseleave', uiHideTip);
+    el.addEventListener('focus',      show);
+    el.addEventListener('blur',       uiHideTip);
+    el._tipListeners = { show: show };
+  }
+
+  function uiRemoveTip(el) {
+    if (el._tipListeners) {
+      el.removeEventListener('mouseenter', el._tipListeners.show);
+      el.removeEventListener('mouseleave', uiHideTip);
+      el.removeEventListener('focus',      el._tipListeners.show);
+      el.removeEventListener('blur',       uiHideTip);
+      delete el._tipListeners;
+    }
+    delete el._tipText;
+    uiHideTip();
+  }
+
+  window.ui = { toast: toast, confirm: uiConfirm, tip: uiTip, removeTip: uiRemoveTip };
 })();

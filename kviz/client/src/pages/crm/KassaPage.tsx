@@ -6,6 +6,7 @@ import { closingDocHtml } from '../../lib/closingDocHtml';
 import { receiptHtml } from '../../lib/receiptHtml';
 import { usePerm, useCan } from '../../lib/permContext';
 import CashDocsJournal from '../finance/CashDocsJournal';
+import { Tip } from '../../components/Tip';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -1032,12 +1033,14 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
           <button style={{ ...S.saveBtn, width: '100%' }} onClick={onNewSale}>+ Новая продажа</button>
           {!isSalesMode && (canRko || canPko) && (
             <div style={{ display: 'flex', gap: 6 }}>
-              {canPko && <button style={{ ...S.outlineBtn, flex: 1, fontSize: 12 }} onClick={() => setCashDocKind('pko')}>+ ПКО</button>}
-              {canRko && <button style={{ ...S.outlineBtn, flex: 1, fontSize: 12 }} onClick={() => setCashDocKind('rko')}>− РКО</button>}
+              {canPko && <Tip id="kassa.pko" pos="top"><button style={{ ...S.outlineBtn, flex: 1, fontSize: 12 }} onClick={() => setCashDocKind('pko')}>+ ПКО</button></Tip>}
+              {canRko && <Tip id="kassa.rko" pos="top"><button style={{ ...S.outlineBtn, flex: 1, fontSize: 12 }} onClick={() => setCashDocKind('rko')}>− РКО</button></Tip>}
             </div>
           )}
           {canCloseShift && (
-            <button style={{ ...S.outlineBtn, width: '100%', color: 'var(--danger)', borderColor: 'var(--danger)' }} disabled={closeGuardBusy} onClick={handleCloseShiftClick}>{closeGuardBusy ? '…' : 'Закрыть смену'}</button>
+            <Tip id="kassa.shift.close">
+              <button style={{ ...S.outlineBtn, width: '100%', color: 'var(--danger)', borderColor: 'var(--danger)' }} disabled={closeGuardBusy} onClick={handleCloseShiftClick}>{closeGuardBusy ? '…' : 'Закрыть смену'}</button>
+            </Tip>
           )}
         </div>
         {!isSalesMode && (

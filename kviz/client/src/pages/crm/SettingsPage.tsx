@@ -7,6 +7,7 @@ import { itemLabel } from '../../utils/planItemLabel';
 import { formatPlanRestriction } from '../../lib/planRestriction';
 import { toast } from '../../lib/toast';
 import { PermContext, usePerm } from '../../lib/permContext';
+import { useTips } from '../../lib/tipsContext';
 import { showConfirm } from '../../lib/confirm';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { parseLookinBodyCSV } from '../../utils/parseLookinBodyCSV';
@@ -4955,6 +4956,7 @@ function TvSection() {
 
 function ProfileSection() {
   const { display_name, role } = useContext(PermContext);
+  const { enabled: tipsOn, setEnabled: setTipsOn } = useTips();
   const [busy, setBusy] = useState(false);
   const roleLabel = role === 'admin' ? 'Администратор' : 'Менеджер';
 
@@ -4982,6 +4984,15 @@ function ProfileSection() {
             <div style={{ fontSize: 13, color: 'var(--text-2)' }}>{roleLabel}</div>
           </div>
         </div>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', userSelect: 'none' }}>
+          <input
+            type="checkbox"
+            checked={tipsOn}
+            onChange={e => setTipsOn(e.target.checked)}
+            style={{ width: 16, height: 16, cursor: 'pointer', accentColor: 'var(--primary)' }}
+          />
+          <span style={{ fontSize: 14, color: 'var(--text)' }}>Показывать подсказки</span>
+        </label>
         <button onClick={handleLogout} disabled={busy} style={{ padding: '11px 18px', borderRadius: 'var(--r-md)', border: '1.5px solid var(--danger)', background: 'var(--danger-soft)', color: 'var(--danger)', fontSize: 14, fontWeight: 700, cursor: busy ? 'wait' : 'pointer', fontFamily: 'inherit', transition: 'opacity var(--dur-fast)' }}>
           {busy ? 'Выходим…' : 'Выйти из учётки'}
         </button>
@@ -5159,7 +5170,7 @@ function LeadRulesSection() {
   );
 }
 
-interface NavSectionDef { id: Section; label: string; Icon: LucideIcon; permKey?: string }
+interface NavSectionDef { id: Section; label: string; Icon: LucideIcon; permKey?: string; tip?: string }
 // ── KassaPasswordsSection ─────────────────────────────────────────────────────
 
 function KassaPasswordsSection() {
@@ -5853,9 +5864,9 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
     { id: 'branch',   label: 'Филиал',                 Icon: Building2,    permKey: 'settings.branch' },
     { id: 'cities',   label: 'Города',                 Icon: MapPin,       permKey: 'settings.cities' },
     { id: 'devices',  label: 'Аппараты',               Icon: Cpu,          permKey: 'settings.devices' },
-    { id: 'classes',  label: 'Занятия и расписание',   Icon: CalendarDays, permKey: 'settings.classes' },
+    { id: 'classes',  label: 'Занятия и расписание',   Icon: CalendarDays, permKey: 'settings.classes',   tip: 'Типы оборудования, аппараты, временная сетка и шаблоны расписания.' },
     { id: 'tv',       label: 'ТВ-экран',               Icon: Monitor,      permKey: 'settings.tv' },
-    { id: 'docs',     label: 'Документы',              Icon: FileText,     permKey: 'settings.docs' },
+    { id: 'docs',     label: 'Документы',              Icon: FileText,     permKey: 'settings.docs',      tip: 'Шаблоны договоров, анкет и актов; настройка полей и подписей.' },
   ]},
   { id: 'sell',   label: 'Что продаём',   sections: [
     { id: 'abonements', label: 'Абонементы',    Icon: Ticket,   permKey: 'settings.abonements' },
@@ -5876,7 +5887,7 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
     { id: 'sources',       label: 'Рекламные источники',  Icon: Megaphone,     permKey: 'settings.sources' },
     { id: 'lost-reasons',  label: 'Причины отказа',       Icon: XCircle,       permKey: 'settings.lost_reasons' },
     { id: 'lead-tags',     label: 'Теги заявок',          Icon: Hash,          permKey: 'settings.lead_tags' },
-    { id: 'client-tags',   label: 'Метки',                Icon: Tag,           permKey: 'settings.client_tags' },
+    { id: 'client-tags',   label: 'Метки',                Icon: Tag,           permKey: 'settings.client_tags', tip: 'Управление ярлыками для сегментации и фильтрации базы клиентов.' },
     { id: 'task-types',    label: 'Типы задач',           Icon: CheckSquare,   permKey: 'settings.task_types' },
     { id: 'lead-rules',    label: 'Задачи по заявкам',    Icon: CheckSquare,   permKey: 'settings.funnels' },
     { id: 'scriptolog',    label: 'Скриптолог',           Icon: MessageSquare, permKey: 'settings.scriptolog' },
@@ -5886,8 +5897,8 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
   ]},
   { id: 'team',   label: 'Команда',       sections: [
     { id: 'staff',            label: 'Сотрудники',           Icon: Users,         permKey: 'settings.staff' },
-    { id: 'org',              label: 'Структура компании',   Icon: Building2,     permKey: 'settings.org' },
-    { id: 'control-schedule', label: 'График смен',          Icon: CalendarCheck, permKey: 'settings.control_schedule' },
+    { id: 'org',              label: 'Структура компании',   Icon: Building2,     permKey: 'settings.org',              tip: 'Подразделения, должности и оргчарт студии.' },
+    { id: 'control-schedule', label: 'График смен',          Icon: CalendarCheck, permKey: 'settings.control_schedule', tip: 'Рабочие смены сотрудников, допуски опоздания и план-факт.' },
     { id: 'control',          label: 'Контроль менеджеров',  Icon: BarChart2,     permKey: 'settings.control' },
     { id: 'control-lines',    label: 'Линейки ролей',        Icon: Layers,        permKey: 'settings.control' },
     { id: 'control-devices',  label: 'Дов. компьютеры',      Icon: Laptop,        permKey: 'settings.control_devices' },
@@ -6760,7 +6771,7 @@ export default function SettingsPage() {
   const visibleGroups: GroupedNavGroup[] = useMemo(() => {
     const canSee = (permKey?: string) => !permKey || role === 'admin' || !!perms[permKey];
     return NAV_GROUPS_DEF
-      .map(g => ({ id: g.id, label: g.label, items: g.sections.filter(s => canSee(s.permKey)).map(s => ({ id: s.id, label: s.label, Icon: s.Icon })) }))
+      .map(g => ({ id: g.id, label: g.label, items: g.sections.filter(s => canSee(s.permKey)).map(s => ({ id: s.id, label: s.label, Icon: s.Icon, tip: s.tip })) }))
       .filter(g => g.items.length > 0);
   }, [role, perms]);
 

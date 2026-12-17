@@ -30,6 +30,7 @@ import IdeasPage from './pages/crm/IdeasPage';
 import { isEmbedded } from './utils/iframe';
 import { PermContext } from './lib/permContext';
 import type { PermEntry, OrgUnit, AccessScope } from './lib/permContext';
+import { TipsContext } from './lib/tipsContext';
 import { Toaster } from './components/ui/Toaster';
 import { ConfirmProvider } from './components/ui/ConfirmProvider';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
@@ -49,6 +50,7 @@ interface MeResponse {
   access?: Record<string, Record<string, { scope: AccessScope }>>;
   subordinates?: string[];
   can_change_passwords?: boolean;
+  ui_tips_enabled?: boolean;
 }
 
 interface AuthState {
@@ -64,17 +66,18 @@ interface AuthState {
   subordinates: string[];
   userId: string;
   canChangePasswords: boolean;
+  tipsEnabled: boolean;
 }
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
   const [state, setState] = useState<AuthState>({
-    ok: null, role: '', perms: {}, display_name: '', departments: [], head_of: [], branches: [], units: [], access: {}, subordinates: [], userId: '', canChangePasswords: false,
+    ok: null, role: '', perms: {}, display_name: '', departments: [], head_of: [], branches: [], units: [], access: {}, subordinates: [], userId: '', canChangePasswords: false, tipsEnabled: true,
   });
 
   useEffect(() => {
     const onFail = () => {
-      if (isEmbedded) { setState({ ok: false, role: '', perms: {}, display_name: '', departments: [], head_of: [], branches: [], units: [], access: {}, subordinates: [], userId: '', canChangePasswords: false }); }
+      if (isEmbedded) { setState({ ok: false, role: '', perms: {}, display_name: '', departments: [], head_of: [], branches: [], units: [], access: {}, subordinates: [], userId: '', canChangePasswords: false, tipsEnabled: true }); }
       else { window.location.href = '/window?returnTo=' + encodeURIComponent('/kviz/'); }
     };
     fetch('/kviz/api/me', { credentials: 'include' })
@@ -86,6 +89,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
           branches: d.branches ?? [], units: d.units ?? [],
           access: d.access ?? {}, subordinates: d.subordinates ?? [],
           userId: d.id ?? '', canChangePasswords: d.can_change_passwords ?? false,
+          tipsEnabled: d.ui_tips_enabled !== false,
         });
         else onFail();
       })
@@ -98,10 +102,17 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
       Войдите во вкладке Овчарка и обновите страницу
     </div>
   );
+  function setTipsEnabled(val: boolean) {
+    setState(s => ({ ...s, tipsEnabled: val }));
+    fetch('/kviz/api/me/ui', { method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ui_tips_enabled: val }) }).catch(() => {});
+  }
+
   return (
-    <PermContext.Provider value={{ role: state.role, perms: state.perms, display_name: state.display_name, departments: state.departments, head_of: state.head_of, branches: state.branches, units: state.units, access: state.access, subordinates: state.subordinates, userId: state.userId, canChangePasswords: state.canChangePasswords }}>
-      {children}
-    </PermContext.Provider>
+    <TipsContext.Provider value={{ enabled: state.tipsEnabled, setEnabled: setTipsEnabled }}>
+      <PermContext.Provider value={{ role: state.role, perms: state.perms, display_name: state.display_name, departments: state.departments, head_of: state.head_of, branches: state.branches, units: state.units, access: state.access, subordinates: state.subordinates, userId: state.userId, canChangePasswords: state.canChangePasswords }}>
+        {children}
+      </PermContext.Provider>
+    </TipsContext.Provider>
   );
 }
 

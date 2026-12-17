@@ -25,6 +25,7 @@ import { buildBpRouter } from './bp';
 import { buildSkladRouter } from './sklad';
 import { buildFinanceRouter } from './finance';
 import { buildDocsRouter } from './docs';
+import { getBuildInfo, getStartedAt } from '../core/serverBoots';
 
 const CLIENT_DIST = path.resolve(process.cwd(), 'kviz', 'client', 'dist');
 
@@ -134,9 +135,11 @@ function buildRouter(): Router {
   router.get('/kviz/api/me', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.json({ authed: false }); return; }
-    const { data: themeRow } = await supabase.from('app_users').select('ui_theme').eq('id', session.id).maybeSingle();
+    const { data: themeRow } = await supabase.from('app_users').select('ui_theme, ui_tabs_collapsed, ui_tips_enabled').eq('id', session.id).maybeSingle();
     const ui_theme = (themeRow?.ui_theme as string) || 'light';
-    res.json({ authed: true, id: session.id, login: session.login, display_name: session.display_name, role: session.role, perms: session.perms, ui_theme, access: session.access ?? {}, subordinates: session.subordinates ?? [], can_change_passwords: session.can_change_passwords ?? false });
+    const ui_tabs_collapsed = !!(themeRow?.ui_tabs_collapsed);
+    const ui_tips_enabled = themeRow?.ui_tips_enabled !== false;
+    res.json({ authed: true, id: session.id, login: session.login, display_name: session.display_name, role: session.role, perms: session.perms, ui_theme, ui_tabs_collapsed, ui_tips_enabled, access: session.access ?? {}, subordinates: session.subordinates ?? [], can_change_passwords: session.can_change_passwords ?? false });
   });
 
   // Personal theme preference — no special perm required
@@ -150,6 +153,57 @@ function buildRouter(): Router {
     const { error } = await supabase.from('app_users').update({ ui_theme }).eq('id', session.id);
     if (error) { console.error('theme update error', error); res.status(500).json({ error: 'Ошибка сохранения темы' }); return; }
     res.json({ ok: true });
+  });
+
+  // Personal UI flags (tabs_collapsed, tips_enabled) — no special perm required
+  router.put('/kviz/api/me/ui', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const body = req.body as { ui_tabs_collapsed?: boolean; ui_tips_enabled?: boolean };
+    const patch: Record<string, unknown> = {};
+    if (typeof body.ui_tabs_collapsed === 'boolean') patch.ui_tabs_collapsed = body.ui_tabs_collapsed;
+    if (typeof body.ui_tips_enabled   === 'boolean') patch.ui_tips_enabled   = body.ui_tips_enabled;
+    if (!Object.keys(patch).length) { res.status(400).json({ error: 'Нет допустимых полей' }); return; }
+    const { error } = await supabase.from('app_users').update(patch).eq('id', session.id);
+    if (error) { console.error('me/ui update', error); res.status(500).json({ error: 'Ошибка сохранения' }); return; }
+    res.json({ ok: true });
+  });
+
+  // Server status (cached 10 s) — any authenticated user
+  let _statusCache: { ts: number; data: unknown } | null = null;
+  router.get('/kviz/api/status', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const now = Date.now();
+    if (_statusCache && now - _statusCache.ts < 10_000) { res.json(_statusCache.data); return; }
+
+    const { version, commit, built_at } = getBuildInfo();
+    const started_at = getStartedAt();
+    const uptime_s = started_at ? Math.floor((now - new Date(started_at).getTime()) / 1000) : null;
+
+    const dbStart = Date.now();
+    let db_ms: number | null = null;
+    let ok = true;
+    try {
+      const { error } = await supabase.from('crm_branches').select('id').limit(1);
+      db_ms = Date.now() - dbStart;
+      if (error) ok = false;
+    } catch { ok = false; }
+
+    const { data: crashRow } = await supabase
+      .from('server_boots')
+      .select('ended_at')
+      .eq('ended_clean', false)
+      .not('ended_at', 'is', null)
+      .order('ended_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const last_crash_at = (crashRow as { ended_at?: string } | null)?.ended_at ?? null;
+    const last_crash_ago_s = last_crash_at ? Math.floor((now - new Date(last_crash_at).getTime()) / 1000) : null;
+
+    const data = { ok, version, commit, built_at, started_at, uptime_s, db_ms, last_crash_at, last_crash_ago_s };
+    _statusCache = { ts: now, data };
+    res.json(data);
   });
 
   // Personal UI prefs (schedule_view, card_style, progress_pos)
