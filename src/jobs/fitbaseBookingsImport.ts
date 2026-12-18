@@ -2,10 +2,11 @@ import { randomUUID } from 'crypto';
 import { supabase } from '../db/supabase';
 import { paginateGet } from '../http/fitbase';
 import { runAutomation } from '../core/automation/engine';
+import { FIRST_BRANCH_ID } from '../core/branch';
 
 function sleep(ms: number) { return new Promise(r => setTimeout(r, ms)); }
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+const BRANCH_ID = FIRST_BRANCH_ID; // ASTANA-ONLY: Fitbase bookings import
 
 function mapBookingStatus(raw: unknown): string | null {
   const n = Number(raw);

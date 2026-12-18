@@ -6,8 +6,9 @@
 import { supabase } from '../db/supabase';
 import { catalog, CheckCtx, CheckResult, ViolationSpec } from '../control/catalog';
 import { getLineVersion, seedDefaultVersions, calcVariablePay, LineConfig, PointConfig, CheckConfig } from '../control/lineVersions';
+import { FIRST_BRANCH_ID } from '../core/branch';
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+const BRANCH_ID = FIRST_BRANCH_ID; // ASTANA-ONLY: Fitbase control data
 const TZ_MS = 5 * 3600_000;
 
 function yekNow() { return new Date(Date.now() + TZ_MS); }

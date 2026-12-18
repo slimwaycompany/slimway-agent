@@ -5,6 +5,7 @@ import { fetchAll, buildClientLeadMap, clMgr, opCid } from './metrics';
 import { computePayroll } from './payroll';
 import { TRIAL_SERVICE_NAMES, VISIT_CANCELLED_STATUSES, isTrialServiceName } from '../config';
 import { getReportSource } from '../lib/reportData';
+import { FIRST_BRANCH_ID, getActiveBranchId } from '../core/branch';
 
 const YEK_MS = 5 * 3600_000;
 
@@ -60,7 +61,6 @@ export async function getOverdueMissed(nowMs: number): Promise<{ templateId: str
 
 const MM_CACHE = new Map<string, { data: unknown; ts: number }>();
 const MM_TTL = 5 * 60_000;
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
 
 function prevMonthStr(m: string): string {
   const [yr, mo] = m.split('-').map(Number);
@@ -68,14 +68,14 @@ function prevMonthStr(m: string): string {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function getPayroll(month: string): Promise<{ data: any; closed: boolean }> {
+async function getPayroll(month: string, branchId: string = FIRST_BRANCH_ID): Promise<{ data: any; closed: boolean }> {
   const { data: cl } = await supabase.from('payroll_month_close')
-    .select('snapshot').eq('branch_id', BRANCH_ID).eq('month', `${month}-01`).maybeSingle();
+    .select('snapshot').eq('branch_id', branchId).eq('month', `${month}-01`).maybeSingle();
   if (cl?.snapshot) return { data: cl.snapshot, closed: true };
   return { data: await computePayroll(month), closed: false };
 }
 
-async function buildMyMonth(fitbaseName: string, appUserId: string, month: string) {
+async function buildMyMonth(fitbaseName: string, appUserId: string, month: string, branchId: string = FIRST_BRANCH_ID) {
   const [yr, mo] = month.split('-').map(Number);
   const dim = new Date(yr, mo, 0).getDate();
   const mFrom = `${month}-01`;
@@ -89,8 +89,8 @@ async function buildMyMonth(fitbaseName: string, appUserId: string, month: strin
 
   // Phase 1: payroll for current + prev month in parallel
   const [{ data: payroll, closed }, { data: prevPayroll }] = await Promise.all([
-    getPayroll(month),
-    getPayroll(prevMon),
+    getPayroll(month, branchId),
+    getPayroll(prevMon, branchId),
   ]);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const myRow  = (payroll.rows  as any[])?.find((r: any) => r.employee === fitbaseName) ?? null;
@@ -105,7 +105,7 @@ async function buildMyMonth(fitbaseName: string, appUserId: string, month: strin
   ] = await Promise.all([
     // 1. metrics_day_input: planned shifts for this employee
     supabase.from('metrics_day_input').select('day,is_day_off')
-      .eq('branch_id', BRANCH_ID).gte('day', mFrom).lte('day', mTo)
+      .eq('branch_id', branchId).gte('day', mFrom).lte('day', mTo)
       .contains('on_shift', [fitbaseName]),
 
     // 2. staff_shifts: actual worked shifts
@@ -122,12 +122,12 @@ async function buildMyMonth(fitbaseName: string, appUserId: string, month: strin
     // 5. crm_lead_tasks for this user (legacy)
     supabase.from('crm_lead_tasks')
       .select('id,description,status,due_at,lead_id,crm_leads(id,title,name,surname)')
-      .eq('branch_id', BRANCH_ID).eq('responsible_user_id', appUserId).limit(500),
+      .eq('branch_id', branchId).eq('responsible_user_id', appUserId).limit(500),
 
     // 5b. staff_cards (kanban) assigned to this user
     supabase.from('staff_cards')
       .select('id,title,is_done,due_at,lead_id,crm_leads(id,title,name,surname)')
-      .eq('branch_id', BRANCH_ID).eq('is_archived', false).contains('assignee_ids', [appUserId]).limit(200),
+      .eq('branch_id', branchId).eq('is_archived', false).contains('assignee_ids', [appUserId]).limit(200),
 
     // 6. fitbase_leads in month (conversion)
     supabase.from('fitbase_leads').select('client_fitbase_id,manager')
@@ -809,8 +809,9 @@ export function buildManagerRouter(): Router {
   // ── Trials today ───────────────────────────────────────────────────────────
 
   r.get('/kviz/api/manager/trials-today', async (req, res) => {
-    const sess = getSession(req);
+    const sess = await getSessionWithPerms(req);
     if (!sess) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(sess);
     try {
       const today = yekToday();
       const src = await getReportSource();
@@ -821,12 +822,12 @@ export function buildManagerRouter(): Router {
         const [{ data: bookings }, { data: histVisits }] = await Promise.all([
           supabase.from('crm_bookings')
             .select('id, fitbase_reg_id, starts_at, status, crm_clients(full_name)')
-            .eq('branch_id', BRANCH_ID).eq('kind', 'free').eq('booking_date', today)
+            .eq('branch_id', branchId).eq('kind', 'free').eq('booking_date', today)
             .neq('status', 'cancelled').neq('status', 'no_show')
             .order('starts_at', { ascending: true }),
           supabase.from('crm_visit_history')
             .select('fitbase_reg_id, client_name, visit_at, status')
-            .eq('branch_id', BRANCH_ID).eq('is_trial', true)
+            .eq('branch_id', branchId).eq('is_trial', true)
             .gte('visit_at', fromUtc).lte('visit_at', toUtc)
             .neq('status', 'cancelled').neq('status', 'no_show')
             .order('visit_at', { ascending: true }),
@@ -938,7 +939,7 @@ export function buildManagerRouter(): Router {
 
   // GET /kviz/api/manager/my-month
   r.get('/kviz/api/manager/my-month', async (req: Request, res: Response) => {
-    const session = getSession(req);
+    const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
 
     const yekNow2 = new Date(Date.now() + YEK_MS).toISOString().slice(0, 7);
@@ -963,7 +964,7 @@ export function buildManagerRouter(): Router {
     }
 
     try {
-      const data = await buildMyMonth(fitbaseName, targetUserId, monthRaw);
+      const data = await buildMyMonth(fitbaseName, targetUserId, monthRaw, getActiveBranchId(session));
       MM_CACHE.set(cacheKey, { data, ts: Date.now() });
       res.json(data);
     } catch (e) {

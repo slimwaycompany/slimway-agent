@@ -3,8 +3,9 @@
  * Версия выбирается по max(effective_from) ≤ date для данной роли.
  */
 import { supabase } from '../db/supabase';
+import { FIRST_BRANCH_ID } from '../core/branch';
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+const BRANCH_ID = FIRST_BRANCH_ID; // ASTANA-ONLY: control line versions
 
 export type Role = 'call_center' | 'consultant';
 export type Formula = 'forgive_then_all' | 'per_point';

@@ -1,10 +1,11 @@
 import { supabase } from '../db/supabase';
 import { rawGet, getTillOrderSteps, paginateGet } from '../http/fitbase';
 import { VISIT_STATUS_BOOKED, VISIT_STATUS_CONFIRMED, VISIT_STATUS_REFUSED, VISIT_STATUS_VISITED, VISIT_STATUS_NOSHOW } from '../config';
+import { FIRST_BRANCH_ID } from '../core/branch';
 
 function sleep(ms: number) { return new Promise(r => setTimeout(r, ms)); }
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+const BRANCH_ID = FIRST_BRANCH_ID; // ASTANA-ONLY: Fitbase history import
 const YEK_MS    = 5 * 3600_000;
 
 // Fitbase item_type → crm_sale_items.item_type

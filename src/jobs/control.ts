@@ -1,6 +1,7 @@
 import { supabase } from '../db/supabase';
+import { FIRST_BRANCH_ID } from '../core/branch';
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+const BRANCH_ID = FIRST_BRANCH_ID; // ASTANA-ONLY: Fitbase control data
 const TZ_MS = 5 * 3600_000; // UTC+5 (Asia/Yekaterinburg)
 
 // ── Helpers ──────────────────────────────────────────────────────────────────

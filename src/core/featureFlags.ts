@@ -1,8 +1,9 @@
 import { supabase } from '../db/supabase';
+import { FIRST_BRANCH_ID } from './branch';
 
 export const KVIZ_TAB_VISIBLE = false;
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+const BRANCH_ID = FIRST_BRANCH_ID; // ASTANA-ONLY: Fitbase disabled flag
 
 let _fbDisabledCache: { value: boolean; at: number } | null = null;
 

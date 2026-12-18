@@ -1,8 +1,9 @@
 import { supabase } from '../db/supabase';
 import { acquireLock, releaseLock } from '../core/lock';
+import { FIRST_BRANCH_ID } from '../core/branch';
 
 export const JOB_NAME = 'fitbase-sales-mirror';
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+const BRANCH_ID = FIRST_BRANCH_ID; // ASTANA-ONLY: Fitbase sales mirror
 
 function sleep(ms: number) { return new Promise(r => setTimeout(r, ms)); }
 

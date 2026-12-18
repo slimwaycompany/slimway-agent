@@ -794,8 +794,6 @@ buildWebhookRoute(app);
 
 // ── Startup: seed default permissions for managers without any ────────────────
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
-
 // New system positions added in ТЗ 140 (seed only if not present)
 const NEW_POSITIONS_140: Array<{ code: string; name: string; depts: string[] }> = [
   { code: 'ceo',              name: 'CEO (директор)',                   depts: ['okk','or','op','om','ot','of','sb','ovn','orv'] },

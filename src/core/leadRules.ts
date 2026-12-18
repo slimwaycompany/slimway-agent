@@ -1,7 +1,8 @@
 import { supabase } from '../db/supabase';
 import { createCard } from './tasks';
+import { FIRST_BRANCH_ID } from './branch';
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+const BRANCH_ID = FIRST_BRANCH_ID; // ASTANA-ONLY: lead rules not yet multi-branch
 
 export interface LeadRuleEvent {
   type: 'lead_created' | 'stage_enter';

@@ -5,6 +5,7 @@ import { getSession, getSessionWithPerms, requirePerm } from './auth';
 import { tvNotify } from './tv';
 import { addClientNote, paginateGet, rawGet, FITBASE_PAGE_SIZE } from './fitbase';
 import { fetchAll } from './metrics';
+import { FIRST_BRANCH_ID } from '../core/branch';
 
 const CIRC_FIELDS = ['neck','chest','arm_l','arm_r','waist','belly','glutes','thigh_l','thigh_r','shin_l','shin_r'] as const;
 
@@ -165,7 +166,7 @@ async function autoLinkClients(): Promise<number> {
 
 // ── CRM → body_clients pairing ───────────────────────────────────────────────
 
-const BRANCH_ID_M = '00000000-0000-0000-0000-000000000001';
+const BRANCH_ID_M = FIRST_BRANCH_ID; // ASTANA-ONLY: InBody hardware is Astana-only
 
 export async function ensureBodyClientForCrm(
   crmClientId: string,

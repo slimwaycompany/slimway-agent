@@ -1,7 +1,6 @@
 import { supabase } from '../db/supabase';
 import { notify } from '../lib/notify';
-
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+import { FIRST_BRANCH_ID } from './branch';
 
 export interface CreateCardOpts {
   title: string;
@@ -47,7 +46,7 @@ export async function createCard(opts: CreateCardOpts): Promise<string | null> {
     assignee_ids: opts.assignee_ids ?? [], watcher_ids: opts.watcher_ids ?? [],
     label_ids: opts.label_ids ?? [], due_at: opts.due_at ?? null,
     client_id: opts.client_id ?? null, lead_id: opts.lead_id ?? null,
-    source: opts.source ?? 'manual', branch_id: opts.branch_id ?? BRANCH_ID,
+    source: opts.source ?? 'manual', branch_id: opts.branch_id ?? FIRST_BRANCH_ID,
   }).select('id').single();
   if (error || !data) return null;
 

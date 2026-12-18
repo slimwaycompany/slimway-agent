@@ -2,9 +2,8 @@ import fs from 'fs';
 import path from 'path';
 import { Router } from 'express';
 import { supabase } from '../db/supabase';
-import { getSession } from './auth';
-
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+import { getSession, getSessionWithPerms } from './auth';
+import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
 const DOCS_DIR  = path.resolve(process.cwd(), 'templates', 'docs');
 type Row = Record<string, unknown>;
 
@@ -57,7 +56,7 @@ async function getTpl(code: string): Promise<string | null> {
   return null;
 }
 
-async function buildVars(clientId?: string, saleId?: string): Promise<Record<string, string>> {
+async function buildVars(clientId?: string, saleId?: string, branchId: string = FIRST_BRANCH_ID): Promise<Record<string, string>> {
   const nowUTC5 = new Date(Date.now() + 5 * 3600_000);
   const v: Record<string,string> = {
     fio: '', phone: '', birth_day: '', passport_address: '', client_iin: '',
@@ -70,7 +69,7 @@ async function buildVars(clientId?: string, saleId?: string): Promise<Record<str
   };
 
   const { data: branchRaw } = await supabase.from('crm_branches')
-    .select('legal_name,bin,address,city,work_hours').eq('id', BRANCH_ID).single();
+    .select('legal_name,bin,address,city,work_hours').eq('id', branchId).single();
   if (branchRaw) {
     const b = branchRaw as Row;
     v.contract_legal_name = htmlEsc(String(b.legal_name ?? ''));
@@ -286,14 +285,15 @@ export function buildDocsRouter(): Router {
 
   // Render (returns full A4 HTML for printing)
   r.get('/kviz/api/docs/render/:code', async (req, res) => {
-    const session = getSession(req);
+    const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).send('Unauthorized'); return; }
+    const branchId = getActiveBranchId(session);
     const { code } = req.params;
     if (!CODE_META[code]) { res.status(404).send('Шаблон не найден'); return; }
     const clientId = req.query.client_id ? String(req.query.client_id) : undefined;
     const saleId   = req.query.sale_id   ? String(req.query.sale_id)   : undefined;
     try {
-      const [tpl, vars] = await Promise.all([getTpl(code), buildVars(clientId, saleId)]);
+      const [tpl, vars] = await Promise.all([getTpl(code), buildVars(clientId, saleId, branchId)]);
       if (!tpl) { res.status(404).send('Шаблон не найден'); return; }
       res.set('Content-Type', 'text/html; charset=utf-8');
       res.send(wrapPrint(subst(tpl, vars), CODE_META[code]));
@@ -316,14 +316,15 @@ export function buildDocsRouter(): Router {
 
   // Sample (renders template with test data; optionally accepts html body for live preview)
   r.get('/kviz/api/docs/sample/:code', async (req, res) => {
-    const session = getSession(req);
+    const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).send('Unauthorized'); return; }
+    const branchId = getActiveBranchId(session);
     const { code } = req.params;
     if (!CODE_META[code]) { res.status(404).send('Шаблон не найден'); return; }
     try {
       const tpl = await getTpl(code);
       if (!tpl) { res.status(404).send('Шаблон не найден'); return; }
-      const { data: branchRaw } = await supabase.from('crm_branches').select('legal_name,bin,address,city,work_hours').eq('id', BRANCH_ID).single();
+      const { data: branchRaw } = await supabase.from('crm_branches').select('legal_name,bin,address,city,work_hours').eq('id', branchId).single();
       const vars = sampleVars((branchRaw ?? null) as Row | null);
       res.set('Content-Type', 'text/html; charset=utf-8');
       res.send(wrapPrint(subst(tpl, vars), `Образец: ${CODE_META[code]}`));
@@ -332,14 +333,15 @@ export function buildDocsRouter(): Router {
 
   // Live preview: POST with custom html body, renders with sample vars
   r.post('/kviz/api/docs/sample/:code', async (req, res) => {
-    const session = getSession(req);
+    const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).send('Unauthorized'); return; }
+    const branchId = getActiveBranchId(session);
     const { code } = req.params;
     if (!CODE_META[code]) { res.status(404).send('Шаблон не найден'); return; }
     const { html } = req.body as { html?: string };
     if (typeof html !== 'string') { res.status(400).send('html required'); return; }
     try {
-      const { data: branchRaw } = await supabase.from('crm_branches').select('legal_name,bin,address,city,work_hours').eq('id', BRANCH_ID).single();
+      const { data: branchRaw } = await supabase.from('crm_branches').select('legal_name,bin,address,city,work_hours').eq('id', branchId).single();
       const vars = sampleVars((branchRaw ?? null) as Row | null);
       res.set('Content-Type', 'text/html; charset=utf-8');
       res.send(wrapPrint(subst(html, vars), `Образец: ${CODE_META[code]}`));

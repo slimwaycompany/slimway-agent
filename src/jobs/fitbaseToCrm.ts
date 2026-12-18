@@ -1,7 +1,8 @@
 import { supabase } from '../db/supabase';
 import { isTrialServiceName } from '../config';
+import { FIRST_BRANCH_ID } from '../core/branch';
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+const BRANCH_ID = FIRST_BRANCH_ID; // ASTANA-ONLY: Fitbase-to-CRM sync
 
 function normalizePhone(raw: string | null | undefined): string | null {
   if (!raw) return null;

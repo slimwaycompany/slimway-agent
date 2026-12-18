@@ -1,7 +1,8 @@
 import { supabase } from '../db/supabase';
 import { paginateGet } from '../http/fitbase';
+import { FIRST_BRANCH_ID } from '../core/branch';
 
-export const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+export const BRANCH_ID = FIRST_BRANCH_ID; // ASTANA-ONLY: Fitbase Astana sync
 export const SKIP_FUNNEL_FB_IDS = new Set([5, 6, 7]);
 
 export async function isFitbaseSyncEnabled(): Promise<boolean> {

@@ -2,8 +2,7 @@ import { Router, Request, Response } from 'express';
 import { supabase } from '../db/supabase';
 import { getSessionWithPerms, can } from './auth';
 import { almatyNow } from '../core/almatyNow';
-
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+import { getActiveBranchId } from '../core/branch';
 
 // 15s per-user cache
 const _cache = new Map<string, { ts: number; data: unknown }>();
@@ -38,6 +37,7 @@ export function buildImportantRouter(): Router {
     if (!can(session, 'shell.important') && session.role !== 'admin') {
       res.status(403).json({ error: 'Нет доступа' }); return;
     }
+    const branchId = getActiveBranchId(session);
 
     const now = Date.now();
     const cached = _cache.get(session.id);
@@ -60,13 +60,13 @@ export function buildImportantRouter(): Router {
         (async () => {
           if (!hasLeads) return;
           const { data: stage } = await supabase.from('crm_funnel_stages')
-            .select('id').eq('branch_id', BRANCH_ID).eq('kind', 'inbox').is('funnel_id', null).maybeSingle();
+            .select('id').eq('branch_id', branchId).eq('kind', 'inbox').is('funnel_id', null).maybeSingle();
           const inboxId = (stage as Record<string, unknown> | null)?.id as string | null;
           if (!inboxId) return;
 
           let q = supabase.from('crm_leads')
             .select('id, title, name, created_at, manager_user_id')
-            .eq('branch_id', BRANCH_ID)
+            .eq('branch_id', branchId)
             .eq('is_archived', false)
             .eq('stage_id', inboxId)
             .is('next_touch_at', null)
@@ -92,7 +92,7 @@ export function buildImportantRouter(): Router {
           if (!hasLeads) return;
           let q = supabase.from('crm_leads')
             .select('id, title, name, next_touch_at, manager_user_id')
-            .eq('branch_id', BRANCH_ID)
+            .eq('branch_id', branchId)
             .eq('is_archived', false)
             .lte('next_touch_at', todayStr)
             .not('next_touch_at', 'is', null)
@@ -147,7 +147,7 @@ export function buildImportantRouter(): Router {
           if (!hasKanban) return;
           let q = supabase.from('staff_cards')
             .select('id, title, due_at, lead_id, lead_name:crm_leads(title,name)')
-            .eq('branch_id', BRANCH_ID)
+            .eq('branch_id', branchId)
             .eq('is_archived', false)
             .eq('is_done', false)
             .not('due_at', 'is', null)
@@ -178,7 +178,7 @@ export function buildImportantRouter(): Router {
           if (!hasSchedule) return;
           const { data: bookings } = await supabase.from('crm_bookings')
             .select('id, group_id, date, ends_at')
-            .eq('branch_id', BRANCH_ID)
+            .eq('branch_id', branchId)
             .in('status', ['booked', 'confirmed'])
             .eq('date', todayStr)
             .lt('ends_at', new Date().toISOString())

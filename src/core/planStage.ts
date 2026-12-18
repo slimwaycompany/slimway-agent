@@ -1,6 +1,7 @@
 import { supabase } from '../db/supabase';
+import { FIRST_BRANCH_ID } from './branch';
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+const BRANCH_ID = FIRST_BRANCH_ID; // ASTANA-ONLY: getClientPlanStage not yet multi-branch
 
 export interface PlanStageResult {
   stage: 1 | 2 | 3 | 4 | 5 | 6 | null; // null = no plan

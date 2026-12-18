@@ -2,8 +2,9 @@ import { supabase } from '../db/supabase';
 import { almatyNow } from '../core/almatyNow';
 import { notify } from '../lib/notify';
 import { emitLive } from '../core/liveBus';
+import { FIRST_BRANCH_ID } from '../core/branch';
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+const BRANCH_ID = FIRST_BRANCH_ID; // ASTANA-ONLY: cron job, no session context
 
 interface RepeatRule {
   kind: 'daily' | 'weekly' | 'weekdays' | 'monthly' | 'every_n_days';

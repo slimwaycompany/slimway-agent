@@ -5,8 +5,9 @@ import { env } from '../config';
 import { postToControlSheet } from '../jobs/controlSheetSync';
 import { getTrustedDevice, uploadPhoto, getPhotoUrl, getTodaySchedule, getGraceMinutes } from './checkin';
 import { createCheckinCard, updateCheckinCard } from './bp';
+import { FIRST_BRANCH_ID, getActiveBranchId } from '../core/branch';
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+const BRANCH_ID = FIRST_BRANCH_ID; // ASTANA-ONLY: control_shift_marks
 
 // YEK = UTC+5
 const YEK_MS = 5 * 3600_000;
@@ -452,6 +453,7 @@ export function buildShiftsRouter(): Router {
     if (session.role !== 'admin' && !canDo(session, 'bp.checkin.review', 'status') && !can(session, 'bp.checkin_approve', 'edit')) {
       res.status(403).json({ error: 'Нет права редактировать смены' }); return;
     }
+    const branchId = getActiveBranchId(session);
     try {
       const shiftId = req.params.id;
       const b = req.body as Record<string, unknown>;
@@ -484,7 +486,7 @@ export function buildShiftsRouter(): Router {
         await supabase.from('crm_audit_log').insert({
           table_name: 'staff_shifts', record_id: shiftId,
           action: 'update', user_id: session.id,
-          user_name: session.display_name, branch_id: BRANCH_ID,
+          user_name: session.display_name, branch_id: branchId,
           diff: { changed: changeDesc },
         });
       } catch { /* non-fatal */ }

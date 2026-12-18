@@ -3,8 +3,9 @@ import type { Request, Response } from 'express';
 import express from 'express';
 import { supabase } from '../db/supabase';
 import { getSession, requireAdmin } from './auth';
+import { FIRST_BRANCH_ID } from '../core/branch';
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+const BRANCH_ID = FIRST_BRANCH_ID; // ASTANA-ONLY: PBX is Astana-only hardware
 
 function normalizePhone(raw: string): string | null {
   const digits = raw.replace(/\D/g, '');
