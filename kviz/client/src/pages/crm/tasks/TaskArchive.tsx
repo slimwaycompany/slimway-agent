@@ -4,6 +4,7 @@ import { apiGet, apiPost } from '../../../api';
 import { toast } from '../../../lib/toast';
 import { Tip } from '../../../components/Tip';
 import { Icon } from '../../../components/ui/Icon';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 interface ArchivedCard {
   id: string;
@@ -61,7 +62,7 @@ export function TaskArchive({ onClose, onCardClick }: Props) {
   function colName(id: string) { return columns.find(c => c.id === id)?.title ?? '—'; }
 
   return (
-    <Modal title="Архив задач" onClose={onClose} className="task-archive-modal">
+    <Modal title="Архив задач" onClose={onClose} size="wide">
       <div className="task-archive__filters">
         <input className="input-sm" placeholder="Поиск…" value={q}
           onChange={e => { setQ(e.target.value); setPage(1); }} />
@@ -99,15 +100,14 @@ export function TaskArchive({ onClose, onCardClick }: Props) {
       {total > 50 && (
         <div className="task-archive__paging">
           <button className="btn-sm" disabled={page === 1} onClick={() => setPage(p => p - 1)}>
-            <Icon name="ChevronLeft" size={14} />
+            <Icon icon={ChevronLeft} size={14} />
           </button>
           <span>{page} / {Math.ceil(total / 50)}</span>
           <button className="btn-sm" disabled={page >= Math.ceil(total / 50)} onClick={() => setPage(p => p + 1)}>
-            <Icon name="ChevronRight" size={14} />
+            <Icon icon={ChevronRight} size={14} />
           </button>
         </div>
       )}
-      <Tip id="tasks.archive.btn" />
       <style>{`
         .task-archive-modal { width: min(640px, 95vw); }
         .task-archive__filters { display:flex; gap:var(--sp-2); margin-bottom:var(--sp-3); flex-wrap:wrap; }

@@ -3,6 +3,7 @@ import { apiGet, apiPost } from '../../../api';
 import { toast } from '../../../lib/toast';
 import { Tip } from '../../../components/Tip';
 import { Icon } from '../../../components/ui/Icon';
+import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 
 interface CalCard {
   id: string;
@@ -113,10 +114,10 @@ export function TaskCalendar({ mode, onCardClick, onClose }: Props) {
     return (
       <div className="task-calendar task-calendar--agenda">
         <div className="task-calendar__header">
-          <button className="btn-icon" onClick={prevMonth}><Icon name="ChevronLeft" size={18} /></button>
+          <button className="btn-icon" onClick={prevMonth}><Icon icon={ChevronLeft} size={18} /></button>
           <span>{monthNames[month]} {year}</span>
-          <button className="btn-icon" onClick={nextMonth}><Icon name="ChevronRight" size={18} /></button>
-          <button className="btn-icon ml-auto" onClick={onClose}><Icon name="X" size={18} /></button>
+          <button className="btn-icon" onClick={nextMonth}><Icon icon={ChevronRight} size={18} /></button>
+          <button className="btn-icon ml-auto" onClick={onClose}><Icon icon={X} size={18} /></button>
         </div>
         {loading ? <div className="task-calendar__loading">Загрузка…</div> : (
           sorted.length === 0 ? <div className="task-calendar__empty">Нет задач со сроком в этом месяце</div> : (
@@ -139,11 +140,11 @@ export function TaskCalendar({ mode, onCardClick, onClose }: Props) {
     <div className="task-calendar">
       <div className="task-calendar__header">
         <Tip id="tasks.calendar.view">
-          <button className="btn-icon" onClick={prevMonth}><Icon name="ChevronLeft" size={18} /></button>
+          <button className="btn-icon" onClick={prevMonth}><Icon icon={ChevronLeft} size={18} /></button>
         </Tip>
         <span className="task-calendar__month-title">{monthNames[month]} {year}</span>
-        <button className="btn-icon" onClick={nextMonth}><Icon name="ChevronRight" size={18} /></button>
-        <button className="btn-icon ml-auto" style={{ marginLeft: 'auto' }} onClick={onClose}><Icon name="X" size={18} /></button>
+        <button className="btn-icon" onClick={nextMonth}><Icon icon={ChevronRight} size={18} /></button>
+        <button className="btn-icon ml-auto" style={{ marginLeft: 'auto' }} onClick={onClose}><Icon icon={X} size={18} /></button>
       </div>
       <div className="task-calendar__grid">
         {dayNames.map(d => <div key={d} className="cal-day-name">{d}</div>)}

@@ -7,6 +7,15 @@ import { almatyNow } from '../core/almatyNow';
 
 const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
 
+// Lazy check: returns true once SQL-165.1 columns exist in staff_cards
+let _sql165: boolean | null = null;
+async function checkSQL165(): Promise<boolean> {
+  if (_sql165 !== null) return _sql165;
+  const { error } = await supabase.from('staff_cards').select('is_template').limit(1);
+  _sql165 = !error;
+  return _sql165;
+}
+
 function todayStr(): string {
   const d = almatyNow();
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
@@ -145,11 +154,14 @@ export function mountTasksRoutes(app: Application): void {
       supabase.from('staff_card_labels').select('id,name,color,sort').eq('is_archived', false).order('sort'),
     ]);
 
+    const sql165 = await checkSQL165();
+
+    const baseSelect = 'id,column_id,title,sort,created_by,assignee_ids,watcher_ids,label_ids,due_at,is_done,done_at,is_archived,client_id,lead_id,source,files,priority';
     let cardQ = supabase.from('staff_cards')
-      .select('id,column_id,title,sort,created_by,assignee_ids,watcher_ids,label_ids,due_at,is_done,done_at,is_archived,client_id,lead_id,source,files,start_at,priority')
+      .select(sql165 ? baseSelect + ',start_at' : baseSelect)
       .eq('branch_id', BRANCH_ID)
-      .eq('is_archived', false)
-      .neq('is_template', true);
+      .eq('is_archived', false);
+    if (sql165) cardQ = (cardQ as any).neq('is_template', true);
 
     if (mode === 'assigned') {
       cardQ = cardQ.contains('assignee_ids', [session.id]);
@@ -169,29 +181,27 @@ export function mountTasksRoutes(app: Application): void {
     if (q_label) cardQ = cardQ.contains('label_ids', [q_label]);
     if (q_assignee) cardQ = cardQ.contains('assignee_ids', [q_assignee]);
 
-    const { data: cards, error: cardsErr } = await cardQ.order('sort', { ascending: true });
+    const { data: cardsRaw, error: cardsErr } = await cardQ.order('sort', { ascending: true });
     if (cardsErr) return res.status(500).json({ error: cardsErr.message });
+    const cards = (cardsRaw ?? []) as unknown as Record<string, unknown>[];
 
     // Group cards by column_id
     const grouped: Record<string, typeof cards> = {};
-    for (const c of cards ?? []) {
-      if (!grouped[c.column_id]) grouped[c.column_id] = [];
-      grouped[c.column_id]!.push(c);
+    for (const c of cards) {
+      const colId = c.column_id as string;
+      if (!grouped[colId]) grouped[colId] = [];
+      grouped[colId]!.push(c);
     }
 
+    const baseCountQ = () => supabase.from('staff_cards').select('id', { count: 'exact', head: true })
+      .eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false);
+    const noTmpl = (q: any) => sql165 ? q.neq('is_template', true) : q;
+
     const [assigned, created, watching, all] = await Promise.all([
-      supabase.from('staff_cards').select('id', { count: 'exact', head: true })
-        .eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false).neq('is_template', true)
-        .contains('assignee_ids', [session.id]),
-      supabase.from('staff_cards').select('id', { count: 'exact', head: true })
-        .eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false).neq('is_template', true)
-        .eq('created_by', session.id),
-      supabase.from('staff_cards').select('id', { count: 'exact', head: true })
-        .eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false).neq('is_template', true)
-        .contains('watcher_ids', [session.id]),
-      seeAll
-        ? supabase.from('staff_cards').select('id', { count: 'exact', head: true }).eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false).neq('is_template', true)
-        : Promise.resolve({ count: null }),
+      noTmpl(baseCountQ()).contains('assignee_ids', [session.id]),
+      noTmpl(baseCountQ()).eq('created_by', session.id),
+      noTmpl(baseCountQ()).contains('watcher_ids', [session.id]),
+      seeAll ? noTmpl(baseCountQ()) : Promise.resolve({ count: null }),
     ]);
 
     res.json({
@@ -216,6 +226,7 @@ export function mountTasksRoutes(app: Application): void {
     const seeAll = canSeeAll(session);
 
     if (!from || !to) return res.status(400).json({ error: 'from and to required' });
+    if (!(await checkSQL165())) return res.status(503).json({ error: 'SQL-165.1 не выполнен' });
 
     let cardQ = supabase.from('staff_cards')
       .select('id,column_id,title,due_at,is_done,priority,assignee_ids,watcher_ids,label_ids,created_by')
@@ -243,6 +254,7 @@ export function mountTasksRoutes(app: Application): void {
     if (!session) return res.status(401).json({ error: 'auth' });
     if (session.role !== 'admin' && !can(session, 'tasks.archive', 'view'))
       return res.status(403).json({ error: 'forbidden' });
+    if (!(await checkSQL165())) return res.status(503).json({ error: 'SQL-165.1 не выполнен' });
 
     const q = req.query.q ? String(req.query.q) : null;
     const column_id = req.query.column_id ? String(req.query.column_id) : null;
@@ -276,6 +288,7 @@ export function mountTasksRoutes(app: Application): void {
     if (!session) return res.status(401).json({ error: 'auth' });
     if (session.role !== 'admin' && !can(session, 'tasks.archive', 'edit'))
       return res.status(403).json({ error: 'forbidden' });
+    if (!(await checkSQL165())) return res.status(503).json({ error: 'SQL-165.1 не выполнен' });
 
     const { error } = await supabase.from('staff_cards')
       .update({ is_archived: false, archived_at: null })
@@ -293,6 +306,7 @@ export function mountTasksRoutes(app: Application): void {
     if (!session) return res.status(401).json({ error: 'auth' });
     if (session.role !== 'admin' && !can(session, 'tasks.templates', 'view'))
       return res.status(403).json({ error: 'forbidden' });
+    if (!(await checkSQL165())) return res.status(503).json({ error: 'SQL-165.1 не выполнен' });
 
     const { data, error } = await supabase.from('staff_cards')
       .select('id,title,description,label_ids,assignee_ids,template_name')
@@ -328,6 +342,7 @@ export function mountTasksRoutes(app: Application): void {
     if (!session) return res.status(401).json({ error: 'auth' });
     if (session.role !== 'admin' && !can(session, 'tasks.templates', 'edit'))
       return res.status(403).json({ error: 'forbidden' });
+    if (!(await checkSQL165())) return res.status(503).json({ error: 'SQL-165.1 не выполнен' });
 
     const { title, description, label_ids, assignee_ids, template_name } = req.body as Record<string, unknown>;
     if (!title) return res.status(400).json({ error: 'title required' });
@@ -360,6 +375,7 @@ export function mountTasksRoutes(app: Application): void {
     if (!session) return res.status(401).json({ error: 'auth' });
     if (session.role !== 'admin' && !can(session, 'tasks.templates', 'edit'))
       return res.status(403).json({ error: 'forbidden' });
+    if (!(await checkSQL165())) return res.status(503).json({ error: 'SQL-165.1 не выполнен' });
 
     const patch = req.body as Record<string, unknown>;
     const allowed = ['title', 'description', 'label_ids', 'assignee_ids', 'template_name'];
@@ -379,6 +395,7 @@ export function mountTasksRoutes(app: Application): void {
     if (!session) return res.status(401).json({ error: 'auth' });
     if (session.role !== 'admin' && !can(session, 'tasks.templates', 'edit'))
       return res.status(403).json({ error: 'forbidden' });
+    if (!(await checkSQL165())) return res.status(503).json({ error: 'SQL-165.1 не выполнен' });
 
     const { error } = await supabase.from('staff_cards').delete()
       .eq('id', req.params.id).eq('branch_id', BRANCH_ID).eq('is_template', true);
@@ -393,6 +410,7 @@ export function mountTasksRoutes(app: Application): void {
     if (!session) return res.status(401).json({ error: 'auth' });
     if (session.role !== 'admin' && !can(session, 'tasks.cards', 'edit'))
       return res.status(403).json({ error: 'forbidden' });
+    if (!(await checkSQL165())) return res.status(503).json({ error: 'SQL-165.1 не выполнен' });
 
     const { data: tmpl, error: tmplErr } = await supabase.from('staff_cards')
       .select('*').eq('id', req.params.id).eq('is_template', true).eq('branch_id', BRANCH_ID).maybeSingle();
@@ -448,6 +466,7 @@ export function mountTasksRoutes(app: Application): void {
     if (!session) return res.status(401).json({ error: 'auth' });
     if (session.role !== 'admin' && !can(session, 'tasks.templates', 'edit'))
       return res.status(403).json({ error: 'forbidden' });
+    if (!(await checkSQL165())) return res.status(503).json({ error: 'SQL-165.1 не выполнен' });
 
     const { data: card, error } = await supabase.from('staff_cards').select('*').eq('id', req.params.id).eq('branch_id', BRANCH_ID).maybeSingle();
     if (error || !card) return res.status(404).json({ error: 'not found' });
@@ -518,18 +537,22 @@ export function mountTasksRoutes(app: Application): void {
 
     if (!column_id || !title) return res.status(400).json({ error: 'column_id and title required' });
 
+    const sql165 = await checkSQL165();
     const { data: maxRow } = await supabase.from('staff_cards').select('sort')
       .eq('column_id', String(column_id)).order('sort', { ascending: false }).limit(1).maybeSingle();
     const sort = ((maxRow?.sort as number | null) ?? 0) + 65536;
 
-    const { data, error } = await supabase.from('staff_cards').insert({
+    const insertData: Record<string, unknown> = {
       column_id, title: String(title).trim(), description: description ?? null,
       sort, created_by: session.id, branch_id: BRANCH_ID,
       assignee_ids: (assignee_ids as string[]) ?? [], watcher_ids: (watcher_ids as string[]) ?? [],
-      label_ids: (label_ids as string[]) ?? [], due_at: due_at ?? null, start_at: start_at ?? null,
+      label_ids: (label_ids as string[]) ?? [], due_at: due_at ?? null,
       client_id: client_id ?? null, lead_id: lead_id ?? null, source: 'manual',
       priority: (priority as string) ?? 'low',
-    }).select('id').single();
+    };
+    if (sql165) insertData.start_at = start_at ?? null;
+
+    const { data, error } = await supabase.from('staff_cards').insert(insertData).select('id').single();
     if (error) return res.status(500).json({ error: error.message });
 
     await supabase.from('staff_card_events').insert({
@@ -621,14 +644,11 @@ export function mountTasksRoutes(app: Application): void {
       if (!canEdit && session.role !== 'admin') return res.status(403).json({ error: 'forbidden' });
     }
 
+    const sql165 = await checkSQL165();
     const patch = req.body as Record<string, unknown>;
-    const allowed = [
-      'title', 'description', 'assignee_ids', 'watcher_ids', 'label_ids',
-      'due_at', 'start_at', 'remind_before_min', 'is_done', 'done_at',
-      'repeat_rule', 'client_id', 'lead_id', 'column_id', 'sort', 'files',
-      'priority', 'is_archived', 'is_template', 'template_name',
-      'next_run_at', 'archived_at', 'reminded_at',
-    ];
+    const baseAllowed = ['title', 'description', 'assignee_ids', 'watcher_ids', 'label_ids', 'due_at', 'is_done', 'done_at', 'client_id', 'lead_id', 'column_id', 'sort', 'files', 'priority', 'is_archived'];
+    const sql165Allowed = ['start_at', 'remind_before_min', 'repeat_rule', 'is_template', 'template_name', 'next_run_at', 'archived_at', 'reminded_at'];
+    const allowed = sql165 ? [...baseAllowed, ...sql165Allowed] : baseAllowed;
     const safe: Record<string, unknown> = {};
     for (const k of allowed) if (k in patch) safe[k] = patch[k];
 
@@ -647,13 +667,13 @@ export function mountTasksRoutes(app: Application): void {
       }
     }
 
-    // Reset reminder when due_at changes
-    if ('due_at' in safe && safe.due_at !== c.due_at) {
+    // Reset reminder when due_at changes (only if column exists)
+    if (sql165 && 'due_at' in safe && safe.due_at !== c.due_at) {
       safe.reminded_at = null;
     }
 
-    // Set archived_at when archiving
-    if (safe.is_archived === true && !c.is_archived) {
+    // Set archived_at when archiving (only if column exists)
+    if (sql165 && safe.is_archived === true && !c.is_archived) {
       safe.archived_at = new Date().toISOString();
       await supabase.from('staff_card_events').insert({
         card_id: req.params.id, kind: 'archived', author_id: session.id,

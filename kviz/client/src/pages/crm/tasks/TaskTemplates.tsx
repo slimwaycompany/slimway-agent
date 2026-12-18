@@ -5,6 +5,7 @@ import { toast } from '../../../lib/toast';
 import { showConfirm } from '../../../lib/confirm';
 import { Tip } from '../../../components/Tip';
 import { Icon } from '../../../components/ui/Icon';
+import { CheckSquare, Plus, Trash2 } from 'lucide-react';
 
 interface Template {
   id: string;
@@ -60,7 +61,7 @@ export function TaskTemplates({ onClose, onCreated }: Props) {
   }
 
   async function del(tmpl: Template) {
-    const ok = await showConfirm({ title: 'Удалить шаблон?', body: `«${tmpl.template_name ?? tmpl.title}» будет удалён.` });
+    const ok = await showConfirm(`Удалить шаблон «${tmpl.template_name ?? tmpl.title}»?`);
     if (!ok) return;
     setDeleting(tmpl.id);
     await apiPatch(`/tasks/templates/${tmpl.id}`, { is_archived: true })
@@ -75,7 +76,7 @@ export function TaskTemplates({ onClose, onCreated }: Props) {
   }
 
   return (
-    <Modal title="Шаблоны карточек" onClose={onClose} className="task-templates-modal">
+    <Modal title="Шаблоны карточек" onClose={onClose} size="wide">
       {loading ? <div className="tmpl-loading">Загрузка…</div> : (
         templates.length === 0
           ? <div className="tmpl-empty">Шаблонов нет. Создайте шаблон из карточки через меню «Сохранить как шаблон».</div>
@@ -87,7 +88,7 @@ export function TaskTemplates({ onClose, onCreated }: Props) {
                     <div className="tmpl-item__name">{tmpl.template_name ?? tmpl.title}</div>
                     {tmpl.checklists.length > 0 && (
                       <div className="tmpl-item__meta">
-                        <Icon name="CheckSquare" size={12} />
+                        <Icon icon={CheckSquare} size={12} />
                         {tmpl.checklists.reduce((n, cl) => n + cl.items.length, 0)} пунктов
                       </div>
                     )}
@@ -95,12 +96,12 @@ export function TaskTemplates({ onClose, onCreated }: Props) {
                   <div className="tmpl-item__actions">
                     <Tip id="tasks.template.create">
                       <button className="btn-sm btn-primary" onClick={() => createFromTemplate(tmpl)}>
-                        <Icon name="Plus" size={14} /> Создать
+                        <Icon icon={Plus} size={14} /> Создать
                       </button>
                     </Tip>
                     <button className="btn-sm btn-outline btn-danger" disabled={deleting === tmpl.id}
                       onClick={() => del(tmpl)}>
-                      <Icon name="Trash2" size={14} />
+                      <Icon icon={Trash2} size={14} />
                     </button>
                   </div>
                   {creating === tmpl.id && (

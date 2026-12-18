@@ -11,6 +11,10 @@ import { toast } from '../../../lib/toast';
 import PageHeader from '../../../components/ui/PageHeader';
 import { Icon } from '../../../components/ui/Icon';
 import { Tip } from '../../../components/Tip';
+import {
+  CheckSquare, MessageSquare, Paperclip, Plus,
+  LayoutGrid, Calendar, Archive, Copy,
+} from 'lucide-react';
 import CardWindow from './CardWindow';
 import { TaskCalendar } from './TaskCalendar';
 import { TaskArchive } from './TaskArchive';
@@ -106,19 +110,19 @@ function CardChip({ card, onClick }: { card: Card; onClick: () => void }) {
         {card.lead_name && <span style={{ color: 'var(--primary)', fontWeight: 500 }}>{card.lead_name}</span>}
         {card.checklist_total > 0 && (
           <span style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-            <Icon name="check-square" size={11} />
+            <Icon icon={CheckSquare} size={11} />
             {card.checklist_done}/{card.checklist_total}
           </span>
         )}
         {card.comment_count > 0 && (
           <span style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-            <Icon name="message-square" size={11} />
+            <Icon icon={MessageSquare} size={11} />
             {card.comment_count}
           </span>
         )}
         {card.attachment_count > 0 && (
           <span style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-            <Icon name="paperclip" size={11} />
+            <Icon icon={Paperclip} size={11} />
             {card.attachment_count}
           </span>
         )}
@@ -203,7 +207,7 @@ function DroppableCol({
             onMouseEnter={e => (e.currentTarget.style.borderColor = 'var(--primary)')}
             onMouseLeave={e => (e.currentTarget.style.borderColor = 'var(--border)')}
           >
-            <Icon name="plus" size={13} />
+            <Icon icon={Plus} size={13} />
             Добавить карточку
           </button>
         </Tip>
@@ -389,13 +393,13 @@ export default function TasksPage() {
                 <Tip id="tasks.board.view">
                   <button onClick={() => setView('board')} title="Доска"
                     style={{ padding: '4px 8px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, background: view === 'board' ? 'var(--surface)' : 'transparent', color: view === 'board' ? 'var(--primary)' : 'var(--text-2)', fontFamily: 'inherit' }}>
-                    <Icon name="Layout" size={14} />
+                    <Icon icon={LayoutGrid} size={14} />
                   </button>
                 </Tip>
                 <Tip id="tasks.calendar.view">
                   <button onClick={() => setView('calendar')} title="Календарь"
                     style={{ padding: '4px 8px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, background: view === 'calendar' ? 'var(--surface)' : 'transparent', color: view === 'calendar' ? 'var(--primary)' : 'var(--text-2)', fontFamily: 'inherit' }}>
-                    <Icon name="Calendar" size={14} />
+                    <Icon icon={Calendar} size={14} />
                   </button>
                 </Tip>
               </div>
@@ -404,7 +408,7 @@ export default function TasksPage() {
               <Tip id="tasks.archive.btn">
                 <button onClick={() => setArchiveOpen(true)}
                   style={{ padding: '4px 10px', borderRadius: 7, border: '1.5px solid var(--border)', background: 'var(--input-bg)', color: 'var(--text-2)', fontSize: 12, fontFamily: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <Icon name="Archive" size={13} /> Архив
+                  <Icon icon={Archive} size={13} /> Архив
                 </button>
               </Tip>
             )}
@@ -412,7 +416,7 @@ export default function TasksPage() {
               <Tip id="tasks.template.create">
                 <button onClick={() => setTemplatesOpen(true)}
                   style={{ padding: '4px 10px', borderRadius: 7, border: '1.5px solid var(--border)', background: 'var(--input-bg)', color: 'var(--text-2)', fontSize: 12, fontFamily: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <Icon name="Copy" size={13} /> Шаблоны
+                  <Icon icon={Copy} size={13} /> Шаблоны
                 </button>
               </Tip>
             )}

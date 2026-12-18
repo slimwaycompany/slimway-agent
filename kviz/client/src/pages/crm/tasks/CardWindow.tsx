@@ -5,6 +5,13 @@ import { showConfirm } from '../../../lib/confirm';
 import Modal from '../../../components/ui/Modal';
 import { Icon } from '../../../components/ui/Icon';
 import { Tip } from '../../../components/Tip';
+import type { LucideIcon } from 'lucide-react';
+import {
+  Check, X, Send, Eye, EyeOff, Archive, Copy, Activity,
+  MessageSquare, PlusCircle, Move, UserPlus, Calendar,
+  Edit2, CheckSquare, CheckCircle, Paperclip, Tag,
+  AlignLeft,
+} from 'lucide-react';
 
 interface CardDetail {
   id: string;
@@ -66,18 +73,18 @@ function formatDue(iso: string) {
 const PRIORITY_LABELS = { high: 'Высокий', medium: 'Средний', low: 'Низкий' };
 const PRIORITY_COLORS = { high: '#EF4444', medium: '#F59E0B', low: 'var(--text-3)' };
 
-const EVENT_KIND_ICONS: Record<string, string> = {
-  comment:    'message-square',
-  created:    'plus-circle',
-  moved:      'move',
-  assigned:   'user-plus',
-  due:        'calendar',
-  edited:     'edit-2',
-  checklist:  'check-square',
-  archived:   'archive',
-  done:       'check-circle',
-  attachment: 'paperclip',
-  label:      'tag',
+const EVENT_KIND_ICONS: Record<string, LucideIcon> = {
+  comment:    MessageSquare,
+  created:    PlusCircle,
+  moved:      Move,
+  assigned:   UserPlus,
+  due:        Calendar,
+  edited:     Edit2,
+  checklist:  CheckSquare,
+  archived:   Archive,
+  done:       CheckCircle,
+  attachment: Paperclip,
+  label:      Tag,
 };
 
 export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, onClose }: {
@@ -147,7 +154,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   }
 
   async function deleteComment(eventId: string) {
-    const ok = await showConfirm({ message: 'Удалить комментарий?' });
+    const ok = await showConfirm('Удалить комментарий?');
     if (!ok) return;
     const res = await apiDelete<{ ok: boolean }>(`/tasks/events/${eventId}`);
     if (res?.ok) load(); else toast.error('Не удалось удалить');
@@ -185,7 +192,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   }
 
   async function archiveCard() {
-    const ok = await showConfirm({ message: 'Перенести карточку в архив?' });
+    const ok = await showConfirm('Перенести карточку в архив?');
     if (!ok) return;
     const res = await apiPatch<{ ok: boolean }>(`/tasks/cards/${cardId}`, { is_archived: true });
     if (res?.ok) { onClose(); } else toast.error('Не удалось архивировать');
@@ -199,7 +206,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   }
 
   if (loading || !card) return (
-    <Modal onClose={onClose}>
+    <Modal title="" onClose={onClose}>
       <div style={{ padding: 32, color: 'var(--text-2)' }}>Загрузка…</div>
     </Modal>
   );
@@ -208,7 +215,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   const totalChk = card.checklists.flatMap(c => c.items).length;
 
   return (
-    <Modal onClose={onClose}>
+    <Modal title="" onClose={onClose}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 0, maxWidth: 760, width: '100%', maxHeight: '90vh', overflow: 'hidden' }}>
         {/* Title bar */}
         <div style={{ padding: '20px 24px 12px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'flex-start', gap: 12 }}>
@@ -218,7 +225,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
               disabled={!canStatus}
               style={{ marginTop: 2, flexShrink: 0, width: 20, height: 20, borderRadius: 5, border: `2px solid ${card.is_done ? 'var(--primary)' : 'var(--border)'}`, background: card.is_done ? 'var(--primary)' : 'transparent', cursor: canStatus ? 'pointer' : 'default', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
             >
-              {card.is_done && <Icon name="check" size={12} style={{ color: '#fff' }} />}
+              {card.is_done && <Icon icon={Check} size={12} style={{ color: '#fff' }} />}
             </button>
           </Tip>
           <div style={{ flex: 1 }}>
@@ -251,7 +258,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
             </div>
           </div>
           <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)', padding: 4, borderRadius: 6, flexShrink: 0 }}>
-            <Icon name="x" size={18} />
+            <Icon icon={X} size={18} />
           </button>
         </div>
 
@@ -262,7 +269,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
 
             {/* Description */}
             <section>
-              <SectionHead icon="align-left" label="Описание" />
+              <SectionHead icon={AlignLeft} label="Описание" />
               {editDesc ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <textarea
@@ -292,7 +299,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
             {/* Checklists */}
             {card.checklists.map(cl => (
               <section key={cl.id}>
-                <SectionHead icon="check-square" label={cl.title} extra={cl.items.length > 0 ? `${cl.items.filter(i => i.is_done).length}/${cl.items.length}` : undefined} />
+                <SectionHead icon={CheckSquare} label={cl.title} extra={cl.items.length > 0 ? `${cl.items.filter(i => i.is_done).length}/${cl.items.length}` : undefined} />
                 {cl.items.length > 0 && (
                   <div style={{ marginBottom: 8, height: 4, borderRadius: 4, background: 'var(--border)', overflow: 'hidden' }}>
                     <div style={{ width: `${Math.round(cl.items.filter(i => i.is_done).length / cl.items.length * 100)}%`, height: '100%', background: 'var(--primary)', transition: 'width .3s' }} />
@@ -345,12 +352,12 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
 
             {/* Comments / Activity */}
             <section>
-              <SectionHead icon="message-square" label="Активность" />
+              <SectionHead icon={MessageSquare} label="Активность" />
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {card.events.map(ev => (
                   <div key={ev.id} style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
                     <div style={{ width: 28, height: 28, borderRadius: '50%', background: 'var(--primary-soft, color-mix(in srgb, var(--primary) 15%, var(--bg)))', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                      <Icon name={EVENT_KIND_ICONS[ev.kind] ?? 'activity'} size={13} style={{ color: 'var(--primary)' }} />
+                      <Icon icon={EVENT_KIND_ICONS[ev.kind] ?? Activity} size={13} style={{ color: 'var(--primary)' }} />
                     </div>
                     <div style={{ flex: 1 }}>
                       <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 2 }}>
@@ -377,7 +384,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
                   style={{ flex: 1, padding: '8px 10px', borderRadius: 8, border: '1.5px solid var(--border)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 13, fontFamily: 'inherit', resize: 'none', outline: 'none' }}
                 />
                 <button onClick={postComment} disabled={commenting || !comment.trim()} style={{ ...btnPrimary, alignSelf: 'flex-end', opacity: commenting || !comment.trim() ? 0.5 : 1 }}>
-                  <Icon name="send" size={14} />
+                  <Icon icon={Send} size={14} />
                 </button>
               </div>
             </section>
@@ -443,7 +450,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
                   onClick={toggleWatch}
                   style={{ width: '100%', padding: '5px 8px', borderRadius: 7, border: `1.5px solid ${card.watching ? 'var(--primary)' : 'var(--border)'}`, background: card.watching ? 'color-mix(in srgb, var(--primary) 10%, var(--bg))' : 'var(--bg)', color: card.watching ? 'var(--primary)' : 'var(--text-2)', fontSize: 12, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5, fontFamily: 'inherit' }}
                 >
-                  <Icon name={card.watching ? 'eye-off' : 'eye'} size={13} />
+                  <Icon icon={card.watching ? EyeOff : Eye} size={13} />
                   {card.watching ? 'Отписаться' : 'Следить'}
                 </button>
               </Tip>
@@ -460,13 +467,13 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
             {canEdit && (
               <SidebarBlock label="">
                 <button onClick={archiveCard} style={{ width: '100%', padding: '5px 8px', borderRadius: 7, border: '1px solid var(--border)', background: 'none', color: 'var(--text-3)', fontSize: 12, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5, fontFamily: 'inherit' }}>
-                  <Icon name="archive" size={13} />
+                  <Icon icon={Archive} size={13} />
                   В архив
                 </button>
                 {canTemplates && (
                   <Tip id="tasks.template.save">
                     <button onClick={saveAsTemplate} style={{ width: '100%', marginTop: 4, padding: '5px 8px', borderRadius: 7, border: '1px solid var(--border)', background: 'none', color: 'var(--text-3)', fontSize: 12, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5, fontFamily: 'inherit' }}>
-                      <Icon name="copy" size={13} />
+                      <Icon icon={Copy} size={13} />
                       Сохранить как шаблон
                     </button>
                   </Tip>
@@ -480,10 +487,10 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   );
 }
 
-function SectionHead({ icon, label, extra }: { icon: string; label: string; extra?: string }) {
+function SectionHead({ icon, label, extra }: { icon: LucideIcon; label: string; extra?: string }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 8 }}>
-      <Icon name={icon} size={15} style={{ color: 'var(--text-2)' }} />
+      <Icon icon={icon} size={15} style={{ color: 'var(--text-2)' }} />
       <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--text-2)' }}>{label}</span>
       {extra && <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text-3)', fontWeight: 600 }}>{extra}</span>}
     </div>

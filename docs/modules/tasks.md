@@ -73,6 +73,10 @@
 ## Сделано
 <!-- новые записи сверху -->
 
+### 18.12.2026 · task 165.2 · Хотфикс: иконки, SQL-165.1 graceful fallback
+- **Icon fix:** все `<Icon name="...">` → `<Icon icon={LucideComponent}>` во всех files tasks/ (CardWindow, TaskCalendar, TaskArchive, TaskTemplates, TasksPage). `SectionHead` переведён с `icon: string` → `icon: LucideIcon`. Исправлены `showConfirm({...})` → строка, `Modal` без `title`.
+- **SQL-165.1 graceful fallback:** `checkSQL165()` — ленивый probe (`select is_template limit 1`), кэш на время процесса. Доска открывается без SQL-165.1 (условный select `start_at`, условный `.neq('is_template', true)`). Новые эндпоинты (calendar/archive/templates/save-as-template/restore) → 503 до выполнения SQL. PATCH карточки — новые поля добавляются в `allowed` только если SQL выполнен; `archived_at`/`reminded_at` ставятся server-side тоже условно.
+
 ### 18.12.2026 · task 165.1 · Канбан: Настройки, календарь, шаблоны, архив, крон
 - **Права:** `tasks.calendar`, `tasks.templates`, `tasks.repeat`, `tasks.archive` в PERM_CATALOG. Пресеты: hall_admin += v(calendar/archive); branch_manager/company_manager/rop += e(calendar/archive/templates/repeat).
 - **SQL-165.1 уже выполнен Сергеем:** поля `repeat_rule`, `reminded_at`, `overdue_notified_at`, `template_name`, `is_template`, `archived_at`, `repeat_parent_id`, `next_run_at` добавлены на `staff_cards`.
