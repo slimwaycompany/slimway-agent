@@ -30,10 +30,9 @@ export function mountTasksRoutes(app: Application): void {
     if (!session) return res.status(401).json({ error: 'auth' });
     const { data, error } = await supabase.from('staff_board_columns')
       .select('id, name, color, sort, is_done, is_collapsed_default, is_archived')
-      .eq('is_archived', false)
       .order('sort', { ascending: true });
     if (error) return res.status(500).json({ error: error.message });
-    res.json({ columns: data ?? [] });
+    res.json({ columns: (data ?? []).map(c => ({ ...c, title: c.name })) });
   });
 
   app.post('/kviz/api/tasks/columns', async (req, res) => {
@@ -48,7 +47,7 @@ export function mountTasksRoutes(app: Application): void {
     const { data, error } = await supabase.from('staff_board_columns').insert({ name: name.trim(), color: color ?? null, sort }).select().single();
     if (error) return res.status(500).json({ error: error.message });
     emitLive({ topic: 'tasks' });
-    res.json({ column: data });
+    res.json({ column: { ...data, title: data.name } });
   });
 
   app.patch('/kviz/api/tasks/columns/:id', async (req, res) => {
@@ -83,7 +82,8 @@ export function mountTasksRoutes(app: Application): void {
     const { data, error } = await supabase.from('staff_card_labels')
       .select('id, name, color, sort').eq('is_archived', false).order('sort');
     if (error) return res.status(500).json({ error: error.message });
-    res.json({ labels: data ?? [] });
+    // return array directly (client checks Array.isArray), add title alias for name
+    res.json((data ?? []).map(l => ({ ...l, title: l.name })));
   });
 
   app.post('/kviz/api/tasks/labels', async (req, res) => {
@@ -98,7 +98,7 @@ export function mountTasksRoutes(app: Application): void {
     const { data, error } = await supabase.from('staff_card_labels').insert({ name: name.trim(), color: color ?? '#6366f1', sort }).select().single();
     if (error) return res.status(500).json({ error: error.message });
     emitLive({ topic: 'tasks' });
-    res.json({ label: data });
+    res.json({ label: { ...data, title: data.name } });
   });
 
   app.patch('/kviz/api/tasks/labels/:id', async (req, res) => {
@@ -124,7 +124,7 @@ export function mountTasksRoutes(app: Application): void {
     res.json({ ok: true });
   });
 
-  // ── Board (columns + cards) ──────────────────────────────────────────────────
+  // ── Board (columns + cards grouped by column_id) ─────────────────────────────
 
   app.get('/kviz/api/tasks/board', async (req, res) => {
     const session = await getSessionWithPerms(req);
@@ -133,7 +133,7 @@ export function mountTasksRoutes(app: Application): void {
       return res.status(403).json({ error: 'forbidden' });
 
     const seeAll = canSeeAll(session);
-    const mode = String(req.query.mode ?? 'assigned'); // assigned|created|watching|all
+    const mode = String(req.query.mode ?? 'assigned');
     const q_text = req.query.q ? String(req.query.q) : null;
     const q_label = req.query.label ? String(req.query.label) : null;
     const q_assignee = req.query.assignee ? String(req.query.assignee) : null;
@@ -146,11 +146,11 @@ export function mountTasksRoutes(app: Application): void {
     ]);
 
     let cardQ = supabase.from('staff_cards')
-      .select('id,column_id,title,description,sort,created_by,assignee_ids,watcher_ids,label_ids,due_at,is_done,done_at,is_archived,client_id,lead_id,source,files,start_at')
+      .select('id,column_id,title,sort,created_by,assignee_ids,watcher_ids,label_ids,due_at,is_done,done_at,is_archived,client_id,lead_id,source,files,start_at,priority')
       .eq('branch_id', BRANCH_ID)
-      .eq('is_archived', false);
+      .eq('is_archived', false)
+      .neq('is_template', true);
 
-    // Filter by mode
     if (mode === 'assigned') {
       cardQ = cardQ.contains('assignee_ids', [session.id]);
     } else if (mode === 'created') {
@@ -163,7 +163,6 @@ export function mountTasksRoutes(app: Application): void {
       if (!seeAll) cardQ = cardQ.or(participantFilter(session.id));
     }
 
-    // Additional filters
     if (!q_done) cardQ = cardQ.eq('is_done', false);
     if (q_overdue) cardQ = cardQ.lt('due_at', todayStr()).not('due_at', 'is', null);
     if (q_text) cardQ = cardQ.ilike('title', `%${q_text}%`);
@@ -173,29 +172,337 @@ export function mountTasksRoutes(app: Application): void {
     const { data: cards, error: cardsErr } = await cardQ.order('sort', { ascending: true });
     if (cardsErr) return res.status(500).json({ error: cardsErr.message });
 
-    // Count per mode (for mode bar)
-    const countsQ = seeAll ? {} : { or: participantFilter(session.id) };
+    // Group cards by column_id
+    const grouped: Record<string, typeof cards> = {};
+    for (const c of cards ?? []) {
+      if (!grouped[c.column_id]) grouped[c.column_id] = [];
+      grouped[c.column_id]!.push(c);
+    }
+
     const [assigned, created, watching, all] = await Promise.all([
       supabase.from('staff_cards').select('id', { count: 'exact', head: true })
-        .eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false)
+        .eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false).neq('is_template', true)
         .contains('assignee_ids', [session.id]),
       supabase.from('staff_cards').select('id', { count: 'exact', head: true })
-        .eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false)
+        .eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false).neq('is_template', true)
         .eq('created_by', session.id),
       supabase.from('staff_cards').select('id', { count: 'exact', head: true })
-        .eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false)
+        .eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false).neq('is_template', true)
         .contains('watcher_ids', [session.id]),
       seeAll
-        ? supabase.from('staff_cards').select('id', { count: 'exact', head: true }).eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false)
+        ? supabase.from('staff_cards').select('id', { count: 'exact', head: true }).eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false).neq('is_template', true)
         : Promise.resolve({ count: null }),
     ]);
 
     res.json({
-      columns: colsRes.data ?? [],
-      labels: labelsRes.data ?? [],
-      cards: cards ?? [],
+      columns: (colsRes.data ?? []).map(c => ({ ...c, title: c.name })),
+      labels: (labelsRes.data ?? []).map(l => ({ ...l, title: l.name })),
+      cards: grouped,
       counts: { assigned: assigned.count ?? 0, created: created.count ?? 0, watching: watching.count ?? 0, all: all.count ?? 0 },
     });
+  });
+
+  // ── Calendar ─────────────────────────────────────────────────────────────────
+
+  app.get('/kviz/api/tasks/calendar', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (session.role !== 'admin' && !can(session, 'tasks.calendar', 'view'))
+      return res.status(403).json({ error: 'forbidden' });
+
+    const from = req.query.from ? String(req.query.from) : null;
+    const to = req.query.to ? String(req.query.to) : null;
+    const mode = String(req.query.mode ?? 'assigned');
+    const seeAll = canSeeAll(session);
+
+    if (!from || !to) return res.status(400).json({ error: 'from and to required' });
+
+    let cardQ = supabase.from('staff_cards')
+      .select('id,column_id,title,due_at,is_done,priority,assignee_ids,watcher_ids,label_ids,created_by')
+      .eq('branch_id', BRANCH_ID)
+      .eq('is_archived', false)
+      .neq('is_template', true)
+      .gte('due_at', from)
+      .lte('due_at', to);
+
+    if (mode === 'assigned') cardQ = cardQ.contains('assignee_ids', [session.id]);
+    else if (mode === 'created') cardQ = cardQ.eq('created_by', session.id);
+    else if (mode === 'watching') cardQ = cardQ.contains('watcher_ids', [session.id]);
+    else if (!seeAll) cardQ = cardQ.or(participantFilter(session.id));
+
+    const { data: cards, error } = await cardQ.order('due_at');
+    if (error) return res.status(500).json({ error: error.message });
+
+    res.json({ cards: cards ?? [] });
+  });
+
+  // ── Archive ───────────────────────────────────────────────────────────────────
+
+  app.get('/kviz/api/tasks/archive', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (session.role !== 'admin' && !can(session, 'tasks.archive', 'view'))
+      return res.status(403).json({ error: 'forbidden' });
+
+    const q = req.query.q ? String(req.query.q) : null;
+    const column_id = req.query.column_id ? String(req.query.column_id) : null;
+    const from = req.query.from ? String(req.query.from) : null;
+    const to = req.query.to ? String(req.query.to) : null;
+    const page = Math.max(1, parseInt(String(req.query.page ?? '1'), 10));
+    const pageSize = 50;
+    const offset = (page - 1) * pageSize;
+
+    let cardQ = supabase.from('staff_cards')
+      .select('id,column_id,title,priority,assignee_ids,is_done,done_at,archived_at,created_by,label_ids', { count: 'exact' })
+      .eq('branch_id', BRANCH_ID)
+      .eq('is_archived', true)
+      .neq('is_template', true);
+
+    if (q) cardQ = cardQ.ilike('title', `%${q}%`);
+    if (column_id) cardQ = cardQ.eq('column_id', column_id);
+    if (from) cardQ = cardQ.gte('archived_at', from);
+    if (to) cardQ = cardQ.lte('archived_at', to + 'T23:59:59Z');
+
+    const { data: cards, count, error } = await cardQ
+      .order('archived_at', { ascending: false })
+      .range(offset, offset + pageSize - 1);
+    if (error) return res.status(500).json({ error: error.message });
+
+    res.json({ cards: cards ?? [], total: count ?? 0, page, pageSize });
+  });
+
+  app.post('/kviz/api/tasks/cards/:id/restore', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (session.role !== 'admin' && !can(session, 'tasks.archive', 'edit'))
+      return res.status(403).json({ error: 'forbidden' });
+
+    const { error } = await supabase.from('staff_cards')
+      .update({ is_archived: false, archived_at: null })
+      .eq('id', req.params.id).eq('branch_id', BRANCH_ID);
+    if (error) return res.status(500).json({ error: error.message });
+
+    emitLive({ topic: 'tasks' });
+    res.json({ ok: true });
+  });
+
+  // ── Templates ─────────────────────────────────────────────────────────────────
+
+  app.get('/kviz/api/tasks/templates', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (session.role !== 'admin' && !can(session, 'tasks.templates', 'view'))
+      return res.status(403).json({ error: 'forbidden' });
+
+    const { data, error } = await supabase.from('staff_cards')
+      .select('id,title,description,label_ids,assignee_ids,template_name')
+      .eq('branch_id', BRANCH_ID)
+      .eq('is_template', true)
+      .eq('is_archived', false)
+      .order('title');
+    if (error) return res.status(500).json({ error: error.message });
+
+    // Also fetch checklists for each template
+    const tmplIds = (data ?? []).map(t => t.id);
+    const { data: checklists } = tmplIds.length
+      ? await supabase.from('staff_card_checklists').select('id,card_id,title,sort').in('card_id', tmplIds).order('sort')
+      : { data: [] };
+    const clIds = (checklists ?? []).map(cl => cl.id);
+    const { data: items } = clIds.length
+      ? await supabase.from('staff_card_checklist_items').select('id,checklist_id,title,is_done,sort').in('checklist_id', clIds).order('sort')
+      : { data: [] };
+
+    const templates = (data ?? []).map(t => ({
+      ...t,
+      checklists: (checklists ?? []).filter(cl => cl.card_id === t.id).map(cl => ({
+        ...cl,
+        items: (items ?? []).filter(i => i.checklist_id === cl.id),
+      })),
+    }));
+
+    res.json({ templates });
+  });
+
+  app.post('/kviz/api/tasks/templates', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (session.role !== 'admin' && !can(session, 'tasks.templates', 'edit'))
+      return res.status(403).json({ error: 'forbidden' });
+
+    const { title, description, label_ids, assignee_ids, template_name } = req.body as Record<string, unknown>;
+    if (!title) return res.status(400).json({ error: 'title required' });
+
+    const { data: col } = await supabase.from('staff_board_columns').select('id').eq('is_archived', false).order('sort').limit(1).maybeSingle();
+    if (!col) return res.status(500).json({ error: 'no columns' });
+
+    const { data, error } = await supabase.from('staff_cards').insert({
+      column_id: (col as Record<string, unknown>).id,
+      title: String(title).trim(),
+      description: (description as string | null) ?? null,
+      label_ids: (label_ids as string[]) ?? [],
+      assignee_ids: (assignee_ids as string[]) ?? [],
+      watcher_ids: [],
+      sort: 0,
+      created_by: session.id,
+      branch_id: BRANCH_ID,
+      source: 'template',
+      is_template: true,
+      template_name: (template_name as string | null) ?? null,
+    }).select('id').single();
+    if (error) return res.status(500).json({ error: error.message });
+
+    emitLive({ topic: 'tasks' });
+    res.json({ id: data.id });
+  });
+
+  app.patch('/kviz/api/tasks/templates/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (session.role !== 'admin' && !can(session, 'tasks.templates', 'edit'))
+      return res.status(403).json({ error: 'forbidden' });
+
+    const patch = req.body as Record<string, unknown>;
+    const allowed = ['title', 'description', 'label_ids', 'assignee_ids', 'template_name'];
+    const safe: Record<string, unknown> = {};
+    for (const k of allowed) if (k in patch) safe[k] = patch[k];
+
+    const { error } = await supabase.from('staff_cards').update(safe)
+      .eq('id', req.params.id).eq('branch_id', BRANCH_ID).eq('is_template', true);
+    if (error) return res.status(500).json({ error: error.message });
+
+    emitLive({ topic: 'tasks' });
+    res.json({ ok: true });
+  });
+
+  app.delete('/kviz/api/tasks/templates/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (session.role !== 'admin' && !can(session, 'tasks.templates', 'edit'))
+      return res.status(403).json({ error: 'forbidden' });
+
+    const { error } = await supabase.from('staff_cards').delete()
+      .eq('id', req.params.id).eq('branch_id', BRANCH_ID).eq('is_template', true);
+    if (error) return res.status(500).json({ error: error.message });
+
+    emitLive({ topic: 'tasks' });
+    res.json({ ok: true });
+  });
+
+  app.post('/kviz/api/tasks/templates/:id/create', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (session.role !== 'admin' && !can(session, 'tasks.cards', 'edit'))
+      return res.status(403).json({ error: 'forbidden' });
+
+    const { data: tmpl, error: tmplErr } = await supabase.from('staff_cards')
+      .select('*').eq('id', req.params.id).eq('is_template', true).eq('branch_id', BRANCH_ID).maybeSingle();
+    if (tmplErr || !tmpl) return res.status(404).json({ error: 'template not found' });
+    const t = tmpl as Record<string, unknown>;
+
+    const { column_id: colOverride, assignee_ids: assigneeOverride } = req.body as Record<string, unknown>;
+
+    let targetColId = colOverride as string | null;
+    if (!targetColId) {
+      const { data: firstCol } = await supabase.from('staff_board_columns').select('id').eq('is_archived', false).order('sort').limit(1).maybeSingle();
+      targetColId = (firstCol as Record<string, unknown> | null)?.id as string ?? null;
+    }
+    if (!targetColId) return res.status(500).json({ error: 'no columns' });
+
+    const { data: maxRow } = await supabase.from('staff_cards').select('sort').eq('column_id', targetColId).order('sort', { ascending: false }).limit(1).maybeSingle();
+    const sort = ((maxRow?.sort as number | null) ?? 0) + 65536;
+    const assignees = (assigneeOverride as string[] | null) ?? (t.assignee_ids as string[] ?? []);
+
+    const { data: newCard, error: newCardErr } = await supabase.from('staff_cards').insert({
+      column_id: targetColId,
+      title: t.title as string,
+      description: t.description as string | null,
+      sort, created_by: session.id, branch_id: BRANCH_ID,
+      assignee_ids: assignees, watcher_ids: [],
+      label_ids: t.label_ids as string[] ?? [],
+      source: 'template',
+    }).select('id').single();
+    if (newCardErr || !newCard) return res.status(500).json({ error: 'create failed' });
+
+    // Copy checklists with items (reset is_done)
+    const { data: checklists } = await supabase.from('staff_card_checklists').select('id,title,sort').eq('card_id', t.id as string).order('sort');
+    for (const cl of checklists ?? []) {
+      const { data: newCl } = await supabase.from('staff_card_checklists').insert({ card_id: newCard.id, title: cl.title, sort: cl.sort }).select('id').single();
+      if (!newCl) continue;
+      const { data: items } = await supabase.from('staff_card_checklist_items').select('title,sort').eq('checklist_id', cl.id).order('sort');
+      for (const item of items ?? []) {
+        await supabase.from('staff_card_checklist_items').insert({ checklist_id: newCl.id, title: item.title, is_done: false, sort: item.sort });
+      }
+    }
+
+    const toNotify = assignees.filter((id: string) => id !== session.id);
+    if (toNotify.length) {
+      await notify(toNotify, { kind: 'task_assigned', title: 'Вам назначена задача', body: t.title as string, link: `#tasks/${newCard.id}` });
+    }
+
+    emitLive({ topic: 'tasks' });
+    res.json({ id: newCard.id });
+  });
+
+  app.post('/kviz/api/tasks/cards/:id/save-as-template', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (session.role !== 'admin' && !can(session, 'tasks.templates', 'edit'))
+      return res.status(403).json({ error: 'forbidden' });
+
+    const { data: card, error } = await supabase.from('staff_cards').select('*').eq('id', req.params.id).eq('branch_id', BRANCH_ID).maybeSingle();
+    if (error || !card) return res.status(404).json({ error: 'not found' });
+    const c = card as Record<string, unknown>;
+
+    const { template_name } = req.body as { template_name?: string };
+
+    const { data: firstCol } = await supabase.from('staff_board_columns').select('id').eq('is_archived', false).order('sort').limit(1).maybeSingle();
+    if (!firstCol) return res.status(500).json({ error: 'no columns' });
+
+    const { data: tmpl, error: tmplErr } = await supabase.from('staff_cards').insert({
+      column_id: (firstCol as Record<string, unknown>).id,
+      title: c.title as string,
+      description: c.description as string | null,
+      label_ids: c.label_ids as string[] ?? [],
+      assignee_ids: c.assignee_ids as string[] ?? [],
+      watcher_ids: [], sort: 0,
+      created_by: session.id, branch_id: BRANCH_ID,
+      source: 'template', is_template: true,
+      template_name: template_name ?? c.title as string,
+    }).select('id').single();
+    if (tmplErr || !tmpl) return res.status(500).json({ error: 'create failed' });
+
+    const { data: checklists } = await supabase.from('staff_card_checklists').select('id,title,sort').eq('card_id', c.id as string).order('sort');
+    for (const cl of checklists ?? []) {
+      const { data: newCl } = await supabase.from('staff_card_checklists').insert({ card_id: tmpl.id, title: cl.title, sort: cl.sort }).select('id').single();
+      if (!newCl) continue;
+      const { data: items } = await supabase.from('staff_card_checklist_items').select('title,sort').eq('checklist_id', cl.id).order('sort');
+      for (const item of items ?? []) {
+        await supabase.from('staff_card_checklist_items').insert({ checklist_id: newCl.id, title: item.title, is_done: false, sort: item.sort });
+      }
+    }
+
+    emitLive({ topic: 'tasks' });
+    res.json({ id: tmpl.id });
+  });
+
+  // ── Settings (auto_archive_days) ──────────────────────────────────────────────
+
+  app.get('/kviz/api/tasks/settings', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    const { data } = await supabase.from('app_system_flags').select('value').eq('key', 'tasks.auto_archive_days').maybeSingle();
+    res.json({ auto_archive_days: parseInt((data as Record<string, unknown> | null)?.value as string ?? '0', 10) || 0 });
+  });
+
+  app.patch('/kviz/api/tasks/settings', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (session.role !== 'admin' && !can(session, 'tasks.columns', 'edit'))
+      return res.status(403).json({ error: 'forbidden' });
+    const { auto_archive_days } = req.body as { auto_archive_days?: number };
+    const days = Math.max(0, parseInt(String(auto_archive_days ?? 0), 10));
+    await supabase.from('app_system_flags').upsert({ key: 'tasks.auto_archive_days', value: String(days) }, { onConflict: 'key' });
+    res.json({ ok: true });
   });
 
   // ── Cards CRUD ───────────────────────────────────────────────────────────────
@@ -206,7 +513,7 @@ export function mountTasksRoutes(app: Application): void {
     if (session.role !== 'admin' && !can(session, 'tasks.cards', 'edit'))
       return res.status(403).json({ error: 'forbidden' });
 
-    const { column_id, title, description, assignee_ids, watcher_ids, label_ids, due_at, start_at, client_id, lead_id } =
+    const { column_id, title, description, assignee_ids, watcher_ids, label_ids, due_at, start_at, client_id, lead_id, priority } =
       req.body as Record<string, unknown>;
 
     if (!column_id || !title) return res.status(400).json({ error: 'column_id and title required' });
@@ -221,16 +528,15 @@ export function mountTasksRoutes(app: Application): void {
       assignee_ids: (assignee_ids as string[]) ?? [], watcher_ids: (watcher_ids as string[]) ?? [],
       label_ids: (label_ids as string[]) ?? [], due_at: due_at ?? null, start_at: start_at ?? null,
       client_id: client_id ?? null, lead_id: lead_id ?? null, source: 'manual',
+      priority: (priority as string) ?? 'low',
     }).select('id').single();
     if (error) return res.status(500).json({ error: error.message });
 
-    // Log event
     await supabase.from('staff_card_events').insert({
       card_id: data.id, kind: 'created', author_id: session.id,
-      author_name: session.display_name ?? session.login, meta: {},
+      author_name: session.display_name ?? session.login, body: null,
     });
 
-    // Notify assignees
     const toNotify = ((assignee_ids as string[]) ?? []).filter(id => id !== session.id);
     if (toNotify.length) {
       await notify(toNotify, { kind: 'task_assigned', title: 'Вам назначена задача', body: String(title), link: `#tasks/${data.id}` });
@@ -249,7 +555,6 @@ export function mountTasksRoutes(app: Application): void {
       .eq('id', req.params.id).eq('branch_id', BRANCH_ID).maybeSingle();
     if (error || !card) return res.status(404).json({ error: 'not found' });
 
-    // Check participant access
     const c = card as Record<string, unknown>;
     const seeAll = canSeeAll(session);
     if (!seeAll) {
@@ -259,23 +564,55 @@ export function mountTasksRoutes(app: Application): void {
       if (!isParticipant) return res.status(403).json({ error: 'forbidden' });
     }
 
-    const [{ data: checklists }, { data: items }, { data: events }] = await Promise.all([
+    const assigneeIds = (c.assignee_ids as string[]) ?? [];
+    const watcherIds = (c.watcher_ids as string[]) ?? [];
+    const labelIds = (c.label_ids as string[]) ?? [];
+    const allUserIds = Array.from(new Set([...assigneeIds, ...watcherIds]));
+
+    const [colRes, staffRes, labelsDataRes, checklistsRes, eventsRes] = await Promise.all([
+      supabase.from('staff_board_columns').select('name').eq('id', c.column_id as string).maybeSingle(),
+      allUserIds.length
+        ? supabase.from('app_users').select('id, display_name, login').in('id', allUserIds)
+        : Promise.resolve({ data: [] as Array<{ id: string; display_name: string | null; login: string }> }),
+      labelIds.length
+        ? supabase.from('staff_card_labels').select('id, name, color').in('id', labelIds)
+        : Promise.resolve({ data: [] as Array<{ id: string; name: string; color: string }> }),
       supabase.from('staff_card_checklists').select('id,title,sort').eq('card_id', req.params.id).order('sort'),
-      supabase.from('staff_card_checklist_items').select('id,checklist_id,text,done,assignee_id,due_at,sort').in(
-        'checklist_id',
-        (await supabase.from('staff_card_checklists').select('id').eq('card_id', req.params.id)).data?.map((r: Record<string, unknown>) => r.id as string) ?? []
-      ).order('sort'),
-      supabase.from('staff_card_events').select('id,kind,text,author_id,author_name,meta,created_at').eq('card_id', req.params.id).order('created_at'),
+      supabase.from('staff_card_events').select('id,kind,body,author_name,created_at').eq('card_id', req.params.id).order('created_at'),
     ]);
 
-    res.json({ card, checklists: checklists ?? [], items: items ?? [], events: events ?? [] });
+    const clIds = (checklistsRes.data ?? []).map((cl: Record<string, unknown>) => cl.id as string);
+    const { data: items } = clIds.length
+      ? await supabase.from('staff_card_checklist_items').select('id,checklist_id,title,is_done,sort').in('checklist_id', clIds).order('sort')
+      : { data: [] };
+
+    const staffMap: Record<string, string> = {};
+    for (const s of (staffRes.data ?? []) as Array<{ id: string; display_name: string | null; login: string }>) {
+      staffMap[s.id] = s.display_name ?? s.login;
+    }
+
+    const checklists = (checklistsRes.data ?? []).map((cl: Record<string, unknown>) => ({
+      ...cl,
+      items: (items ?? []).filter((i: Record<string, unknown>) => i.checklist_id === cl.id),
+    }));
+
+    res.json({
+      ...card,
+      column_title: (colRes.data as Record<string, unknown> | null)?.name ?? '',
+      assignees: assigneeIds.map(id => ({ id, name: staffMap[id] ?? id })),
+      watchers: watcherIds.map(id => ({ id, name: staffMap[id] ?? id })),
+      watching: watcherIds.includes(session.id),
+      labels: (labelsDataRes.data ?? []).map((l: { id: string; name: string; color: string }) => ({ id: l.id, title: l.name, color: l.color })),
+      checklists,
+      events: eventsRes.data ?? [],
+    });
   });
 
   app.patch('/kviz/api/tasks/cards/:id', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) return res.status(401).json({ error: 'auth' });
 
-    const { data: card } = await supabase.from('staff_cards').select('created_by,assignee_ids,watcher_ids').eq('id', req.params.id).eq('branch_id', BRANCH_ID).maybeSingle();
+    const { data: card } = await supabase.from('staff_cards').select('created_by,assignee_ids,watcher_ids,due_at,is_archived').eq('id', req.params.id).eq('branch_id', BRANCH_ID).maybeSingle();
     if (!card) return res.status(404).json({ error: 'not found' });
     const c = card as Record<string, unknown>;
     const seeAll = canSeeAll(session);
@@ -285,14 +622,19 @@ export function mountTasksRoutes(app: Application): void {
     }
 
     const patch = req.body as Record<string, unknown>;
-    const allowed = ['title','description','assignee_ids','watcher_ids','label_ids','due_at','start_at','remind_before_min','is_done','done_at','repeat','client_id','lead_id','column_id','sort','files'];
+    const allowed = [
+      'title', 'description', 'assignee_ids', 'watcher_ids', 'label_ids',
+      'due_at', 'start_at', 'remind_before_min', 'is_done', 'done_at',
+      'repeat_rule', 'client_id', 'lead_id', 'column_id', 'sort', 'files',
+      'priority', 'is_archived', 'is_template', 'template_name',
+      'next_run_at', 'archived_at', 'reminded_at',
+    ];
     const safe: Record<string, unknown> = {};
     for (const k of allowed) if (k in patch) safe[k] = patch[k];
 
     if (safe.is_done !== undefined) {
       safe.done_at = safe.is_done ? new Date().toISOString() : null;
       if (safe.is_done) {
-        // Notify creator
         const { data: fullCard } = await supabase.from('staff_cards').select('created_by,title').eq('id', req.params.id).maybeSingle();
         const fc = fullCard as Record<string, unknown>;
         if (fc?.created_by && fc.created_by !== session.id) {
@@ -300,9 +642,23 @@ export function mountTasksRoutes(app: Application): void {
         }
         await supabase.from('staff_card_events').insert({
           card_id: req.params.id, kind: 'done', author_id: session.id,
-          author_name: session.display_name ?? session.login, meta: {},
+          author_name: session.display_name ?? session.login, body: null,
         });
       }
+    }
+
+    // Reset reminder when due_at changes
+    if ('due_at' in safe && safe.due_at !== c.due_at) {
+      safe.reminded_at = null;
+    }
+
+    // Set archived_at when archiving
+    if (safe.is_archived === true && !c.is_archived) {
+      safe.archived_at = new Date().toISOString();
+      await supabase.from('staff_card_events').insert({
+        card_id: req.params.id, kind: 'archived', author_id: session.id,
+        author_name: session.display_name ?? session.login, body: null,
+      });
     }
 
     if (safe.assignee_ids) {
@@ -338,7 +694,7 @@ export function mountTasksRoutes(app: Application): void {
       await supabase.from('staff_card_events').insert({
         card_id: req.params.id, kind: 'moved', author_id: session.id,
         author_name: session.display_name ?? session.login,
-        meta: { to_column: (col as Record<string, unknown>)?.name ?? column_id },
+        body: null, meta: { to_column: (col as Record<string, unknown>)?.name ?? column_id },
       });
     }
     emitLive({ topic: 'tasks' });
@@ -352,12 +708,12 @@ export function mountTasksRoutes(app: Application): void {
     const canDelete = session.role === 'admin' || can(session, 'tasks.cards.delete', 'edit');
     if (!canDelete) return res.status(403).json({ error: 'forbidden' });
 
-    const { error } = await supabase.from('staff_cards').update({ is_archived: true }).eq('id', req.params.id).eq('branch_id', BRANCH_ID);
+    const { error } = await supabase.from('staff_cards').update({ is_archived: true, archived_at: new Date().toISOString() }).eq('id', req.params.id).eq('branch_id', BRANCH_ID);
     if (error) return res.status(500).json({ error: error.message });
 
     await supabase.from('staff_card_events').insert({
       card_id: req.params.id, kind: 'archived', author_id: session.id,
-      author_name: session.display_name ?? session.login, meta: {},
+      author_name: session.display_name ?? session.login, body: null,
     });
     emitLive({ topic: 'tasks' });
     res.json({ ok: true });
@@ -390,31 +746,30 @@ export function mountTasksRoutes(app: Application): void {
   app.post('/kviz/api/tasks/cards/:id/events', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) return res.status(401).json({ error: 'auth' });
-    const { text } = req.body as { text: string };
-    if (!text?.trim()) return res.status(400).json({ error: 'text required' });
+    const { body: commentBody } = req.body as { body: string };
+    if (!commentBody?.trim()) return res.status(400).json({ error: 'body required' });
 
     const { data, error } = await supabase.from('staff_card_events').insert({
-      card_id: req.params.id, kind: 'comment', text: text.trim(),
-      author_id: session.id, author_name: session.display_name ?? session.login, meta: {},
+      card_id: req.params.id, kind: 'comment', body: commentBody.trim(),
+      author_id: session.id, author_name: session.display_name ?? session.login,
     }).select('id,created_at').single();
     if (error) return res.status(500).json({ error: error.message });
 
-    // Notify card participants
     const { data: card } = await supabase.from('staff_cards').select('created_by,assignee_ids,watcher_ids,title').eq('id', req.params.id).maybeSingle();
     if (card) {
-      const c = card as Record<string, unknown>;
+      const cp = card as Record<string, unknown>;
       const all: string[] = Array.from(new Set([
-        ...(c.assignee_ids as string[] ?? []),
-        ...(c.watcher_ids as string[] ?? []),
-        String(c.created_by ?? ''),
+        ...(cp.assignee_ids as string[] ?? []),
+        ...(cp.watcher_ids as string[] ?? []),
+        String(cp.created_by ?? ''),
       ])).filter(id => id && id !== session.id);
       if (all.length) {
-        await notify(all, { kind: 'task_comment', title: `Комментарий: ${String(c.title ?? '')}`, body: text.trim(), link: `#tasks/${req.params.id}` });
+        await notify(all, { kind: 'task_comment', title: `Комментарий: ${String(cp.title ?? '')}`, body: commentBody.trim(), link: `#tasks/${req.params.id}` });
       }
     }
 
     emitLive({ topic: 'tasks' });
-    res.json({ id: data.id, created_at: data.created_at });
+    res.json({ ok: true, id: data.id, created_at: data.created_at });
   });
 
   app.delete('/kviz/api/tasks/events/:id', async (req, res) => {
@@ -441,7 +796,7 @@ export function mountTasksRoutes(app: Application): void {
     }).select('id').single();
     if (error) return res.status(500).json({ error: error.message });
     emitLive({ topic: 'tasks' });
-    res.json({ id: data.id });
+    res.json({ ok: true, id: data.id });
   });
 
   app.patch('/kviz/api/tasks/checklists/:id', async (req, res) => {
@@ -468,25 +823,25 @@ export function mountTasksRoutes(app: Application): void {
   app.post('/kviz/api/tasks/checklists/:id/items', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) return res.status(401).json({ error: 'auth' });
-    const { text } = req.body as { text: string };
-    if (!text?.trim()) return res.status(400).json({ error: 'text required' });
+    const { title } = req.body as { title: string };
+    if (!title?.trim()) return res.status(400).json({ error: 'title required' });
     const { data: maxRow } = await supabase.from('staff_card_checklist_items').select('sort').eq('checklist_id', req.params.id).order('sort', { ascending: false }).limit(1).maybeSingle();
     const sort = ((maxRow?.sort as number | null) ?? 0) + 1000;
     const { data, error } = await supabase.from('staff_card_checklist_items').insert({
-      checklist_id: req.params.id, text: text.trim(), done: false, sort,
+      checklist_id: req.params.id, title: title.trim(), is_done: false, sort,
     }).select('id').single();
     if (error) return res.status(500).json({ error: error.message });
     emitLive({ topic: 'tasks' });
-    res.json({ id: data.id });
+    res.json({ ok: true, id: data.id });
   });
 
   app.patch('/kviz/api/tasks/items/:id', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) return res.status(401).json({ error: 'auth' });
-    const { text, done, assignee_id, due_at, sort } = req.body as Record<string, unknown>;
+    const { title, is_done, assignee_id, due_at, sort } = req.body as Record<string, unknown>;
     const patch: Record<string, unknown> = {};
-    if (text !== undefined) patch.text = text;
-    if (done !== undefined) patch.done = done;
+    if (title !== undefined) patch.title = title;
+    if (is_done !== undefined) patch.is_done = is_done;
     if (assignee_id !== undefined) patch.assignee_id = assignee_id;
     if (due_at !== undefined) patch.due_at = due_at;
     if (sort !== undefined) patch.sort = sort;
@@ -510,7 +865,7 @@ export function mountTasksRoutes(app: Application): void {
     if (!session) return res.status(401).json({ error: 'auth' });
     const today = todayStr();
     const { count } = await supabase.from('staff_cards').select('id', { count: 'exact', head: true })
-      .eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false)
+      .eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false).neq('is_template', true)
       .contains('assignee_ids', [session.id])
       .or(`due_at.lte.${today},due_at.is.null`);
     res.json({ count: count ?? 0 });
@@ -522,14 +877,14 @@ export function mountTasksRoutes(app: Application): void {
     const seeAll = canSeeAll(session);
     const today = almatyNow();
     const todayS = `${today.getUTCFullYear()}-${String(today.getUTCMonth() + 1).padStart(2, '0')}-${String(today.getUTCDate()).padStart(2, '0')}`;
+    const base = supabase.from('staff_cards').select('id', { count: 'exact', head: true })
+      .eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false).neq('is_template', true);
     const [assigned, created, watching, all, overdue] = await Promise.all([
-      supabase.from('staff_cards').select('id', { count: 'exact', head: true }).eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false).contains('assignee_ids', [session.id]),
-      supabase.from('staff_cards').select('id', { count: 'exact', head: true }).eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false).eq('created_by', session.id),
-      supabase.from('staff_cards').select('id', { count: 'exact', head: true }).eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false).contains('watcher_ids', [session.id]),
-      seeAll
-        ? supabase.from('staff_cards').select('id', { count: 'exact', head: true }).eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false)
-        : Promise.resolve({ count: 0 }),
-      supabase.from('staff_cards').select('id', { count: 'exact', head: true }).eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false).contains('assignee_ids', [session.id]).lt('due_at', todayS),
+      base.contains('assignee_ids', [session.id]),
+      base.eq('created_by', session.id),
+      base.contains('watcher_ids', [session.id]),
+      seeAll ? base : Promise.resolve({ count: 0 }),
+      base.contains('assignee_ids', [session.id]).lt('due_at', todayS),
     ]);
     res.json({ assigned: assigned.count ?? 0, created: created.count ?? 0, watching: watching.count ?? 0, all: (all as { count: number }).count ?? 0, overdue: overdue.count ?? 0 });
   });
@@ -545,12 +900,12 @@ export function mountTasksRoutes(app: Application): void {
   });
 }
 
-// ── Badge count for shell (used in shell.ts) ─────────────────────────────────
+// ── Badge count for shell ─────────────────────────────────────────────────────
 export async function getTasksBadge(userId: string): Promise<number> {
   const today = almatyNow();
   const todayS = `${today.getUTCFullYear()}-${String(today.getUTCMonth() + 1).padStart(2, '0')}-${String(today.getUTCDate()).padStart(2, '0')}`;
   const { count } = await supabase.from('staff_cards').select('id', { count: 'exact', head: true })
-    .eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false)
+    .eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false).neq('is_template', true)
     .contains('assignee_ids', [userId])
     .lte('due_at', todayS).not('due_at', 'is', null);
   return count ?? 0;

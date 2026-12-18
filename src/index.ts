@@ -24,6 +24,7 @@ import { mountKvizRoutes }                            from './http/kviz';
 import { mountShellRoutes }                           from './http/shell';
 import { buildClientsSyncRoute }                      from './http/measure';
 import { buildShiftsAutocloseRoute }                  from './http/shifts';
+import { runTasksDue }                                  from './http/tasksDue';
 import { runFitbaseOps, JOB_NAME as FITBASE_OPS_JOB } from './jobs/fitbaseOps';
 import { runFitbaseCrmSync } from './jobs/fitbaseCrmSync';
 import { mountScriptologRoutes } from './http/scriptolog';
@@ -52,6 +53,7 @@ import { mirrorFitbaseOpsToCrm } from './jobs/fitbaseSalesMirror';
 import { runFitbaseToCrm, mirrorSalesLinks } from './jobs/fitbaseToCrm';
 import { mountVaultRoutes, buildMaintenanceMiddleware, buildPz1Middleware } from './http/vault';
 import { mountFeedRoutes, runFeedAuto } from './http/feed';
+import { mountTasksRoutes } from './http/tasks';
 import { buildStaffScheduleRouter } from './http/staffSchedule';
 import { materializeAllStaff } from './core/staffSchedule';
 import { initServerBoots, markCleanShutdown } from './core/serverBoots';
@@ -619,6 +621,17 @@ app.post('/run/fitbase-history-import',        handleFitbaseHistoryImport);
 app.get('/run/fitbase-history-import/status',  handleFitbaseHistoryStatus);
 app.post('/run/fitbase-history-import/status', handleFitbaseHistoryStatus);
 
+// tasks-due — must be before generic /run/:job
+async function handleTasksDue(req: express.Request, res: express.Response): Promise<void> {
+  if (!checkSecret(req)) { res.status(401).json({ error: 'Unauthorized' }); return; }
+  try {
+    const result = await runTasksDue();
+    res.json({ ok: true, ...result });
+  } catch (e) { res.status(500).json({ error: String(e) }); }
+}
+app.get('/run/tasks-due',  handleTasksDue);
+app.post('/run/tasks-due', handleTasksDue);
+
 // shifts-autoclose — must be before generic /run/:job
 app.use(buildShiftsAutocloseRoute());
 
@@ -770,6 +783,7 @@ mountStaffRoutes(app);
 mountScriptologRoutes(app);
 mountKvizRoutes(app);
 mountFeedRoutes(app);
+mountTasksRoutes(app);
 mountWindowRoutes(app);
 mountTelegramRoute(app);
 app.use(buildCheckinRouter());

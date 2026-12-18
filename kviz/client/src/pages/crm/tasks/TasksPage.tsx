@@ -12,6 +12,9 @@ import PageHeader from '../../../components/ui/PageHeader';
 import { Icon } from '../../../components/ui/Icon';
 import { Tip } from '../../../components/Tip';
 import CardWindow from './CardWindow';
+import { TaskCalendar } from './TaskCalendar';
+import { TaskArchive } from './TaskArchive';
+import { TaskTemplates } from './TaskTemplates';
 
 interface Column {
   id: string;
@@ -210,13 +213,19 @@ function DroppableCol({
 }
 
 export default function TasksPage() {
-  const canView   = useCan('tasks.cards', 'view');
-  const canCreate = useCan('tasks.cards', 'create');
-  const canEdit   = useCan('tasks.cards', 'edit');
-  const canStatus = useCan('tasks.cards', 'status');
-  const canSeeAll = useSeeAll('tasks.cards');
+  const canView      = useCan('tasks.cards', 'view');
+  const canCreate    = useCan('tasks.cards', 'create');
+  const canEdit      = useCan('tasks.cards', 'edit');
+  const canStatus    = useCan('tasks.cards', 'status');
+  const canSeeAll    = useSeeAll('tasks.cards');
+  const canCalendar  = useCan('tasks.calendar', 'view');
+  const canArchive   = useCan('tasks.archive', 'view');
+  const canTemplates = useCan('tasks.templates', 'view');
 
   const [mode, setMode]       = useState<Mode>('assigned');
+  const [view, setView]       = useState<'board' | 'calendar'>('board');
+  const [archiveOpen, setArchiveOpen]     = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   const [columns, setColumns] = useState<Column[]>([]);
   const [cards, setCards]     = useState<Record<string, Card[]>>({});
   const [labels, setLabels] = useState<Label[]>([]);
@@ -374,11 +383,51 @@ export default function TasksPage() {
                 <option value="week">На неделю</option>
               </select>
             </Tip>
+            {/* View switcher */}
+            {canCalendar && (
+              <div style={{ display: 'flex', gap: 2, background: 'var(--border)', borderRadius: 8, padding: 3 }}>
+                <Tip id="tasks.board.view">
+                  <button onClick={() => setView('board')} title="Доска"
+                    style={{ padding: '4px 8px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, background: view === 'board' ? 'var(--surface)' : 'transparent', color: view === 'board' ? 'var(--primary)' : 'var(--text-2)', fontFamily: 'inherit' }}>
+                    <Icon name="Layout" size={14} />
+                  </button>
+                </Tip>
+                <Tip id="tasks.calendar.view">
+                  <button onClick={() => setView('calendar')} title="Календарь"
+                    style={{ padding: '4px 8px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, background: view === 'calendar' ? 'var(--surface)' : 'transparent', color: view === 'calendar' ? 'var(--primary)' : 'var(--text-2)', fontFamily: 'inherit' }}>
+                    <Icon name="Calendar" size={14} />
+                  </button>
+                </Tip>
+              </div>
+            )}
+            {canArchive && (
+              <Tip id="tasks.archive.btn">
+                <button onClick={() => setArchiveOpen(true)}
+                  style={{ padding: '4px 10px', borderRadius: 7, border: '1.5px solid var(--border)', background: 'var(--input-bg)', color: 'var(--text-2)', fontSize: 12, fontFamily: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <Icon name="Archive" size={13} /> Архив
+                </button>
+              </Tip>
+            )}
+            {canTemplates && (
+              <Tip id="tasks.template.create">
+                <button onClick={() => setTemplatesOpen(true)}
+                  style={{ padding: '4px 10px', borderRadius: 7, border: '1.5px solid var(--border)', background: 'var(--input-bg)', color: 'var(--text-2)', fontSize: 12, fontFamily: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <Icon name="Copy" size={13} /> Шаблоны
+                </button>
+              </Tip>
+            )}
           </div>
         } />
 
+        {/* Calendar view */}
+        {view === 'calendar' && canCalendar && (
+          <div style={{ padding: '12px 16px', flex: 1, overflowY: 'auto' }}>
+            <TaskCalendar mode={effectiveMode} onCardClick={id => setOpenCard({ id } as Card)} onClose={() => setView('board')} />
+          </div>
+        )}
+
         {/* Board */}
-        {loading ? (
+        {view === 'board' && (loading ? (
           <div style={{ padding: 32, color: 'var(--text-2)', textAlign: 'center' }}>Загрузка…</div>
         ) : (
           <DndContext sensors={sensors} onDragStart={handleDragStart} onDragOver={handleDragOver} onDragEnd={handleDragEnd}>
@@ -409,7 +458,7 @@ export default function TasksPage() {
               {activeCard && <div style={{ width: 240, opacity: 0.95, transform: 'rotate(2deg)' }}><CardChip card={activeCard} onClick={() => {}} /></div>}
             </DragOverlay>
           </DndContext>
-        )}
+        ))}
 
         {/* Quick-add card input */}
         {addColId && (
@@ -445,8 +494,19 @@ export default function TasksPage() {
             cardId={openCard.id}
             canEdit={canEdit}
             canStatus={canStatus}
+            canTemplates={canTemplates}
             onClose={() => { setOpenCard(null); load(); }}
           />
+        )}
+
+        {/* Archive modal */}
+        {archiveOpen && (
+          <TaskArchive onClose={() => setArchiveOpen(false)} onCardClick={id => { setArchiveOpen(false); setOpenCard({ id } as Card); }} />
+        )}
+
+        {/* Templates modal */}
+        {templatesOpen && (
+          <TaskTemplates onClose={() => setTemplatesOpen(false)} onCreated={id => { setTemplatesOpen(false); setOpenCard({ id } as Card); }} />
         )}
       </div>
     </LabelsCtx.Provider>

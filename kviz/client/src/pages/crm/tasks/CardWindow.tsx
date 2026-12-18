@@ -14,6 +14,9 @@ interface CardDetail {
   description: string | null;
   priority: 'high' | 'medium' | 'low';
   due_at: string | null;
+  start_at: string | null;
+  remind_before_min: number | null;
+  repeat_rule: Record<string, unknown> | null;
   is_done: boolean;
   is_archived: boolean;
   lead_id: string | null;
@@ -77,10 +80,11 @@ const EVENT_KIND_ICONS: Record<string, string> = {
   label:      'tag',
 };
 
-export default function CardWindow({ cardId, canEdit, canStatus, onClose }: {
+export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, onClose }: {
   cardId: string;
   canEdit: boolean;
   canStatus: boolean;
+  canTemplates?: boolean;
   onClose: () => void;
 }) {
   const [card, setCard] = useState<CardDetail | null>(null);
@@ -159,8 +163,8 @@ export default function CardWindow({ cardId, canEdit, canStatus, onClose }: {
     load();
   }
 
-  async function toggleCheckItem(clId: string, itemId: string, done: boolean) {
-    await apiPatch(`/tasks/checklists/${clId}/items/${itemId}`, { is_done: done });
+  async function toggleCheckItem(_clId: string, itemId: string, done: boolean) {
+    await apiPatch(`/tasks/items/${itemId}`, { is_done: done });
     load();
   }
 
@@ -185,6 +189,13 @@ export default function CardWindow({ cardId, canEdit, canStatus, onClose }: {
     if (!ok) return;
     const res = await apiPatch<{ ok: boolean }>(`/tasks/cards/${cardId}`, { is_archived: true });
     if (res?.ok) { onClose(); } else toast.error('Не удалось архивировать');
+  }
+
+  async function saveAsTemplate() {
+    const name = card!.title;
+    await apiPost(`/tasks/cards/${cardId}/save-as-template`, { template_name: name })
+      .then(() => toast.success('Шаблон сохранён'))
+      .catch(() => toast.error('Не удалось сохранить шаблон'));
   }
 
   if (loading || !card) return (
@@ -232,6 +243,11 @@ export default function CardWindow({ cardId, canEdit, canStatus, onClose }: {
               Колонка: <b>{card.column_title}</b>
               {card.lead_name && <> · <span style={{ color: 'var(--primary)' }}>{card.lead_name}</span></>}
               {card.source !== 'manual' && <> · <span style={{ background: 'var(--border)', borderRadius: 4, padding: '1px 5px' }}>{card.source}</span></>}
+              {card.repeat_rule && (
+                <Tip id="tasks.card.repeat">
+                  <> · <span title="Повторяющаяся задача" style={{ color: 'var(--primary)' }}>↻ Повтор</span></>
+                </Tip>
+              )}
             </div>
           </div>
           <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)', padding: 4, borderRadius: 6, flexShrink: 0 }}>
@@ -440,13 +456,21 @@ export default function CardWindow({ cardId, canEdit, canStatus, onClose }: {
               </SidebarBlock>
             )}
 
-            {/* Archive */}
+            {/* Archive + save as template */}
             {canEdit && (
               <SidebarBlock label="">
                 <button onClick={archiveCard} style={{ width: '100%', padding: '5px 8px', borderRadius: 7, border: '1px solid var(--border)', background: 'none', color: 'var(--text-3)', fontSize: 12, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5, fontFamily: 'inherit' }}>
                   <Icon name="archive" size={13} />
                   В архив
                 </button>
+                {canTemplates && (
+                  <Tip id="tasks.template.save">
+                    <button onClick={saveAsTemplate} style={{ width: '100%', marginTop: 4, padding: '5px 8px', borderRadius: 7, border: '1px solid var(--border)', background: 'none', color: 'var(--text-3)', fontSize: 12, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5, fontFamily: 'inherit' }}>
+                      <Icon name="copy" size={13} />
+                      Сохранить как шаблон
+                    </button>
+                  </Tip>
+                )}
               </SidebarBlock>
             )}
           </div>

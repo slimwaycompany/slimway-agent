@@ -92,6 +92,10 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'tasks.cards',        label: 'Карточки',                       kind: 'row', hasSeeAll: true },
       { key: 'tasks.cards.delete', label: 'Архивировать/удалять карточки',  kind: 'action', parent: 'tasks.cards' },
       { key: 'tasks.columns',      label: 'Настройки: колонки и метки',     kind: 'row' },
+      { key: 'tasks.calendar',     label: 'Вид «Календарь»',                kind: 'row' },
+      { key: 'tasks.templates',    label: 'Шаблоны карточек',               kind: 'row' },
+      { key: 'tasks.repeat',       label: 'Повторяющиеся задачи',           kind: 'action', parent: 'tasks.cards' },
+      { key: 'tasks.archive',      label: 'Архив задач',                    kind: 'row' },
     ],
   },
   {
@@ -334,6 +338,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     v('clients.list'), v('clients.phone'), v('clients.plans'),
     e('chats.main'),
     e('feed.main'), e('ideas.main'), e('tasks.cards'),
+    v('tasks.calendar'), v('tasks.archive'),
     v('shell.important'), v('shell.summary'),
   ],
   branch_manager: [
@@ -364,6 +369,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('chats.main'),
     e('feed.main'), e('feed.moderate'), e('feed.event_create'), e('ideas.main'), e('ideas.manage'),
     e('tasks.cards', true), e('tasks.cards.delete'), e('tasks.columns'), e('settings.tasks'),
+    e('tasks.calendar'), e('tasks.archive'), e('tasks.templates'), e('tasks.repeat'),
     v('shell.important'), v('shell.summary'),
   ],
   company_manager: [
@@ -396,6 +402,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('chats.main'),
     e('feed.main'), e('feed.moderate'), e('feed.event_create'), e('ideas.main'), e('ideas.manage'),
     e('tasks.cards', true), e('tasks.cards.delete'), e('tasks.columns'), e('settings.tasks'),
+    e('tasks.calendar'), e('tasks.archive'), e('tasks.templates'), e('tasks.repeat'),
     v('shell.important'), v('shell.summary'),
   ],
   // ── New positions (ТЗ 140) ──────────────────────────────────────────────────
@@ -435,6 +442,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('chats.main'),
     e('feed.main'), e('feed.moderate'), e('feed.event_create'), e('ideas.main'), e('ideas.manage'),
     e('tasks.cards', true), e('tasks.cards.delete'), e('tasks.columns'), e('settings.tasks'),
+    e('tasks.calendar'), e('tasks.archive'), e('tasks.templates'), e('tasks.repeat'),
     v('shell.important'), v('shell.summary'),
   ],
   rom: [

@@ -73,6 +73,19 @@
 ## Сделано
 <!-- новые записи сверху -->
 
+### 18.12.2026 · task 165.1 · Канбан: Настройки, календарь, шаблоны, архив, крон
+- **Права:** `tasks.calendar`, `tasks.templates`, `tasks.repeat`, `tasks.archive` в PERM_CATALOG. Пресеты: hall_admin += v(calendar/archive); branch_manager/company_manager/rop += e(calendar/archive/templates/repeat).
+- **SQL-165.1 уже выполнен Сергеем:** поля `repeat_rule`, `reminded_at`, `overdue_notified_at`, `template_name`, `is_template`, `archived_at`, `repeat_parent_id`, `next_run_at` добавлены на `staff_cards`.
+- **API (src/http/tasks.ts полный рерайт):** исправлены баги task 165 (grouped cards, name→title, body/text, title/is_done, priority, is_template фильтр, populated GET /cards/:id, POST checklist returns {ok,id}). Добавлены: `GET /tasks/calendar`, `GET/POST/PATCH/DELETE /tasks/templates`, `POST /tasks/templates/:id/create`, `POST /tasks/cards/:id/save-as-template`, `POST /tasks/cards/:id/restore`, `GET/PATCH /tasks/settings` (auto_archive_days в app_system_flags).
+- **Крон (src/http/tasksDue.ts):** `runTasksDue()` — напоминания (reminded_at), просрочка (overdue_notified_at), создание копий по repeat_rule, автоархив. Эндпоинты `/run/tasks-due` в `src/index.ts`.
+- **TaskCalendar.tsx:** месячная сетка (пн–вс), чипы по дате, быстрое создание кликом по дню, агенда на мобиле.
+- **TaskArchive.tsx:** модал с поиском, фильтром по колонке, пагинацией и кнопкой «Вернуть».
+- **TaskTemplates.tsx:** список шаблонов, «Создать из шаблона» с выбором исполнителей, удаление.
+- **TasksPage.tsx:** импорты новых компонентов; права `canCalendar`, `canArchive`, `canTemplates`; переключатель вид «Доска/Календарь»; кнопки «Архив», «Шаблоны» в шапке; рендер при archiveOpen/templatesOpen.
+- **CardWindow.tsx:** исправлен баг toggleCheckItem (путь `/tasks/items/:id` вместо `/tasks/checklists/:cl/items/:id`); `repeat_rule`/`remind_before_min` в интерфейсе; ↻ Повтор-индикатор; кнопка «Сохранить как шаблон» при наличии права.
+- **SettingsPage.tsx:** раздел «Задачи (Канбан)» в группе Заявки → `TasksBoardSection` (CRUD колонок, меток, автоархив). Добавлен импорт `Tip`.
+- **tips.ts:** 12 новых записей (calendar/archive/template/repeat/settings).
+
 ### 18.12.2026 · task 165 · Канбан задач (полная реализация)
 - **Права:** `tasks.cards` (view/create/edit/status/delete, hasSeeAll), `tasks.cards.delete` (action), `tasks.columns` (настройки), `settings.tasks`. Добавлены в `src/core/permissions.ts`.
 - **API:** `src/http/tasks.ts` — CRUD колонок, меток, карточек, перемещение, наблюдение, комментарии, чеклисты, бейдж, `my-counts` (assigned/created/watching/overdue/all).
@@ -88,19 +101,12 @@
 - **Tips:** `tips.ts` — 13 новых записей для канбана.
 
 ## Открытые баги
-- …
-
-## Открытые баги
 - Перетаскивание колонок не реализовано (только карточки).
-- Шаблоны карточек, повторение, вид «Календарь» — не реализованы.
 - Быстрое меню (✎) на карточке — не реализовано.
 
 ## Следующее
-- Настройки задач (вкладка Настройки → Задачи): CRUD колонок и меток с UI.
 - Перетаскивание порядка колонок.
-- Шаблоны карточек и повторение (recurring).
-- Вид «Календарь».
-- Крон `/run/tasks-due` — напоминания и создание повторяющихся карточек.
+- Крон `/run/tasks-due` добавить в cron-job.org (каждые 5 мин, POST).
 - Полный перенос `crm_lead_tasks` → удаление legacy-таблицы (после того как старые правила мигрируют).
 - **Старые черновики (не актуальны после 165):**
 - **ТЗ 130 переписать под эту механику (04.12.2026)** — после «собирай». Схема (черновик):

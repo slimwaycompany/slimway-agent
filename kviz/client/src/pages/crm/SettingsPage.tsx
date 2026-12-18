@@ -24,6 +24,7 @@ import type { FreeLayout, ScreenLayout, SlideTemplate as SlideTemplateType, Slid
 import { migrateFreeLayoutToV2, TEMPLATE_KIND_LABELS, defaultSlideTemplates, defaultScreenLayout, resolveScreenFx, CAROUSEL_ASPECT } from '../../lib/tvScreenLayout';
 import { compressForUpload } from '../../lib/tvImage';
 import { useBreakpoint } from '../../lib/useBreakpoint';
+import { Tip } from '../../components/Tip';
 import type { LucideIcon } from 'lucide-react';
 import {
   Palette, Cpu, CalendarDays, Monitor, Ticket, Sparkles, Tag, Package, Truck,
@@ -46,7 +47,7 @@ interface PromoCode { id: string; code: string; discount_type: string; discount_
 interface PaymentMethod { id: string; name: string; kind: string; is_system: boolean; is_active: boolean; sort: number }
 interface AdSource { id: string; name: string; requires_referrer: boolean; is_active: boolean; sort: number }
 
-type Section = 'profile' | 'appearance' | 'sounds' | 'summary' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs';
+type Section = 'profile' | 'appearance' | 'sounds' | 'summary' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'tasks' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -2808,6 +2809,146 @@ function ProgressStagesSection() {
 // ── CRM: Task Types ────────────────────────────────────────────────────────────
 
 interface TaskTypeRow { id: string; name: string; is_active: boolean }
+
+// ── Задачи (Канбан): Настройки колонок, меток, автоархив ─────────────────────
+function TasksBoardSection() {
+  const [columns, setColumns]     = useState<{id:string;name:string;color:string;sort:number;is_done:boolean;is_archived:boolean}[]>([]);
+  const [labels, setLabels]       = useState<{id:string;name:string;color:string;sort:number;is_archived:boolean}[]>([]);
+  const [autoArchiveDays, setAutoArchiveDays] = useState(0);
+  const [loading, setLoading]     = useState(true);
+  const [newColName, setNewColName]   = useState('');
+  const [newLblName, setNewLblName]   = useState('');
+  const [newLblColor, setNewLblColor] = useState('#02BDB6');
+  const [saving, setSaving]       = useState(false);
+  const [err, setErr]             = useState('');
+
+  async function load() {
+    setLoading(true);
+    const [colsRes, labelsRes, settingsRes] = await Promise.all([
+      api('GET', '/kviz/api/tasks/columns'),
+      api('GET', '/kviz/api/tasks/labels'),
+      api('GET', '/kviz/api/tasks/settings'),
+    ]);
+    setColumns((colsRes.data as {columns:typeof columns}|null)?.columns ?? []);
+    const rawLabels = labelsRes.data;
+    setLabels((Array.isArray(rawLabels) ? rawLabels : []) as typeof labels);
+    setAutoArchiveDays((settingsRes.data as {auto_archive_days?:number}|null)?.auto_archive_days ?? 0);
+    setLoading(false);
+  }
+
+  useEffect(() => { load(); }, []);
+
+  async function addColumn() {
+    if (!newColName.trim()) return;
+    setSaving(true);
+    const r = await api('POST', '/kviz/api/tasks/columns', { name: newColName.trim() });
+    setSaving(false);
+    if (r.ok) { setNewColName(''); load(); } else setErr('Не удалось добавить');
+  }
+
+  async function addLabel() {
+    if (!newLblName.trim()) return;
+    setSaving(true);
+    const r = await api('POST', '/kviz/api/tasks/labels', { name: newLblName.trim(), color: newLblColor });
+    setSaving(false);
+    if (r.ok) { setNewLblName(''); load(); } else setErr('Не удалось добавить');
+  }
+
+  async function archiveColumn(id: string) {
+    await api('PATCH', `/kviz/api/tasks/columns/${id}`, { is_archived: true });
+    load();
+  }
+
+  async function archiveLabel(id: string) {
+    await api('PATCH', `/kviz/api/tasks/labels/${id}`, { is_archived: true });
+    load();
+  }
+
+  async function saveAutoArchive(days: number) {
+    await api('PATCH', '/kviz/api/tasks/settings', { auto_archive_days: days });
+    setAutoArchiveDays(days);
+  }
+
+  if (loading) return <div style={{padding:16,color:'var(--text-2)'}}>Загрузка…</div>;
+
+  const activeCols = columns.filter(c => !c.is_archived);
+  const activeLbls = labels.filter(l => !l.is_archived);
+
+  return (
+    <div style={{display:'flex',flexDirection:'column',gap:24,maxWidth:640}}>
+      {err && <div style={{color:'var(--danger,#EF4444)',fontSize:13}}>{err}</div>}
+
+      {/* Columns */}
+      <section>
+        <h3 style={{margin:'0 0 8px',fontSize:14,fontWeight:700}}>
+          Колонки доски
+          <Tip id="tasks.settings.columns" style={{marginLeft:6}} />
+        </h3>
+        <div style={{display:'flex',flexDirection:'column',gap:6}}>
+          {activeCols.map(c => (
+            <div key={c.id} style={{display:'flex',alignItems:'center',gap:8,padding:'6px 10px',border:'1px solid var(--border)',borderRadius:8}}>
+              <span style={{width:12,height:12,borderRadius:'50%',background:c.color||'var(--primary)',flexShrink:0}} />
+              <span style={{flex:1,fontSize:13}}>{c.name}</span>
+              {c.is_done && <span style={{fontSize:11,color:'var(--text-3)',background:'var(--border)',borderRadius:4,padding:'1px 5px'}}>Выполнено</span>}
+              <button style={{background:'none',border:'none',cursor:'pointer',color:'var(--text-3)',padding:4}}
+                onClick={() => archiveColumn(c.id)} title="Скрыть">✕</button>
+            </div>
+          ))}
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:8,flexWrap:'wrap'}}>
+          <input style={{flex:1,minWidth:140,padding:'6px 10px',border:'1.5px solid var(--border)',borderRadius:8,fontSize:13,fontFamily:'inherit',color:'var(--text)',background:'var(--input-bg)'}}
+            placeholder="Название колонки" value={newColName} onChange={e=>setNewColName(e.target.value)}
+            onKeyDown={e=>{if(e.key==='Enter')addColumn();}} />
+          <button style={{padding:'6px 14px',background:'var(--primary)',color:'#fff',border:'none',borderRadius:8,fontSize:13,fontWeight:600,cursor:'pointer',fontFamily:'inherit',opacity:saving?0.5:1}}
+            disabled={saving} onClick={addColumn}>+ Добавить</button>
+        </div>
+      </section>
+
+      {/* Labels */}
+      <section>
+        <h3 style={{margin:'0 0 8px',fontSize:14,fontWeight:700}}>
+          Метки
+          <Tip id="tasks.settings.labels" style={{marginLeft:6}} />
+        </h3>
+        <div style={{display:'flex',flexDirection:'column',gap:6}}>
+          {activeLbls.map(l => (
+            <div key={l.id} style={{display:'flex',alignItems:'center',gap:8,padding:'6px 10px',border:'1px solid var(--border)',borderRadius:8}}>
+              <span style={{width:12,height:12,borderRadius:4,background:l.color,flexShrink:0}} />
+              <span style={{flex:1,fontSize:13}}>{l.name}</span>
+              <button style={{background:'none',border:'none',cursor:'pointer',color:'var(--text-3)',padding:4}}
+                onClick={() => archiveLabel(l.id)} title="Скрыть">✕</button>
+            </div>
+          ))}
+        </div>
+        <div style={{display:'flex',gap:8,marginTop:8,flexWrap:'wrap',alignItems:'center'}}>
+          <input type="color" value={newLblColor} onChange={e=>setNewLblColor(e.target.value)}
+            style={{width:32,height:32,border:'none',cursor:'pointer',borderRadius:4,padding:2}} />
+          <input style={{flex:1,minWidth:120,padding:'6px 10px',border:'1.5px solid var(--border)',borderRadius:8,fontSize:13,fontFamily:'inherit',color:'var(--text)',background:'var(--input-bg)'}}
+            placeholder="Название метки" value={newLblName} onChange={e=>setNewLblName(e.target.value)}
+            onKeyDown={e=>{if(e.key==='Enter')addLabel();}} />
+          <button style={{padding:'6px 14px',background:'var(--primary)',color:'#fff',border:'none',borderRadius:8,fontSize:13,fontWeight:600,cursor:'pointer',fontFamily:'inherit',opacity:saving?0.5:1}}
+            disabled={saving} onClick={addLabel}>+ Добавить</button>
+        </div>
+      </section>
+
+      {/* Auto-archive */}
+      <section>
+        <h3 style={{margin:'0 0 8px',fontSize:14,fontWeight:700}}>
+          Автоархив
+          <Tip id="tasks.settings.autoarchive" style={{marginLeft:6}} />
+        </h3>
+        <div style={{display:'flex',alignItems:'center',gap:12}}>
+          <span style={{fontSize:13}}>Архивировать выполненные через</span>
+          <input type="number" min={0} max={365} value={autoArchiveDays}
+            onChange={e=>setAutoArchiveDays(Number(e.target.value))}
+            onBlur={()=>saveAutoArchive(autoArchiveDays)}
+            style={{width:60,padding:'4px 8px',border:'1.5px solid var(--border)',borderRadius:8,fontSize:13,fontFamily:'inherit',color:'var(--text)',background:'var(--input-bg)'}} />
+          <span style={{fontSize:13}}>дней (0 — выключено)</span>
+        </div>
+      </section>
+    </div>
+  );
+}
 
 function TaskTypesSection() {
   const [types, setTypes] = useState<TaskTypeRow[]>([]);
@@ -6010,6 +6151,7 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
     { id: 'lead-tags',     label: 'Теги заявок',          Icon: Hash,          permKey: 'settings.lead_tags' },
     { id: 'client-tags',   label: 'Метки',                Icon: Tag,           permKey: 'settings.client_tags', tip: 'Управление ярлыками для сегментации и фильтрации базы клиентов.' },
     { id: 'task-types',    label: 'Типы задач',           Icon: CheckSquare,   permKey: 'settings.task_types' },
+    { id: 'tasks',         label: 'Задачи (Канбан)',       Icon: CheckSquare,   permKey: 'settings.tasks', tip: 'Колонки и метки канбан-доски, автоархив выполненных карточек.' },
     { id: 'lead-rules',    label: 'Задачи по заявкам',    Icon: CheckSquare,   permKey: 'settings.funnels' },
     { id: 'scriptolog',    label: 'Скриптолог',           Icon: MessageSquare, permKey: 'settings.scriptolog' },
   ]},
@@ -6968,6 +7110,7 @@ export default function SettingsPage() {
         {section === 'lead-tags'    && <LeadTagsSection />}
         {section === 'client-tags'  && <LabelsSection />}
         {section === 'task-types' && <TaskTypesSection />}
+        {section === 'tasks'      && <TasksBoardSection />}
         {section === 'lost-reasons'  && <LostReasonsSection />}
         {section === 'expense-items' && <ExpenseItemsSection />}
         {section === 'fb-users'   && <FbUsersSection />}
