@@ -38,7 +38,7 @@ interface SalesData {
   ops: SalesOp[];
 }
 
-type Section = 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'trial-peak' | 'dietitian' | 'dietitian_work' | 'refunds' | 'prepayments' | 'installments' | 'bp-checkin' | 'bp-z-report' | 'bp-shift-accept' | 'bp-expense' | 'bp-client-statement' | 'stock' | 'rko' | 'pko' | 'shift-plan-fact';
+type Section = 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'trial-peak' | 'dietitian' | 'dietitian_work' | 'refunds' | 'prepayments' | 'installments' | 'bp-checkin' | 'bp-z-report' | 'bp-shift-accept' | 'bp-expense' | 'bp-client-statement' | 'stock' | 'rko' | 'pko' | 'shift-plan-fact' | 'branch-compare';
 
 interface TbuPeriod {
   label: string; from: string; to: string;
@@ -131,6 +131,12 @@ const REPORT_COLUMNS: { title: string; items: { id: Section; label: string; desc
       { id: 'control2',            label: 'Контроль 2.0 (тест)',  desc: 'Линейки ролей, пункты, оплата' },
       { id: 'stock',               label: 'Остатки товаров',      desc: 'Остаток на дату и время, Excel',         permKey: 'reports.stock' },
       { id: 'shift-plan-fact',     label: 'Смены: план-факт',     desc: 'График vs факт, опоздания, Excel',       permKey: 'reports.shift_plan_fact' },
+    ],
+  },
+  {
+    title: 'Сеть',
+    items: [
+      { id: 'branch-compare', label: 'Сравнение филиалов', desc: 'Выручка, продажи, клиенты, посещаемость по филиалам', permKey: 'reports.branch_compare' },
     ],
   },
   {
@@ -280,6 +286,7 @@ export default function ReportsPage() {
       {section === 'shift-plan-fact'     && <ShiftPlanFactSection />}
       {section === 'rko'                 && <div style={{ ...s.section, padding: 0, overflow: 'hidden' }}><CashDocsJournal kind="rko" /></div>}
       {section === 'pko'                 && <div style={{ ...s.section, padding: 0, overflow: 'hidden' }}><CashDocsJournal kind="pko" /></div>}
+      {section === 'branch-compare'      && <BranchCompareSection />}
     </div>
   );
 }
@@ -6215,6 +6222,99 @@ function ShiftPlanFactSection() {
             {totalEarly   > 0 && <span>Ушли раньше: <b style={{ color: 'var(--warning)' }}>{totalEarly}</b></span>}
           </div>
         </>
+      )}
+    </div>
+  );
+}
+
+// ── BranchCompareSection ───────────────────────────────────────────────────────
+
+interface BranchCompareRow { id: string; short_code: string | null; name: string; revenue: number; sales_count: number; new_clients: number; refunds: number; visits: number }
+
+function BranchCompareSection() {
+  const [from, setFrom] = useState(monthStart);
+  const [to, setTo]     = useState(today);
+  const [rows, setRows] = useState<BranchCompareRow[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr]   = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true); setErr('');
+    const r = await fetch(`/kviz/api/metrics/branch-compare?from=${from}&to=${to}`, { credentials: 'include' });
+    const d = await r.json().catch(() => null);
+    setLoading(false);
+    if (!r.ok) { setErr(d?.error || 'Ошибка'); return; }
+    setRows(Array.isArray(d) ? d : []);
+  }, [from, to]);
+
+  const fmt = (n: number) => Math.round(n).toLocaleString('ru');
+
+  function exportXlsx() {
+    if (!rows?.length) return;
+    const ws = XLSX.utils.json_to_sheet(rows.map(r => ({
+      Код: r.short_code ?? '', Филиал: r.name, 'Выручка ₸': r.revenue,
+      Продаж: r.sales_count, 'Новых клиентов': r.new_clients,
+      'Возвраты ₸': r.refunds, Посещений: r.visits,
+    })));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Филиалы');
+    XLSX.writeFile(wb, `branch-compare-${from}-${to}.xlsx`);
+  }
+
+  const totals = rows ? {
+    revenue: rows.reduce((s, r) => s + r.revenue, 0),
+    sales_count: rows.reduce((s, r) => s + r.sales_count, 0),
+    new_clients: rows.reduce((s, r) => s + r.new_clients, 0),
+    refunds: rows.reduce((s, r) => s + r.refunds, 0),
+    visits: rows.reduce((s, r) => s + r.visits, 0),
+  } : null;
+
+  return (
+    <div style={s.section}>
+      <div style={s.filterRow}>
+        <input style={s.dateInp} type="date" value={from} onChange={e => setFrom(e.target.value)} />
+        <span style={{ color: 'var(--text-2)', fontSize: 13 }}>—</span>
+        <input style={s.dateInp} type="date" value={to} onChange={e => setTo(e.target.value)} />
+        <button style={s.loadBtn} onClick={load} disabled={loading}>{loading ? 'Загружаем…' : 'Показать'}</button>
+        {rows && <button style={s.csvBtn} onClick={exportXlsx}>Excel</button>}
+      </div>
+      {err && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 8 }}>{err}</div>}
+      {rows && rows.length === 0 && <div style={s.empty}>Нет данных</div>}
+      {rows && rows.length > 0 && (
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ borderCollapse: 'collapse', fontSize: 13, minWidth: 600 }}>
+            <thead>
+              <tr style={{ borderBottom: '2px solid var(--border)' }}>
+                {['Код', 'Название', 'Выручка', 'Продаж', 'Новых клиентов', 'Возвраты', 'Посещений'].map(h => (
+                  <th key={h} style={{ padding: '6px 10px', textAlign: h === 'Код' || h === 'Название' ? 'left' : 'right', color: 'var(--text-2)', fontWeight: 600, whiteSpace: 'nowrap' }}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <tr key={r.id} style={{ borderBottom: '1px solid var(--border)', background: i % 2 ? 'var(--surface-2)' : '' }}>
+                  <td style={{ padding: '7px 10px', fontFamily: 'monospace', fontWeight: 600 }}>{r.short_code ?? '—'}</td>
+                  <td style={{ padding: '7px 10px' }}>{r.name}</td>
+                  <td style={{ padding: '7px 10px', textAlign: 'right' }}>{fmt(r.revenue)} ₸</td>
+                  <td style={{ padding: '7px 10px', textAlign: 'right' }}>{r.sales_count}</td>
+                  <td style={{ padding: '7px 10px', textAlign: 'right' }}>{r.new_clients}</td>
+                  <td style={{ padding: '7px 10px', textAlign: 'right', color: r.refunds > 0 ? 'var(--danger)' : undefined }}>{fmt(r.refunds)} ₸</td>
+                  <td style={{ padding: '7px 10px', textAlign: 'right' }}>{r.visits}</td>
+                </tr>
+              ))}
+              {totals && (
+                <tr style={{ borderTop: '2px solid var(--border)', fontWeight: 700 }}>
+                  <td style={{ padding: '7px 10px' }} colSpan={2}>Итого по сети</td>
+                  <td style={{ padding: '7px 10px', textAlign: 'right' }}>{fmt(totals.revenue)} ₸</td>
+                  <td style={{ padding: '7px 10px', textAlign: 'right' }}>{totals.sales_count}</td>
+                  <td style={{ padding: '7px 10px', textAlign: 'right' }}>{totals.new_clients}</td>
+                  <td style={{ padding: '7px 10px', textAlign: 'right', color: totals.refunds > 0 ? 'var(--danger)' : undefined }}>{fmt(totals.refunds)} ₸</td>
+                  <td style={{ padding: '7px 10px', textAlign: 'right' }}>{totals.visits}</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );

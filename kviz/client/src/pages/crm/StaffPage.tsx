@@ -11,7 +11,7 @@ interface StaffMember {
   phone: string | null; iin: string | null; is_active: boolean; fired_at: string | null;
   last_login_at: string | null; created_at: string;
   position_id: string | null; position_name: string | null;
-  custom_permissions: boolean; branch_id: string | null; all_branches: boolean;
+  custom_permissions: boolean; branch_id: string | null; all_branches: boolean; branch_ids: string[];
   is_dietitian: boolean; departments: string[]; units: Array<{ id: string; path: string }>; has_password_enc: boolean;
   can_change_passwords?: boolean;
 }
@@ -626,6 +626,10 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
   const [customPerms, setCustomPerms] = useState(member.custom_permissions);
   const [perms, setPerms] = useState<PermMap>({});
   const [posPerms, setPosPerms] = useState<PermMap>({});
+  const [branchIds, setBranchIds] = useState<string[]>(member.branch_ids ?? []);
+  const [memberAllBranches, setMemberAllBranches] = useState(member.all_branches);
+  const [availBranches, setAvailBranches] = useState<{ id: string; short_code: string | null; name: string }[]>([]);
+  const [branchesSaving, setBranchesSaving] = useState(false);
   const [permsSaving, setPermsSaving] = useState(false);
   const [newPw, setNewPw] = useState('');
   const [showPw, setShowPw] = useState(false);
@@ -655,10 +659,18 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
   useEffect(() => {
     setForm({ display_name: member.display_name, full_name: member.full_name ?? '', iin: member.iin ?? '', phone: member.phone ?? '', login: member.login, role: member.role, position_id: member.position_id ?? '', is_dietitian: member.is_dietitian, is_active: member.is_active });
     setCustomPerms(member.custom_permissions);
+    setBranchIds(member.branch_ids ?? []);
+    setMemberAllBranches(member.all_branches);
     setNewPw(''); setPwErr(''); setEditErr(''); setShowLog(false); setLogEntries(null); setConfirm(null); setVisiblePw(null);
     setPermView(member.units.length > 0 ? 'v3' : 'legacy');
     loadPerms();
   }, [member.id, loadPerms]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    fetch('/kviz/api/branches', { credentials: 'include' })
+      .then(r => r.json()).then(d => { if (Array.isArray(d)) setAvailBranches(d); }).catch(() => {});
+  }, [isAdmin]);
 
 
   async function saveProfile() {
@@ -676,6 +688,15 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
     if (!isDietitianByPos) body.is_dietitian = form.is_dietitian;
     const r = await api('PATCH', `/api/staff/${member.id}`, body);
     if (!r.ok) { setEditErr(r.data.error || 'Ошибка'); return; }
+    onRefresh();
+  }
+
+  async function saveBranchAccess() {
+    setBranchesSaving(true);
+    const r = await api('PATCH', `/api/staff/${member.id}`, { branch_ids: branchIds, all_branches: memberAllBranches });
+    setBranchesSaving(false);
+    if (!r.ok) { toast.error(r.data.error || 'Ошибка'); return; }
+    toast.success('Доступ к филиалам обновлён');
     onRefresh();
   }
 
@@ -907,6 +928,30 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
           }
           <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 4 }}>Управляется в «Настройки → Структура компании»</div>
         </div>
+        {isAdmin && availBranches.length > 1 && (
+          <div style={{ marginTop: 12, padding: '10px 12px', background: 'var(--surface-2)', borderRadius: 8 }}>
+            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Доступ к филиалам</div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer', marginBottom: 8 }}>
+              <input type="checkbox" checked={memberAllBranches} onChange={e => setMemberAllBranches(e.target.checked)} />
+              Все филиалы (без ограничений)
+            </label>
+            {!memberAllBranches && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 8 }}>
+                {availBranches.map(b => (
+                  <label key={b.id} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+                    <input type="checkbox"
+                      checked={branchIds.includes(b.id)}
+                      onChange={e => setBranchIds(prev => e.target.checked ? [...prev, b.id] : prev.filter(id => id !== b.id))} />
+                    {b.short_code ? `${b.short_code} · ` : ''}{b.name}
+                  </label>
+                ))}
+              </div>
+            )}
+            <button style={{ ...S.btn, ...S.btnSecondary, fontSize: 12 }} disabled={branchesSaving} onClick={saveBranchAccess}>
+              {branchesSaving ? 'Сохраняем…' : 'Сохранить доступ'}
+            </button>
+          </div>
+        )}
         {editErr && <div style={S.err}>{editErr}</div>}
         <button style={{ ...S.btn, ...S.btnPrimary, marginTop: 10 }} onClick={saveProfile}>Сохранить</button>
         <div style={{ color: 'var(--text-3)', fontSize: 11, marginTop: 6 }}>Последний вход: {fmtDate(member.last_login_at)}</div>

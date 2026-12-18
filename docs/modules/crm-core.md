@@ -62,6 +62,47 @@
 
 ## Сделано
 
+### 18.12.2026 · ТЗ 167 · Мультифилиальность — части 4-8
+
+**`kviz/client/src/pages/crm/ClientsPage.tsx`:**
+- Колонка «Филиал» (key: `branch`, width 90, hideable).
+- `showAllBranches` state + переключатель (только при праве `crm.clients_other_branches` или admin); `all_branches=1` в `load`/`loadMore`.
+- `activeBranchId` state из `GET /me`; передаётся в `ClientPopup`.
+- `ClientPopup`: prop `activeBranchId?`; вычисляет `isOtherBranch`; баннер «Клиент другого филиала — просмотр без редактирования»; кнопка «Редактировать» скрыта при `isOtherBranch`.
+
+**`src/http/crm.ts`:**
+- `GET /crm/clients`: при `all_branches=1` не фильтрует по `branch_id`; возвращает `branch_name` из `crm_branches`; `branchNameMap` строится один раз из лукапа.
+- `createCrmClient` при дубле из другого филиала → `{ok:false, client_branch_id, client_branch_name}`.
+- `GET /crm/payment-methods`: кэш `payment-methods:{branchId}` (branch-scoped), fallback если SQL-167-B не выполнен.
+- Инвалидация через `cacheInvalidatePrefix('payment-methods:')` во всех мутационных endpoint'ах.
+
+**`src/http/kviz.ts`:**
+- `GET /kviz/api/branches` — список филиалов (требует `settings.branches`).
+- `PATCH /kviz/api/branches/:id` — активировать/деактивировать, менять реквизиты.
+- `POST /kviz/api/branches/wizard` — идемпотентный мастер: создаёт `crm_branches`, 4 склада (`{code}_0090/0092/0097/0900`), копирует способы оплаты/планы/настройки, создаёт org-дерево (branch + Консультанты/Тренеры/Тех.персонал), вызывает `invalidateOrgCache()`.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`:**
+- Новый тип Section: `'branches'`.
+- `BranchesSection` перед `NAV_GROUPS_DEF`: таблица филиалов, тогл активности, модальное окно «Новый филиал» с формой мастера.
+- Запись в группе `studio`: `{id:'branches', label:'Филиалы (сеть)', Icon:Building2, permKey:'settings.branches'}`.
+
+**`src/http/staff.ts`:**
+- `GET /api/staff` дополнительно загружает `app_user_branches` для всех сотрудников → поле `branch_ids: string[]` в ответе.
+
+**`kviz/client/src/pages/crm/StaffPage.tsx`:**
+- `StaffMember.branch_ids: string[]`.
+- `StaffDetail`: `branchIds`, `memberAllBranches` state; `availBranches` из `GET /branches` (только admin); блок «Доступ к филиалам» с чекбоксами и «Все филиалы»; `saveBranchAccess()` PATCH `{branch_ids, all_branches}`.
+
+**`src/http/metrics.ts`:**
+- `GET /kviz/api/metrics/branch-compare?from=&to=` — агрегирует по активным `crm_branches`: выручка/продажи/новые клиенты/возвраты/посещения. Требует `reports.branch_compare` или admin.
+
+**`kviz/client/src/pages/reports/ReportsPage.tsx`:**
+- Тип `Section` += `'branch-compare'`.
+- Новая колонка `'Сеть'` в `REPORT_COLUMNS` с разделом «Сравнение филиалов» (`permKey: 'reports.branch_compare'`).
+- `BranchCompareSection` с датами, таблицей и кнопкой Excel.
+
+**Нужен SQL-167 и SQL-167-B на проде** для полной работы branch_id в таблицах.
+
 ### 17.12.2026 · ТЗ 159 · Рост в карточке клиента; конфликт пола из QR InBody
 
 - **`src/http/crm.ts`**: `GET /clients/:id/summary` возвращает `height_cm`, `gender_conflict` (когда пол QR-теста ≠ пол карточки и не в `gender_qr_ignored`); `PATCH /clients/:id` принимает `height_cm` (проверка 100–230); новый `POST /clients/:id/gender-from-inbody {accept,qr_gender}` — accept=true обновляет `gender` + audit, accept=false обновляет `gender_qr_ignored`.

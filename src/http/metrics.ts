@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { supabase } from '../db/supabase';
-import { getSession, requireAdmin } from './auth';
+import { getSession, requireAdmin, getSessionWithPerms, can } from './auth';
 import { acquireLock, releaseLock } from '../core/lock';
 import { runFitbaseCrmSync } from '../jobs/fitbaseCrmSync';
 import { TRIAL_SERVICE_NAMES, VISIT_STATUS_VISITED, VISIT_CANCELLED_STATUSES } from '../config';
@@ -1938,6 +1938,72 @@ export function buildMetricsRouter(): Router {
       }
 
       res.json({ periods: periodsResult, by_hour, heatmap, peaks, availableSources: [...availSrcs].sort(), availableManagers: [...availMgrs].sort() });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // Branch comparison report
+  router.get('/kviz/api/metrics/branch-compare', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin' && !can(session, 'reports.branch_compare', 'view')) {
+      res.status(403).json({ error: 'Нет доступа' }); return;
+    }
+    const { from, to } = req.query as Record<string, string>;
+    if (!from || !to) { res.status(400).json({ error: 'from и to обязательны' }); return; }
+    try {
+      const { data: branches } = await (supabase.from('crm_branches') as any).select('id, short_code, name').eq('is_active', true).order('sort');
+      const branchList = (branches ?? []) as Array<{ id: string; short_code: string | null; name: string }>;
+      if (branchList.length === 0) { res.json([]); return; }
+
+      const branchIds = branchList.map(b => b.id);
+
+      // Revenue by branch (from crm_sales)
+      const { data: salesRows } = await (supabase.from('crm_sales') as any)
+        .select('branch_id, total_amount, is_new_client, plan_id')
+        .gte('paid_at', from).lte('paid_at', to + 'T23:59:59')
+        .eq('is_deleted', false).in('branch_id', branchIds);
+
+      // Refunds by branch
+      const { data: refundRows } = await (supabase.from('crm_refunds') as any)
+        .select('branch_id, total_amount')
+        .gte('refunded_at', from).lte('refunded_at', to + 'T23:59:59')
+        .eq('is_deleted', false).in('branch_id', branchIds);
+
+      // Visits by branch (CRM visits)
+      const { data: visitRows } = await (supabase.from('crm_visits') as any)
+        .select('branch_id')
+        .gte('visit_date', from).lte('visit_date', to)
+        .eq('status', 'attended').in('branch_id', branchIds);
+
+      // New clients by branch (created in period)
+      const { data: newClientRows } = await (supabase.from('crm_clients') as any)
+        .select('branch_id')
+        .gte('created_at', from).lte('created_at', to + 'T23:59:59')
+        .eq('is_deleted', false).in('branch_id', branchIds);
+
+      type ByBranch = { revenue: number; sales_count: number; new_clients: number; refunds: number; visits: number };
+      const byBranch = new Map<string, ByBranch>();
+      for (const b of branchList) byBranch.set(b.id, { revenue: 0, sales_count: 0, new_clients: 0, refunds: 0, visits: 0 });
+
+      for (const s of (salesRows ?? []) as any[]) {
+        const rec = byBranch.get(s.branch_id as string);
+        if (rec) { rec.revenue += Number(s.total_amount) || 0; rec.sales_count += 1; }
+      }
+      for (const r of (refundRows ?? []) as any[]) {
+        const rec = byBranch.get(r.branch_id as string);
+        if (rec) rec.refunds += Number(r.total_amount) || 0;
+      }
+      for (const v of (visitRows ?? []) as any[]) {
+        const rec = byBranch.get(v.branch_id as string);
+        if (rec) rec.visits += 1;
+      }
+      for (const c of (newClientRows ?? []) as any[]) {
+        const rec = byBranch.get(c.branch_id as string);
+        if (rec) rec.new_clients += 1;
+      }
+
+      const result = branchList.map(b => ({ id: b.id, short_code: b.short_code, name: b.name, ...byBranch.get(b.id)! }));
+      res.json(result);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

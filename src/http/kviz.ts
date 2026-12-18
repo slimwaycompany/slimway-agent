@@ -2,7 +2,7 @@ import path from 'path';
 import fs from 'fs';
 import express, { Router, Application, Request, Response, NextFunction } from 'express';
 import { supabase } from '../db/supabase';
-import { getSession, getSessionWithPerms, requireAdmin } from './auth';
+import { getSession, getSessionWithPerms, requireAdmin, can, invalidateOrgCache } from './auth';
 import { PERM_CATALOG as permCatalog } from '../core/permissions';
 import { liveBus, emitLive } from '../core/liveBus';
 import { buildMeasureRouter } from './measure';
@@ -621,6 +621,169 @@ function buildRouter(): Router {
       }
       res.setHeader('Cache-Control', 'no-store');
       res.json({ name: client.name, measurements: ms || [], inbody_tests: ibs, result: result || null });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Branches admin ────────────────────────────────────────────────────────────
+
+  // GET /kviz/api/branches — list all branches (requires settings.branches view)
+  router.get('/kviz/api/branches', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin' && !can(session, 'settings.branches', 'view')) {
+      res.status(403).json({ error: 'Нет доступа' }); return;
+    }
+    const { data, error } = await (supabase.from('crm_branches') as any)
+      .select('id, short_code, name, city, address, sort, is_active, timezone')
+      .order('sort');
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    res.json(data || []);
+  });
+
+  // PATCH /kviz/api/branches/:id — update is_active, sort, name, city, address
+  router.patch('/kviz/api/branches/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin' && !can(session, 'settings.branches', 'edit')) {
+      res.status(403).json({ error: 'Нет доступа' }); return;
+    }
+    const b = req.body as Record<string, unknown>;
+    const upd: Record<string, unknown> = {};
+    if (b.is_active !== undefined) upd.is_active = Boolean(b.is_active);
+    if (b.name !== undefined) upd.name = String(b.name).trim();
+    if (b.city !== undefined) upd.city = b.city;
+    if (b.address !== undefined) upd.address = b.address;
+    if (b.sort !== undefined) upd.sort = Number(b.sort);
+    if (!Object.keys(upd).length) { res.status(400).json({ error: 'Нет полей для обновления' }); return; }
+    const { data, error } = await (supabase.from('crm_branches') as any)
+      .update(upd).eq('id', req.params.id).select().single();
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    res.json(data);
+  });
+
+  // POST /kviz/api/branches/wizard — create a new branch with full setup (idempotent)
+  router.post('/kviz/api/branches/wizard', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin' && !can(session, 'settings.branches', 'edit')) {
+      res.status(403).json({ error: 'Нет доступа' }); return;
+    }
+    const b = req.body as Record<string, unknown>;
+    const short_code = String(b.short_code ?? '').trim().toUpperCase();
+    const name       = String(b.name ?? '').trim();
+    const city       = b.city ? String(b.city).trim() : null;
+    const address    = b.address ? String(b.address).trim() : null;
+    const source_branch_id = String(b.source_branch_id ?? FIRST_BRANCH_ID);
+    const copy = {
+      plans:    b.copy_plans    !== false,
+      payments: b.copy_payments !== false,
+      settings: b.copy_settings !== false,
+    };
+
+    if (!short_code) { res.status(400).json({ error: 'Укажите сокращение (напр. Б3)' }); return; }
+    if (!name)       { res.status(400).json({ error: 'Укажите название' }); return; }
+
+    try {
+      // Idempotency check
+      const { data: existing } = await (supabase.from('crm_branches') as any)
+        .select('id').eq('short_code', short_code).maybeSingle();
+      if (existing) {
+        res.status(409).json({ error: `Филиал ${short_code} уже существует`, branch_id: existing.id }); return;
+      }
+
+      // 1. Get timezone from source branch
+      const { data: srcBranch } = await (supabase.from('crm_branches') as any)
+        .select('timezone').eq('id', source_branch_id).maybeSingle();
+      const timezone = (srcBranch as any)?.timezone ?? 'Asia/Yekaterinburg';
+
+      // 2. Create the branch
+      const { data: branch, error: brErr } = await (supabase.from('crm_branches') as any)
+        .insert({ short_code, name, city, address, timezone, is_active: true, sort: 100 })
+        .select('id').single();
+      if (brErr) { res.status(500).json({ error: `Создание филиала: ${brErr.message}` }); return; }
+      const branchId: string = (branch as any).id;
+      const created: string[] = [`crm_branches:${branchId}`];
+
+      // 3. Create 4 warehouses
+      const whs = [
+        { code: `${short_code}_0090`, kind: 'sale',     name: 'Витрина', sort: 10 },
+        { code: `${short_code}_0092`, kind: 'stock',    name: 'Запасы',  sort: 20 },
+        { code: `${short_code}_0097`, kind: 'writeoff', name: 'К списанию', sort: 30 },
+        { code: `${short_code}_0900`, kind: 'balance',  name: 'Баланс', sort: 40 },
+      ];
+      const { data: whData, error: whErr } = await supabase.from('sklad_warehouses')
+        .insert(whs.map(w => ({ ...w, branch_id: branchId }))).select('id');
+      if (whErr) {
+        await (supabase.from('crm_branches') as any).delete().eq('id', branchId);
+        res.status(500).json({ error: `Склады: ${whErr.message}` }); return;
+      }
+      created.push(...((whData ?? []) as any[]).map((w: any) => `sklad_warehouses:${w.id}`));
+
+      // 4. Copy payment methods
+      if (copy.payments) {
+        const { data: srcPm } = await (supabase.from('crm_payment_methods') as any)
+          .select('name,kind,is_system,is_active,sort').eq('branch_id', source_branch_id).order('sort');
+        if ((srcPm ?? []).length) {
+          const { data: pmData, error: pmErr } = await (supabase.from('crm_payment_methods') as any)
+            .insert((srcPm as any[]).map((p: any) => ({ name: p.name, kind: p.kind, is_system: p.is_system, is_active: p.is_active, sort: p.sort, branch_id: branchId })))
+            .select('id');
+          if (!pmErr) created.push(...((pmData ?? []) as any[]).map((p: any) => `crm_payment_methods:${p.id}`));
+        }
+      }
+
+      // 5. Copy plans + plan_items
+      if (copy.plans) {
+        const { data: srcPlans } = await supabase.from('crm_plans')
+          .select('id,kind,name,description,price,is_promo,is_free_booking,validity_days,extra_days,freeze_days,guest_visits,auto_activate_days,max_deferred_start_days,is_active,sort,allowed_weekdays,time_from,time_to')
+          .eq('branch_id', source_branch_id).eq('is_system', false).eq('is_active', true);
+        for (const sp of ((srcPlans ?? []) as any[])) {
+          const { id: oldId, ...planFields } = sp as any;
+          const { data: np } = await supabase.from('crm_plans').insert({ ...planFields, branch_id: branchId }).select('id').single();
+          if (!np) continue;
+          const newPlanId: string = (np as any).id;
+          created.push(`crm_plans:${newPlanId}`);
+          const { data: srcItems } = await supabase.from('crm_plan_items')
+            .select('device_type_code,device_type_codes,phase,sessions,is_unlimited,daily_limit,sort').eq('plan_id', oldId);
+          if ((srcItems ?? []).length) {
+            await supabase.from('crm_plan_items').insert(
+              (srcItems as any[]).map((it: any) => ({ ...it, plan_id: newPlanId }))
+            );
+          }
+        }
+      }
+
+      // 6. Copy settings
+      if (copy.settings) {
+        const { data: srcSettings } = await supabase.from('crm_settings')
+          .select('key,value').eq('branch_id', source_branch_id as string);
+        if ((srcSettings ?? []).length) {
+          await supabase.from('crm_settings').insert(
+            (srcSettings as any[]).map((s: any) => ({ key: s.key, value: s.value, branch_id: branchId }))
+          );
+        }
+      }
+
+      // 7. Create org structure node for the branch
+      // Find root node to attach under
+      const { data: rootUnit } = await supabase.from('app_org_units').select('id').eq('kind', 'root').maybeSingle();
+      const { data: branchUnit } = await supabase.from('app_org_units').insert({
+        name: `Филиал ${short_code}`, kind: 'branch', branch_id: branchId,
+        parent_id: (rootUnit as any)?.id ?? null, sort: 100,
+      }).select('id').single();
+      if (branchUnit) {
+        const buId: string = (branchUnit as any).id;
+        created.push(`app_org_units:${buId}`);
+        const groups = ['Консультанты', 'Тренеры', 'Тех. персонал'];
+        for (let i = 0; i < groups.length; i++) {
+          const { data: g } = await supabase.from('app_org_units').insert({
+            name: groups[i], kind: 'dept', parent_id: buId, branch_id: branchId, sort: (i + 1) * 10,
+          }).select('id').single();
+          if (g) created.push(`app_org_units:${(g as any).id}`);
+        }
+        invalidateOrgCache();
+      }
+
+      res.json({ ok: true, branch_id: branchId, created });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

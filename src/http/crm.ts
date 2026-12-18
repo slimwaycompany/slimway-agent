@@ -14,7 +14,7 @@ import { runAutomation } from '../core/automation/engine';
 import { calcStageBySessionNo, stageRuleDesc } from '../core/planStage';
 import type { StageConfig } from '../core/planStage';
 import { emitLive } from '../core/liveBus';
-import { cacheGet, cacheSet, cacheInvalidate } from '../lib/refCache';
+import { cacheGet, cacheSet, cacheInvalidate, cacheInvalidatePrefix } from '../lib/refCache';
 import { notify } from '../lib/notify';
 import { skladStockMap } from './sklad';
 import { createZReportCard } from './bp';
@@ -120,7 +120,7 @@ async function writeAudit(entity_type: string, entity_id: string, action: string
 
 export type CreateCrmClientResult =
   | { ok: true; data: Record<string, unknown> }
-  | { ok: false; status: number; error: string; client_id?: string; client_full_name?: string };
+  | { ok: false; status: number; error: string; client_id?: string; client_full_name?: string; client_branch_id?: string; client_branch_name?: string };
 
 export async function createCrmClient(
   b: Record<string, unknown>,
@@ -133,10 +133,15 @@ export async function createCrmClient(
     phone = normalizePhone(String(b.phone));
     if (!phone) return { ok: false, status: 400, error: 'Неверный формат телефона' };
     const { data: dup } = await supabase.from('crm_clients')
-      .select('id,full_name').eq('phone', phone).eq('is_deleted', false).maybeSingle();
+      .select('id,full_name,branch_id').eq('phone', phone).eq('is_deleted', false).maybeSingle();
     if (dup) {
       const d = dup as Record<string, unknown>;
-      return { ok: false, status: 409, error: 'client_exists', client_id: d.id as string, client_full_name: d.full_name as string };
+      let dupBranchName: string | null = null;
+      if (d.branch_id && d.branch_id !== branchId) {
+        const { data: br } = await (supabase.from('crm_branches') as any).select('short_code,name').eq('id', d.branch_id).maybeSingle();
+        dupBranchName = br ? `${(br as any).short_code ?? ''} ${(br as any).name ?? ''}`.trim() : null;
+      }
+      return { ok: false, status: 409, error: 'client_exists', client_id: d.id as string, client_full_name: d.full_name as string, client_branch_id: d.branch_id as string | undefined, client_branch_name: dupBranchName ?? undefined };
     }
   }
   const iin = b.iin ? String(b.iin).replace(/\D/g, '') : null;
@@ -1650,13 +1655,24 @@ export function buildCrmRouter(): Router {
 
   // ── Payment methods ───────────────────────────────────────────────────────────
   r.get('/kviz/api/crm/payment-methods', async (req, res) => {
-    if (!requireAuth(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(session);
+    const cacheKey = `payment-methods:${branchId}`;
     try {
-      const cached = cacheGet<unknown[]>('payment-methods');
+      const cached = cacheGet<unknown[]>(cacheKey);
       if (cached) { res.json(cached); return; }
-      const { data, error } = await supabase.from('crm_payment_methods').select('*').order('sort');
+      // Try branch-scoped query (SQL-167-B); fall back to unfiltered for old schema
+      const { data, error } = await (supabase.from('crm_payment_methods') as any).select('*').eq('branch_id', branchId).order('sort');
+      if (error?.code === '42703') {
+        // SQL-167-B not run yet — return all methods unfiltered
+        const { data: all, error: allErr } = await supabase.from('crm_payment_methods').select('*').order('sort');
+        if (allErr) { res.status(500).json({ error: allErr.message }); return; }
+        cacheSet(cacheKey, all || []); res.json(all);
+        return;
+      }
       if (error) { res.status(500).json({ error: error.message }); return; }
-      cacheSet('payment-methods', data || []); res.json(data);
+      cacheSet(cacheKey, data || []); res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -1673,7 +1689,7 @@ export function buildCrmRouter(): Router {
       }).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       await writeAudit('payment_method', data.id, 'create', session.display_name);
-      cacheInvalidate('payment-methods');
+      cacheInvalidatePrefix('payment-methods:');
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -1703,7 +1719,7 @@ export function buildCrmRouter(): Router {
       const { data, error } = await supabase.from('crm_payment_methods').update(upd).eq('id', req.params.id).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       await writeAudit('payment_method', req.params.id, 'update', session.display_name);
-      cacheInvalidate('payment-methods');
+      cacheInvalidatePrefix('payment-methods:');
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -1718,7 +1734,7 @@ export function buildCrmRouter(): Router {
       const { error } = await supabase.from('crm_payment_methods').delete().eq('id', req.params.id);
       if (error) { res.status(500).json({ error: error.message }); return; }
       await writeAudit('payment_method', req.params.id, 'delete', session.display_name);
-      cacheInvalidate('payment-methods');
+      cacheInvalidatePrefix('payment-methods:');
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -1780,6 +1796,7 @@ export function buildCrmRouter(): Router {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const branchId = getActiveBranchId(session);
+    const allBranches = req.query.all_branches === '1' && can(session, 'crm.clients_other_branches', 'view');
     const showPhone = can(session, 'clients.phone', 'view');
     const sortBy  = (req.query.sort as string) || 'last_visit';
     const sortDir = (req.query.dir  as string) === 'asc' ? 'asc' : 'desc';
@@ -1815,11 +1832,18 @@ export function buildCrmRouter(): Router {
       const filterTagId    = req.query.filter_tag as string | undefined;
       const filterAutoLabel = req.query.filter_auto_label as string | undefined;
 
+      // Fetch branch names when showing all branches
+      let branchNameMap: Map<string, string> | null = null;
+      if (allBranches) {
+        const { data: branchRows } = await (supabase.from('crm_branches') as any).select('id,short_code,name');
+        branchNameMap = new Map((branchRows ?? []).map((b: any) => [b.id as string, `${b.short_code ?? ''} ${b.name ?? ''}`.trim()]));
+      }
+
       if (ALL_SCAN_SORTS.has(sortBy) || minDays != null || filterTagId || filterAutoLabel) {
         // ── All-scan path ────────────────────────────────────────────────────
-        const { data: allBase } = await (applyFilters(
-          supabase.from('crm_clients').select('id,ad_source_id').eq('branch_id', branchId).eq('is_deleted', false)
-        ) as any).limit(10000);
+        let baseQ = supabase.from('crm_clients').select('id,ad_source_id,branch_id').eq('is_deleted', false);
+        if (!allBranches) baseQ = (baseQ as any).eq('branch_id', branchId);
+        const { data: allBase } = await (applyFilters(baseQ) as any).limit(10000);
         const allClients = (allBase ?? []) as Record<string,unknown>[];
         const allIds = allClients.map(c => c.id as string);
         if (!allIds.length) { res.json({ items: [], total: 0 }); return; }
@@ -1991,30 +2015,33 @@ export function buildCrmRouter(): Router {
         const pageIds = filtered.slice(offset, offset + limit);
         if (!pageIds.length) { res.json({ items: [], total: count }); return; }
 
-        const { data: pageData, error: pe } = await supabase.from('crm_clients')
-          .select('id,full_name,phone,birth_date,ad_source_id,profile_complete,status,fitbase_client_id,created_at,is_deleted')
-          .in('id', pageIds);
+        const pageSelect = allBranches ? 'id,full_name,phone,birth_date,ad_source_id,profile_complete,status,fitbase_client_id,created_at,is_deleted,branch_id' : 'id,full_name,phone,birth_date,ad_source_id,profile_complete,status,fitbase_client_id,created_at,is_deleted';
+        const { data: pageData, error: pe } = await supabase.from('crm_clients').select(pageSelect).in('id', pageIds);
         if (pe) { res.status(500).json({ error: pe.message }); return; }
-        const byId = new Map((pageData ?? []).map((c: Record<string,unknown>) => [c.id, c]));
+        const byId = new Map(((pageData ?? []) as unknown as Record<string,unknown>[]).map((c) => [c.id, c]));
         const orderedPage = pageIds.map(id => byId.get(id)).filter(Boolean) as Record<string,unknown>[];
         const enriched = await batchEnrich(orderedPage, { adSourceMap, preLtv, preDeposit });
-        const items = showPhone ? enriched : enriched.map(c => ({ ...c, phone: c.phone ? maskPhone(c.phone as string) : null }));
+        const withBranch: Record<string,unknown>[] = allBranches && branchNameMap ? enriched.map(c => ({ ...c, branch_name: branchNameMap!.get(c.branch_id as string) ?? null })) : enriched;
+        const items = showPhone ? withBranch : withBranch.map(c => ({ ...c, phone: c.phone ? maskPhone(c.phone as string) : null }));
         res.json({ items, total: count });
         return;
       }
 
       // ── DB sort path ───────────────────────────────────────────────────────
       const orderCol = DB_SORT_COLS[sortBy] ?? 'full_name';
+      const dbSelect = allBranches ? 'id,full_name,phone,birth_date,ad_source_id,profile_complete,status,fitbase_client_id,created_at,is_deleted,branch_id' : 'id,full_name,phone,birth_date,ad_source_id,profile_complete,status,fitbase_client_id,created_at,is_deleted';
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let q: any = supabase.from('crm_clients')
-        .select('id,full_name,phone,birth_date,ad_source_id,profile_complete,status,fitbase_client_id,created_at,is_deleted', { count: 'exact' })
-        .eq('branch_id', branchId).eq('is_deleted', false).order(orderCol, { ascending: sortDir !== 'desc', nullsFirst: false });
+        .select(dbSelect, { count: 'exact' })
+        .eq('is_deleted', false).order(orderCol, { ascending: sortDir !== 'desc', nullsFirst: false });
+      if (!allBranches) q = q.eq('branch_id', branchId);
       q = applyFilters(q);
       q = q.range(offset, offset + limit - 1);
       const { data, count, error } = await q;
       if (error) { res.status(500).json({ error: error.message }); return; }
       const enriched = await batchEnrich(data as Record<string,unknown>[] ?? [], { adSourceMap });
-      const items = showPhone ? enriched : enriched.map(c => ({ ...c, phone: c.phone ? maskPhone(c.phone as string) : null }));
+      const withBranch: Record<string,unknown>[] = allBranches && branchNameMap ? enriched.map(c => ({ ...c, branch_name: branchNameMap!.get(c.branch_id as string) ?? null })) : enriched;
+      const items = showPhone ? withBranch : withBranch.map(c => ({ ...c, phone: c.phone ? maskPhone(c.phone as string) : null }));
       res.json({ items, total: count ?? 0 });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -2143,8 +2170,19 @@ export function buildCrmRouter(): Router {
     try {
       const result = await createCrmClient(req.body as Record<string, unknown>, session!, branchId);
       if (!result.ok) {
-        const msg = result.error === 'client_exists' ? 'Клиент с таким телефоном уже существует' : result.error;
-        res.status(result.status).json({ error: msg });
+        if (result.error === 'client_exists') {
+          res.status(result.status).json({
+            error: result.client_branch_name
+              ? `Клиент с таким телефоном уже есть в филиале ${result.client_branch_name}`
+              : 'Клиент с таким телефоном уже существует',
+            client_id: result.client_id,
+            client_full_name: result.client_full_name,
+            client_branch_id: result.client_branch_id,
+            client_branch_name: result.client_branch_name,
+          });
+        } else {
+          res.status(result.status).json({ error: result.error });
+        }
         return;
       }
       res.json(result.data);

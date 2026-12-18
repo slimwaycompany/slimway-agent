@@ -317,16 +317,22 @@ export function mountStaffRoutes(app: Application): void {
       for (const p of positions || []) posMap[p.id as string] = p.name as string;
     }
     const userIds = data.map((u: any) => u.id as string);
-    // Load org units for all users
+    // Load org units and branch access for all users
     let unitsByUser: Record<string, Array<{ id: string; path: string }>> = {};
+    let branchIdsByUser: Record<string, string[]> = {};
     if (userIds.length > 0) {
-      const [{ data: memberRows }, orgNodes] = await Promise.all([
+      const [{ data: memberRows }, orgNodes, { data: userBranchRows }] = await Promise.all([
         supabase.from('app_org_unit_members').select('user_id, unit_id').in('user_id', userIds),
         loadOrgTree(),
+        (supabase.from('app_user_branches') as any).select('user_id, branch_id').in('user_id', userIds),
       ]);
       for (const row of (memberRows || []) as Array<{ user_id: string; unit_id: string }>) {
         if (!unitsByUser[row.user_id]) unitsByUser[row.user_id] = [];
         unitsByUser[row.user_id].push({ id: row.unit_id, path: buildUnitPath(row.unit_id, orgNodes) });
+      }
+      for (const row of (userBranchRows || []) as Array<{ user_id: string; branch_id: string }>) {
+        if (!branchIdsByUser[row.user_id]) branchIdsByUser[row.user_id] = [];
+        branchIdsByUser[row.user_id].push(row.branch_id);
       }
     }
     // Mask IIN: show only first 4 and last 2 digits
@@ -340,6 +346,7 @@ export function mountStaffRoutes(app: Application): void {
       position_name: u.position_id ? (posMap[u.position_id as string] || null) : null,
       departments: [],  // legacy field kept for compat
       units: unitsByUser[u.id as string] || [],
+      branch_ids: branchIdsByUser[u.id as string] || [],
       has_password_enc: Boolean(u.password_enc),
       password_enc: undefined, // never expose the encrypted value in list
       can_change_passwords: r.isAdmin && sql154 ? Boolean(u.can_change_passwords) : undefined,

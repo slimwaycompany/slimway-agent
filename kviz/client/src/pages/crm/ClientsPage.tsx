@@ -25,6 +25,7 @@ interface ClientRow {
   auto_labels?: { code: string; name: string; color: string }[];
   personal_tags?: { id: string; name: string; color: string }[];
   ltv?: number; deposit?: number; source_name?: string | null;
+  branch_id?: string | null; branch_name?: string | null;
 }
 
 interface ColDef {
@@ -46,6 +47,7 @@ const COLS: ColDef[] = [
   { key: 'profile',    label: 'Профиль',       width: 65,  sortable: true,  hideable: true },
   { key: 'deposit',    label: 'Депозит ₸',     width: 100, sortable: true,  hideable: true },
   { key: 'fitbase',    label: 'Fitbase ID',    width: 90,  sortable: true,  hideable: true },
+  { key: 'branch',     label: 'Филиал',        width: 90,  sortable: false, hideable: true },
 ];
 const COL_BY_KEY = new Map(COLS.map(c => [c.key, c]));
 const DEFAULT_VISIBLE = new Set(['name', 'phone', 'plan', 'sessions', 'last_visit', 'days', 'tags']);
@@ -709,8 +711,8 @@ class PopupErrorBoundary extends Component<{ onClose: () => void; children: Reac
 
 // ── ClientPopup ────────────────────────────────────────────────────────────────
 
-export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
-  clientId: string; adSources: AdSource[]; role: string;
+export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose, onEdit }: {
+  clientId: string; adSources: AdSource[]; role: string; activeBranchId?: string | null;
   onClose: () => void; onEdit: () => void;
 }) {
   const navigate = useNavigate();
@@ -762,6 +764,7 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
   const anketaPrintRef = useRef<HTMLIFrameElement>(null);
 
   const canEdit = role === 'admin' || role === 'manager';
+  const isOtherBranch = !!(activeBranchId && client?.branch_id && client.branch_id !== activeBranchId);
   const canAssignDietitian = usePerm('clients.dietitian', 'edit');
   const canSignAnketa = usePerm('clients.anketa', 'edit');
 
@@ -1134,12 +1137,19 @@ export function ClientPopup({ clientId, adSources, role, onClose, onEdit }: {
                 </details>
               )}
 
+              {/* Other-branch read-only banner */}
+              {isOtherBranch && (
+                <div style={{ padding: '6px 10px', marginBottom: 8, borderRadius: 6, background: 'rgba(2,189,182,0.08)', border: '1px solid var(--primary)', fontSize: 12, color: 'var(--primary)' }}>
+                  Клиент другого филиала — просмотр без редактирования
+                </div>
+              )}
+
               {/* Fitbase badge + Edit btn */}
               <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 8, alignItems: 'center' }}>
                 {client.fitbase_client_id && (
                   <span style={{ fontSize: 12, background: 'var(--accent-soft, #ede9fe)', color: 'var(--accent)', padding: '1px 7px', borderRadius: 4 }}>Fitbase #{client.fitbase_client_id}</span>
                 )}
-                {canEdit && <button className="cp-btn" style={{ fontSize: 12 }} onClick={onEdit}>✎ Редактировать</button>}
+                {canEdit && !isOtherBranch && <button className="cp-btn" style={{ fontSize: 12 }} onClick={onEdit}>✎ Редактировать</button>}
                 <button className="cp-btn" style={{ fontSize: 12 }} onClick={printAnketa}>📋 Анкета</button>
               </div>
 
@@ -2114,6 +2124,7 @@ function ClientsTable({ cols, rows, sortCol, sortDir, activeId, onSort, onRowCli
       case 'profile':    return row.profile_complete ? '✓' : '—';
       case 'deposit':    return row.deposit ? row.deposit.toLocaleString('ru') + ' ₸' : '—';
       case 'fitbase':    return row.fitbase_client_id ?? '—';
+      case 'branch':     return row.branch_name ?? '—';
       default:           return '—';
     }
   }
@@ -2239,6 +2250,8 @@ export default function ClientsPage() {
   const [role, setRole]         = useState('manager');
   const [showImport, setShowImport] = useState(false);
   const [showColPanel, setShowColPanel] = useState(false);
+  const [showAllBranches, setShowAllBranches] = useState(false);
+  const [activeBranchId, setActiveBranchId] = useState<string | null>(null);
   const [junkReport, setJunkReport] = useState<{ total: number; no_activity: number; examples: { id: string; full_name: string; phone: string | null; created_at: string }[] } | null>(null);
 
   // Table settings (column order, widths, visibility, sort)
@@ -2254,6 +2267,7 @@ export default function ClientsPage() {
     fetch('/kviz/api/crm/client-auto-labels', { credentials: 'include' }).then(r => r.ok ? r.json() : []).then(d => { if (Array.isArray(d)) setAllAutoLabels(d.filter((x: AutoLabelDef) => x.is_active).sort((a: AutoLabelDef, b: AutoLabelDef) => a.sort - b.sort)); }).catch(() => {});
     fetch('/kviz/api/me', { credentials: 'include' }).then(r => r.json()).then(d => {
       if (d.role) setRole(d.role);
+      if (d.active_branch_id) setActiveBranchId(d.active_branch_id);
       if (d.login) {
         setLogin(d.login);
         const saved = loadTableSettings(d.login);
@@ -2290,13 +2304,14 @@ export default function ClientsPage() {
     if (filterLabel.startsWith('tag:')) params.set('filter_tag', filterLabel.slice(4));
     else if (filterLabel) params.set('filter_auto_label', filterLabel);
     if (filterFrozen) params.set('filter_frozen', '1');
+    if (showAllBranches) params.set('all_branches', '1');
     const r = await fetch(`/kviz/api/crm/clients?${params}`, { credentials: 'include' });
     const d = await r.json();
     if (!r.ok) { toast.error((d as { error?: string })?.error || 'Ошибка загрузки клиентов'); setLoading(false); return; }
     const items: ClientRow[] = d?.items ?? (Array.isArray(d) ? d : []);
     setClients(items); setTotal(d?.total ?? items.length); setOffset(items.length);
     setLoading(false);
-  }, [search, filterSource, filterComplete, sortCol, sortDir, filterMinDays, filterLabel, filterFrozen]);
+  }, [search, filterSource, filterComplete, sortCol, sortDir, filterMinDays, filterLabel, filterFrozen, showAllBranches]);
 
   async function loadMore() {
     setLoading(true);
@@ -2310,6 +2325,7 @@ export default function ClientsPage() {
     if (filterLabel.startsWith('tag:')) params.set('filter_tag', filterLabel.slice(4));
     else if (filterLabel) params.set('filter_auto_label', filterLabel);
     if (filterFrozen) params.set('filter_frozen', '1');
+    if (showAllBranches) params.set('all_branches', '1');
     const r = await fetch(`/kviz/api/crm/clients?${params}`, { credentials: 'include' });
     const d = await r.json();
     if (!r.ok) { toast.error((d as { error?: string })?.error || 'Ошибка загрузки клиентов'); setLoading(false); return; }
@@ -2357,6 +2373,7 @@ export default function ClientsPage() {
   }
 
   const canExport = usePerm('clients.export', 'edit');
+  const canOtherBranches = usePerm('crm.clients_other_branches', 'view');
   const [exporting, setExporting] = useState(false);
 
   async function exportClients() {
@@ -2451,6 +2468,12 @@ export default function ClientsPage() {
           <input type="checkbox" checked={filterFrozen} onChange={e => setFilterFrozen(e.target.checked)} />
           ❄️ Заморожен
         </label>
+        {(role === 'admin' || canOtherBranches) && (
+          <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 13, whiteSpace: 'nowrap', cursor: 'pointer' }}>
+            <input type="checkbox" checked={showAllBranches} onChange={e => setShowAllBranches(e.target.checked)} />
+            🌐 Все филиалы
+          </label>
+        )}
         {/* Mobile sort select */}
         {isMobile && (
           <select style={SL.filter} value={`${sortCol}_${sortDir}`} onChange={e => {
@@ -2567,6 +2590,7 @@ export default function ClientsPage() {
             clientId={popupId}
             adSources={adSources}
             role={role}
+            activeBranchId={activeBranchId}
             onClose={() => setPopupId(null)}
             onEdit={() => openEdit(popupId)}
           />

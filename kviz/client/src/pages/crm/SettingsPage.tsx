@@ -47,7 +47,7 @@ interface PromoCode { id: string; code: string; discount_type: string; discount_
 interface PaymentMethod { id: string; name: string; kind: string; is_system: boolean; is_active: boolean; sort: number }
 interface AdSource { id: string; name: string; requires_referrer: boolean; is_active: boolean; sort: number }
 
-type Section = 'profile' | 'appearance' | 'sounds' | 'summary' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'tasks' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs';
+type Section = 'profile' | 'appearance' | 'sounds' | 'summary' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'branches' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'tasks' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -6113,6 +6113,147 @@ function SecuritySection() {
   );
 }
 
+// ── BranchesSection ────────────────────────────────────────────────────────────
+
+interface BranchRow { id: string; short_code: string | null; name: string; city: string | null; address: string | null; sort: number; is_active: boolean; timezone: string | null }
+
+function BranchesSection() {
+  const [branches, setBranches] = useState<BranchRow[]>([]);
+  const [loading, setLoading]   = useState(true);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [wForm, setWForm] = useState({ short_code: '', name: '', city: '', address: '', copy_plans: true, copy_payments: true, copy_settings: true });
+  const [wSaving, setWSaving]   = useState(false);
+  const [wErr, setWErr]         = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    const r = await fetch('/kviz/api/branches', { credentials: 'include' });
+    const d = await r.json().catch(() => []);
+    setBranches(Array.isArray(d) ? d : []);
+    setLoading(false);
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  async function toggleActive(b: BranchRow) {
+    const r = await fetch(`/kviz/api/branches/${b.id}`, {
+      method: 'PATCH', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_active: !b.is_active }),
+    });
+    if (!r.ok) { toast.error('Ошибка'); return; }
+    await load();
+  }
+
+  async function runWizard(e: React.FormEvent) {
+    e.preventDefault();
+    if (!wForm.short_code.trim() || !wForm.name.trim()) { setWErr('Заполните код и название'); return; }
+    setWSaving(true); setWErr('');
+    const sourceBranches = branches.filter(b => b.is_active);
+    const body = {
+      short_code: wForm.short_code.trim().toUpperCase(),
+      name: wForm.name.trim(),
+      city: wForm.city.trim() || null,
+      address: wForm.address.trim() || null,
+      source_branch_id: sourceBranches[0]?.id ?? null,
+      copy_plans: wForm.copy_plans,
+      copy_payments: wForm.copy_payments,
+      copy_settings: wForm.copy_settings,
+    };
+    const r = await fetch('/kviz/api/branches/wizard', {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const d = await r.json().catch(() => ({}));
+    setWSaving(false);
+    if (!r.ok) { setWErr((d as { error?: string }).error || 'Ошибка'); return; }
+    toast.success('Филиал создан');
+    setWizardOpen(false);
+    setWForm({ short_code: '', name: '', city: '', address: '', copy_plans: true, copy_payments: true, copy_settings: true });
+    await load();
+  }
+
+  return (
+    <div style={{ padding: 20, maxWidth: 700 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+        <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>Филиалы сети</h2>
+        <button className="btn-primary" style={{ fontSize: 13 }} onClick={() => setWizardOpen(true)}>+ Добавить филиал</button>
+      </div>
+
+      {loading ? <div style={{ color: 'var(--text-2)', fontSize: 13 }}>Загрузка…</div> : (
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+          <thead>
+            <tr style={{ borderBottom: '2px solid var(--border)' }}>
+              <th style={{ textAlign: 'left', padding: '6px 8px', color: 'var(--text-2)', fontWeight: 600 }}>Код</th>
+              <th style={{ textAlign: 'left', padding: '6px 8px', color: 'var(--text-2)', fontWeight: 600 }}>Название</th>
+              <th style={{ textAlign: 'left', padding: '6px 8px', color: 'var(--text-2)', fontWeight: 600 }}>Город</th>
+              <th style={{ textAlign: 'left', padding: '6px 8px', color: 'var(--text-2)', fontWeight: 600 }}>Статус</th>
+            </tr>
+          </thead>
+          <tbody>
+            {branches.map(b => (
+              <tr key={b.id} style={{ borderBottom: '1px solid var(--border)' }}>
+                <td style={{ padding: '8px 8px', fontFamily: 'monospace', fontWeight: 600 }}>{b.short_code ?? '—'}</td>
+                <td style={{ padding: '8px 8px' }}>{b.name}</td>
+                <td style={{ padding: '8px 8px', color: 'var(--text-2)' }}>{b.city ?? '—'}</td>
+                <td style={{ padding: '8px 8px' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 12 }}>
+                    <input type="checkbox" checked={b.is_active} onChange={() => toggleActive(b)} />
+                    {b.is_active ? 'Активен' : 'Не активен'}
+                  </label>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      {wizardOpen && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          onClick={() => setWizardOpen(false)}>
+          <div style={{ background: 'var(--surface)', borderRadius: 12, padding: 24, width: 400, maxWidth: '95vw' }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+              <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>Новый филиал</h3>
+              <button style={{ background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', color: 'var(--text-2)' }} onClick={() => setWizardOpen(false)}>✕</button>
+            </div>
+            <form onSubmit={runWizard}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <label style={{ fontSize: 12, color: 'var(--text-2)' }}>Код (напр. Б2)<br />
+                  <input required style={S.input} value={wForm.short_code} onChange={e => setWForm(f => ({ ...f, short_code: e.target.value }))} placeholder="Б2" maxLength={10} />
+                </label>
+                <label style={{ fontSize: 12, color: 'var(--text-2)' }}>Название<br />
+                  <input required style={S.input} value={wForm.name} onChange={e => setWForm(f => ({ ...f, name: e.target.value }))} placeholder="Алматы, ул. Абая 10" />
+                </label>
+                <label style={{ fontSize: 12, color: 'var(--text-2)' }}>Город<br />
+                  <input style={S.input} value={wForm.city} onChange={e => setWForm(f => ({ ...f, city: e.target.value }))} placeholder="Астана" />
+                </label>
+                <label style={{ fontSize: 12, color: 'var(--text-2)' }}>Адрес<br />
+                  <input style={S.input} value={wForm.address} onChange={e => setWForm(f => ({ ...f, address: e.target.value }))} />
+                </label>
+                <div style={{ fontSize: 12, color: 'var(--text-2)', fontWeight: 600, marginTop: 4 }}>Скопировать из текущего филиала:</div>
+                {[
+                  ['copy_plans', 'Абонементы'],
+                  ['copy_payments', 'Виды оплаты'],
+                  ['copy_settings', 'Настройки студии'],
+                ].map(([key, label]) => (
+                  <label key={key} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={wForm[key as keyof typeof wForm] as boolean} onChange={e => setWForm(f => ({ ...f, [key]: e.target.checked }))} />
+                    {label}
+                  </label>
+                ))}
+                {wErr && <div style={{ color: 'var(--danger)', fontSize: 12 }}>{wErr}</div>}
+                <button type="submit" disabled={wSaving} className="btn-primary" style={{ marginTop: 4 }}>
+                  {wSaving ? 'Создаём…' : 'Создать филиал'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const NAV_GROUPS_DEF: NavGroupDef[] = [
   { id: 'mine',   label: 'Моё',           sections: [
     { id: 'profile',    label: 'Профиль',      Icon: User },
@@ -6123,7 +6264,8 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
     { id: 'vault',      label: 'Сейф',         Icon: Lock, permKey: 'settings.vault' },
   ]},
   { id: 'studio', label: 'Студия',        sections: [
-    { id: 'branch',   label: 'Филиал',                 Icon: Building2,    permKey: 'settings.branch' },
+    { id: 'branch',    label: 'Филиал',                Icon: Building2,    permKey: 'settings.branch' },
+    { id: 'branches',  label: 'Филиалы (сеть)',        Icon: Building2,    permKey: 'settings.branches' },
     { id: 'cities',   label: 'Города',                 Icon: MapPin,       permKey: 'settings.cities' },
     { id: 'devices',  label: 'Аппараты',               Icon: Cpu,          permKey: 'settings.devices' },
     { id: 'classes',  label: 'Занятия и расписание',   Icon: CalendarDays, permKey: 'settings.classes',   tip: 'Типы оборудования, аппараты, временная сетка и шаблоны расписания.' },
@@ -7102,6 +7244,7 @@ export default function SettingsPage() {
         {section === 'sources'    && <AdSourcesSection />}
         {section === 'classes'    && <ClassesSection />}
         {section === 'branch'     && <BranchSection />}
+        {section === 'branches'   && <BranchesSection />}
         {section === 'cities'     && <CitiesSection />}
         {section === 'service'    && <ServiceSection />}
         {section === 'finance'    && <FinanceSection />}
