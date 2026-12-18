@@ -56,6 +56,7 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'clients.log',        label: 'Системный журнал',      kind: 'row' },
       { key: 'clients.dietitian',  label: 'Назначать диетолога',   kind: 'action', parent: 'clients.list' },
       { key: 'clients.anketa',    label: 'Отметить анкету',       kind: 'action', parent: 'clients.list' },
+      { key: 'crm.clients_other_branches', label: 'Клиенты других филиалов', kind: 'action', parent: 'clients.list' },
     ],
   },
   {
@@ -171,6 +172,7 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'reports.bp_client_statement',    label: 'Отч. «Заявления клиентов»', kind: 'row' },
       { key: 'reports.stock',                   label: 'Отч. Остатки товаров',       kind: 'row' },
       { key: 'reports.shift_plan_fact',         label: 'Отч. «Смены: план-факт»',    kind: 'row' },
+      { key: 'reports.branch_compare',          label: 'Сравнение филиалов',          kind: 'row' },
     ],
   },
   ...(KVIZ_TAB_VISIBLE ? [{
@@ -197,6 +199,7 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'settings.payments',     label: 'Виды оплаты',         kind: 'row' },
       { key: 'settings.sources',      label: 'Рекламные источники', kind: 'row' },
       { key: 'settings.classes',      label: 'Занятия',             kind: 'row' },
+      { key: 'settings.branches',     label: 'Филиалы (сеть)',      kind: 'row' },
       { key: 'settings.branch',       label: 'Филиал',              kind: 'row' },
       { key: 'settings.service',      label: 'Сервис',              kind: 'row' },
       { key: 'settings.finance',      label: 'Финансы',             kind: 'row' },
@@ -659,6 +662,7 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'clients.sales':         { label: 'Продажи клиента',    block: 'clients', actions: { view: 'Видеть' } },
   'clients.import':        { label: 'Импорт из Fitbase',  block: 'clients', actions: { create: 'Импортировать клиентов' } },
   'clients.log':           { label: 'Системный журнал',   block: 'clients', actions: { view: 'Видеть' } },
+  'crm.clients_other_branches': { label: 'Клиенты других филиалов', block: 'clients', parent: 'clients.list', actions: { view: 'Видеть клиентов других филиалов' } },
   // ── Воронка ───────────────────────────────────────────────────────────────
   'funnel.leads':       { label: 'Заявки',                     block: 'funnel', owner: 'crm_leads.manager_user_id', actions: { view: 'Видеть', create: 'Создать заявку', edit: 'Изменить', delete: 'Удалить', export: 'Выгрузка' } },
   'funnel.stage_move':  { label: 'Перевод по этапам',          block: 'funnel', parent: 'funnel.leads', actions: { status: 'Перевести заявку по этапам' } },
@@ -702,6 +706,7 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'reports.bp_expense':         { label: 'Отч. «ЗРС»',              block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'reports.bp_client_statement':{ label: 'Отч. «Заявления»',         block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'reports.stock':              { label: 'Остатки товаров',          block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
+  'reports.branch_compare':    { label: 'Сравнение филиалов',        block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'reports.cash_ledger':        { label: 'Кассовая книга',           block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'reports.cash_flow':          { label: 'Движение денег',           block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'reports.cash_docs':          { label: 'Документы кассы',          block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
@@ -721,6 +726,7 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'settings.payments':           { label: 'Виды оплаты',             block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
   'settings.sources':            { label: 'Рекламные источники',     block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
   'settings.classes':            { label: 'Занятия',                 block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
+  'settings.branches':           { label: 'Филиалы (сеть)',           block: 'settings', actions: { view: 'Видеть', create: 'Создать', edit: 'Изменить' } },
   'settings.branch':             { label: 'Филиал',                  block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
   'settings.service':            { label: 'Сервис',                  block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
   'settings.finance':            { label: 'Финансы',                 block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },

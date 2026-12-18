@@ -37,6 +37,8 @@ export interface ExtendedSession extends TokenPayload {
   subordinates: string[]; // user IDs of subordinates (all subtree members when user is head)
   // SQL-154: undefined = column not yet added, false/true = actual value
   can_change_passwords?: boolean;
+  // SQL-167: null = SQL not run or not set; string = active branch UUID
+  active_branch_id: string | null;
 }
 
 // ── Org tree cache ──────────────────────────────────────────────────────────────
@@ -118,7 +120,18 @@ export async function checkSql154Available(): Promise<boolean> {
   return _sql154Available;
 }
 
-export function resetV3Cache(): void { _v3Available = null; _cityExpanded = null; _sql154Available = null; }
+export function resetV3Cache(): void { _v3Available = null; _cityExpanded = null; _sql154Available = null; _sql167Available = null; }
+
+let _sql167Available: boolean | null = null;
+
+export async function checkSql167Available(): Promise<boolean> {
+  if (_sql167Available !== null) return _sql167Available;
+  try {
+    const { error } = await supabase.from('app_users').select('active_branch_id').limit(0);
+    _sql167Available = !error || error.code !== '42703';
+  } catch { _sql167Available = false; }
+  return _sql167Available;
+}
 
 let _cityExpanded: { map: Map<string, string[]>; exp: number } | null = null;
 
@@ -367,9 +380,9 @@ export async function getSessionWithPerms(req: express.Request): Promise<Extende
     return cached.session;
   }
 
-  const sql154 = await checkSql154Available();
+  const [sql154, sql167] = await Promise.all([checkSql154Available(), checkSql167Available()]);
   const { data: user } = await (supabase.from('app_users') as any)
-    .select(`auth_version, is_active, fired_at, position_id, custom_permissions, branch_id, all_branches, is_dietitian, full_name${sql154 ? ', can_change_passwords' : ''}`)
+    .select(`auth_version, is_active, fired_at, position_id, custom_permissions, branch_id, all_branches, is_dietitian, full_name${sql154 ? ', can_change_passwords' : ''}${sql167 ? ', active_branch_id' : ''}`)
     .eq('id', base.id)
     .maybeSingle();
 
@@ -602,6 +615,7 @@ export async function getSessionWithPerms(req: express.Request): Promise<Extende
     access,
     subordinates,
     can_change_passwords: sql154 ? Boolean((user as any).can_change_passwords) : undefined,
+    active_branch_id: sql167 ? ((user as any).active_branch_id as string | null) ?? null : null,
   };
   permCache.set(base.id, { session: extended, exp: Date.now() + 30_000 });
   return extended;

@@ -28,6 +28,8 @@ import { buildDocsRouter } from './docs';
 import { getBuildInfo, getStartedAt } from '../core/serverBoots';
 import { buildImportantRouter, invalidateImportantCache } from './important';
 import { almatyNow } from '../core/almatyNow';
+import { getActiveBranchId, getAllowedBranches, FIRST_BRANCH_ID } from '../core/branch';
+import { checkSql167Available, invalidateUserCache } from './auth';
 
 const CLIENT_DIST = path.resolve(process.cwd(), 'kviz', 'client', 'dist');
 
@@ -275,6 +277,50 @@ function buildRouter(): Router {
     const merged = { ...(row?.ui_prefs as Record<string, unknown> ?? {}), ...patch };
     const { error } = await supabase.from('app_users').update({ ui_prefs: merged }).eq('id', session.id);
     if (error) { console.error('ui_prefs update', error); res.status(500).json({ error: 'Ошибка сохранения настроек' }); return; }
+    res.json({ ok: true });
+  });
+
+  // Branch switcher — list of branches the current user has access to
+  router.get('/kviz/api/me/branches', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const { data: allBranches } = await (supabase.from('crm_branches') as any)
+      .select('id, short_code, name, city, sort, is_active')
+      .order('sort');
+    const allowed = getAllowedBranches(session);
+    const activeBranchId = getActiveBranchId(session);
+    const result = ((allBranches || []) as any[])
+      .filter((b: any) => {
+        if (b.is_active === false) return false; // SQL-167: is_active column; before SQL-167 is undefined → keep
+        if (allowed === 'all') return true;
+        return (allowed as string[]).includes(b.id as string);
+      })
+      .map((b: any) => ({
+        id: b.id as string,
+        short_code: (b.short_code as string) ?? '',
+        name: (b.name as string) ?? '',
+        city: (b.city as string) ?? null,
+        active: b.id === activeBranchId,
+      }));
+    res.json({ ok: true, data: result });
+  });
+
+  // Set active branch for current user
+  router.put('/kviz/api/me/branch', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const { branch_id } = req.body as { branch_id?: string };
+    if (!branch_id) { res.status(400).json({ error: 'branch_id обязателен' }); return; }
+    const allowed = getAllowedBranches(session);
+    if (allowed !== 'all' && !(allowed as string[]).includes(branch_id)) {
+      res.status(403).json({ error: 'Нет доступа к этому филиалу' }); return;
+    }
+    const sql167 = await checkSql167Available();
+    if (!sql167) { res.status(503).json({ error: 'SQL-167 ещё не выполнен' }); return; }
+    const { error } = await (supabase.from('app_users') as any).update({ active_branch_id: branch_id }).eq('id', session.id);
+    if (error) { console.error('branch update', error); res.status(500).json({ error: 'Ошибка сохранения' }); return; }
+    invalidateUserCache(session.id);
+    emitLive({ topic: 'branch.changed', id: session.id, by: branch_id });
     res.json({ ok: true });
   });
 

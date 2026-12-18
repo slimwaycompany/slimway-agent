@@ -4,6 +4,43 @@
   var $ = function (id) { return document.getElementById(id); };
   var origin = location.origin;
 
+  // Branch switcher
+  var SW_BRANCH = window.SW_BRANCH || { active: null, branches: [] };
+
+  function escHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+  function renderBranchLine() {
+    var el = $('ua-branch');
+    if (!el) return;
+    var branches = SW_BRANCH.branches;
+    var active = SW_BRANCH.active;
+    if (!active || branches.length === 0) return;
+    var label = active.short_code + (active.city ? ' · ' + active.city : '');
+    if (branches.length <= 1) {
+      el.innerHTML = '<div style="font-size:12px;color:var(--text-2);padding-bottom:8px;padding-top:2px">📍 ' + escHtml(label) + '</div>';
+      return;
+    }
+    var html = '<div style="margin-bottom:10px"><div style="font-size:11px;color:var(--text-2);margin-bottom:4px">Филиал</div>';
+    html += '<select id="ua-branch-select" style="width:100%;font-size:13px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text);cursor:pointer;font-family:inherit">';
+    for (var i = 0; i < branches.length; i++) {
+      var b = branches[i];
+      var sel = b.active ? ' selected' : '';
+      html += '<option value="' + escHtml(b.id) + '"' + sel + '>' + escHtml(b.short_code + (b.city ? ' · ' + b.city : '')) + '</option>';
+    }
+    html += '</select></div>';
+    el.innerHTML = html;
+    var selEl = $('ua-branch-select');
+    if (selEl) {
+      selEl.onchange = function () {
+        var newId = selEl.value;
+        fetch('/kviz/api/me/branch', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ branch_id: newId }), credentials: 'include' })
+          .then(function (r) { return r.json(); })
+          .then(function (d) { if (d.ok) location.reload(); })
+          .catch(function () {});
+      };
+    }
+  }
+
   // State
   var currentTab          = null;
   var agentAlertCount     = 0;
@@ -961,6 +998,8 @@
       fetch('/api/logout', { method: 'POST' }).finally(function () { location.href = '/login'; });
     };
   }
+
+  renderBranchLine();
 
   // ── Theme toggle ────────────────────────────────────────────────────────────
   function applyShellTheme(val, skipServer) {

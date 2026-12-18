@@ -6,6 +6,7 @@ import { supabase } from '../db/supabase';
 import { makeToken, getSession, getSessionWithPerms, can, canDo, COOKIE_NAME, COOKIE_MAX_S, checkLoginRate, writeLoginLog } from './auth';
 import { PERM_CATALOG, ACCESS_CATALOG } from '../core/permissions';
 import { KVIZ_TAB_VISIBLE } from '../core/featureFlags';
+import { getActiveBranchId, getAllowedBranches } from '../core/branch';
 import { encryptTotp, decryptTotp } from './vault';
 
 const SHELL_APP_JS = fs.readFileSync(
@@ -518,6 +519,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
       <button class="ua-btn" id="ua-btn" aria-label="Меню пользователя"><!--INITIAL--></button>
       <div class="ua-menu" id="ua-menu">
         <div class="ua-menu-name"><!--DNAME--></div>
+        <div id="ua-branch"></div>
         <div class="ua-theme" role="group" aria-label="Тема">
           <button class="ua-theme-btn" data-theme-val="light">Светлая</button>
           <button class="ua-theme-btn" data-theme-val="dark">Тёмная</button>
@@ -841,7 +843,29 @@ export function mountShellRoutes(app: Application): void {
     const collapseBtn    = `<button class="tab-btn tab-collapse-btn" id="tabs-collapse-btn" title="Свернуть / развернуть вкладки">${collapseIcon}</button>`;
     const hasImportant = isAdmin || can(session, 'shell.important', 'view');
     const hasSummary   = isAdmin || can(session, 'shell.summary', 'view');
-    const permsScript    = `<script>window.SW_PERMS=${swPerms};window.SW_ACCESS=${swAccess};window.SW_USER_ID=${JSON.stringify(session.id)};window.SW_TABS_COLLAPSED=${tabsCollapsed};window.SW_TIPS_ENABLED=${tipsEnabled};window.SW_HAS_IMPORTANT=${hasImportant};window.SW_HAS_SUMMARY=${hasSummary};</script>`;
+    // Load branches for this user
+    const activeBranchId = getActiveBranchId(session);
+    const allowedBranchIds = getAllowedBranches(session);
+    const { data: allBranchRows } = await (supabase.from('crm_branches') as any)
+      .select('id, short_code, name, city, sort, is_active')
+      .order('sort');
+    const userBranches = ((allBranchRows || []) as any[])
+      .filter((b: any) => {
+        if (b.is_active === false) return false;
+        if (allowedBranchIds === 'all') return true;
+        return (allowedBranchIds as string[]).includes(b.id as string);
+      })
+      .map((b: any) => ({
+        id: b.id as string,
+        short_code: (b.short_code as string) ?? '',
+        name: (b.name as string) ?? '',
+        city: (b.city as string) ?? null,
+        active: b.id === activeBranchId,
+      }));
+    const activeBranch = userBranches.find(b => b.active) ?? userBranches[0] ?? null;
+    const swBranch = JSON.stringify({ active: activeBranch, branches: userBranches });
+
+    const permsScript    = `<script>window.SW_PERMS=${swPerms};window.SW_ACCESS=${swAccess};window.SW_USER_ID=${JSON.stringify(session.id)};window.SW_TABS_COLLAPSED=${tabsCollapsed};window.SW_TIPS_ENABLED=${tipsEnabled};window.SW_HAS_IMPORTANT=${hasImportant};window.SW_HAS_SUMMARY=${hasSummary};window.SW_BRANCH=${swBranch};</script>`;
     const hasFeed  = isAdmin || can(session, 'feed.main', 'view');
     const hasIdeas = isAdmin || can(session, 'ideas.main', 'view');
     const hasCash  = isAdmin || canDo(session, 'kassa.window', 'view');
