@@ -282,8 +282,10 @@ function buildRouter(): Router {
   router.get('/kviz/api/me/prefs/sounds', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    const { data } = await supabase.from('app_user_prefs').select('sounds').eq('user_id', session.id).maybeSingle();
-    res.json((data?.sounds as Record<string, unknown>) ?? {});
+    try {
+      const { data } = await supabase.from('app_user_prefs').select('sounds').eq('user_id', session.id).maybeSingle();
+      res.json((data?.sounds as Record<string, unknown>) ?? {});
+    } catch { res.json({}); }
   });
 
   router.put('/kviz/api/me/prefs/sounds', async (req, res) => {
@@ -304,8 +306,10 @@ function buildRouter(): Router {
   router.get('/kviz/api/me/prefs/summary', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    const { data } = await supabase.from('app_user_prefs').select('summary').eq('user_id', session.id).maybeSingle();
-    res.json((data?.summary as Record<string, unknown>) ?? { enabled: true, auto_open: true });
+    try {
+      const { data } = await supabase.from('app_user_prefs').select('summary').eq('user_id', session.id).maybeSingle();
+      res.json((data?.summary as Record<string, unknown>) ?? { enabled: true, auto_open: true });
+    } catch { res.json({ enabled: true, auto_open: true }); }
   });
 
   router.put('/kviz/api/me/prefs/summary', async (req, res) => {

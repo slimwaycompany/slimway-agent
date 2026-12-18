@@ -35,8 +35,8 @@ export function TaskTemplates({ onClose, onCreated }: Props) {
   function load() {
     setLoading(true);
     Promise.all([
-      apiGet('/tasks/templates'),
-      apiGet('/tasks/staff'),
+      apiGet('/api/tasks/templates'),
+      apiGet('/api/tasks/staff'),
     ]).then(([tr, sr]) => {
       setTemplates((tr as { templates: Template[] }).templates ?? []);
       setStaff((sr as { staff: Staff[] }).staff ?? []);
@@ -51,7 +51,7 @@ export function TaskTemplates({ onClose, onCreated }: Props) {
   }
 
   async function confirmCreate(tmpl: Template) {
-    const { id } = await apiPost(`/tasks/templates/${tmpl.id}/create`, { assignee_ids: assignees })
+    const { id } = await apiPost(`/api/tasks/templates/${tmpl.id}/create`, { assignee_ids: assignees })
       .catch(() => { toast.error('Ошибка создания'); return null; }) as { id: string } | null ?? { id: '' };
     if (id) {
       toast.success('Задача создана');
@@ -64,7 +64,7 @@ export function TaskTemplates({ onClose, onCreated }: Props) {
     const ok = await showConfirm(`Удалить шаблон «${tmpl.template_name ?? tmpl.title}»?`);
     if (!ok) return;
     setDeleting(tmpl.id);
-    await apiPatch(`/tasks/templates/${tmpl.id}`, { is_archived: true })
+    await apiPatch(`/api/tasks/templates/${tmpl.id}`, { is_archived: true })
       .then(() => { toast.success('Шаблон удалён'); load(); })
       .catch(() => toast.error('Ошибка удаления'))
       .finally(() => setDeleting(null));

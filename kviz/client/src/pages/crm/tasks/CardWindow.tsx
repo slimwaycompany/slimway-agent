@@ -109,7 +109,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   const descRef  = useRef<HTMLTextAreaElement>(null);
 
   async function load() {
-    const data = await apiGet<CardDetail>(`/tasks/cards/${cardId}`);
+    const data = await apiGet<CardDetail>(`/api/tasks/cards/${cardId}`);
     if (data) { setCard(data); setTitleVal(data.title); setDescVal(data.description ?? ''); }
     setLoading(false);
   }
@@ -119,7 +119,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   useEffect(() => { if (editDesc && descRef.current) descRef.current.focus(); }, [editDesc]);
 
   async function patch(body: Record<string, unknown>) {
-    const res = await apiPatch<{ ok: boolean }>(`/tasks/cards/${cardId}`, body);
+    const res = await apiPatch<{ ok: boolean }>(`/api/tasks/cards/${cardId}`, body);
     if (!res?.ok) { toast.error('Не удалось сохранить'); return false; }
     await load();
     return true;
@@ -148,7 +148,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   async function postComment() {
     if (!comment.trim()) return;
     setCommenting(true);
-    const res = await apiPost<{ ok: boolean }>(`/tasks/cards/${cardId}/events`, { kind: 'comment', body: comment.trim() });
+    const res = await apiPost<{ ok: boolean }>(`/api/tasks/cards/${cardId}/events`, { kind: 'comment', body: comment.trim() });
     setCommenting(false);
     if (res?.ok) { setComment(''); load(); } else toast.error('Не удалось отправить');
   }
@@ -156,29 +156,29 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   async function deleteComment(eventId: string) {
     const ok = await showConfirm('Удалить комментарий?');
     if (!ok) return;
-    const res = await apiDelete<{ ok: boolean }>(`/tasks/events/${eventId}`);
+    const res = await apiDelete<{ ok: boolean }>(`/api/tasks/events/${eventId}`);
     if (res?.ok) load(); else toast.error('Не удалось удалить');
   }
 
   async function toggleWatch() {
     if (!card) return;
     if (card.watching) {
-      await apiDelete(`/tasks/cards/${cardId}/watch`);
+      await apiDelete(`/api/tasks/cards/${cardId}/watch`);
     } else {
-      await apiPost(`/tasks/cards/${cardId}/watch`, {});
+      await apiPost(`/api/tasks/cards/${cardId}/watch`, {});
     }
     load();
   }
 
   async function toggleCheckItem(_clId: string, itemId: string, done: boolean) {
-    await apiPatch(`/tasks/items/${itemId}`, { is_done: done });
+    await apiPatch(`/api/tasks/items/${itemId}`, { is_done: done });
     load();
   }
 
   async function addChecklistItem(clId: string) {
     const text = (newItemTexts[clId] ?? '').trim();
     if (!text) return;
-    await apiPost<{ ok: boolean }>(`/tasks/checklists/${clId}/items`, { title: text });
+    await apiPost<{ ok: boolean }>(`/api/tasks/checklists/${clId}/items`, { title: text });
     setNewItemTexts(p => ({ ...p, [clId]: '' }));
     load();
   }
@@ -186,7 +186,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   async function addChecklist() {
     if (!newChecklistTitle.trim()) return;
     setAddingChecklist(true);
-    const res = await apiPost<{ ok: boolean }>(`/tasks/cards/${cardId}/checklists`, { title: newChecklistTitle.trim() });
+    const res = await apiPost<{ ok: boolean }>(`/api/tasks/cards/${cardId}/checklists`, { title: newChecklistTitle.trim() });
     setAddingChecklist(false);
     if (res?.ok) { setNewChecklistTitle(''); load(); } else toast.error('Не удалось создать чеклист');
   }
@@ -194,13 +194,13 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   async function archiveCard() {
     const ok = await showConfirm('Перенести карточку в архив?');
     if (!ok) return;
-    const res = await apiPatch<{ ok: boolean }>(`/tasks/cards/${cardId}`, { is_archived: true });
+    const res = await apiPatch<{ ok: boolean }>(`/api/tasks/cards/${cardId}`, { is_archived: true });
     if (res?.ok) { onClose(); } else toast.error('Не удалось архивировать');
   }
 
   async function saveAsTemplate() {
     const name = card!.title;
-    await apiPost(`/tasks/cards/${cardId}/save-as-template`, { template_name: name })
+    await apiPost(`/api/tasks/cards/${cardId}/save-as-template`, { template_name: name })
       .then(() => toast.success('Шаблон сохранён'))
       .catch(() => toast.error('Не удалось сохранить шаблон'));
   }

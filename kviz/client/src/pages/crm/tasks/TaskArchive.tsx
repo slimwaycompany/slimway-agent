@@ -35,7 +35,7 @@ export function TaskArchive({ onClose, onCardClick }: Props) {
   const [restoring, setRestoring] = useState<string | null>(null);
 
   useEffect(() => {
-    apiGet('/tasks/columns').then((r: { columns: Column[] }) => setColumns(r.columns ?? [])).catch(() => null);
+    apiGet('/api/tasks/columns').then((r: { columns: Column[] }) => setColumns(r.columns ?? [])).catch(() => null);
   }, []);
 
   const load = useCallback(() => {
@@ -43,7 +43,7 @@ export function TaskArchive({ onClose, onCardClick }: Props) {
     const params = new URLSearchParams({ page: String(page) });
     if (q) params.set('q', q);
     if (columnId) params.set('column_id', columnId);
-    apiGet(`/tasks/archive?${params}`)
+    apiGet(`/api/tasks/archive?${params}`)
       .then((r: { cards: ArchivedCard[]; total: number }) => { setCards(r.cards ?? []); setTotal(r.total ?? 0); })
       .catch(() => toast.error('Ошибка загрузки'))
       .finally(() => setLoading(false));
@@ -53,7 +53,7 @@ export function TaskArchive({ onClose, onCardClick }: Props) {
 
   async function restore(id: string) {
     setRestoring(id);
-    apiPost(`/tasks/cards/${id}/restore`, {})
+    apiPost(`/api/tasks/cards/${id}/restore`, {})
       .then(() => { toast.success('Карточка восстановлена'); load(); })
       .catch(() => toast.error('Ошибка восстановления'))
       .finally(() => setRestoring(null));

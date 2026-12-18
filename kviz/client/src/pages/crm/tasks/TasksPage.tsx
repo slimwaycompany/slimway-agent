@@ -234,6 +234,7 @@ export default function TasksPage() {
   const [cards, setCards]     = useState<Record<string, Card[]>>({});
   const [labels, setLabels] = useState<Label[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [activeCard, setActiveCard]   = useState<Card | null>(null);
   const [overColId, setOverColId]     = useState<string | null>(null);
   const [openCard, setOpenCard]     = useState<Card | null>(null);
@@ -251,22 +252,28 @@ export default function TasksPage() {
   const effectiveMode: Mode = canSeeAll ? mode : (mode === 'all' ? 'assigned' : mode);
 
   const load = useCallback(async () => {
+    setLoadError(null);
     const params = new URLSearchParams({ mode: effectiveMode });
     if (filterLabel)    params.set('label_id', filterLabel);
     if (filterPriority) params.set('priority', filterPriority);
     if (filterDue)      params.set('due', filterDue);
 
-    const [boardRes, labelsRes] = await Promise.all([
-      apiGet<{ columns: Column[]; cards: Record<string, Card[]> }>(`/tasks/board?${params}`),
-      apiGet<Label[]>('/tasks/labels'),
-    ]);
-    if (boardRes) {
-      setColumns(boardRes.columns);
-      setCards(boardRes.cards);
+    try {
+      const [boardRes, labelsRes] = await Promise.all([
+        apiGet<{ columns: Column[]; cards: Record<string, Card[]> }>(`/api/tasks/board?${params}`),
+        apiGet<Label[]>('/api/tasks/labels'),
+      ]);
+      if (boardRes) {
+        setColumns(boardRes.columns);
+        setCards(boardRes.cards);
+      }
+      if (labelsRes && Array.isArray(labelsRes)) setLabels(labelsRes);
+    } catch (e) {
+      setLoadError((e as Error).message || 'Не удалось загрузить задачи');
+    } finally {
+      setLoading(false);
     }
-    if (labelsRes && Array.isArray(labelsRes)) setLabels(labelsRes);
-    setLoading(false);
-  }, [effectiveMode, filterLabel, filterPriority, filterDue]); // labels fetched each time (small payload)
+  }, [effectiveMode, filterLabel, filterPriority, filterDue]);
 
   useEffect(() => { load(); }, [load]);
   useLive(['tasks'], load);
@@ -299,7 +306,7 @@ export default function TasksPage() {
       return { ...prev, [srcCol!]: src, [targetColId]: [...(prev[targetColId] ?? []), { ...movedCard, column_id: targetColId }] };
     });
 
-    const res = await apiPost<{ ok: boolean }>(`/tasks/cards/${cardId}/move`, { column_id: targetColId });
+    const res = await apiPost<{ ok: boolean }>(`/api/tasks/cards/${cardId}/move`, { column_id: targetColId });
     if (!res?.ok) { toast.error('Не удалось переместить карточку'); load(); }
   }
 
@@ -313,7 +320,7 @@ export default function TasksPage() {
   async function saveNewCard() {
     if (!addTitle.trim() || !addColId) return;
     setAddSaving(true);
-    const res = await apiPost<{ id: string }>('/tasks/cards', { column_id: addColId, title: addTitle.trim() });
+    const res = await apiPost<{ id: string }>('/api/tasks/cards', { column_id: addColId, title: addTitle.trim() });
     setAddSaving(false);
     if (res?.id) {
       setAddColId(null); setAddTitle('');
@@ -330,6 +337,13 @@ export default function TasksPage() {
   if (!canView) return (
     <div style={{ padding: 32, color: 'var(--text-2)', textAlign: 'center' }}>
       Нет доступа к задачам
+    </div>
+  );
+
+  if (loadError) return (
+    <div style={{ padding: 32, textAlign: 'center' }}>
+      <div style={{ color: 'var(--c-danger, #ef4444)', marginBottom: 12 }}>{loadError}</div>
+      <button className="btn-primary" onClick={load}>Повторить</button>
     </div>
   );
 

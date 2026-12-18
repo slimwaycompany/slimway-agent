@@ -73,6 +73,13 @@
 ## Сделано
 <!-- новые записи сверху -->
 
+### 18.12.2026 · task 165.3 · Хотфикс: пути API (/tasks → /api/tasks), обработка ошибок
+- **Пути:** все `/tasks/...` → `/api/tasks/...` в CardWindow, TasksPage, TaskCalendar, TaskArchive, TaskTemplates. Клиент вызывал `/tasks/*` без `/kviz` и без `/api` — сервер слушает `/kviz/api/tasks/*`, а `api.ts` добавляет `/kviz` только к путям `/api/...`.
+- **api.ts:** `parseJson()` — проверяет `Content-Type: application/json`; при non-JSON бросает понятную ошибку вместо «Unexpected token»; при `!r.ok` читает `json.error`.
+- **TasksPage:** try/catch в `load()`, состояние `loadError`, рендер «Не удалось загрузить» + кнопка «Повторить» вместо вечной «Загрузка…».
+- **kviz.ts:** try-catch в GET `/me/prefs/sounds` и `/me/prefs/summary` — при отсутствии таблицы `app_user_prefs` возвращает дефолты, не падает 500.
+- **Favicon:** `public/favicon.svg` (тёмно-бирюзовый `#02BDB6`, буква S), ссылка в LOGIN_HTML, SHELL_HTML и `kviz/client/index.html`.
+
 ### 18.12.2026 · task 165.2 · Хотфикс: иконки, SQL-165.1 graceful fallback
 - **Icon fix:** все `<Icon name="...">` → `<Icon icon={LucideComponent}>` во всех files tasks/ (CardWindow, TaskCalendar, TaskArchive, TaskTemplates, TasksPage). `SectionHead` переведён с `icon: string` → `icon: LucideIcon`. Исправлены `showConfirm({...})` → строка, `Modal` без `title`.
 - **SQL-165.1 graceful fallback:** `checkSQL165()` — ленивый probe (`select is_template limit 1`), кэш на время процесса. Доска открывается без SQL-165.1 (условный select `start_at`, условный `.neq('is_template', true)`). Новые эндпоинты (calendar/archive/templates/save-as-template/restore) → 503 до выполнения SQL. PATCH карточки — новые поля добавляются в `allowed` только если SQL выполнен; `archived_at`/`reminded_at` ставятся server-side тоже условно.

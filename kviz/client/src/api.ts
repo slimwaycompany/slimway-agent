@@ -7,34 +7,40 @@ async function req(path: string, opts?: RequestInit) {
   return r;
 }
 
+async function parseJson(r: Response) {
+  const ct = r.headers.get('content-type') ?? '';
+  if (!ct.includes('application/json')) {
+    throw new Error(`HTTP ${r.status}: сервер вернул не JSON`);
+  }
+  const json = await r.json();
+  if (!r.ok) throw new Error(json?.error ?? `HTTP ${r.status}`);
+  return json;
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function apiGet<T = any>(path: string): Promise<T> {
-  const r = await req(path);
-  return r.json();
+  return parseJson(await req(path));
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function apiPost<T = any>(path: string, body: unknown): Promise<T> {
-  const r = await req(path, {
+  return parseJson(await req(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  });
-  return r.json();
+  }));
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function apiPatch<T = any>(path: string, body: unknown): Promise<T> {
-  const r = await req(path, {
+  return parseJson(await req(path, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  });
-  return r.json();
+  }));
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function apiDelete<T = any>(path: string): Promise<T> {
-  const r = await req(path, { method: 'DELETE' });
-  return r.json();
+  return parseJson(await req(path, { method: 'DELETE' }));
 }

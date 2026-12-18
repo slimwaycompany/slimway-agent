@@ -48,7 +48,7 @@ export function TaskCalendar({ mode, onCardClick, onClose }: Props) {
 
   useEffect(() => {
     setLoading(true);
-    apiGet(`/tasks/calendar?from=${from}&to=${to}&mode=${mode}`)
+    apiGet(`/api/tasks/calendar?from=${from}&to=${to}&mode=${mode}`)
       .then((r: { cards: CalCard[] }) => setCards(r.cards ?? []))
       .catch(() => toast.error('Ошибка загрузки'))
       .finally(() => setLoading(false));
@@ -94,13 +94,13 @@ export function TaskCalendar({ mode, onCardClick, onClose }: Props) {
     if (!quickTitle.trim() || !quickDate) return;
     setCreating(true);
     // Need column_id — fetch first column
-    const { columns } = await apiGet('/tasks/columns').catch(() => ({ columns: [] })) as { columns: { id: string }[] };
+    const { columns } = await apiGet('/api/tasks/columns').catch(() => ({ columns: [] })) as { columns: { id: string }[] };
     if (!columns.length) { toast.error('Нет колонок'); setCreating(false); return; }
-    await apiPost('/tasks/cards', { column_id: columns[0].id, title: quickTitle.trim(), due_at: quickDate })
+    await apiPost('/api/tasks/cards', { column_id: columns[0].id, title: quickTitle.trim(), due_at: quickDate })
       .then(() => {
         setQuickDate(null); setQuickTitle('');
         // reload
-        apiGet(`/tasks/calendar?from=${from}&to=${to}&mode=${mode}`)
+        apiGet(`/api/tasks/calendar?from=${from}&to=${to}&mode=${mode}`)
           .then((r: { cards: CalCard[] }) => setCards(r.cards ?? []));
         toast.success('Карточка создана');
       })
