@@ -30,7 +30,7 @@
 | 161 | crm-kassa, crm-schedule, logins | Защита от дураков при закрытии кассы (выключатель в Настройках) | `docs/tasks/161-kassa-close-guard-noshow-popup-balloons.md` | ✅ готово |
 | 162 | infra, ui | Мини-футер (версия, сервер), свернуть вкладки, открытые окна как в 1С, подсказки | `docs/tasks/162-shell-footer-collapsed-tabs-open-windows-tips.md` | ✅ готово |
 | 163 | vazhnoe, infra, ovcharka, feed, tasks | Панель важных дел, «Сводка» в шапке, Настройки → Звуки | `docs/tasks/163-vazhnoe-summary-sounds.md` | ✅ готово |
-| 164 | feed | Лента: визуал по образцу | `docs/tasks/164-feed-visual-widgets-events.md` | ⏳ ждёт (сначала SQL-164; после 162/163) |
+| 164 | feed | Лента: визуал по образцу | `docs/tasks/164-feed-visual-widgets-events.md` | 🔧 в работе (Claude Code, 18.12.2026) |
 | 165 | tasks, infra, feed | Канбан задач по Trello | `docs/plan-2026-12-16-tz.md` | 📝 записано 16.12, ждёт «собирай» |
 | 166 | reports, finance | Ведомость по кассе и Движение ДС | `docs/plan-2026-12-16-tz.md` | 📝 записано 16.12, ждёт «собирай» |
 | 167 | crm-core, logins, reports, все | Мультифилиальность: мастер филиала, переключатель, отчёты по филиалу/компании, сравнение | `docs/plan-2026-12-16-tz.md` | 📝 записано 16.12, ждёт «собирай» |
