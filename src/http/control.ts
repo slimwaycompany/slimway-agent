@@ -5,7 +5,8 @@ import { getSession, requireAdmin } from './auth';
 import { loadSettings, saveSettings, DEFAULT_SETTINGS, runControl } from '../jobs/control';
 import { syncControlSheet } from '../jobs/controlSheetSync';
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+import { FIRST_BRANCH_ID } from '../core/branch';
+const BRANCH_ID = FIRST_BRANCH_ID; // ASTANA-ONLY: Fitbase-based control data
 
 function n(v: unknown, def = 0): number {
   const x = Number(v);

@@ -3,8 +3,8 @@
  * All endpoints check getReportSource() and either use this layer (CRM) or fall through to fitbase_*.
  */
 import { supabase } from '../db/supabase';
+import { FIRST_BRANCH_ID } from '../core/branch';
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
 const YEK_MS = 5 * 3600_000;
 
 function yekDate(ts: number): string {
@@ -41,7 +41,7 @@ export async function getReportSource(): Promise<'crm'|'fitbase'> {
   if (_srcCache && Date.now() - _srcCache.ts < 30_000) return _srcCache.v;
   try {
     const { data } = await supabase.from('crm_settings')
-      .select('value').eq('branch_id', BRANCH_ID).eq('key', 'reports.source').maybeSingle();
+      .select('value').eq('branch_id', FIRST_BRANCH_ID /* ASTANA-ONLY */).eq('key', 'reports.source').maybeSingle();
     const v: 'crm'|'fitbase' = data?.value === 'fitbase' ? 'fitbase' : 'crm';
     _srcCache = { v, ts: Date.now() };
     return v;
@@ -59,7 +59,7 @@ let _staffKeyTs = 0;
 
 export async function loadStaffKeyMap(): Promise<Map<string, StaffKeyResult>> {
   if (_staffKeyMap && Date.now() - _staffKeyTs < 60_000) return _staffKeyMap;
-  const { data } = await supabase.from('fin_staff').select('fitbase_name,display_name').eq('branch_id', BRANCH_ID);
+  const { data } = await supabase.from('fin_staff').select('fitbase_name,display_name').eq('branch_id', FIRST_BRANCH_ID /* ASTANA-ONLY */);
   const m = new Map<string, StaffKeyResult>();
   for (const row of (data ?? []) as Array<{ fitbase_name: string|null; display_name: string }>) {
     const key = row.fitbase_name || row.display_name;
@@ -170,7 +170,7 @@ export interface CrmLeadRow {
 
 // ── salesInRange ──────────────────────────────────────────────────────────────
 
-export async function salesInRange(from: string, to: string): Promise<CrmSaleRow[]> {
+export async function salesInRange(from: string, to: string, branchId: string = FIRST_BRANCH_ID): Promise<CrmSaleRow[]> {
   // Date filter: paid_at in +05:00 falls on [from, to]
   const fromUtc = new Date(`${from}T00:00:00+05:00`).toISOString();
   const toUtc   = new Date(`${to}T23:59:59+05:00`).toISOString();
@@ -180,7 +180,7 @@ export async function salesInRange(from: string, to: string): Promise<CrmSaleRow
     .select(`id, cashier, manager, client_id, paid_at, created_at, source, fitbase_order_id, fitbase_client_id,
              crm_sale_items(id, item_type, name, total, fitbase_contract_id),
              crm_sale_payments(payment_method_id, amount, crm_payment_methods(kind))`)
-    .eq('branch_id', BRANCH_ID)
+    .eq('branch_id', branchId)
     .eq('status', 'completed')
     .gte('paid_at', fromUtc)
     .lte('paid_at', toUtc);
@@ -246,14 +246,14 @@ export async function salesInRange(from: string, to: string): Promise<CrmSaleRow
 
 // ── refundsInRange ────────────────────────────────────────────────────────────
 
-export async function refundsInRange(from: string, to: string): Promise<CrmRefundRow[]> {
+export async function refundsInRange(from: string, to: string, branchId: string = FIRST_BRANCH_ID): Promise<CrmRefundRow[]> {
   const fromUtc = new Date(`${from}T00:00:00+05:00`).toISOString();
   const toUtc   = new Date(`${to}T23:59:59+05:00`).toISOString();
 
   const { data, error } = await supabase
     .from('crm_refunds')
     .select('id, sale_id, amount, created_at, crm_sales(cashier, client_id)')
-    .eq('branch_id', BRANCH_ID)
+    .eq('branch_id', branchId)
     .gte('created_at', fromUtc)
     .lte('created_at', toUtc);
   if (error) throw new Error(error.message);
@@ -325,14 +325,14 @@ function mapStatusNum(s: string): number {
   return 0; // booked/confirmed
 }
 
-export async function visitsInRange(from: string, to: string): Promise<CrmVisitRow[]> {
+export async function visitsInRange(from: string, to: string, branchId: string = FIRST_BRANCH_ID): Promise<CrmVisitRow[]> {
   const rows: CrmVisitRow[] = [];
 
   // 1. crm_bookings
   const bkData = await fetchAll((off, lim) =>
     supabase.from('crm_bookings')
       .select('id, client_id, booking_date, starts_at, status, kind, fitbase_reg_id, device_id, created_at, crm_devices(name)')
-      .eq('branch_id', BRANCH_ID)
+      .eq('branch_id', branchId)
       .gte('booking_date', from).lte('booking_date', to)
       .range(off, off + lim - 1)
   );
@@ -383,7 +383,7 @@ export async function visitsInRange(from: string, to: string): Promise<CrmVisitR
   const histData = await fetchAll((off, lim) => {
     const q = supabase.from('crm_visit_history')
       .select('client_id, client_fitbase_id, fitbase_reg_id, status, visit_at, starts_at, is_trial, device_name, trainer_name, client_name, branch_id, training_name, booked_at')
-      .eq('branch_id', BRANCH_ID)
+      .eq('branch_id', branchId)
       .range(off, off + lim - 1);
     // date filter via visit_at (timestamp)
     return q.gte('visit_at', new Date(`${from}T00:00:00+05:00`).toISOString())
@@ -436,7 +436,7 @@ export async function visitsInRange(from: string, to: string): Promise<CrmVisitR
 
 // ── leadsInRange ──────────────────────────────────────────────────────────────
 
-export async function leadsInRange(from: string, to: string): Promise<CrmLeadRow[]> {
+export async function leadsInRange(from: string, to: string, branchId: string = FIRST_BRANCH_ID): Promise<CrmLeadRow[]> {
   // Date filter: coalesce(fb_created_at, created_at) in +05:00 falls on [from, to]
   const fromUtc = new Date(`${from}T00:00:00+05:00`).toISOString();
   const toUtc   = new Date(`${to}T23:59:59+05:00`).toISOString();
@@ -448,7 +448,7 @@ export async function leadsInRange(from: string, to: string): Promise<CrmLeadRow
              crm_ad_sources(name),
              app_users(display_name),
              crm_funnel_stages!stage_id(name, kind, crm_funnels!funnel_id(name))`)
-    .eq('branch_id', BRANCH_ID)
+    .eq('branch_id', branchId)
     .eq('is_duplicate', false)
     .gte('fb_created_at', fromUtc)
     .lte('fb_created_at', toUtc);
@@ -464,7 +464,7 @@ export async function leadsInRange(from: string, to: string): Promise<CrmLeadRow
              crm_ad_sources(name),
              app_users(display_name),
              crm_funnel_stages!stage_id(name, kind, crm_funnels!funnel_id(name))`)
-    .eq('branch_id', BRANCH_ID)
+    .eq('branch_id', branchId)
     .eq('is_duplicate', false)
     .is('fb_created_at', null)
     .gte('created_at', fromUtc)
@@ -520,11 +520,11 @@ function digitsOnly(p: string|null): string|null {
 
 // ── crmAllTrialVisits ─────────────────────────────────────────────────────────
 // All trial visits (no date filter) for funnel/cohort matching
-export async function crmAllTrialVisits(): Promise<CrmTrialVisit[]> {
+export async function crmAllTrialVisits(branchId: string = FIRST_BRANCH_ID): Promise<CrmTrialVisit[]> {
   const bkData = await fetchAll((off, lim) =>
     supabase.from('crm_bookings')
       .select('client_id, booking_date, starts_at, status, created_at, fitbase_reg_id')
-      .eq('branch_id', BRANCH_ID).eq('kind', 'free')
+      .eq('branch_id', branchId).eq('kind', 'free')
       .range(off, off + lim - 1)
   );
   const bkRegIds = new Set(bkData.filter(b => b.fitbase_reg_id != null).map(b => Number(b.fitbase_reg_id)));
@@ -545,7 +545,7 @@ export async function crmAllTrialVisits(): Promise<CrmTrialVisit[]> {
   const histData = await fetchAll((off, lim) =>
     supabase.from('crm_visit_history')
       .select('client_id, client_fitbase_id, fitbase_reg_id, status, visit_at, starts_at, booked_at')
-      .eq('branch_id', BRANCH_ID).eq('is_trial', true)
+      .eq('branch_id', branchId).eq('is_trial', true)
       .range(off, off + lim - 1)
   );
   const histClientIds = [...new Set(histData.map(h => h.client_id as string).filter(Boolean))];
@@ -611,8 +611,8 @@ export async function crmContractsByFbClient(fbClientIds: number[]): Promise<Map
 
 // ── crmRevByDate ──────────────────────────────────────────────────────────────
 // Revenue breakdown by date for fin.ts charts
-export async function crmRevByDate(from: string, to: string): Promise<Map<string, { contracts: number; goods: number }>> {
-  const [sales, refunds] = await Promise.all([salesInRange(from, to), refundsInRange(from, to)]);
+export async function crmRevByDate(from: string, to: string, branchId: string = FIRST_BRANCH_ID): Promise<Map<string, { contracts: number; goods: number }>> {
+  const [sales, refunds] = await Promise.all([salesInRange(from, to, branchId), refundsInRange(from, to, branchId)]);
   const m = new Map<string, { contracts: number; goods: number }>();
   const getDay = (d: string) => { if (!m.has(d)) m.set(d, { contracts: 0, goods: 0 }); return m.get(d)!; };
   for (const s of sales) {
@@ -626,12 +626,12 @@ export async function crmRevByDate(from: string, to: string): Promise<Map<string
   return m;
 }
 
-export async function clientLeadMap(): Promise<ClientLeadMap> {
+export async function clientLeadMap(branchId: string = FIRST_BRANCH_ID): Promise<ClientLeadMap> {
   // Load all crm_leads (ascending = last write wins) with client info
   const leads = await fetchAll((off, lim) =>
     supabase.from('crm_leads')
       .select('client_id, fitbase_client_id, phone, ad_source_id, manager_user_id, fitbase_manager_name, crm_ad_sources(name), app_users(display_name)')
-      .eq('branch_id', BRANCH_ID).eq('is_duplicate', false)
+      .eq('branch_id', branchId).eq('is_duplicate', false)
       .order('created_at', { ascending: true }).range(off, off + lim - 1)
   );
 

@@ -4,7 +4,8 @@ import { getSessionWithPerms, requireAdmin, can, seeAll } from './auth';
 import { catalog } from '../control/catalog';
 import { getAllVersions, createVersion, LineConfig } from '../control/lineVersions';
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+import { FIRST_BRANCH_ID } from '../core/branch';
+const BRANCH_ID = FIRST_BRANCH_ID; // ASTANA-ONLY: Fitbase-based control data
 
 export function buildControl2Router(): Router {
   const r = Router();
