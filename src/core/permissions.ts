@@ -74,8 +74,9 @@ export const PERM_CATALOG: PermBlock[] = [
   {
     key: 'feed', label: 'Лента', icon: '📰',
     rows: [
-      { key: 'feed.main',     label: 'Лента',     kind: 'row' },
-      { key: 'feed.moderate', label: 'Модерация', kind: 'action', parent: 'feed.main' },
+      { key: 'feed.main',          label: 'Лента',              kind: 'row' },
+      { key: 'feed.moderate',      label: 'Модерация',          kind: 'action', parent: 'feed.main' },
+      { key: 'feed.event_create',  label: 'Создавать события',  kind: 'action', parent: 'feed.main' },
     ],
   },
   {
@@ -350,7 +351,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('settings.client_tags'), e('settings.kassa_passwords'), e('settings.tv'),
     e('reports.dietitian', true), v('reports.dietitian_work'), e('clients.dietitian'),
     e('chats.main'),
-    e('feed.main'), e('feed.moderate'), e('ideas.main'), e('ideas.manage'),
+    e('feed.main'), e('feed.moderate'), e('feed.event_create'), e('ideas.main'), e('ideas.manage'),
     v('shell.important'), v('shell.summary'),
   ],
   company_manager: [
@@ -381,7 +382,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('settings.automation'), e('settings.fb_sync'), e('settings.aggregator'),
     e('reports.dietitian', true), v('reports.dietitian_work'), e('clients.dietitian'),
     e('chats.main'),
-    e('feed.main'), e('feed.moderate'), e('ideas.main'), e('ideas.manage'),
+    e('feed.main'), e('feed.moderate'), e('feed.event_create'), e('ideas.main'), e('ideas.manage'),
     v('shell.important'), v('shell.summary'),
   ],
   // ── New positions (ТЗ 140) ──────────────────────────────────────────────────
@@ -419,7 +420,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('settings.client_tags'), e('settings.kassa_passwords'), e('settings.tv'),
     e('reports.dietitian', true, 'all'), v('reports.dietitian_work'), e('clients.dietitian'),
     e('chats.main'),
-    e('feed.main'), e('feed.moderate'), e('ideas.main'), e('ideas.manage'),
+    e('feed.main'), e('feed.moderate'), e('feed.event_create'), e('ideas.main'), e('ideas.manage'),
     v('shell.important'), v('shell.summary'),
   ],
   rom: [

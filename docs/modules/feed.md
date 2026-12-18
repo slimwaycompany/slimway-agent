@@ -15,7 +15,10 @@
 - `src/http/crm.ts` — `notify()` вызывается при создании и решении заявки на возврат
 
 ### Клиент (React)
-- `kviz/client/src/pages/crm/FeedPage.tsx` — лента: форма поста (пост/благодарность/опрос), карточки постов, реакции, комментарии, опрос, «Прочитал»
+- `kviz/client/src/pages/crm/FeedPage.tsx` — лента: двухколонка (десктоп), strip (планшет), аккордеон (телефон); фильтры; оптимистичные реакции
+- `kviz/client/src/pages/crm/feed/Composer.tsx` — форма поста: 6 вкладок, AudiencePicker, Event-форма
+- `kviz/client/src/pages/crm/feed/PostCard.tsx` — карточка: аватар, action bar, IntersectionObserver просмотры, важный пост с водяным знаком
+- `kviz/client/src/pages/crm/feed/Widgets.tsx` — 5 виджетов, обновление 60 с
 - `kviz/client/src/pages/crm/IdeasPage.tsx` — идеи: форма (анонимно), фильтры по статусу/сортировке, лайки, управление статусом (для `ideas.manage`)
 
 ### Оболочка (shell)
@@ -23,11 +26,14 @@
 - `public/shell-app.js` — `showTab('feed')`, `showTab('ideas')`; bell dropdown: `setBellBadge`, `fetchBellCount`, `loadBellNotifications`, `openBellPanel`, `closeBellPanel`; SSE relay `notify` → `fetchBellCount`
 
 ## Таблицы
-- `staff_feed_posts` — посты; `kind in ('post','birthday','anniversary','thanks','poll')`, `auto_key` для дедупликации автопостов (`birthday:uid:yyyy`, `anniversary:uid:yyyy`, `idea_implemented:id`)
+- `staff_feed_posts` — посты; `kind in ('post','birthday','anniversary','thanks','poll','event')`, `auto_key` для дедупликации; `audience_kind in ('all','units','users')`, `audience_unit_ids uuid[]`, `audience_user_ids uuid[]`, `view_count int`
 - `staff_feed_reactions` — emoji-реакции (upsert не нужен — toggle через delete/insert)
 - `staff_feed_comments` — комментарии, soft delete (`deleted_at`)
 - `staff_feed_reads` — кто прочитал важный пост (`unique(post_id, user_id)`)
 - `staff_feed_poll_votes` — голоса в опросах; delete+insert при переголосовании
+- `staff_feed_views` — кто и когда просмотрел пост (`unique(post_id, user_id)`)
+- `staff_feed_mutes` — отписки от уведомлений по посту (`unique(post_id, user_id)`)
+- `staff_events` — события; `title`, `starts_at`, `ends_at`, `place`, `description`, `is_deleted`; связаны с постом через `post_id`
 - `staff_ideas` — идеи; `status in ('new','accepted','in_progress','implemented','rejected')`; `is_anonymous` → `author_id/author_name = null`
 - `staff_idea_likes` — лайки идей (toggle)
 - `app_notifications` — уведомления; `kind in ('refund_new','refund_decided','idea_status','post_important','post_comment','thanks','birthday','system')`; `read_at` = прочитано; запрос по `user_id` + `is('read_at', null)` для счётчика
@@ -36,6 +42,7 @@
 ## Права (PERM_CATALOG)
 - `feed.main` — доступ к ленте (view/edit)
 - `feed.moderate` — управление: закреп, важность, удаление чужих, список прочитавших
+- `feed.event_create` — создавать события в ленте (пресеты: branch_manager, company_manager, rop, CEO)
 - `ideas.main` — доступ к идеям (view/edit)
 - `ideas.manage` — смена статуса, комментарий, награда
 
@@ -55,8 +62,7 @@
 _Нет_
 
 ## Следующее
-- **16.12.2026 — Сергей, план ТЗ 154–168 (записано, ТЗ не собирать до «собирай»), полностью в `docs/plan-2026-12-16-tz.md`.**
-  - ТЗ 164: визуал Ленты по образцу (запись 04.12 ниже).
+- ТЗ 165: Канбан задач — виджет «Мои задачи» в Widgets.tsx пока stub, подключить к данным.
 - **04.12.2026 — визуал Ленты «1 в 1 как на образце, только наши цвета» (Сергей: «лента работает»; ТЗ по команде «собирай»).** Образец: `docs/modules/screens/lenta-obrazec.png`. Цвета, шрифт, радиусы, тени — только токены системы (`public/ui/tokens.css`, светлая и тёмная тема), без синего фона образца.
   - **Поле публикации сверху** — карточка с вкладками-заголовками капсом: «СООБЩЕНИЕ», «ЗАДАЧА» (создаёт карточку в канбане, ТЗ 130), «СОБЫТИЕ» (дата/время, название — для виджета «Ближайшие события»; нужна таблица событий), «ОПРОС», «ЕЩЁ ▾» (Спасибо коллеге, Важное). Под вкладками — однострочное поле «Написать сообщение…», раскрывается по клику.
   - **Строка заголовка:** крупное «Лента» + поле «Фильтр + поиск» (иконка лупы справа; фильтр: автор, тип, важные, мои) + кнопка «•••» (настройки ленты).
@@ -72,6 +78,28 @@ _Нет_
 - Поля `birth_date`, `hired_on` в карточке сотрудника (`StaffPage.tsx`) — ТЗ 130
 
 ## Сделано
+
+### 18.12.2026 · task 164 · Визуал Ленты по образцу, виджеты, события, адресаты
+
+**Права:** добавлено `feed.event_create` в PERM_CATALOG + пресеты `branch_manager`, `company_manager`, `rop`.
+
+**Сервер (`src/http/feed.ts`):**
+- GET /posts: фильтры `q/author/kind/important/mine/pinned`, аудитория-фильтр через PostgREST `.or()` с операторами `cs.{}` / `ov.{}`, enrichment `muted/my_reaction/audience_label/view_count`
+- POST /posts: принимает `audience_kind/unit_ids/user_ids`; kind='event' → создаёт запись в `staff_events`
+- POST /posts/:id/view — идемпотентная запись в `staff_feed_views` + инкремент `view_count` (RPC + fallback)
+- POST/DELETE /posts/:id/mute — подписка/отписка в `staff_feed_mutes`; notify при комментарии проверяет mute
+- GET /widgets — ответ `{on_shift, events, bp, tasks, popular}`, кэш 30 сек на пользователя
+- GET/POST/PATCH/DELETE /events — CRUD `staff_events`; POST дополнительно создаёт пост в ленте
+- GET /staff — теперь возвращает `{staff, units}` вместо массива (нужно для AudiencePicker)
+
+**Клиент:** `FeedPage.tsx` разбит на три компонента:
+- `feed/Composer.tsx` — вкладки СООБЩЕНИЕ/ЗАДАЧА(stub)/СОБЫТИЕ/ОПРОС/ЕЩЁ▾, `AudiencePicker` с чекбоксами отделов/сотрудников
+- `feed/PostCard.tsx` — круглый аватар (детерминированный HSL), `fmtDate` с «Сегодня/Вчера», IntersectionObserver (50%, 1 с) для просмотров, action bar с emoji-пикером, Не следить, важный пост с водяным знаком
+- `feed/Widgets.tsx` — 5 карточек (На смене/События/БП/Задачи/Популярное), обновление 60 с + live `feed.changed/bp.changed`
+
+**FeedPage.tsx:** двухколонка (720+300) на десктопе; горизонтальный strip на планшете; аккордеон виджетов на телефоне; `FilterState` с поиском, типом, флагами; Set для дедупликации просмотров; `postRefs` для прокрутки из Популярного.
+
+**Подсказки:** 6 записей в `kviz/client/src/tips/tips.ts` (composer.task/audience, post.mute/read/mute_btn, widget.event_add).
 
 ### 04.12.2026 · task 129 · Лента, колокольчик, идеи
 

@@ -12,6 +12,9 @@ function esc(s: string) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&
 
 type Row = Record<string, unknown>;
 
+// 30-second widget cache per user
+const widgetCache = new Map<string, { ts: number; data: unknown }>();
+
 export function mountFeedRoutes(app: Application): void {
 
   // ── File upload ──────────────────────────────────────────────────────────────
@@ -44,6 +47,22 @@ export function mountFeedRoutes(app: Application): void {
     }));
   }
 
+  // Helper: audience label
+  function audienceLabel(post: Row, unitNames: Map<string, string>): string {
+    const kind = post.audience_kind as string || 'all';
+    if (kind === 'all') return 'Всем сотрудникам';
+    if (kind === 'users') {
+      const ids = (post.audience_user_ids as string[]) || [];
+      return `${ids.length} ${ids.length === 1 ? 'сотруднику' : ids.length < 5 ? 'сотрудникам' : 'сотрудникам'}`;
+    }
+    if (kind === 'units') {
+      const ids = (post.audience_unit_ids as string[]) || [];
+      if (ids.length === 1 && unitNames.has(ids[0])) return `Отдел: ${unitNames.get(ids[0])}`;
+      return `${ids.length} ${ids.length === 1 ? 'отдел' : ids.length < 5 ? 'отдела' : 'отделов'}`;
+    }
+    return 'Всем сотрудникам';
+  }
+
   // ── Feed posts ───────────────────────────────────────────────────────────────
 
   app.get('/kviz/api/feed/posts', async (req, res) => {
@@ -51,57 +70,88 @@ export function mountFeedRoutes(app: Application): void {
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     if (!can(session, 'feed.main', 'view')) { res.status(403).json({ error: 'Нет прав' }); return; }
 
-    const limit = Math.min(Number(req.query.limit) || 20, 50);
-    const before = String(req.query.before || '');
     const userId = session.id;
+    const isMod = can(session, 'feed.moderate', 'edit');
+    const limit = Math.min(Number(req.query.limit) || 20, 50);
+    const offset = Number(req.query.offset) || 0;
+    const before = String(req.query.before || '');
+    const q_search = String(req.query.q || '').trim();
+    const q_author = String(req.query.author || '').trim();
+    const q_kind   = String(req.query.kind || '').trim();
+    const q_important = req.query.important === '1';
+    const q_mine      = req.query.mine === '1';
+    const q_pinned    = req.query.pinned === '1';
+
+    // Get user's org unit memberships for audience filtering
+    const { data: myUnits } = await supabase
+      .from('app_org_unit_members').select('unit_id').eq('user_id', userId);
+    const myUnitIds = (myUnits || []).map((u: Row) => u.unit_id as string);
 
     let q = supabase
       .from('staff_feed_posts')
-      .select('id, author_id, author_name, kind, text, links, files, thanks_to, poll, is_important, is_pinned, auto_key, created_at, edited_at')
+      .select('id, author_id, author_name, kind, text, links, files, thanks_to, poll, is_important, is_pinned, auto_key, created_at, edited_at, audience_kind, audience_unit_ids, audience_user_ids, view_count')
       .is('deleted_at', null)
       .order('is_pinned', { ascending: false })
       .order('created_at', { ascending: false })
       .limit(limit);
+
+    if (offset) q = q.range(offset, offset + limit - 1);
     if (before) q = q.lt('created_at', before);
+    if (q_search) q = q.or(`text.ilike.%${q_search.replace(/%/g,'\\%').replace(/_/g,'\\_')}%,author_name.ilike.%${q_search.replace(/%/g,'\\%').replace(/_/g,'\\_')}%`);
+    if (q_author) q = q.eq('author_id', q_author);
+    if (q_kind) q = q.eq('kind', q_kind);
+    if (q_important) q = q.eq('is_important', true);
+    if (q_mine) q = q.eq('author_id', userId);
+    if (q_pinned) q = q.eq('is_pinned', true);
+
+    // Audience filter: moderators see all; others see based on audience
+    if (!isMod) {
+      const parts = [`audience_kind.eq.all`, `author_id.eq.${userId}`, `audience_user_ids.cs.{${userId}}`];
+      if (myUnitIds.length) parts.push(`audience_unit_ids.ov.{${myUnitIds.join(',')}}`);
+      q = q.or(parts.join(','));
+    }
 
     const { data: posts, error } = await q;
-    if (error) { res.status(500).json({ error: error.message }); return; }
+    if (error) { console.error('feed/posts', error); res.status(500).json({ error: error.message }); return; }
 
     const ids = (posts || []).map((p: Row) => p.id as string);
     if (!ids.length) { res.json([]); return; }
 
     // Reactions counts
     const { data: reactions } = await supabase
-      .from('staff_feed_reactions')
-      .select('post_id, emoji, user_id')
-      .in('post_id', ids);
+      .from('staff_feed_reactions').select('post_id, emoji, user_id').in('post_id', ids);
 
     // Comment counts
     const { data: commentCounts } = await supabase
-      .from('staff_feed_comments')
-      .select('post_id')
-      .in('post_id', ids)
-      .is('deleted_at', null);
+      .from('staff_feed_comments').select('post_id').in('post_id', ids).is('deleted_at', null);
 
     // Read status for important posts
     const { data: reads } = await supabase
-      .from('staff_feed_reads')
-      .select('post_id')
-      .in('post_id', ids)
-      .eq('user_id', userId);
+      .from('staff_feed_reads').select('post_id').in('post_id', ids).eq('user_id', userId);
 
     // Poll votes for current user
     const { data: myVotes } = await supabase
-      .from('staff_feed_poll_votes')
-      .select('post_id, option_idx')
-      .in('post_id', ids)
-      .eq('user_id', userId);
+      .from('staff_feed_poll_votes').select('post_id, option_idx').in('post_id', ids).eq('user_id', userId);
 
     // Poll vote totals
     const { data: allVotes } = await supabase
-      .from('staff_feed_poll_votes')
-      .select('post_id, option_idx, user_id')
-      .in('post_id', ids);
+      .from('staff_feed_poll_votes').select('post_id, option_idx, user_id').in('post_id', ids);
+
+    // Muted posts for this user
+    const { data: mutes } = await supabase
+      .from('staff_feed_mutes').select('post_id').in('post_id', ids).eq('user_id', userId);
+
+    // Unit names for audience labels
+    const allUnitIds: string[] = [];
+    for (const p of (posts || []) as Row[]) {
+      const uids = (p.audience_unit_ids as string[]) || [];
+      allUnitIds.push(...uids);
+    }
+    const unitNames = new Map<string, string>();
+    if (allUnitIds.length) {
+      const { data: units } = await supabase.from('app_org_units').select('id, name').in('id', allUnitIds);
+      for (const u of (units || []) as Row[]) unitNames.set(u.id as string, u.name as string);
+    }
 
     const reactionMap: Record<string, Record<string, { count: number; me: boolean }>> = {};
     for (const r of (reactions || []) as Row[]) {
@@ -120,6 +170,7 @@ export function mountFeedRoutes(app: Application): void {
     }
 
     const readSet = new Set((reads || []).map((r: Row) => r.post_id as string));
+    const muteSet = new Set((mutes || []).map((r: Row) => r.post_id as string));
 
     const myVoteMap: Record<string, number[]> = {};
     for (const v of (myVotes || []) as Row[]) {
@@ -134,6 +185,15 @@ export function mountFeedRoutes(app: Application): void {
       const idx = v.option_idx as number;
       if (!pollTotalMap[pid]) pollTotalMap[pid] = {};
       pollTotalMap[pid][idx] = (pollTotalMap[pid][idx] || 0) + 1;
+    }
+
+    // my_reaction: first emoji where me=true
+    function myReaction(pid: string): string | null {
+      const rm = reactionMap[pid] || {};
+      for (const [emoji, info] of Object.entries(rm)) {
+        if (info.me) return emoji;
+      }
+      return null;
     }
 
     const enriched = (posts || []).map((p: Row) => {
@@ -162,6 +222,9 @@ export function mountFeedRoutes(app: Application): void {
         reactions: reactionMap[pid] || {},
         comments_count: commentMap[pid] || 0,
         read_by_me: readSet.has(pid),
+        muted: muteSet.has(pid),
+        my_reaction: myReaction(pid),
+        audience_label: audienceLabel(p, unitNames),
         poll: pollResult,
       };
     });
@@ -177,7 +240,11 @@ export function mountFeedRoutes(app: Application): void {
 
     const body = req.body as Row;
     const kind = String(body.kind || 'post');
-    if (!['post', 'thanks', 'poll'].includes(kind)) { res.status(400).json({ error: 'Недопустимый тип' }); return; }
+    const allowedKinds = ['post', 'thanks', 'poll', 'event'];
+    if (!allowedKinds.includes(kind)) { res.status(400).json({ error: 'Недопустимый тип' }); return; }
+    if (kind === 'event' && !can(session, 'feed.event_create', 'edit')) {
+      res.status(403).json({ error: 'Нет права создавать события' }); return;
+    }
 
     const isImportant = Boolean(body.is_important) && can(session, 'feed.moderate', 'edit');
     const isPinned    = Boolean(body.is_pinned)    && can(session, 'feed.moderate', 'edit');
@@ -186,6 +253,11 @@ export function mountFeedRoutes(app: Application): void {
     const links = Array.isArray(body.links) ? (body.links as Row[]).map(l => ({ url: String(l.url || ''), title: String(l.title || '') })) : [];
     const files = Array.isArray(body.files) ? (body.files as Row[]).map(f => ({ path: String(f.path || ''), name: String(f.name || ''), type: String(f.type || ''), size: Number(f.size || 0) })) : [];
 
+    // Audience
+    const audienceKind = ['all','units','users'].includes(String(body.audience_kind)) ? String(body.audience_kind) : 'all';
+    const audienceUnitIds = audienceKind === 'units' && Array.isArray(body.audience_unit_ids) ? (body.audience_unit_ids as string[]) : [];
+    const audienceUserIds = audienceKind === 'users' && Array.isArray(body.audience_user_ids) ? (body.audience_user_ids as string[]) : [];
+
     const insert: Row = {
       branch_id: '00000000-0000-0000-0000-000000000001',
       author_id: session.id,
@@ -193,6 +265,9 @@ export function mountFeedRoutes(app: Application): void {
       kind, text, links, files,
       is_important: isImportant,
       is_pinned: isPinned,
+      audience_kind: audienceKind,
+      audience_unit_ids: audienceUnitIds,
+      audience_user_ids: audienceUserIds,
     };
 
     if (kind === 'thanks') {
@@ -211,25 +286,52 @@ export function mountFeedRoutes(app: Application): void {
     }
 
     const { data, error } = await supabase.from('staff_feed_posts').insert(insert).select('id').single();
-    if (error) { res.status(500).json({ error: error.message }); return; }
+    if (error) { console.error('feed/posts POST', error); res.status(500).json({ error: error.message }); return; }
+    const postId = (data as Row).id as string;
 
-    emitLive({ topic: 'feed.changed' });
-
-    // Notify all active users about important post
-    if (isImportant) {
-      const { data: users } = await supabase.from('app_users').select('id').eq('is_active', true).is('fired_at', null).neq('id', session.id);
-      const ids = (users || []).map((u: Row) => u.id as string);
-      await notify(ids, {
-        kind: 'post_important',
-        title: 'Важный пост',
-        body: text.slice(0, 100) || undefined,
-        link: `#feed/${(data as Row).id}`,
-        entity_type: 'feed_post',
-        entity_id: (data as Row).id as string,
+    // If event kind: also create staff_events record
+    if (kind === 'event' && body.event_title) {
+      const startsAt = body.starts_at ? new Date(String(body.starts_at)).toISOString() : null;
+      const endsAt   = body.ends_at   ? new Date(String(body.ends_at)).toISOString()   : null;
+      await supabase.from('staff_events').insert({
+        branch_id: '00000000-0000-0000-0000-000000000001',
+        title: esc(String(body.event_title)),
+        description: esc(String(body.event_description || '')),
+        place: esc(String(body.event_place || '')),
+        starts_at: startsAt,
+        ends_at: endsAt,
+        post_id: postId,
+        created_by: session.id,
+        created_by_name: session.display_name,
+        is_deleted: false,
       });
     }
 
-    // Notify thanks recipient
+    emitLive({ topic: 'feed.changed' });
+
+    // Determine who to notify
+    let notifyIds: string[] = [];
+    if (audienceKind === 'all') {
+      const { data: users } = await supabase.from('app_users').select('id').eq('is_active', true).is('fired_at', null).neq('id', session.id);
+      notifyIds = (users || []).map((u: Row) => u.id as string);
+    } else if (audienceKind === 'users') {
+      notifyIds = audienceUserIds.filter(id => id !== session.id);
+    } else if (audienceKind === 'units' && audienceUnitIds.length) {
+      const { data: members } = await supabase.from('app_org_unit_members').select('user_id').in('unit_id', audienceUnitIds);
+      notifyIds = [...new Set((members || []).map((m: Row) => m.user_id as string).filter(id => id !== session.id))];
+    }
+
+    if (isImportant && notifyIds.length) {
+      await notify(notifyIds, {
+        kind: 'post_important',
+        title: 'Важный пост',
+        body: text.slice(0, 100) || undefined,
+        link: `#feed/${postId}`,
+        entity_type: 'feed_post',
+        entity_id: postId,
+      });
+    }
+
     if (kind === 'thanks' && insert.thanks_to) {
       const { data: recipient } = await supabase.from('app_users').select('id, display_name').eq('id', insert.thanks_to).maybeSingle();
       if (recipient) {
@@ -237,14 +339,14 @@ export function mountFeedRoutes(app: Application): void {
           kind: 'thanks',
           title: `${session.display_name} говорит «Спасибо»`,
           body: text.slice(0, 100) || undefined,
-          link: `#feed/${(data as Row).id}`,
+          link: `#feed/${postId}`,
           entity_type: 'feed_post',
-          entity_id: (data as Row).id as string,
+          entity_id: postId,
         });
       }
     }
 
-    res.json({ ok: true, id: (data as Row).id });
+    res.json({ ok: true, id: postId });
   });
 
   app.patch('/kviz/api/feed/posts/:id', async (req, res) => {
@@ -277,7 +379,7 @@ export function mountFeedRoutes(app: Application): void {
     patch.edited_at = new Date().toISOString();
 
     const { error } = await supabase.from('staff_feed_posts').update(patch).eq('id', id);
-    if (error) { res.status(500).json({ error: error.message }); return; }
+    if (error) { console.error('feed/posts PATCH', error); res.status(500).json({ error: error.message }); return; }
     emitLive({ topic: 'feed.changed' });
     res.json({ ok: true });
   });
@@ -294,7 +396,6 @@ export function mountFeedRoutes(app: Application): void {
     const isMod = can(session, 'feed.moderate', 'edit');
     if (!isAuthor && !isMod) { res.status(403).json({ error: 'Нет прав' }); return; }
 
-    // Delete files from storage
     const files = ((post as Row).files as Row[]) || [];
     if (files.length) {
       await supabase.storage.from('staff-feed').remove(files.map((f: Row) => f.path as string));
@@ -302,6 +403,46 @@ export function mountFeedRoutes(app: Application): void {
 
     await supabase.from('staff_feed_posts').update({ deleted_at: new Date().toISOString() }).eq('id', id);
     emitLive({ topic: 'feed.changed' });
+    res.json({ ok: true });
+  });
+
+  // ── Post view tracking ───────────────────────────────────────────────────────
+
+  app.post('/kviz/api/feed/posts/:id/view', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+
+    const { id } = req.params;
+    // Insert is idempotent via PK constraint
+    const { error: ie } = await supabase.from('staff_feed_views')
+      .insert({ post_id: id, user_id: session.id })
+      .select().maybeSingle();
+    if (ie && !ie.message.includes('duplicate') && !ie.message.includes('unique')) {
+      console.error('feed/view', ie);
+    }
+    // Update view_count
+    const { error: rpcErr } = await supabase.rpc('increment_feed_view_count', { p_post_id: id });
+    if (rpcErr) {
+      // Fallback: count rows and update
+      const { count } = await supabase.from('staff_feed_views').select('post_id', { count: 'exact', head: true }).eq('post_id', id);
+      if (count !== null) await supabase.from('staff_feed_posts').update({ view_count: count }).eq('id', id);
+    }
+    res.json({ ok: true });
+  });
+
+  // ── Post mute ────────────────────────────────────────────────────────────────
+
+  app.post('/kviz/api/feed/posts/:id/mute', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    await supabase.from('staff_feed_mutes').upsert({ post_id: req.params.id, user_id: session.id }, { onConflict: 'post_id,user_id' });
+    res.json({ ok: true });
+  });
+
+  app.delete('/kviz/api/feed/posts/:id/mute', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    await supabase.from('staff_feed_mutes').delete().eq('post_id', req.params.id).eq('user_id', session.id);
     res.json({ ok: true });
   });
 
@@ -357,16 +498,21 @@ export function mountFeedRoutes(app: Application): void {
     }).select('id').single();
     if (error) { res.status(500).json({ error: error.message }); return; }
 
-    // Notify post author
+    // Notify post author (unless they muted the post)
     const { data: post } = await supabase.from('staff_feed_posts').select('author_id, text').eq('id', req.params.id).maybeSingle();
     if (post && (post as Row).author_id && (post as Row).author_id !== session.id) {
-      await notify([String((post as Row).author_id)], {
-        kind: 'post_comment',
-        title: `${session.display_name} прокомментировал пост`,
-        body: text.slice(0, 80),
-        link: `#feed/${req.params.id}`,
-        entity_type: 'feed_post', entity_id: req.params.id,
-      });
+      const authorId = String((post as Row).author_id);
+      const { data: muted } = await supabase.from('staff_feed_mutes')
+        .select('post_id').eq('post_id', req.params.id).eq('user_id', authorId).maybeSingle();
+      if (!muted) {
+        await notify([authorId], {
+          kind: 'post_comment',
+          title: `${session.display_name} прокомментировал пост`,
+          body: text.slice(0, 80),
+          link: `#feed/${req.params.id}`,
+          entity_type: 'feed_post', entity_id: req.params.id,
+        });
+      }
     }
 
     emitLive({ topic: 'feed.changed' });
@@ -406,10 +552,8 @@ export function mountFeedRoutes(app: Application): void {
     if (!can(session, 'feed.moderate', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
 
     const { data: reads } = await supabase.from('staff_feed_reads')
-      .select('user_id, read_at')
-      .eq('post_id', req.params.id);
+      .select('user_id, read_at').eq('post_id', req.params.id);
 
-    // Count total active users for "N of M"
     const { count: total } = await supabase.from('app_users').select('id', { count: 'exact', head: true }).eq('is_active', true).is('fired_at', null);
 
     const userIds = ((reads || []) as Row[]).map(r => r.user_id as string);
@@ -448,21 +592,236 @@ export function mountFeedRoutes(app: Application): void {
     if (indexes.some(i => i < 0 || i >= opts.length)) { res.status(400).json({ error: 'Неверный вариант' }); return; }
     if (!poll.multi && indexes.length > 1) { res.status(400).json({ error: 'Только один вариант' }); return; }
 
-    // Remove existing votes
     await supabase.from('staff_feed_poll_votes').delete().eq('post_id', req.params.id).eq('user_id', session.id);
-    // Insert new
     await supabase.from('staff_feed_poll_votes').insert(indexes.map(i => ({ post_id: req.params.id, user_id: session.id, option_idx: i })));
     emitLive({ topic: 'feed.changed' });
     res.json({ ok: true });
   });
 
-  // ── Staff list (for thanks recipient picker) ─────────────────────────────────
+  // ── Events CRUD ──────────────────────────────────────────────────────────────
+
+  app.get('/kviz/api/feed/events', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'feed.main', 'view')) { res.status(403).json({ error: 'Нет прав' }); return; }
+
+    const { data, error } = await supabase.from('staff_events')
+      .select('id, title, description, place, starts_at, ends_at, post_id, created_by, created_by_name, created_at')
+      .eq('is_deleted', false)
+      .order('starts_at', { ascending: true })
+      .limit(50);
+    if (error) { console.error('feed/events GET', error); res.status(500).json({ error: error.message }); return; }
+    res.json(data || []);
+  });
+
+  app.post('/kviz/api/feed/events', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'feed.event_create', 'edit')) { res.status(403).json({ error: 'Нет права создавать события' }); return; }
+
+    const body = req.body as Row;
+    const title = esc(String(body.title || '')).trim();
+    if (!title) { res.status(400).json({ error: 'Название обязательно' }); return; }
+
+    const startsAt = body.starts_at ? new Date(String(body.starts_at)).toISOString() : null;
+    const endsAt   = body.ends_at   ? new Date(String(body.ends_at)).toISOString()   : null;
+
+    // Create linked post first
+    const { data: postData, error: pe } = await supabase.from('staff_feed_posts').insert({
+      branch_id: '00000000-0000-0000-0000-000000000001',
+      author_id: session.id,
+      author_name: session.display_name,
+      kind: 'event',
+      text: `📅 ${title}${body.event_place ? ` · ${esc(String(body.event_place))}` : ''}`,
+      links: [], files: [],
+      is_important: false, is_pinned: false,
+      audience_kind: 'all', audience_unit_ids: [], audience_user_ids: [],
+    }).select('id').single();
+    if (pe) { console.error('feed/events post', pe); res.status(500).json({ error: pe.message }); return; }
+
+    const { data, error } = await supabase.from('staff_events').insert({
+      branch_id: '00000000-0000-0000-0000-000000000001',
+      title,
+      description: esc(String(body.description || '')),
+      place: esc(String(body.place || '')),
+      starts_at: startsAt,
+      ends_at: endsAt,
+      post_id: (postData as Row).id,
+      created_by: session.id,
+      created_by_name: session.display_name,
+      is_deleted: false,
+    }).select('id').single();
+    if (error) { console.error('feed/events insert', error); res.status(500).json({ error: error.message }); return; }
+
+    emitLive({ topic: 'feed.changed' });
+    res.json({ ok: true, id: (data as Row).id });
+  });
+
+  app.patch('/kviz/api/feed/events/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'feed.event_create', 'edit') && !can(session, 'feed.moderate', 'edit')) {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+
+    const body = req.body as Row;
+    const patch: Row = {};
+    if (body.title !== undefined) patch.title = esc(String(body.title));
+    if (body.description !== undefined) patch.description = esc(String(body.description));
+    if (body.place !== undefined) patch.place = esc(String(body.place));
+    if (body.starts_at !== undefined) patch.starts_at = body.starts_at ? new Date(String(body.starts_at)).toISOString() : null;
+    if (body.ends_at !== undefined) patch.ends_at = body.ends_at ? new Date(String(body.ends_at)).toISOString() : null;
+
+    if (!Object.keys(patch).length) { res.status(400).json({ error: 'Нечего менять' }); return; }
+    const { error } = await supabase.from('staff_events').update(patch).eq('id', req.params.id);
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    emitLive({ topic: 'feed.changed' });
+    res.json({ ok: true });
+  });
+
+  app.delete('/kviz/api/feed/events/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+
+    const { data: ev } = await supabase.from('staff_events').select('created_by').eq('id', req.params.id).maybeSingle();
+    if (!ev) { res.status(404).json({ error: 'Событие не найдено' }); return; }
+
+    const isOwner = (ev as Row).created_by === session.id;
+    const isMod   = can(session, 'feed.moderate', 'edit');
+    if (!isOwner && !isMod) { res.status(403).json({ error: 'Нет прав' }); return; }
+
+    await supabase.from('staff_events').update({ is_deleted: true }).eq('id', req.params.id);
+    emitLive({ topic: 'feed.changed' });
+    res.json({ ok: true });
+  });
+
+  // ── Widgets ──────────────────────────────────────────────────────────────────
+
+  app.get('/kviz/api/feed/widgets', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'feed.main', 'view')) { res.status(403).json({ error: 'Нет прав' }); return; }
+
+    const cacheKey = session.id;
+    const cached = widgetCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < 30000) {
+      res.json(cached.data); return;
+    }
+
+    const now = almatyNow();
+    const yyyy = now.getUTCFullYear();
+    const mm   = String(now.getUTCMonth() + 1).padStart(2, '0');
+    const dd   = String(now.getUTCDate()).padStart(2, '0');
+    const todayStart = new Date(`${yyyy}-${mm}-${dd}T00:00:00+05:00`).toISOString();
+    const todayEnd   = new Date(`${yyyy}-${mm}-${dd}T23:59:59+05:00`).toISOString();
+
+    // On shift
+    let onShift: { working: number; finished: number; people: { id: string; name: string }[] } = { working: 0, finished: 0, people: [] };
+    try {
+      const { data: shifts } = await supabase.from('staff_shifts')
+        .select('id, user_id, display_name, status, started_at')
+        .eq('branch_id', '00000000-0000-0000-0000-000000000001')
+        .gte('started_at', todayStart);
+      const working: { id: string; name: string }[] = [];
+      let finished = 0;
+      for (const s of (shifts || []) as Row[]) {
+        if ((s as Row).status === 'open') working.push({ id: (s as Row).user_id as string, name: (s as Row).display_name as string });
+        else finished++;
+      }
+      onShift = { working: working.length, finished, people: working };
+    } catch {}
+
+    // Upcoming events (next 5 not deleted, starts_at >= today)
+    const { data: events } = await supabase.from('staff_events')
+      .select('id, title, starts_at, ends_at, place')
+      .eq('is_deleted', false)
+      .gte('starts_at', todayStart)
+      .order('starts_at', { ascending: true })
+      .limit(5);
+
+    // BP: waiting (I'm approver) + mine (open cards I created)
+    let bp: { waiting: number; mine: number } | null = null;
+    if (can(session, 'bp.refunds', 'view') || can(session, 'bp.checkin', 'view') || can(session, 'bp.z_report', 'view') || can(session, 'bp.shift_accept', 'view') || can(session, 'bp.expense', 'view') || can(session, 'bp.client_statement', 'view')) {
+      try {
+        const approveProcesses: string[] = [];
+        if (can(session, 'bp.refunds_approve', 'edit')) approveProcesses.push('refund');
+        if (can(session, 'bp.checkin_approve', 'edit')) approveProcesses.push('checkin');
+        if (can(session, 'bp.z_report_approve', 'edit')) approveProcesses.push('z_report');
+        if (can(session, 'bp.shift_accept_approve', 'edit')) approveProcesses.push('shift_accept');
+        if (can(session, 'bp.expense_approve', 'edit')) approveProcesses.push('expense');
+        if (can(session, 'bp.client_statement_approve', 'edit')) approveProcesses.push('client_statement');
+
+        let waiting = 0;
+        if (approveProcesses.length) {
+          const { count } = await supabase.from('bp_cards')
+            .select('id', { count: 'exact', head: true })
+            .in('process_key', approveProcesses)
+            .not('stage', 'in', '(success,rejected)')
+            .is('decided_at', null);
+          waiting = count || 0;
+        }
+
+        const { count: mine } = await supabase.from('bp_cards')
+          .select('id', { count: 'exact', head: true })
+          .eq('author_user_id', session.id)
+          .not('stage', 'in', '(success,rejected)');
+
+        bp = { waiting, mine: mine || 0 };
+      } catch {}
+    }
+
+    // Popular: top 3 posts over 7 days with score = reactions + comments + view_count
+    const sevenDaysAgo = new Date(Date.now() - 7 * 86400000).toISOString();
+    const { data: popularPosts } = await supabase.from('staff_feed_posts')
+      .select('id, author_name, text, is_important')
+      .is('deleted_at', null)
+      .gte('created_at', sevenDaysAgo)
+      .limit(50);
+
+    let popular: { post_id: string; author_name: string; title: string; score: number }[] = [];
+    if ((popularPosts || []).length > 0) {
+      const popIds = (popularPosts || []).map((p: Row) => p.id as string);
+      const [{ data: rcts }, { data: cmts }] = await Promise.all([
+        supabase.from('staff_feed_reactions').select('post_id').in('post_id', popIds),
+        supabase.from('staff_feed_comments').select('post_id').in('post_id', popIds).is('deleted_at', null),
+      ]);
+      const rmap: Record<string, number> = {};
+      const cmap: Record<string, number> = {};
+      for (const r of (rcts || []) as Row[]) rmap[r.post_id as string] = (rmap[r.post_id as string] || 0) + 1;
+      for (const c of (cmts || []) as Row[]) cmap[c.post_id as string] = (cmap[c.post_id as string] || 0) + 1;
+
+      popular = (popularPosts || []).map((p: Row) => ({
+        post_id: p.id as string,
+        author_name: p.author_name as string || 'Система',
+        title: ((p.text as string) || '').slice(0, 60),
+        score: (rmap[p.id as string] || 0) + (cmap[p.id as string] || 0) + ((p.view_count as number) || 0),
+      })).filter(p => p.score > 0).sort((a, b) => b.score - a.score).slice(0, 3);
+    }
+
+    const result = {
+      on_shift: onShift,
+      events: events || [],
+      bp,
+      tasks: { doing: 0, helping: 0, assigned: 0, watching: 0, stub: true },
+      popular,
+    };
+
+    widgetCache.set(cacheKey, { ts: Date.now(), data: result });
+    res.json(result);
+  });
+
+  // ── Staff list (for audience picker and thanks) ───────────────────────────────
 
   app.get('/kviz/api/feed/staff', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    const { data } = await supabase.from('app_users').select('id, display_name').eq('is_active', true).is('fired_at', null).order('display_name');
-    res.json(data || []);
+
+    const [{ data: staff }, { data: units }] = await Promise.all([
+      supabase.from('app_users').select('id, display_name').eq('is_active', true).is('fired_at', null).order('display_name'),
+      supabase.from('app_org_units').select('id, name').eq('is_archived', false).order('name'),
+    ]);
+
+    res.json({ staff: staff || [], units: units || [] });
   });
 
   // ── Notifications ─────────────────────────────────────────────────────────────
@@ -621,7 +980,6 @@ export function mountFeedRoutes(app: Application): void {
     const { error } = await supabase.from('staff_ideas').update(patch).eq('id', req.params.id);
     if (error) { res.status(500).json({ error: error.message }); return; }
 
-    // Notify author (if not anonymous)
     const authorId = (idea as Row).author_id as string | null;
     if (authorId && !(idea as Row).is_anonymous) {
       const statusLabels: Record<string, string> = {
@@ -636,7 +994,6 @@ export function mountFeedRoutes(app: Application): void {
       });
     }
 
-    // Autopost on implemented
     if (body.status === 'implemented') {
       const authorName = (idea as Row).is_anonymous ? 'Аноним' : (
         authorId ? (await supabase.from('app_users').select('display_name').eq('id', authorId).maybeSingle()).data?.display_name as string || 'коллега' : 'коллега'
@@ -648,6 +1005,7 @@ export function mountFeedRoutes(app: Application): void {
         text: `🚀 Идея «${title}» внедрена! Спасибо, ${authorName}!`,
         links: [], files: [], is_important: false, is_pinned: false,
         auto_key: `idea_implemented:${req.params.id}`,
+        audience_kind: 'all', audience_unit_ids: [], audience_user_ids: [],
       });
       emitLive({ topic: 'feed.changed' });
     }
@@ -681,7 +1039,6 @@ export async function runFeedAuto(): Promise<{ created: number; skipped: number 
   const mm   = String(now.getUTCMonth() + 1).padStart(2, '0');
   const dd   = String(now.getUTCDate()).padStart(2, '0');
 
-  // Fetch active users with dates matching today
   const { data: users } = await supabase.from('app_users')
     .select('id, display_name, birth_date, hired_on')
     .eq('is_active', true)
@@ -693,9 +1050,8 @@ export async function runFeedAuto(): Promise<{ created: number; skipped: number 
     const uid  = u.id as string;
     const name = u.display_name as string;
 
-    // Birthday
     if (u.birth_date) {
-      const bd = String(u.birth_date).slice(5); // MM-DD
+      const bd = String(u.birth_date).slice(5);
       if (bd === `${mm}-${dd}`) {
         const key = `birthday:${uid}:${yyyy}`;
         const { data: ex } = await supabase.from('staff_feed_posts').select('id').eq('auto_key', key).maybeSingle();
@@ -704,8 +1060,8 @@ export async function runFeedAuto(): Promise<{ created: number; skipped: number 
             branch_id: '00000000-0000-0000-0000-000000000001',
             kind: 'birthday', text: `🎂 С днём рождения, ${name}! Поздравляем!`,
             links: [], files: [], is_important: false, is_pinned: false, auto_key: key,
+            audience_kind: 'all', audience_unit_ids: [], audience_user_ids: [],
           });
-          // Notify all active users
           const { data: others } = await supabase.from('app_users').select('id').eq('is_active', true).is('fired_at', null).neq('id', uid);
           await notify((others || []).map((o: Row) => o.id as string), {
             kind: 'birthday', title: `День рождения у ${name}! 🎂`,
@@ -717,7 +1073,6 @@ export async function runFeedAuto(): Promise<{ created: number; skipped: number 
       }
     }
 
-    // Anniversary
     if (u.hired_on) {
       const hd = String(u.hired_on).slice(5);
       if (hd === `${mm}-${dd}`) {
@@ -732,6 +1087,7 @@ export async function runFeedAuto(): Promise<{ created: number; skipped: number 
             branch_id: '00000000-0000-0000-0000-000000000001',
             kind: 'anniversary', text: `🎉 ${name} с нами уже ${label}! Спасибо за работу!`,
             links: [], files: [], is_important: false, is_pinned: false, auto_key: key,
+            audience_kind: 'all', audience_unit_ids: [], audience_user_ids: [],
           });
           created++;
           emitLive({ topic: 'feed.changed' });
