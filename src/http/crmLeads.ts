@@ -13,13 +13,12 @@ import { evalShowIf, type ShowIfCond } from '../core/checklistRules';
 import { emitLive } from '../core/liveBus';
 import type { Request, Response } from 'express';
 import { cacheGet, cacheSet, cacheInvalidate } from '../lib/refCache';
-import { FIRST_BRANCH_ID } from '../core/branch';
+import { getActiveBranchId } from '../core/branch';
 
 async function writeAudit(entity_type: string, entity_id: string, action: string, actor: string, details?: Record<string, unknown>) {
   try { await supabase.from('crm_audit_log').insert({ entity_type, entity_id, action, actor, details: details ?? {} }); } catch {}
 }
 
-const BRANCH_ID = FIRST_BRANCH_ID; // ASTANA-ONLY: per-handler replacement pending (Part 3-Б)
 const JOB = 'crm-leads-sync';
 
 function todayUtc5(): string {
@@ -35,8 +34,8 @@ function normPhone(raw: unknown): string | null {
   return null;
 }
 
-async function writeActivity(leadId: string, kind: string, text: string, author: string, meta?: Record<string, unknown>) {
-  await supabase.from('crm_lead_activity').insert({ branch_id: BRANCH_ID, lead_id: leadId, kind, text, author, meta: meta ?? {} });
+async function writeActivity(leadId: string, branchId: string, kind: string, text: string, author: string, meta?: Record<string, unknown>) {
+  await supabase.from('crm_lead_activity').insert({ branch_id: branchId, lead_id: leadId, kind, text, author, meta: meta ?? {} });
 }
 
 // In-memory sync status
@@ -113,8 +112,10 @@ export function buildCrmLeadsRouter(): Router {
   // Funnel settings (show_stage_helper)
   r.get('/kviz/api/crm/settings/funnels', async (req, res) => {
     if (!requireAuth(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
-      const { data } = await supabase.from('crm_settings').select('key,value').eq('branch_id', BRANCH_ID)
+      const { data } = await supabase.from('crm_settings').select('key,value').eq('branch_id', branchId)
         .in('key', ['funnels.show_stage_helper']);
       const map: Record<string, unknown> = {};
       for (const row of data ?? []) map[(row as Record<string,unknown>).key as string] = (row as Record<string,unknown>).value;
@@ -124,12 +125,13 @@ export function buildCrmLeadsRouter(): Router {
 
   r.put('/kviz/api/crm/settings/funnels', async (req, res) => {
     if (!requireAdmin(req, res)) return;
-    const session = getSession(req);
-    if (!session) return;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Нет доступа' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
-      await supabase.from('crm_settings').upsert({ branch_id: BRANCH_ID, key: 'funnels.show_stage_helper', value: Boolean(b.show_stage_helper) }, { onConflict: 'branch_id,key' });
-      await writeAudit('crm_settings', BRANCH_ID, 'funnels.settings.update', session.display_name);
+      await supabase.from('crm_settings').upsert({ branch_id: branchId, key: 'funnels.show_stage_helper', value: Boolean(b.show_stage_helper) }, { onConflict: 'branch_id,key' });
+      await writeAudit('crm_settings', branchId, 'funnels.settings.update', session.display_name);
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -162,13 +164,15 @@ export function buildCrmLeadsRouter(): Router {
 
   r.get('/kviz/api/crm/funnels', async (req, res) => {
     if (!requireAuth(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const cached = cacheGet<unknown[]>('funnels');
       if (cached) { res.json(cached); return; }
       const [{ data: funnels, error }, { data: stages }, { data: leadRows }] = await Promise.all([
-        supabase.from('crm_funnels').select('*').eq('branch_id', BRANCH_ID).order('sort').order('name'),
-        supabase.from('crm_funnel_stages').select('*').eq('branch_id', BRANCH_ID).order('sort').order('name'),
-        supabase.from('crm_leads').select('stage_id').eq('branch_id', BRANCH_ID).eq('is_archived', false),
+        supabase.from('crm_funnels').select('*').eq('branch_id', branchId).order('sort').order('name'),
+        supabase.from('crm_funnel_stages').select('*').eq('branch_id', branchId).order('sort').order('name'),
+        supabase.from('crm_leads').select('stage_id').eq('branch_id', branchId).eq('is_archived', false),
       ]);
       if (error) { res.status(500).json({ error: error.message }); return; }
 
@@ -204,11 +208,13 @@ export function buildCrmLeadsRouter(): Router {
 
   r.post('/kviz/api/crm/funnels', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       if (!b.name) { res.status(400).json({ error: 'Укажите название воронки' }); return; }
       const { data, error } = await supabase.from('crm_funnels').insert({
-        branch_id: BRANCH_ID, name: String(b.name).trim(), sort: Number(b.sort ?? 0), is_active: true,
+        branch_id: branchId, name: String(b.name).trim(), sort: Number(b.sort ?? 0), is_active: true,
       }).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json(data);
@@ -218,11 +224,13 @@ export function buildCrmLeadsRouter(): Router {
   // Reorder endpoints — must be before /:id to avoid route conflict
   r.patch('/kviz/api/crm/funnels/reorder', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const order = (req.body as Record<string, unknown>).order as string[];
       if (!Array.isArray(order)) { res.status(400).json({ error: 'order: array of ids' }); return; }
       for (let i = 0; i < order.length; i++) {
-        await supabase.from('crm_funnels').update({ sort: i }).eq('id', order[i]).eq('branch_id', BRANCH_ID);
+        await supabase.from('crm_funnels').update({ sort: i }).eq('id', order[i]).eq('branch_id', branchId);
       }
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -230,11 +238,13 @@ export function buildCrmLeadsRouter(): Router {
 
   r.patch('/kviz/api/crm/funnel-stages/reorder', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const order = (req.body as Record<string, unknown>).order as string[];
       if (!Array.isArray(order)) { res.status(400).json({ error: 'order: array of ids' }); return; }
       for (let i = 0; i < order.length; i++) {
-        await supabase.from('crm_funnel_stages').update({ sort: i }).eq('id', order[i]).eq('branch_id', BRANCH_ID);
+        await supabase.from('crm_funnel_stages').update({ sort: i }).eq('id', order[i]).eq('branch_id', branchId);
       }
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -242,6 +252,8 @@ export function buildCrmLeadsRouter(): Router {
 
   r.patch('/kviz/api/crm/funnels/:id', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       const upd: Record<string, unknown> = {};
@@ -257,7 +269,7 @@ export function buildCrmLeadsRouter(): Router {
         upd.hidden_system_kinds = v;
       }
       const { data, error } = await supabase.from('crm_funnels')
-        .update(upd).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
+        .update(upd).eq('id', req.params.id).eq('branch_id', branchId).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -266,9 +278,11 @@ export function buildCrmLeadsRouter(): Router {
   // Reset stage content from STAGE_CONTENT table (admin)
   r.post('/kviz/api/crm/funnels/:id/reset-content', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const { data: stages } = await supabase.from('crm_funnel_stages')
-        .select('id,name,kind,funnel_id').eq('branch_id', BRANCH_ID)
+        .select('id,name,kind,funnel_id').eq('branch_id', branchId)
         .or(`funnel_id.eq.${req.params.id},funnel_id.is.null`);
       const updated: string[] = [];
       for (const s of (stages || [])) {
@@ -284,7 +298,7 @@ export function buildCrmLeadsRouter(): Router {
           helper: content.helper,
           require_comment: content.require_comment,
           checklist: content.items,
-        }).eq('id', st.id).eq('branch_id', BRANCH_ID);
+        }).eq('id', st.id).eq('branch_id', branchId);
         updated.push(st.name as string);
       }
       res.json({ ok: true, updated });
@@ -293,10 +307,12 @@ export function buildCrmLeadsRouter(): Router {
 
   r.delete('/kviz/api/crm/funnels/:id', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const { count } = await supabase.from('crm_leads')
         .select('id', { count: 'exact', head: true })
-        .eq('funnel_id', req.params.id).eq('is_archived', false).eq('branch_id', BRANCH_ID);
+        .eq('funnel_id', req.params.id).eq('is_archived', false).eq('branch_id', branchId);
 
       const move_funnel_id = (req.body as Record<string, unknown>)?.move_funnel_id as string | undefined;
       if (count && count > 0) {
@@ -304,15 +320,15 @@ export function buildCrmLeadsRouter(): Router {
           res.status(409).json({ error: `В воронке ${count} активных заявок — укажите move_funnel_id для переноса` }); return;
         }
         const { data: inboxStage } = await supabase.from('crm_funnel_stages')
-          .select('id').eq('branch_id', BRANCH_ID).eq('kind', 'inbox').is('funnel_id', null).maybeSingle();
+          .select('id').eq('branch_id', branchId).eq('kind', 'inbox').is('funnel_id', null).maybeSingle();
         if (!inboxStage) { res.status(422).json({ error: 'inbox_stage_not_found' }); return; }
         await supabase.from('crm_leads')
           .update({ funnel_id: move_funnel_id, stage_id: (inboxStage as Record<string, unknown>).id })
-          .eq('funnel_id', req.params.id).eq('is_archived', false).eq('branch_id', BRANCH_ID);
+          .eq('funnel_id', req.params.id).eq('is_archived', false).eq('branch_id', branchId);
       }
 
-      await supabase.from('crm_funnel_stages').delete().eq('funnel_id', req.params.id).eq('branch_id', BRANCH_ID);
-      const { error } = await supabase.from('crm_funnels').delete().eq('id', req.params.id).eq('branch_id', BRANCH_ID);
+      await supabase.from('crm_funnel_stages').delete().eq('funnel_id', req.params.id).eq('branch_id', branchId);
+      const { error } = await supabase.from('crm_funnels').delete().eq('id', req.params.id).eq('branch_id', branchId);
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -321,9 +337,11 @@ export function buildCrmLeadsRouter(): Router {
   // Get single stage (full data including checklist)
   r.get('/kviz/api/crm/funnel-stages/:id', async (req, res) => {
     if (!requireAuth(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const { data, error } = await supabase.from('crm_funnel_stages').select('*')
-        .eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+        .eq('id', req.params.id).eq('branch_id', branchId).single();
       if (error) { res.status(404).json({ error: 'Этап не найден' }); return; }
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -332,9 +350,11 @@ export function buildCrmLeadsRouter(): Router {
   // Reset single stage content from STAGE_CONTENT (admin)
   r.post('/kviz/api/crm/funnel-stages/:id/reset-content', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const { data: st } = await supabase.from('crm_funnel_stages').select('id,name,kind')
-        .eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+        .eq('id', req.params.id).eq('branch_id', branchId).single();
       if (!st) { res.status(404).json({ error: 'Этап не найден' }); return; }
       const s = st as Record<string, unknown>;
       const content = STAGE_CONTENT.find(c =>
@@ -346,7 +366,7 @@ export function buildCrmLeadsRouter(): Router {
       if (!content) { res.status(404).json({ error: 'Шаблон для этого этапа не найден' }); return; }
       await supabase.from('crm_funnel_stages').update({
         helper: content.helper, require_comment: content.require_comment, checklist: content.items,
-      }).eq('id', req.params.id).eq('branch_id', BRANCH_ID);
+      }).eq('id', req.params.id).eq('branch_id', branchId);
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -354,11 +374,13 @@ export function buildCrmLeadsRouter(): Router {
   // Funnel stages PATCH/POST/DELETE (admin)
   r.post('/kviz/api/crm/funnel-stages', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       if (!b.name || !b.funnel_id) { res.status(400).json({ error: 'Укажите название и воронку' }); return; }
       const { data, error } = await supabase.from('crm_funnel_stages').insert({
-        branch_id: BRANCH_ID, funnel_id: b.funnel_id, name: String(b.name).trim(),
+        branch_id: branchId, funnel_id: b.funnel_id, name: String(b.name).trim(),
         kind: 'normal', sort: Number(b.sort ?? 0), is_archived: false, is_personal: false,
         color: (b.color as string | null) ?? null, background_color: (b.background_color as string | null) ?? null,
       }).select().single();
@@ -369,6 +391,8 @@ export function buildCrmLeadsRouter(): Router {
 
   r.patch('/kviz/api/crm/funnel-stages/:id', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       const upd: Record<string, unknown> = {};
@@ -452,12 +476,11 @@ export function buildCrmLeadsRouter(): Router {
         });
         void beforeCount;
       }
-      const session = getSession(req);
       const { data: before } = await supabase.from('crm_funnel_stages').select('checklist')
-        .eq('id', req.params.id).eq('branch_id', BRANCH_ID).maybeSingle();
+        .eq('id', req.params.id).eq('branch_id', branchId).maybeSingle();
       const beforeLen = (((before as Record<string,unknown> | null)?.checklist as unknown[] | null)?.length ?? 0);
       const { data, error } = await supabase.from('crm_funnel_stages')
-        .update(upd).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
+        .update(upd).eq('id', req.params.id).eq('branch_id', branchId).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       emitLive({ topic: 'funnels', action: 'PATCH' });
       if (session && upd.checklist !== undefined) {
@@ -470,27 +493,29 @@ export function buildCrmLeadsRouter(): Router {
 
   r.delete('/kviz/api/crm/funnel-stages/:id', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const { data: stage } = await supabase.from('crm_funnel_stages')
-        .select('kind').eq('id', req.params.id).eq('branch_id', BRANCH_ID).maybeSingle();
+        .select('kind').eq('id', req.params.id).eq('branch_id', branchId).maybeSingle();
       if (!stage) { res.status(404).json({ error: 'Этап не найден' }); return; }
       if ((stage as Record<string, unknown>).kind !== 'normal') {
         res.status(409).json({ error: 'Системный этап нельзя удалить — его можно скрыть в настройках воронки' }); return;
       }
 
       const { count } = await supabase.from('crm_leads')
-        .select('id', { count: 'exact', head: true }).eq('stage_id', req.params.id).eq('branch_id', BRANCH_ID);
+        .select('id', { count: 'exact', head: true }).eq('stage_id', req.params.id).eq('branch_id', branchId);
       const move_to = (req.body as Record<string, unknown>)?.move_to as string | undefined;
       if (count && count > 0) {
         if (!move_to) {
           res.status(409).json({ error: `Этап используется в ${count} заявках — укажите move_to для переноса`, leads_count: count }); return;
         }
         await supabase.from('crm_leads').update({ stage_id: move_to })
-          .eq('stage_id', req.params.id).eq('branch_id', BRANCH_ID);
+          .eq('stage_id', req.params.id).eq('branch_id', branchId);
       }
 
       const { error } = await supabase.from('crm_funnel_stages')
-        .delete().eq('id', req.params.id).eq('branch_id', BRANCH_ID);
+        .delete().eq('id', req.params.id).eq('branch_id', branchId);
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -509,6 +534,8 @@ export function buildCrmLeadsRouter(): Router {
 
   r.post('/kviz/api/crm/leads/bulk-move', async (req, res) => {
     if (!requireAuth(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       const lead_ids = b.lead_ids as string[];
@@ -520,7 +547,7 @@ export function buildCrmLeadsRouter(): Router {
       for (let i = 0; i < lead_ids.length; i += 100) {
         await supabase.from('crm_leads')
           .update({ stage_id, funnel_id })
-          .in('id', lead_ids.slice(i, i + 100)).eq('branch_id', BRANCH_ID);
+          .in('id', lead_ids.slice(i, i + 100)).eq('branch_id', branchId);
       }
       res.json({ ok: true, moved: lead_ids.length });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -529,8 +556,9 @@ export function buildCrmLeadsRouter(): Router {
   r.get('/kviz/api/crm/leads', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
-      let q = supabase.from('crm_leads').select('*').eq('branch_id', BRANCH_ID);
+      let q = supabase.from('crm_leads').select('*').eq('branch_id', branchId);
       if (req.query.funnel_id)        q = q.eq('funnel_id',        req.query.funnel_id        as string);
       if (req.query.stage_id)         q = q.eq('stage_id',         req.query.stage_id         as string);
       if (!req.query.is_archived || req.query.is_archived === '0') q = q.eq('is_archived', false);
@@ -563,7 +591,7 @@ export function buildCrmLeadsRouter(): Router {
 
       // Exclude leads of archived clients (but keep leads with no client)
       const { data: deletedClients } = await supabase.from('crm_clients')
-        .select('id').eq('branch_id', BRANCH_ID).eq('is_deleted', true);
+        .select('id').eq('branch_id', branchId).eq('is_deleted', true);
       const deletedIds = ((deletedClients ?? []) as Record<string,unknown>[]).map(c => c.id as string).filter(Boolean);
       if (deletedIds.length > 0) {
         q = q.or(`client_id.is.null,client_id.not.in.(${deletedIds.join(',')})`);
@@ -572,7 +600,7 @@ export function buildCrmLeadsRouter(): Router {
       // Hide "fail" stages from users without funnel.lost permission
       if (!can(session, 'funnel.lost', 'view')) {
         const { data: failStages } = await supabase.from('crm_funnel_stages')
-          .select('id').eq('branch_id', BRANCH_ID).eq('kind', 'fail');
+          .select('id').eq('branch_id', branchId).eq('kind', 'fail');
         const failIds = ((failStages ?? []) as Record<string,unknown>[]).map(s => s.id as string).filter(Boolean);
         if (failIds.length > 0) q = q.not('stage_id', 'in', `(${failIds.join(',')})`);
       }
@@ -587,7 +615,7 @@ export function buildCrmLeadsRouter(): Router {
       if (ids.length) {
         const [{ data: td }, { data: allAnswers }] = await Promise.all([
           supabase.from('crm_lead_tasks').select('lead_id').in('lead_id', ids).eq('status', 'open').eq('is_overdue', true),
-          supabase.from('crm_lead_answers').select('lead_id,item_key,kind,answer_option,answer_text').in('lead_id', ids).eq('branch_id', BRANCH_ID),
+          supabase.from('crm_lead_answers').select('lead_id,item_key,kind,answer_option,answer_text').in('lead_id', ids).eq('branch_id', branchId),
         ]);
         overdueSet = new Set((td || []).map(t => (t as Record<string, unknown>).lead_id as string));
         const answersByLead = new Map<string, AnswerRow[]>();
@@ -628,26 +656,28 @@ export function buildCrmLeadsRouter(): Router {
   // Backfill: archive leads whose clients are archived (admin only)
   r.post('/kviz/api/crm/leads/backfill-archived-clients', async (req, res) => {
     if (!requireAdmin(req, res)) return;
-    const session = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Нет доступа' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
       const execute = (req.body as Record<string,unknown>).execute === true;
       const { data: deletedClients } = await supabase.from('crm_clients')
-        .select('id').eq('branch_id', BRANCH_ID).eq('is_deleted', true);
+        .select('id').eq('branch_id', branchId).eq('is_deleted', true);
       const deletedIds = ((deletedClients ?? []) as Record<string,unknown>[]).map(c => c.id as string).filter(Boolean);
       if (deletedIds.length === 0) { res.json({ found: 0 }); return; }
       const { data: activeLeads } = await supabase.from('crm_leads')
-        .select('id,client_id').eq('branch_id', BRANCH_ID).eq('is_archived', false).in('client_id', deletedIds);
+        .select('id,client_id').eq('branch_id', branchId).eq('is_archived', false).in('client_id', deletedIds);
       const leads = (activeLeads ?? []) as Record<string,unknown>[];
       if (!execute) { res.json({ found: leads.length }); return; }
       if (leads.length > 0) {
         const leadIds = leads.map(l => l.id as string);
-        await supabase.from('crm_leads').update({ is_archived: true }).in('id', leadIds).eq('branch_id', BRANCH_ID);
+        await supabase.from('crm_leads').update({ is_archived: true }).in('id', leadIds).eq('branch_id', branchId);
         const actRows = leadIds.map(lid => ({
-          branch_id: BRANCH_ID, lead_id: lid, kind: 'archive',
+          branch_id: branchId, lead_id: lid, kind: 'archive',
           text: 'Клиент в архиве — заявка архивирована (пакетно)', author: session.display_name, meta: {},
         }));
         await supabase.from('crm_lead_activity').insert(actRows);
-        await writeAudit('crm_leads_backfill', BRANCH_ID, 'archive_deleted_clients', session.display_name, { count: leadIds.length });
+        await writeAudit('crm_leads_backfill', branchId, 'archive_deleted_clients', session.display_name, { count: leadIds.length });
       }
       res.json({ ok: true, archived: leads.length });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -655,7 +685,9 @@ export function buildCrmLeadsRouter(): Router {
 
   r.post('/kviz/api/crm/leads', async (req, res) => {
     if (!requireAuth(req, res)) return;
-    const session = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Нет доступа' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       const clientId = b.client_id ? String(b.client_id) : null;
@@ -664,7 +696,7 @@ export function buildCrmLeadsRouter(): Router {
       if (clientId) {
         // Get name/phone from crm_clients
         const { data: cl } = await supabase.from('crm_clients')
-          .select('full_name,phone').eq('id', clientId).eq('branch_id', BRANCH_ID).maybeSingle();
+          .select('full_name,phone').eq('id', clientId).eq('branch_id', branchId).maybeSingle();
         if (!cl) { res.status(400).json({ error: 'Клиент не найден' }); return; }
         const parts = ((cl as Record<string,unknown>).full_name as string ?? '').trim().split(/\s+/);
         name = parts[0] ?? '—';
@@ -680,7 +712,7 @@ export function buildCrmLeadsRouter(): Router {
 
       // Find funnel: by funnel_id param or first active funnel named "Новые заявки"
       const { data: funnels } = await supabase.from('crm_funnels')
-        .select('id,name').eq('branch_id', BRANCH_ID).eq('is_active', true);
+        .select('id,name').eq('branch_id', branchId).eq('is_active', true);
       const funnelList = (funnels || []) as Record<string, unknown>[];
       let funnel: Record<string, unknown> | undefined;
       if (b.funnel_id) {
@@ -692,12 +724,12 @@ export function buildCrmLeadsRouter(): Router {
 
       // Find system inbox stage
       const { data: inboxStage } = await supabase.from('crm_funnel_stages')
-        .select('id').eq('branch_id', BRANCH_ID).eq('kind', 'inbox').is('funnel_id', null).maybeSingle();
+        .select('id').eq('branch_id', branchId).eq('kind', 'inbox').is('funnel_id', null).maybeSingle();
       if (!inboxStage) { res.status(422).json({ error: 'inbox_stage_not_found' }); return; }
 
       // Duplicate check
       if (!b.force) {
-        const dupQ = supabase.from('crm_leads').select('id').eq('branch_id', BRANCH_ID).eq('is_archived', false);
+        const dupQ = supabase.from('crm_leads').select('id').eq('branch_id', branchId).eq('is_archived', false);
         const { data: dup } = clientId
           ? await dupQ.eq('client_id', clientId).maybeSingle()
           : await dupQ.eq('phone', phone).maybeSingle();
@@ -709,7 +741,7 @@ export function buildCrmLeadsRouter(): Router {
       const stageId = (inboxStage as Record<string, unknown>).id as string;
 
       const { data, error } = await supabase.from('crm_leads').insert({
-        branch_id: BRANCH_ID, origin: 'manual', fitbase_id: null,
+        branch_id: branchId, origin: 'manual', fitbase_id: null,
         title, name, surname: surname || null, phone,
         funnel_id: funnelId, stage_id: stageId,
         ...(clientId ? { client_id: clientId } : {}),
@@ -719,7 +751,7 @@ export function buildCrmLeadsRouter(): Router {
       }).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       const leadId = (data as Record<string, unknown>).id as string;
-      await writeActivity(leadId, 'created', 'Заявка создана вручную', session.display_name);
+      await writeActivity(leadId, branchId, 'created', 'Заявка создана вручную', session.display_name);
       runLeadRules({ type: 'lead_created', leadId }).catch(console.error);
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -728,15 +760,17 @@ export function buildCrmLeadsRouter(): Router {
   // ── Check phone duplicates (before /:id to avoid route conflict) ───────────────
   r.get('/kviz/api/crm/leads/check-phone', async (req, res) => {
     if (!requireAuth(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     const phone = normPhone(String(req.query.phone ?? ''));
     if (!phone) { res.json({ leads: [], clients: [] }); return; }
     try {
       const [leadsRes, clientsRes] = await Promise.all([
         supabase.from('crm_leads')
           .select('id,title,name,surname,stage_id,funnel_id,manager_user_id,fitbase_manager_name')
-          .eq('branch_id', BRANCH_ID).eq('phone', phone).eq('is_archived', false).limit(5),
+          .eq('branch_id', branchId).eq('phone', phone).eq('is_archived', false).limit(5),
         supabase.from('crm_clients')
-          .select('id,full_name,phone').eq('branch_id', BRANCH_ID).eq('phone', phone).eq('is_deleted', false).limit(5),
+          .select('id,full_name,phone').eq('branch_id', branchId).eq('phone', phone).eq('is_deleted', false).limit(5),
       ]);
       if (leadsRes.error) console.error('[check-phone] leads:', leadsRes.error.message);
       if (clientsRes.error) console.error('[check-phone] clients:', clientsRes.error.message);
@@ -746,11 +780,13 @@ export function buildCrmLeadsRouter(): Router {
 
   r.get('/kviz/api/crm/leads/:id', async (req, res) => {
     if (!requireAuth(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const [{ data, error }, { data: ansRows }] = await Promise.all([
-        supabase.from('crm_leads').select('*').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single(),
+        supabase.from('crm_leads').select('*').eq('id', req.params.id).eq('branch_id', branchId).single(),
         supabase.from('crm_lead_answers').select('item_key,kind,answer_option,answer_text')
-          .eq('branch_id', BRANCH_ID).eq('lead_id', req.params.id),
+          .eq('branch_id', branchId).eq('lead_id', req.params.id),
       ]);
       if (error || !data) { res.status(404).json({ error: 'Не найдено' }); return; }
       let qualify = null;
@@ -773,6 +809,7 @@ export function buildCrmLeadsRouter(): Router {
   r.patch('/kviz/api/crm/leads/:id', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       const upd: Record<string, unknown> = { updated_at: new Date().toISOString() };
@@ -807,13 +844,13 @@ export function buildCrmLeadsRouter(): Router {
       if (b.next_touch_at   !== undefined) upd.next_touch_at   = b.next_touch_at ?? null;
 
       const { data, error } = await supabase.from('crm_leads')
-        .update(upd).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
+        .update(upd).eq('id', req.params.id).eq('branch_id', branchId).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
 
       // Record stage change in activity
       if (b.stage_id !== undefined) {
         const { data: stage } = await supabase.from('crm_funnel_stages').select('name').eq('id', b.stage_id as string).single();
-        await writeActivity(req.params.id, 'stage_change', `Этап → ${stage?.name ?? 'Unknown'}`, session.display_name);
+        await writeActivity(req.params.id, branchId, 'stage_change', `Этап → ${stage?.name ?? 'Unknown'}`, session.display_name);
       }
       if (b.notes !== undefined) {
         await writeAudit('crm_lead', req.params.id, 'notes_updated', session.display_name, { text: String(b.notes ?? '').slice(0, 100) });
@@ -821,9 +858,9 @@ export function buildCrmLeadsRouter(): Router {
       if (b.client_id !== undefined) {
         if (b.client_id) {
           const { data: cl } = await supabase.from('crm_clients').select('full_name').eq('id', b.client_id as string).maybeSingle();
-          await writeActivity(req.params.id, 'system', `Связана с карточкой клиента: ${(cl as Record<string,unknown> | null)?.full_name ?? 'Клиент'}`, session.display_name);
+          await writeActivity(req.params.id, branchId, 'system', `Связана с карточкой клиента: ${(cl as Record<string,unknown> | null)?.full_name ?? 'Клиент'}`, session.display_name);
         } else {
-          await writeActivity(req.params.id, 'system', 'Отвязана от карточки клиента', session.display_name);
+          await writeActivity(req.params.id, branchId, 'system', 'Отвязана от карточки клиента', session.display_name);
         }
       }
 
@@ -833,9 +870,11 @@ export function buildCrmLeadsRouter(): Router {
 
   r.delete('/kviz/api/crm/leads/:id', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const { error } = await supabase.from('crm_leads')
-        .delete().eq('id', req.params.id).eq('branch_id', BRANCH_ID);
+        .delete().eq('id', req.params.id).eq('branch_id', branchId);
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -851,18 +890,19 @@ export function buildCrmLeadsRouter(): Router {
     if (!can(session, 'funnel.leads', 'edit') && session.role !== 'admin') {
       res.status(403).json({ error: 'Нет права изменять заявки' }); return;
     }
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       const clientId = b.client_id ? String(b.client_id) : null;
       if (!clientId) { res.status(400).json({ error: 'client_id обязателен' }); return; }
       const { data: cl } = await supabase.from('crm_clients')
-        .select('id,full_name,phone,status').eq('id', clientId).eq('branch_id', BRANCH_ID).eq('is_deleted', false).maybeSingle();
+        .select('id,full_name,phone,status').eq('id', clientId).eq('branch_id', branchId).eq('is_deleted', false).maybeSingle();
       if (!cl) { res.status(400).json({ error: 'Клиент не найден' }); return; }
       const clRow = cl as Record<string, unknown>;
       // Check if client already has another active lead (unless force)
       if (!b.force) {
         const { data: existing } = await supabase.from('crm_leads')
-          .select('id,title,name,surname,stage_id').eq('branch_id', BRANCH_ID)
+          .select('id,title,name,surname,stage_id').eq('branch_id', branchId)
           .eq('client_id', clientId).eq('is_archived', false)
           .neq('id', req.params.id).maybeSingle();
         if (existing) {
@@ -875,12 +915,12 @@ export function buildCrmLeadsRouter(): Router {
       }
       const upd: Record<string, unknown> = { client_id: clientId };
       // Copy phone from client if lead has none
-      const { data: lead } = await supabase.from('crm_leads').select('phone').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+      const { data: lead } = await supabase.from('crm_leads').select('phone').eq('id', req.params.id).eq('branch_id', branchId).single();
       if (lead && !(lead as Record<string, unknown>).phone && clRow.phone) upd.phone = clRow.phone;
       const { data: updated, error } = await supabase.from('crm_leads')
-        .update(upd).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
+        .update(upd).eq('id', req.params.id).eq('branch_id', branchId).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
-      await writeActivity(req.params.id, 'system', `Связана с карточкой клиента: ${clRow.full_name}`, session.display_name);
+      await writeActivity(req.params.id, branchId, 'system', `Связана с карточкой клиента: ${clRow.full_name}`, session.display_name);
       await writeAudit('crm_lead', req.params.id, 'client_linked', session.display_name, { client_id: clientId });
       const showPhone = can(session, 'clients.phone', 'view');
       const clientInfo = { id: clRow.id, full_name: clRow.full_name, phone: clRow.phone ? (showPhone ? clRow.phone : maskLeadPhone(clRow.phone as string)) : null, status: clRow.status };
@@ -894,8 +934,9 @@ export function buildCrmLeadsRouter(): Router {
     if (!can(session, 'funnel.leads', 'edit') && session.role !== 'admin') {
       res.status(403).json({ error: 'Нет права изменять заявки' }); return;
     }
+    const branchId = getActiveBranchId(session);
     try {
-      const { data: lead } = await supabase.from('crm_leads').select('client_id').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+      const { data: lead } = await supabase.from('crm_leads').select('client_id').eq('id', req.params.id).eq('branch_id', branchId).single();
       const prevClientId = (lead as Record<string, unknown> | null)?.client_id as string | null;
       let prevName = 'Клиент';
       if (prevClientId) {
@@ -903,9 +944,9 @@ export function buildCrmLeadsRouter(): Router {
         if (cl) prevName = (cl as Record<string, unknown>).full_name as string;
       }
       const { data: updated, error } = await supabase.from('crm_leads')
-        .update({ client_id: null }).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
+        .update({ client_id: null }).eq('id', req.params.id).eq('branch_id', branchId).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
-      await writeActivity(req.params.id, 'system', `Отвязана от карточки клиента: ${prevName}`, session.display_name);
+      await writeActivity(req.params.id, branchId, 'system', `Отвязана от карточки клиента: ${prevName}`, session.display_name);
       await writeAudit('crm_lead', req.params.id, 'client_unlinked', session.display_name);
       res.json({ ...updated, client: null });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -917,11 +958,12 @@ export function buildCrmLeadsRouter(): Router {
     if (!can(session, 'funnel.leads', 'edit') && session.role !== 'admin') {
       res.status(403).json({ error: 'Нет права изменять заявки' }); return;
     }
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       // Defaults from lead
       const { data: lead } = await supabase.from('crm_leads')
-        .select('name,surname,phone,ad_source_id,manager_user_id').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+        .select('name,surname,phone,ad_source_id,manager_user_id').eq('id', req.params.id).eq('branch_id', branchId).single();
       if (!lead) { res.status(404).json({ error: 'Заявка не найдена' }); return; }
       const lr = lead as Record<string, unknown>;
       const full_name = b.full_name ?? ([lr.name, lr.surname].filter(Boolean).join(' ') || null);
@@ -940,9 +982,9 @@ export function buildCrmLeadsRouter(): Router {
       }
       const newClientId = result.data.id as string;
       const { data: updated, error } = await supabase.from('crm_leads')
-        .update({ client_id: newClientId }).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
+        .update({ client_id: newClientId }).eq('id', req.params.id).eq('branch_id', branchId).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
-      await writeActivity(req.params.id, 'system', `Создана карточка клиента: ${result.data.full_name}`, session.display_name);
+      await writeActivity(req.params.id, branchId, 'system', `Создана карточка клиента: ${result.data.full_name}`, session.display_name);
       await writeAudit('crm_lead', req.params.id, 'client_created_linked', session.display_name, { client_id: newClientId });
       const showPhone = can(session, 'clients.phone', 'view');
       const phone2 = result.data.phone as string | null;
@@ -955,11 +997,13 @@ export function buildCrmLeadsRouter(): Router {
 
   r.get('/kviz/api/crm/leads/:id/activity', async (req, res) => {
     if (!requireAuth(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const [{ data: acts, error }, { data: ans }] = await Promise.all([
-        supabase.from('crm_lead_activity').select('*').eq('branch_id', BRANCH_ID).eq('lead_id', req.params.id)
+        supabase.from('crm_lead_activity').select('*').eq('branch_id', branchId).eq('lead_id', req.params.id)
           .order('created_at', { ascending: false }).limit(100),
-        supabase.from('crm_lead_answers').select('*').eq('branch_id', BRANCH_ID).eq('lead_id', req.params.id)
+        supabase.from('crm_lead_answers').select('*').eq('branch_id', branchId).eq('lead_id', req.params.id)
           .order('created_at', { ascending: false }).limit(500),
       ]);
       if (error) { res.status(500).json({ error: error.message }); return; }
@@ -988,12 +1032,14 @@ export function buildCrmLeadsRouter(): Router {
 
   r.post('/kviz/api/crm/leads/:id/activity', async (req, res) => {
     if (!requireAuth(req, res)) return;
-    const session = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Нет доступа' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       if (!b.text) { res.status(400).json({ error: 'Укажите текст' }); return; }
       const { data, error } = await supabase.from('crm_lead_activity').insert({
-        branch_id: BRANCH_ID, lead_id: req.params.id,
+        branch_id: branchId, lead_id: req.params.id,
         kind: 'comment', text: String(b.text), author: session.display_name, meta: {},
       }).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
@@ -1005,7 +1051,9 @@ export function buildCrmLeadsRouter(): Router {
 
   r.post('/kviz/api/crm/leads/:id/move', async (req, res) => {
     if (!requireAuth(req, res)) return;
-    const session = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Нет доступа' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       if (!b.stage_id) { res.status(400).json({ error: 'Укажите этап' }); return; }
@@ -1086,24 +1134,24 @@ export function buildCrmLeadsRouter(): Router {
       if (b.lost_comment   !== undefined) upd.lost_comment   = b.lost_comment   ?? null;
 
       const { data, error } = await supabase.from('crm_leads')
-        .update(upd).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
+        .update(upd).eq('id', req.params.id).eq('branch_id', branchId).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
 
       const stageName = st.name as string;
       const { data: actRow } = await supabase.from('crm_lead_activity').insert({
-        branch_id: BRANCH_ID, lead_id: req.params.id,
+        branch_id: branchId, lead_id: req.params.id,
         kind: 'stage_change', text: `Этап → ${stageName}`, author: session.display_name, meta: {},
       }).select('id').single();
 
       if (b.comment && String(b.comment).trim()) {
-        await writeActivity(req.params.id, 'comment', String(b.comment).trim(), session.display_name);
+        await writeActivity(req.params.id, branchId, 'comment', String(b.comment).trim(), session.display_name);
       }
 
       // Write answers
       if (answers.length) {
         const moveActId = (actRow as Record<string, unknown> | null)?.id as string | null;
         const rows = answers.map(a => ({
-          branch_id: BRANCH_ID, lead_id: req.params.id, stage_id: b.stage_id as string,
+          branch_id: branchId, lead_id: req.params.id, stage_id: b.stage_id as string,
           move_activity_id: moveActId ?? null,
           item_key: String(a.item_key ?? ''), kind: String(a.kind ?? ''),
           answer_option: (a.answer_option as string | null) ?? null,
@@ -1120,25 +1168,25 @@ export function buildCrmLeadsRouter(): Router {
       if (notConvenient && st.kind === 'inbox') {
         try {
           const { data: delayStage } = await supabase.from('crm_funnel_stages')
-            .select('id,name,funnel_id').eq('branch_id', BRANCH_ID)
+            .select('id,name,funnel_id').eq('branch_id', branchId)
             .ilike('name', '%отложен%').maybeSingle();
           if (delayStage) {
             const ds = delayStage as Record<string, unknown>;
             await supabase.from('crm_leads').update({
               stage_id: ds.id, funnel_id: ds.funnel_id ?? (st.funnel_id ?? null),
               stage_changed_at: new Date().toISOString(),
-            }).eq('id', req.params.id).eq('branch_id', BRANCH_ID);
-            await writeActivity(req.params.id, 'stage_change',
+            }).eq('id', req.params.id).eq('branch_id', branchId);
+            await writeActivity(req.params.id, branchId, 'stage_change',
               `Этап → ${ds.name} [авто: не удобно говорить]`, 'Автоматика');
             const { data: leadRow } = await supabase.from('crm_leads')
               .select('manager_user_id').eq('id', req.params.id).single();
             const { data: callType } = await supabase.from('crm_task_types')
-              .select('id').eq('branch_id', BRANCH_ID).ilike('name', '%Звонок%').limit(1).maybeSingle();
+              .select('id').eq('branch_id', branchId).ilike('name', '%Звонок%').limit(1).maybeSingle();
             const tomorrow = new Date(Date.now() + 5 * 3600_000);
             tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
             tomorrow.setUTCHours(5, 0, 0, 0); // 10:00 UTC+5
             await supabase.from('crm_lead_tasks').insert({
-              branch_id: BRANCH_ID, lead_id: req.params.id,
+              branch_id: branchId, lead_id: req.params.id,
               type_id: (callType as Record<string, unknown> | null)?.id ?? null,
               description: '[АВТО] Перезвонить (не удобно говорить)',
               due_at: tomorrow.toISOString(), status: 'open',
@@ -1146,7 +1194,7 @@ export function buildCrmLeadsRouter(): Router {
               responsible_user_id: (leadRow as Record<string, unknown> | null)?.manager_user_id ?? null,
               fitbase_responsible: [],
             });
-            await writeActivity(req.params.id, 'task', '[АВТО] Перезвонить (не удобно говорить)', 'Автоматика');
+            await writeActivity(req.params.id, branchId, 'task', '[АВТО] Перезвонить (не удобно говорить)', 'Автоматика');
           }
         } catch (e) { console.error('[move] not_convenient auto-move:', e); }
       }
@@ -1160,9 +1208,11 @@ export function buildCrmLeadsRouter(): Router {
 
   r.get('/kviz/api/crm/leads/:id/answers', async (req, res) => {
     if (!requireAuth(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       let q = supabase.from('crm_lead_answers').select('*')
-        .eq('branch_id', BRANCH_ID).eq('lead_id', req.params.id)
+        .eq('branch_id', branchId).eq('lead_id', req.params.id)
         .order('created_at', { ascending: false }).limit(500);
       if (req.query.stage_id) q = q.eq('stage_id', req.query.stage_id as string);
       const { data, error } = await q;
@@ -1173,14 +1223,16 @@ export function buildCrmLeadsRouter(): Router {
 
   r.post('/kviz/api/crm/leads/:id/answers', async (req, res) => {
     if (!requireAuth(req, res)) return;
-    const session = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Нет доступа' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       const answers = Array.isArray(b.answers) ? (b.answers as Record<string, unknown>[]) : [];
       if (!answers.length) { res.status(400).json({ error: 'Нет ответов' }); return; }
       const stageId = b.stage_id as string | null ?? null;
       const rows = answers.map(a => ({
-        branch_id: BRANCH_ID, lead_id: req.params.id, stage_id: stageId,
+        branch_id: branchId, lead_id: req.params.id, stage_id: stageId,
         move_activity_id: null, item_key: String(a.item_key ?? ''), kind: String(a.kind ?? ''),
         answer_option: (a.answer_option as string | null) ?? null,
         answer_text:   (a.answer_text   as string | null) ?? null,
@@ -1196,9 +1248,11 @@ export function buildCrmLeadsRouter(): Router {
 
   r.get('/kviz/api/crm/leads/:id/notes', async (req, res) => {
     if (!requireAuth(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const { data: lead } = await supabase.from('crm_leads')
-        .select('fitbase_client_id').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+        .select('fitbase_client_id').eq('id', req.params.id).eq('branch_id', branchId).single();
       if (!lead || !(lead as Record<string, unknown>).fitbase_client_id) { res.json([]); return; }
       const clientId = Number((lead as Record<string, unknown>).fitbase_client_id);
       const notes = await paginateGet(`/note`, { client_id: clientId, page_size: 100 }, 'crm-lead-notes');
@@ -1210,6 +1264,8 @@ export function buildCrmLeadsRouter(): Router {
 
   r.get('/kviz/api/crm/lead-tasks', async (req, res) => {
     if (!requireAuth(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       let q = supabase.from('crm_lead_tasks').select(`
         *,
@@ -1218,7 +1274,7 @@ export function buildCrmLeadsRouter(): Router {
           crm_funnel_stages(name)
         ),
         crm_task_types(id, name)
-      `).eq('branch_id', BRANCH_ID);
+      `).eq('branch_id', branchId);
 
       if (req.query.lead_id)              q = q.eq('lead_id', req.query.lead_id as string);
       if (req.query.status)               q = q.eq('status', req.query.status as string);
@@ -1235,13 +1291,15 @@ export function buildCrmLeadsRouter(): Router {
 
   r.post('/kviz/api/crm/lead-tasks', async (req, res) => {
     if (!requireAuth(req, res)) return;
-    const session = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Нет доступа' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       if (!b.lead_id && !b.client_id) { res.status(400).json({ error: 'Нужен lead_id или client_id' }); return; }
       if (!b.description) { res.status(400).json({ error: 'Укажите описание задачи' }); return; }
       const { data, error } = await supabase.from('crm_lead_tasks').insert({
-        branch_id:  BRANCH_ID,
+        branch_id:  branchId,
         lead_id:    (b.lead_id    as string | null) ?? null,
         client_id:  (b.client_id  as string | null) ?? null,
         type_id:    (b.type_id    as string | null) ?? null,
@@ -1254,14 +1312,16 @@ export function buildCrmLeadsRouter(): Router {
         fitbase_responsible: [],
       }).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
-      if (b.lead_id) await writeActivity(b.lead_id as string, 'task', `Задача: ${b.description}`, session.display_name);
+      if (b.lead_id) await writeActivity(b.lead_id as string, branchId, 'task', `Задача: ${b.description}`, session.display_name);
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
   r.patch('/kviz/api/crm/lead-tasks/:id', async (req, res) => {
     if (!requireAuth(req, res)) return;
-    const session = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Нет доступа' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       const upd: Record<string, unknown> = {};
@@ -1276,7 +1336,7 @@ export function buildCrmLeadsRouter(): Router {
         if (b.status === 'done') { upd.closed_at = new Date().toISOString(); upd.closed_by = session.display_name; }
       }
       const { data, error } = await supabase.from('crm_lead_tasks')
-        .update(upd).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
+        .update(upd).eq('id', req.params.id).eq('branch_id', branchId).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -1284,9 +1344,11 @@ export function buildCrmLeadsRouter(): Router {
 
   r.delete('/kviz/api/crm/lead-tasks/:id', async (req, res) => {
     if (!requireAuth(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const { error } = await supabase.from('crm_lead_tasks')
-        .delete().eq('id', req.params.id).eq('branch_id', BRANCH_ID);
+        .delete().eq('id', req.params.id).eq('branch_id', branchId);
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -1296,11 +1358,13 @@ export function buildCrmLeadsRouter(): Router {
 
   r.get('/kviz/api/crm/lead-tags', async (req, res) => {
     if (!requireAuth(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const cached = cacheGet<unknown[]>('lead-tags');
       if (cached) { res.json(cached); return; }
       const { data, error } = await supabase.from('crm_lead_tags')
-        .select('*').eq('branch_id', BRANCH_ID).order('sort').order('name');
+        .select('*').eq('branch_id', branchId).order('sort').order('name');
       if (error) { res.status(500).json({ error: error.message }); return; }
       cacheSet('lead-tags', data || []); res.json(data || []);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -1308,11 +1372,13 @@ export function buildCrmLeadsRouter(): Router {
 
   r.post('/kviz/api/crm/lead-tags', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       if (!b.name) { res.status(400).json({ error: 'Укажите название тега' }); return; }
       const { data, error } = await supabase.from('crm_lead_tags').insert({
-        branch_id: BRANCH_ID, name: String(b.name).trim(),
+        branch_id: branchId, name: String(b.name).trim(),
         color: (b.color as string | null) ?? null, is_system: false, is_active: true, sort: Number(b.sort ?? 0),
       }).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
@@ -1322,6 +1388,8 @@ export function buildCrmLeadsRouter(): Router {
 
   r.patch('/kviz/api/crm/lead-tags/:id', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       const upd: Record<string, unknown> = {};
@@ -1330,7 +1398,7 @@ export function buildCrmLeadsRouter(): Router {
       if (b.sort      !== undefined) upd.sort      = Number(b.sort);
       if (b.is_active !== undefined) upd.is_active = Boolean(b.is_active);
       const { data, error } = await supabase.from('crm_lead_tags')
-        .update(upd).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
+        .update(upd).eq('id', req.params.id).eq('branch_id', branchId).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       cacheInvalidate('lead-tags'); res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -1338,10 +1406,12 @@ export function buildCrmLeadsRouter(): Router {
 
   r.delete('/kviz/api/crm/lead-tags/:id', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const { data: tag } = await supabase.from('crm_lead_tags').select('is_system,name').eq('id', req.params.id).single();
       if (tag?.is_system) { res.status(409).json({ error: `Системный тег «${tag.name}» нельзя удалять` }); return; }
-      const { error } = await supabase.from('crm_lead_tags').delete().eq('id', req.params.id).eq('branch_id', BRANCH_ID);
+      const { error } = await supabase.from('crm_lead_tags').delete().eq('id', req.params.id).eq('branch_id', branchId);
       if (error) { res.status(500).json({ error: error.message }); return; }
       cacheInvalidate('lead-tags'); res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -1351,9 +1421,11 @@ export function buildCrmLeadsRouter(): Router {
 
   r.get('/kviz/api/crm/task-types', async (req, res) => {
     if (!requireAuth(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const { data, error } = await supabase.from('crm_task_types')
-        .select('*').eq('branch_id', BRANCH_ID).order('sort').order('name');
+        .select('*').eq('branch_id', branchId).order('sort').order('name');
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json(data || []);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -1361,11 +1433,13 @@ export function buildCrmLeadsRouter(): Router {
 
   r.post('/kviz/api/crm/task-types', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       if (!b.name) { res.status(400).json({ error: 'Укажите название' }); return; }
       const { data, error } = await supabase.from('crm_task_types').insert({
-        branch_id: BRANCH_ID, name: String(b.name).trim(), is_active: true, sort: Number(b.sort ?? 0),
+        branch_id: branchId, name: String(b.name).trim(), is_active: true, sort: Number(b.sort ?? 0),
       }).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json(data);
@@ -1374,6 +1448,8 @@ export function buildCrmLeadsRouter(): Router {
 
   r.patch('/kviz/api/crm/task-types/:id', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       const upd: Record<string, unknown> = {};
@@ -1381,7 +1457,7 @@ export function buildCrmLeadsRouter(): Router {
       if (b.sort      !== undefined) upd.sort      = Number(b.sort);
       if (b.is_active !== undefined) upd.is_active = Boolean(b.is_active);
       const { data, error } = await supabase.from('crm_task_types')
-        .update(upd).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
+        .update(upd).eq('id', req.params.id).eq('branch_id', branchId).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -1389,11 +1465,13 @@ export function buildCrmLeadsRouter(): Router {
 
   r.delete('/kviz/api/crm/task-types/:id', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const { count } = await supabase.from('crm_lead_tasks')
         .select('id', { count: 'exact', head: true }).eq('type_id', req.params.id);
       if (count && count > 0) { res.status(409).json({ error: `Тип используется в ${count} задачах` }); return; }
-      const { error } = await supabase.from('crm_task_types').delete().eq('id', req.params.id).eq('branch_id', BRANCH_ID);
+      const { error } = await supabase.from('crm_task_types').delete().eq('id', req.params.id).eq('branch_id', branchId);
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -1403,11 +1481,13 @@ export function buildCrmLeadsRouter(): Router {
 
   r.get('/kviz/api/crm/lost-reasons', async (req, res) => {
     if (!requireAuth(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const cached = cacheGet<unknown[]>('lost-reasons');
       if (cached) { res.json(cached); return; }
       const { data, error } = await supabase.from('crm_lead_lost_reasons')
-        .select('*').eq('branch_id', BRANCH_ID).order('sort').order('name');
+        .select('*').eq('branch_id', branchId).order('sort').order('name');
       if (error) { res.status(500).json({ error: error.message }); return; }
       cacheSet('lost-reasons', data || []); res.json(data || []);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -1415,11 +1495,13 @@ export function buildCrmLeadsRouter(): Router {
 
   r.post('/kviz/api/crm/lost-reasons', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       if (!b.name) { res.status(400).json({ error: 'Укажите причину' }); return; }
       const { data, error } = await supabase.from('crm_lead_lost_reasons').insert({
-        branch_id: BRANCH_ID, name: String(b.name).trim(), is_active: true, sort: Number(b.sort ?? 0),
+        branch_id: branchId, name: String(b.name).trim(), is_active: true, sort: Number(b.sort ?? 0),
       }).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       cacheInvalidate('lost-reasons'); res.json(data);
@@ -1428,6 +1510,8 @@ export function buildCrmLeadsRouter(): Router {
 
   r.patch('/kviz/api/crm/lost-reasons/:id', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       const upd: Record<string, unknown> = {};
@@ -1435,7 +1519,7 @@ export function buildCrmLeadsRouter(): Router {
       if (b.sort      !== undefined) upd.sort      = Number(b.sort);
       if (b.is_active !== undefined) upd.is_active = Boolean(b.is_active);
       const { data, error } = await supabase.from('crm_lead_lost_reasons')
-        .update(upd).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
+        .update(upd).eq('id', req.params.id).eq('branch_id', branchId).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       cacheInvalidate('lost-reasons'); res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -1443,9 +1527,11 @@ export function buildCrmLeadsRouter(): Router {
 
   r.delete('/kviz/api/crm/lost-reasons/:id', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const { error } = await supabase.from('crm_lead_lost_reasons')
-        .delete().eq('id', req.params.id).eq('branch_id', BRANCH_ID);
+        .delete().eq('id', req.params.id).eq('branch_id', branchId);
       if (error) { res.status(500).json({ error: error.message }); return; }
       cacheInvalidate('lost-reasons'); res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -1455,10 +1541,12 @@ export function buildCrmLeadsRouter(): Router {
 
   r.get('/kviz/api/crm/fitbase-users', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const { data } = await supabase.from('crm_leads')
         .select('fitbase_manager_name,fitbase_manager_id')
-        .eq('branch_id', BRANCH_ID)
+        .eq('branch_id', branchId)
         .not('fitbase_manager_name', 'is', null);
       const seen = new Map<string, number>();
       for (const row of data || []) {
@@ -1520,6 +1608,8 @@ export function buildCrmLeadsRouter(): Router {
   // Recalculate manager_user_id in leads and responsible_user_id in tasks after map changes
   r.post('/kviz/api/crm/fitbase-user-map/recalculate', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const { data: map } = await supabase.from('crm_fitbase_user_map').select('fitbase_user_id,fitbase_full_name,user_id');
       const userByFbId  = new Map<number, string>();
@@ -1531,7 +1621,7 @@ export function buildCrmLeadsRouter(): Router {
       }
 
       const { data: leads } = await supabase.from('crm_leads')
-        .select('id,fitbase_manager_id,fitbase_manager_name').eq('branch_id', BRANCH_ID).eq('origin', 'fitbase');
+        .select('id,fitbase_manager_id,fitbase_manager_name').eq('branch_id', branchId).eq('origin', 'fitbase');
       let leadsUpdated = 0;
       for (const l of leads || []) {
         const lb = l as Record<string, unknown>;
@@ -1542,7 +1632,7 @@ export function buildCrmLeadsRouter(): Router {
       }
 
       const { data: tasks } = await supabase.from('crm_lead_tasks')
-        .select('id,fitbase_responsible').eq('branch_id', BRANCH_ID);
+        .select('id,fitbase_responsible').eq('branch_id', branchId);
       let tasksUpdated = 0;
       for (const t of tasks || []) {
         const tb = t as Record<string, unknown>;
@@ -1562,9 +1652,11 @@ export function buildCrmLeadsRouter(): Router {
 
   r.get('/kviz/api/crm/lead-rules', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const { data, error } = await supabase.from('crm_lead_rules')
-        .select('*').eq('branch_id', BRANCH_ID).order('code');
+        .select('*').eq('branch_id', branchId).order('code');
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json(data || []);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -1572,13 +1664,15 @@ export function buildCrmLeadsRouter(): Router {
 
   r.patch('/kviz/api/crm/lead-rules/:id', async (req, res) => {
     if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       const upd: Record<string, unknown> = {};
       if (b.is_enabled !== undefined) upd.is_enabled = Boolean(b.is_enabled);
       if (b.params     !== undefined) upd.params     = b.params ?? {};
       const { data, error } = await supabase.from('crm_lead_rules')
-        .update(upd).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
+        .update(upd).eq('id', req.params.id).eq('branch_id', branchId).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
