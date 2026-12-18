@@ -13,12 +13,13 @@ import { evalShowIf, type ShowIfCond } from '../core/checklistRules';
 import { emitLive } from '../core/liveBus';
 import type { Request, Response } from 'express';
 import { cacheGet, cacheSet, cacheInvalidate } from '../lib/refCache';
+import { FIRST_BRANCH_ID } from '../core/branch';
 
 async function writeAudit(entity_type: string, entity_id: string, action: string, actor: string, details?: Record<string, unknown>) {
   try { await supabase.from('crm_audit_log').insert({ entity_type, entity_id, action, actor, details: details ?? {} }); } catch {}
 }
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+const BRANCH_ID = FIRST_BRANCH_ID; // ASTANA-ONLY: per-handler replacement pending (Part 3-Б)
 const JOB = 'crm-leads-sync';
 
 function todayUtc5(): string {

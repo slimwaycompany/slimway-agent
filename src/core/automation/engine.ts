@@ -6,8 +6,9 @@ import {
 import { emitLive } from '../liveBus';
 import { runLeadRules } from '../leadRules';
 import { createCard } from '../tasks';
+import { FIRST_BRANCH_ID } from '../branch';
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+const BRANCH_ID = FIRST_BRANCH_ID; // ASTANA-ONLY: automation not yet multi-branch
 const LOG_DAYS   = 30;
 
 const ABONEMENT_TYPES = new Set(['has_active_plan','plan_days_left_lte','plan_sessions_left_lte','plan_ended_days']);

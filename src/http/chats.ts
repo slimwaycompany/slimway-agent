@@ -17,8 +17,9 @@ import { getSession, getSessionWithPerms, requirePerm, can } from './auth';
 import { emitLive } from '../core/liveBus';
 import { normalizePhoneKz } from '../core/phone';
 import { getChannels, setWebhook, sendMessage, getWebhook } from '../core/wazzup/api';
+import { FIRST_BRANCH_ID } from '../core/branch';
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+const BRANCH_ID = FIRST_BRANCH_ID; // ASTANA-ONLY: Wazzup integration is Astana-only
 const TZ = 'Asia/Yekaterinburg';
 const execFileP = promisify(execFile);
 

@@ -3,8 +3,8 @@ import { supabase } from '../db/supabase';
 import { getSessionWithPerms, requirePerm } from './auth';
 import { CONDITION_TYPES } from '../core/automation/conditions';
 import { runAutomation } from '../core/automation/engine';
+import { getActiveBranchId } from '../core/branch';
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
 const VALID_MODES = new Set(['off', 'test', 'live']);
 const VALID_MATCH = new Set(['all', 'any']);
 
@@ -38,9 +38,10 @@ export function buildCrmAutomationRouter(): Router {
   r.get('/kviz/api/crm/automation/settings', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!requirePerm(req, res, 'settings.automation', 'view', session)) return;
+    const branchId = getActiveBranchId(session);
     try {
       const { data } = await supabase.from('crm_settings')
-        .select('key,value').eq('branch_id', BRANCH_ID)
+        .select('key,value').eq('branch_id', branchId)
         .in('key', ['automation.min_plan_price', 'automation.manual_hold_hours', 'freeze.stage_id']);
       const map = new Map((data ?? []).map(r => [r.key as string, r.value as string]));
       res.json({
@@ -54,6 +55,7 @@ export function buildCrmAutomationRouter(): Router {
   r.put('/kviz/api/crm/automation/settings', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!requirePerm(req, res, 'settings.automation', 'edit', session)) return;
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       const pairs: { key: string; value: string }[] = [];
@@ -74,9 +76,9 @@ export function buildCrmAutomationRouter(): Router {
         else pairs.push({ key: 'freeze.stage_id', value: '' });
       }
       for (const { key, value } of pairs) {
-        await supabase.from('crm_settings').upsert({ branch_id: BRANCH_ID, key, value }, { onConflict: 'branch_id,key' });
+        await supabase.from('crm_settings').upsert({ branch_id: branchId, key, value }, { onConflict: 'branch_id,key' });
       }
-      await writeAudit('crm_settings', BRANCH_ID, 'automation.settings.update', session.display_name);
+      await writeAudit('crm_settings', branchId, 'automation.settings.update', session.display_name);
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -86,13 +88,14 @@ export function buildCrmAutomationRouter(): Router {
   r.get('/kviz/api/crm/automation/rules', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!requirePerm(req, res, 'settings.automation', 'view', session)) return;
+    const branchId = getActiveBranchId(session);
     try {
       const [rulesRes, stagesRes, funnelsRes] = await Promise.all([
         supabase.from('crm_automation_rules')
           .select('id,name,target_funnel_id,target_stage_id,source_scope,match,conditions,actions,mode,priority,last_run_at,last_run_stats')
-          .eq('branch_id', BRANCH_ID).order('priority'),
-        supabase.from('crm_funnel_stages').select('id,name,funnel_id,color').eq('branch_id', BRANCH_ID),
-        supabase.from('crm_funnels').select('id,name').eq('branch_id', BRANCH_ID),
+          .eq('branch_id', branchId).order('priority'),
+        supabase.from('crm_funnel_stages').select('id,name,funnel_id,color').eq('branch_id', branchId),
+        supabase.from('crm_funnels').select('id,name').eq('branch_id', branchId),
       ]);
       res.json({
         rules: rulesRes.data ?? [],
@@ -105,13 +108,14 @@ export function buildCrmAutomationRouter(): Router {
   r.post('/kviz/api/crm/automation/rules', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!requirePerm(req, res, 'settings.automation', 'edit', session)) return;
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       if (!b.name || !String(b.name).trim()) { res.status(400).json({ error: 'Укажите название правила' }); return; }
       if (!b.target_funnel_id || !b.target_stage_id) { res.status(400).json({ error: 'Укажите целевой этап' }); return; }
 
       const { data: stage } = await supabase.from('crm_funnel_stages')
-        .select('id,funnel_id').eq('id', b.target_stage_id).eq('branch_id', BRANCH_ID).maybeSingle();
+        .select('id,funnel_id').eq('id', b.target_stage_id).eq('branch_id', branchId).maybeSingle();
       if (!stage || (stage as Record<string, unknown>).funnel_id !== b.target_funnel_id)
         { res.status(400).json({ error: 'Целевой этап не принадлежит выбранной воронке' }); return; }
 
@@ -123,11 +127,11 @@ export function buildCrmAutomationRouter(): Router {
 
       // Max priority + 10
       const { data: maxPri } = await supabase.from('crm_automation_rules')
-        .select('priority').eq('branch_id', BRANCH_ID).order('priority', { ascending: false }).limit(1).maybeSingle();
+        .select('priority').eq('branch_id', branchId).order('priority', { ascending: false }).limit(1).maybeSingle();
       const priority = maxPri ? Number((maxPri as Record<string,unknown>).priority) + 10 : 10;
 
       const { data, error } = await supabase.from('crm_automation_rules').insert({
-        branch_id: BRANCH_ID, name: String(b.name).trim(),
+        branch_id: branchId, name: String(b.name).trim(),
         target_funnel_id: b.target_funnel_id, target_stage_id: b.target_stage_id,
         source_scope: b.source_scope ?? { funnel_ids: [], stage_ids: [] },
         match: b.match, conditions: b.conditions ?? [],
@@ -142,11 +146,12 @@ export function buildCrmAutomationRouter(): Router {
   r.patch('/kviz/api/crm/automation/rules/reorder', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!requirePerm(req, res, 'settings.automation', 'edit', session)) return;
+    const branchId = getActiveBranchId(session);
     try {
       const { ids } = req.body as { ids: string[] };
       if (!Array.isArray(ids)) { res.status(400).json({ error: 'ids должен быть массивом' }); return; }
       for (let i = 0; i < ids.length; i++) {
-        await supabase.from('crm_automation_rules').update({ priority: i * 10 }).eq('id', ids[i]).eq('branch_id', BRANCH_ID);
+        await supabase.from('crm_automation_rules').update({ priority: i * 10 }).eq('id', ids[i]).eq('branch_id', branchId);
       }
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -155,6 +160,7 @@ export function buildCrmAutomationRouter(): Router {
   r.patch('/kviz/api/crm/automation/rules/:id', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!requirePerm(req, res, 'settings.automation', 'edit', session)) return;
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       const upd: Record<string, unknown> = {};
@@ -168,7 +174,7 @@ export function buildCrmAutomationRouter(): Router {
         const funnelId = b.target_funnel_id as string;
         const stageId  = b.target_stage_id as string;
         const { data: stage } = await supabase.from('crm_funnel_stages')
-          .select('id,funnel_id').eq('id', stageId).eq('branch_id', BRANCH_ID).maybeSingle();
+          .select('id,funnel_id').eq('id', stageId).eq('branch_id', branchId).maybeSingle();
         if (!stage || (stage as Record<string,unknown>).funnel_id !== funnelId)
           { res.status(400).json({ error: 'Целевой этап не принадлежит выбранной воронке' }); return; }
         upd.target_funnel_id = funnelId;
@@ -192,7 +198,7 @@ export function buildCrmAutomationRouter(): Router {
 
       if (!Object.keys(upd).length) { res.status(400).json({ error: 'Нечего обновлять' }); return; }
       const { error } = await supabase.from('crm_automation_rules')
-        .update(upd).eq('id', req.params.id).eq('branch_id', BRANCH_ID);
+        .update(upd).eq('id', req.params.id).eq('branch_id', branchId);
       if (error) { res.status(500).json({ error: error.message }); return; }
       await writeAudit('automation_rule', req.params.id, 'update', session.display_name);
       res.json({ ok: true });
@@ -202,9 +208,10 @@ export function buildCrmAutomationRouter(): Router {
   r.delete('/kviz/api/crm/automation/rules/:id', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!requirePerm(req, res, 'settings.automation', 'edit', session)) return;
+    const branchId = getActiveBranchId(session);
     try {
       const { error } = await supabase.from('crm_automation_rules')
-        .delete().eq('id', req.params.id).eq('branch_id', BRANCH_ID);
+        .delete().eq('id', req.params.id).eq('branch_id', branchId);
       if (error) { res.status(500).json({ error: error.message }); return; }
       await writeAudit('automation_rule', req.params.id, 'delete', session.display_name);
       res.json({ ok: true });
@@ -214,9 +221,10 @@ export function buildCrmAutomationRouter(): Router {
   r.post('/kviz/api/crm/automation/rules/:id/preview', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!requirePerm(req, res, 'settings.automation', 'view', session)) return;
+    const branchId = getActiveBranchId(session);
     try {
       const { data: ruleRow } = await supabase.from('crm_automation_rules')
-        .select('target_stage_id,source_scope').eq('id', req.params.id).eq('branch_id', BRANCH_ID).maybeSingle();
+        .select('target_stage_id,source_scope').eq('id', req.params.id).eq('branch_id', branchId).maybeSingle();
       const result = await runAutomation({ ruleId: req.params.id, dry: true });
       const leads = result.previewLeads ?? [];
 
@@ -229,12 +237,12 @@ export function buildCrmAutomationRouter(): Router {
 
         let atQ = supabase.from('crm_leads')
           .select('id', { count: 'exact', head: true })
-          .eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('stage_id', rule.target_stage_id);
+          .eq('branch_id', branchId).eq('is_archived', false).eq('stage_id', rule.target_stage_id);
         if (srcFunnels.length) atQ = atQ.in('funnel_id', srcFunnels);
 
         let ncQ = supabase.from('crm_leads')
           .select('id', { count: 'exact', head: true })
-          .eq('branch_id', BRANCH_ID).eq('is_archived', false).is('client_id', null);
+          .eq('branch_id', branchId).eq('is_archived', false).is('client_id', null);
         if (srcFunnels.length) ncQ = ncQ.in('funnel_id', srcFunnels);
         if (srcStages.length)  ncQ = ncQ.in('stage_id',  srcStages);
 
@@ -261,11 +269,12 @@ export function buildCrmAutomationRouter(): Router {
   r.get('/kviz/api/crm/automation/log', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!requirePerm(req, res, 'settings.automation', 'view', session)) return;
+    const branchId = getActiveBranchId(session);
     try {
       const limit = Math.min(Number(req.query.limit ?? 200), 500);
       let q = supabase.from('crm_automation_log')
         .select('id,rule_id,rule_name,lead_id,lead_title,client_id,action,mode,from_stage_id,from_funnel_id,to_stage_id,to_funnel_id,skip_reason,created_at')
-        .eq('branch_id', BRANCH_ID).order('created_at', { ascending: false }).limit(limit);
+        .eq('branch_id', branchId).order('created_at', { ascending: false }).limit(limit);
       if (req.query.rule_id) q = q.eq('rule_id', String(req.query.rule_id));
       if (req.query.mode)    q = q.eq('mode', String(req.query.mode));
       const { data, error } = await q;
