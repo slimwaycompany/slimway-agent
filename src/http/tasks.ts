@@ -4,8 +4,7 @@ import { getSessionWithPerms, can } from './auth';
 import { emitLive } from '../core/liveBus';
 import { notify } from '../lib/notify';
 import { almatyNow } from '../core/almatyNow';
-
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
 
 // Lazy check: returns true once SQL-165.1 columns exist in staff_cards
 let _sql165: boolean | null = null;
@@ -141,6 +140,7 @@ export function mountTasksRoutes(app: Application): void {
     if (session.role !== 'admin' && !can(session, 'tasks.cards', 'view'))
       return res.status(403).json({ error: 'forbidden' });
 
+    const branchId = getActiveBranchId(session);
     const seeAll = canSeeAll(session);
     const mode = String(req.query.mode ?? 'assigned');
     const q_text = req.query.q ? String(req.query.q) : null;
@@ -159,7 +159,7 @@ export function mountTasksRoutes(app: Application): void {
     const baseSelect = 'id,column_id,title,sort,created_by,assignee_ids,watcher_ids,label_ids,due_at,is_done,done_at,is_archived,client_id,lead_id,source,files,priority';
     let cardQ = supabase.from('staff_cards')
       .select(sql165 ? baseSelect + ',start_at' : baseSelect)
-      .eq('branch_id', BRANCH_ID)
+      .eq('branch_id', branchId)
       .eq('is_archived', false);
     if (sql165) cardQ = (cardQ as any).neq('is_template', true);
 
@@ -194,7 +194,7 @@ export function mountTasksRoutes(app: Application): void {
     }
 
     const baseCountQ = () => supabase.from('staff_cards').select('id', { count: 'exact', head: true })
-      .eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false);
+      .eq('branch_id', branchId).eq('is_archived', false).eq('is_done', false);
     const noTmpl = (q: any) => sql165 ? q.neq('is_template', true) : q;
 
     const [assigned, created, watching, all] = await Promise.all([
@@ -220,6 +220,7 @@ export function mountTasksRoutes(app: Application): void {
     if (session.role !== 'admin' && !can(session, 'tasks.calendar', 'view'))
       return res.status(403).json({ error: 'forbidden' });
 
+    const branchId = getActiveBranchId(session);
     const from = req.query.from ? String(req.query.from) : null;
     const to = req.query.to ? String(req.query.to) : null;
     const mode = String(req.query.mode ?? 'assigned');
@@ -230,7 +231,7 @@ export function mountTasksRoutes(app: Application): void {
 
     let cardQ = supabase.from('staff_cards')
       .select('id,column_id,title,due_at,is_done,priority,assignee_ids,watcher_ids,label_ids,created_by')
-      .eq('branch_id', BRANCH_ID)
+      .eq('branch_id', branchId)
       .eq('is_archived', false)
       .neq('is_template', true)
       .gte('due_at', from)
@@ -256,6 +257,7 @@ export function mountTasksRoutes(app: Application): void {
       return res.status(403).json({ error: 'forbidden' });
     if (!(await checkSQL165())) return res.status(503).json({ error: 'SQL-165.1 не выполнен' });
 
+    const branchId = getActiveBranchId(session);
     const q = req.query.q ? String(req.query.q) : null;
     const column_id = req.query.column_id ? String(req.query.column_id) : null;
     const from = req.query.from ? String(req.query.from) : null;
@@ -266,7 +268,7 @@ export function mountTasksRoutes(app: Application): void {
 
     let cardQ = supabase.from('staff_cards')
       .select('id,column_id,title,priority,assignee_ids,is_done,done_at,archived_at,created_by,label_ids', { count: 'exact' })
-      .eq('branch_id', BRANCH_ID)
+      .eq('branch_id', branchId)
       .eq('is_archived', true)
       .neq('is_template', true);
 
@@ -290,9 +292,10 @@ export function mountTasksRoutes(app: Application): void {
       return res.status(403).json({ error: 'forbidden' });
     if (!(await checkSQL165())) return res.status(503).json({ error: 'SQL-165.1 не выполнен' });
 
+    const branchId = getActiveBranchId(session);
     const { error } = await supabase.from('staff_cards')
       .update({ is_archived: false, archived_at: null })
-      .eq('id', req.params.id).eq('branch_id', BRANCH_ID);
+      .eq('id', req.params.id).eq('branch_id', branchId);
     if (error) return res.status(500).json({ error: error.message });
 
     emitLive({ topic: 'tasks' });
@@ -308,9 +311,10 @@ export function mountTasksRoutes(app: Application): void {
       return res.status(403).json({ error: 'forbidden' });
     if (!(await checkSQL165())) return res.status(503).json({ error: 'SQL-165.1 не выполнен' });
 
+    const branchId = getActiveBranchId(session);
     const { data, error } = await supabase.from('staff_cards')
       .select('id,title,description,label_ids,assignee_ids,template_name')
-      .eq('branch_id', BRANCH_ID)
+      .eq('branch_id', branchId)
       .eq('is_template', true)
       .eq('is_archived', false)
       .order('title');
@@ -344,6 +348,7 @@ export function mountTasksRoutes(app: Application): void {
       return res.status(403).json({ error: 'forbidden' });
     if (!(await checkSQL165())) return res.status(503).json({ error: 'SQL-165.1 не выполнен' });
 
+    const branchId = getActiveBranchId(session);
     const { title, description, label_ids, assignee_ids, template_name } = req.body as Record<string, unknown>;
     if (!title) return res.status(400).json({ error: 'title required' });
 
@@ -359,7 +364,7 @@ export function mountTasksRoutes(app: Application): void {
       watcher_ids: [],
       sort: 0,
       created_by: session.id,
-      branch_id: BRANCH_ID,
+      branch_id: branchId,
       source: 'template',
       is_template: true,
       template_name: (template_name as string | null) ?? null,
@@ -377,13 +382,14 @@ export function mountTasksRoutes(app: Application): void {
       return res.status(403).json({ error: 'forbidden' });
     if (!(await checkSQL165())) return res.status(503).json({ error: 'SQL-165.1 не выполнен' });
 
+    const branchId = getActiveBranchId(session);
     const patch = req.body as Record<string, unknown>;
     const allowed = ['title', 'description', 'label_ids', 'assignee_ids', 'template_name'];
     const safe: Record<string, unknown> = {};
     for (const k of allowed) if (k in patch) safe[k] = patch[k];
 
     const { error } = await supabase.from('staff_cards').update(safe)
-      .eq('id', req.params.id).eq('branch_id', BRANCH_ID).eq('is_template', true);
+      .eq('id', req.params.id).eq('branch_id', branchId).eq('is_template', true);
     if (error) return res.status(500).json({ error: error.message });
 
     emitLive({ topic: 'tasks' });
@@ -397,8 +403,9 @@ export function mountTasksRoutes(app: Application): void {
       return res.status(403).json({ error: 'forbidden' });
     if (!(await checkSQL165())) return res.status(503).json({ error: 'SQL-165.1 не выполнен' });
 
+    const branchId = getActiveBranchId(session);
     const { error } = await supabase.from('staff_cards').delete()
-      .eq('id', req.params.id).eq('branch_id', BRANCH_ID).eq('is_template', true);
+      .eq('id', req.params.id).eq('branch_id', branchId).eq('is_template', true);
     if (error) return res.status(500).json({ error: error.message });
 
     emitLive({ topic: 'tasks' });
@@ -412,8 +419,9 @@ export function mountTasksRoutes(app: Application): void {
       return res.status(403).json({ error: 'forbidden' });
     if (!(await checkSQL165())) return res.status(503).json({ error: 'SQL-165.1 не выполнен' });
 
+    const branchId = getActiveBranchId(session);
     const { data: tmpl, error: tmplErr } = await supabase.from('staff_cards')
-      .select('*').eq('id', req.params.id).eq('is_template', true).eq('branch_id', BRANCH_ID).maybeSingle();
+      .select('*').eq('id', req.params.id).eq('is_template', true).eq('branch_id', branchId).maybeSingle();
     if (tmplErr || !tmpl) return res.status(404).json({ error: 'template not found' });
     const t = tmpl as Record<string, unknown>;
 
@@ -434,7 +442,7 @@ export function mountTasksRoutes(app: Application): void {
       column_id: targetColId,
       title: t.title as string,
       description: t.description as string | null,
-      sort, created_by: session.id, branch_id: BRANCH_ID,
+      sort, created_by: session.id, branch_id: branchId,
       assignee_ids: assignees, watcher_ids: [],
       label_ids: t.label_ids as string[] ?? [],
       source: 'template',
@@ -468,7 +476,8 @@ export function mountTasksRoutes(app: Application): void {
       return res.status(403).json({ error: 'forbidden' });
     if (!(await checkSQL165())) return res.status(503).json({ error: 'SQL-165.1 не выполнен' });
 
-    const { data: card, error } = await supabase.from('staff_cards').select('*').eq('id', req.params.id).eq('branch_id', BRANCH_ID).maybeSingle();
+    const branchId = getActiveBranchId(session);
+    const { data: card, error } = await supabase.from('staff_cards').select('*').eq('id', req.params.id).eq('branch_id', branchId).maybeSingle();
     if (error || !card) return res.status(404).json({ error: 'not found' });
     const c = card as Record<string, unknown>;
 
@@ -484,7 +493,7 @@ export function mountTasksRoutes(app: Application): void {
       label_ids: c.label_ids as string[] ?? [],
       assignee_ids: c.assignee_ids as string[] ?? [],
       watcher_ids: [], sort: 0,
-      created_by: session.id, branch_id: BRANCH_ID,
+      created_by: session.id, branch_id: branchId,
       source: 'template', is_template: true,
       template_name: template_name ?? c.title as string,
     }).select('id').single();
@@ -532,6 +541,7 @@ export function mountTasksRoutes(app: Application): void {
     if (session.role !== 'admin' && !can(session, 'tasks.cards', 'edit'))
       return res.status(403).json({ error: 'forbidden' });
 
+    const branchId = getActiveBranchId(session);
     const { column_id, title, description, assignee_ids, watcher_ids, label_ids, due_at, start_at, client_id, lead_id, priority } =
       req.body as Record<string, unknown>;
 
@@ -544,7 +554,7 @@ export function mountTasksRoutes(app: Application): void {
 
     const insertData: Record<string, unknown> = {
       column_id, title: String(title).trim(), description: description ?? null,
-      sort, created_by: session.id, branch_id: BRANCH_ID,
+      sort, created_by: session.id, branch_id: branchId,
       assignee_ids: (assignee_ids as string[]) ?? [], watcher_ids: (watcher_ids as string[]) ?? [],
       label_ids: (label_ids as string[]) ?? [], due_at: due_at ?? null,
       client_id: client_id ?? null, lead_id: lead_id ?? null, source: 'manual',
@@ -573,9 +583,10 @@ export function mountTasksRoutes(app: Application): void {
     const session = await getSessionWithPerms(req);
     if (!session) return res.status(401).json({ error: 'auth' });
 
+    const branchId = getActiveBranchId(session);
     const { data: card, error } = await supabase.from('staff_cards')
       .select('*')
-      .eq('id', req.params.id).eq('branch_id', BRANCH_ID).maybeSingle();
+      .eq('id', req.params.id).eq('branch_id', branchId).maybeSingle();
     if (error || !card) return res.status(404).json({ error: 'not found' });
 
     const c = card as Record<string, unknown>;
@@ -635,7 +646,8 @@ export function mountTasksRoutes(app: Application): void {
     const session = await getSessionWithPerms(req);
     if (!session) return res.status(401).json({ error: 'auth' });
 
-    const { data: card } = await supabase.from('staff_cards').select('created_by,assignee_ids,watcher_ids,due_at,is_archived').eq('id', req.params.id).eq('branch_id', BRANCH_ID).maybeSingle();
+    const branchId = getActiveBranchId(session);
+    const { data: card } = await supabase.from('staff_cards').select('created_by,assignee_ids,watcher_ids,due_at,is_archived').eq('id', req.params.id).eq('branch_id', branchId).maybeSingle();
     if (!card) return res.status(404).json({ error: 'not found' });
     const c = card as Record<string, unknown>;
     const seeAll = canSeeAll(session);
@@ -702,11 +714,12 @@ export function mountTasksRoutes(app: Application): void {
     const session = await getSessionWithPerms(req);
     if (!session) return res.status(401).json({ error: 'auth' });
 
+    const branchId = getActiveBranchId(session);
     const { column_id, sort } = req.body as { column_id: string; sort: number };
     if (!column_id || sort == null) return res.status(400).json({ error: 'column_id and sort required' });
 
     const { data: before } = await supabase.from('staff_cards').select('column_id,title').eq('id', req.params.id).maybeSingle();
-    const { error } = await supabase.from('staff_cards').update({ column_id, sort }).eq('id', req.params.id).eq('branch_id', BRANCH_ID);
+    const { error } = await supabase.from('staff_cards').update({ column_id, sort }).eq('id', req.params.id).eq('branch_id', branchId);
     if (error) return res.status(500).json({ error: error.message });
 
     if ((before as Record<string, unknown>)?.column_id !== column_id) {
@@ -725,10 +738,11 @@ export function mountTasksRoutes(app: Application): void {
     const session = await getSessionWithPerms(req);
     if (!session) return res.status(401).json({ error: 'auth' });
 
+    const branchId = getActiveBranchId(session);
     const canDelete = session.role === 'admin' || can(session, 'tasks.cards.delete', 'edit');
     if (!canDelete) return res.status(403).json({ error: 'forbidden' });
 
-    const { error } = await supabase.from('staff_cards').update({ is_archived: true, archived_at: new Date().toISOString() }).eq('id', req.params.id).eq('branch_id', BRANCH_ID);
+    const { error } = await supabase.from('staff_cards').update({ is_archived: true, archived_at: new Date().toISOString() }).eq('id', req.params.id).eq('branch_id', branchId);
     if (error) return res.status(500).json({ error: error.message });
 
     await supabase.from('staff_card_events').insert({
@@ -883,9 +897,10 @@ export function mountTasksRoutes(app: Application): void {
   app.get('/kviz/api/tasks/badge', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) return res.status(401).json({ error: 'auth' });
+    const branchId = getActiveBranchId(session);
     const today = todayStr();
     const { count } = await supabase.from('staff_cards').select('id', { count: 'exact', head: true })
-      .eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false).neq('is_template', true)
+      .eq('branch_id', branchId).eq('is_archived', false).eq('is_done', false).neq('is_template', true)
       .contains('assignee_ids', [session.id])
       .or(`due_at.lte.${today},due_at.is.null`);
     res.json({ count: count ?? 0 });
@@ -894,11 +909,12 @@ export function mountTasksRoutes(app: Application): void {
   app.get('/kviz/api/tasks/my-counts', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) return res.status(401).json({ error: 'auth' });
+    const branchId = getActiveBranchId(session);
     const seeAll = canSeeAll(session);
     const today = almatyNow();
     const todayS = `${today.getUTCFullYear()}-${String(today.getUTCMonth() + 1).padStart(2, '0')}-${String(today.getUTCDate()).padStart(2, '0')}`;
     const base = supabase.from('staff_cards').select('id', { count: 'exact', head: true })
-      .eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false).neq('is_template', true);
+      .eq('branch_id', branchId).eq('is_archived', false).eq('is_done', false).neq('is_template', true);
     const [assigned, created, watching, all, overdue] = await Promise.all([
       base.contains('assignee_ids', [session.id]),
       base.eq('created_by', session.id),
@@ -925,7 +941,7 @@ export async function getTasksBadge(userId: string): Promise<number> {
   const today = almatyNow();
   const todayS = `${today.getUTCFullYear()}-${String(today.getUTCMonth() + 1).padStart(2, '0')}-${String(today.getUTCDate()).padStart(2, '0')}`;
   const { count } = await supabase.from('staff_cards').select('id', { count: 'exact', head: true })
-    .eq('branch_id', BRANCH_ID).eq('is_archived', false).eq('is_done', false).neq('is_template', true)
+    .eq('branch_id', FIRST_BRANCH_ID /* ASTANA-ONLY */).eq('is_archived', false).eq('is_done', false).neq('is_template', true)
     .contains('assignee_ids', [userId])
     .lte('due_at', todayS).not('due_at', 'is', null);
   return count ?? 0;

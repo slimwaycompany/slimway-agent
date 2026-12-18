@@ -5,8 +5,8 @@ import { getSessionWithPerms, can, canDo, scopeOfAction, allow, scopeCoversDoc, 
 import { emitLive } from '../core/liveBus';
 import { cashInShift } from './crm';
 import { fillXlsxTemplate, xlsxToPrintHtml, amountInWords } from '../lib/xlsxTemplate';
+import { getActiveBranchId } from '../core/branch';
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
 type Row = Record<string, unknown>;
 
 const TEMPLATES_DIR = path.resolve(process.cwd(), 'templates', 'kassa-docs');
@@ -19,13 +19,13 @@ function tableCheck(err: unknown): string | null {
   return null;
 }
 
-async function writeAudit(entity: string, entityId: string, action: string, by: string) {
-  try { await supabase.from('crm_audit_log').insert({ entity, entity_id: entityId, action, performed_by: by, branch_id: BRANCH_ID }); } catch { /* ignore */ }
+async function writeAudit(entity: string, entityId: string, action: string, by: string, branchId: string) {
+  try { await supabase.from('crm_audit_log').insert({ entity, entity_id: entityId, action, performed_by: by, branch_id: branchId }); } catch { /* ignore */ }
 }
 
 /** Returns the currently open shift for the branch, or null. */
-async function openShift(): Promise<Row | null> {
-  const { data } = await supabase.from('crm_cash_shifts').select('id,status').eq('branch_id', BRANCH_ID).eq('status', 'open').maybeSingle();
+async function openShift(branchId: string): Promise<Row | null> {
+  const { data } = await supabase.from('crm_cash_shifts').select('id,status').eq('branch_id', branchId).eq('status', 'open').maybeSingle();
   return data as Row | null;
 }
 
@@ -51,8 +51,8 @@ function fmtMoney(n: number): string {
 }
 
 /** Build template values map for a cash doc + branch info. */
-async function buildValues(doc: Row): Promise<Record<string, string>> {
-  const { data: branch } = await supabase.from('crm_branches').select('legal_name,bin,city,address,short_code,director_name,chief_accountant_name').eq('id', BRANCH_ID).maybeSingle();
+async function buildValues(doc: Row, branchId: string): Promise<Record<string, string>> {
+  const { data: branch } = await supabase.from('crm_branches').select('legal_name,bin,city,address,short_code,director_name,chief_accountant_name').eq('id', branchId).maybeSingle();
   const br = (branch as Row) ?? {};
   const amount = Number(doc.amount ?? 0);
   const city = String(br.city ?? '');
@@ -90,6 +90,7 @@ export function buildFinanceRouter(): Router {
   r.get('/kviz/api/finance/cash-docs', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(session);
     const kind = String(req.query.kind ?? '');
     const permKey = kind === 'rko' ? 'finance.rko' : kind === 'pko' ? 'finance.pko' : 'finance.rko';
     if (!allow(session, permKey, 'view', permKey, 'view')) {
@@ -106,7 +107,7 @@ export function buildFinanceRouter(): Router {
 
       let query = supabase.from('finance_cash_docs')
         .select('id,kind,number,created_at,amount,person_name,basis,status,posted_by,posted_at,created_by,created_by_id,expense_card_id')
-        .eq('branch_id', BRANCH_ID)
+        .eq('branch_id', branchId)
         .gte('created_at', from + 'T00:00:00+05:00')
         .lte('created_at', to   + 'T23:59:59+05:00')
         .order('created_at', { ascending: false });
@@ -148,8 +149,9 @@ export function buildFinanceRouter(): Router {
   r.get('/kviz/api/finance/cash-docs/:id', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
-      const { data, error } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+      const { data, error } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', branchId).single();
       if (error) {
         { const tce = tableCheck(error); if (tce) { res.status(503).json({ error: tce }); return; } }
         res.status(error.code === 'PGRST116' ? 404 : 500).json({ error: error.message }); return;
@@ -171,6 +173,7 @@ export function buildFinanceRouter(): Router {
   r.post('/kviz/api/finance/cash-docs', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(session);
     const b = req.body as Row;
     const kind = String(b.kind ?? '');
     if (!['rko', 'pko'].includes(kind)) { res.status(400).json({ error: 'kind должен быть rko или pko' }); return; }
@@ -186,12 +189,12 @@ export function buildFinanceRouter(): Router {
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
         const { data: maxRow } = await supabase.from('finance_cash_docs')
-          .select('number').eq('branch_id', BRANCH_ID).eq('kind', kind)
+          .select('number').eq('branch_id', branchId).eq('kind', kind)
           .order('number', { ascending: false }).limit(1).maybeSingle();
         const nextNo = Number((maxRow as Row | null)?.number ?? 0) + 1;
 
         const insert: Row = {
-          branch_id:        BRANCH_ID,
+          branch_id:        branchId,
           kind,
           number:           nextNo,
           status:           'draft',
@@ -216,7 +219,7 @@ export function buildFinanceRouter(): Router {
           res.status(500).json({ error: error.message }); return;
         }
         const doc = data as Row;
-        await writeAudit('finance_cash_doc', String(doc.id), 'created', session.display_name);
+        await writeAudit('finance_cash_doc', String(doc.id), 'created', session.display_name, branchId);
         res.status(201).json({ ...doc, number: fmtNo(Number(doc.number ?? 0)) });
         return;
       } catch (e) { res.status(500).json({ error: String(e) }); return; }
@@ -229,8 +232,9 @@ export function buildFinanceRouter(): Router {
   r.patch('/kviz/api/finance/cash-docs/:id', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
-      const { data: existing, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+      const { data: existing, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', branchId).single();
       if (ge) { res.status(ge.code === 'PGRST116' ? 404 : 500).json({ error: ge.message }); return; }
       const doc = existing as Row;
       const permKey = String(doc.kind) === 'pko' ? 'finance.pko' : 'finance.rko';
@@ -255,7 +259,7 @@ export function buildFinanceRouter(): Router {
 
       const { data: updated, error: ue } = await supabase.from('finance_cash_docs').update(upd).eq('id', req.params.id).select('*').single();
       if (ue) { res.status(500).json({ error: ue.message }); return; }
-      await writeAudit('finance_cash_doc', req.params.id, 'updated', session.display_name);
+      await writeAudit('finance_cash_doc', req.params.id, 'updated', session.display_name, branchId);
       const updDoc = updated as Row;
       res.json({ ...updDoc, number: fmtNo(Number(updDoc.number ?? 0)) });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -266,8 +270,9 @@ export function buildFinanceRouter(): Router {
   r.post('/kviz/api/finance/cash-docs/:id/post', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
-      const { data: existing, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+      const { data: existing, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', branchId).single();
       if (ge) {
         { const tce = tableCheck(ge); if (tce) { res.status(503).json({ error: tce }); return; } }
         res.status(ge.code === 'PGRST116' ? 404 : 500).json({ error: ge.message }); return;
@@ -285,7 +290,7 @@ export function buildFinanceRouter(): Router {
       if (doc.status !== 'draft') { res.status(409).json({ error: 'Провести можно только черновик' }); return; }
 
       // Need open shift
-      const shift = await openShift();
+      const shift = await openShift(branchId);
       if (!shift) { res.status(409).json({ error: 'Нет открытой смены кассы. Откройте смену в Кассе' }); return; }
 
       const amount = Number(doc.amount ?? 0);
@@ -330,7 +335,7 @@ export function buildFinanceRouter(): Router {
       }).eq('id', req.params.id).select('*').single();
       if (ue) { res.status(500).json({ error: ue.message }); return; }
 
-      await writeAudit('finance_cash_doc', req.params.id, 'posted', session.display_name);
+      await writeAudit('finance_cash_doc', req.params.id, 'posted', session.display_name, branchId);
       emitLive({ topic: 'kassa.changed', action: 'POST' });
 
       const updDoc = updated as Row;
@@ -344,8 +349,9 @@ export function buildFinanceRouter(): Router {
   r.post('/kviz/api/finance/cash-docs/:id/unpost', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
-      const { data: existing, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+      const { data: existing, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', branchId).single();
       if (ge) {
         { const tce = tableCheck(ge); if (tce) { res.status(503).json({ error: tce }); return; } }
         res.status(ge.code === 'PGRST116' ? 404 : 500).json({ error: ge.message }); return;
@@ -382,7 +388,7 @@ export function buildFinanceRouter(): Router {
       }
 
       await supabase.from('finance_cash_docs').update({ status: 'deleted', deleted_by: session.display_name, deleted_at: new Date().toISOString() }).eq('id', req.params.id);
-      await writeAudit('finance_cash_doc', req.params.id, 'unposted', session.display_name);
+      await writeAudit('finance_cash_doc', req.params.id, 'unposted', session.display_name, branchId);
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -392,8 +398,9 @@ export function buildFinanceRouter(): Router {
   r.delete('/kviz/api/finance/cash-docs/:id', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
-      const { data: existing, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+      const { data: existing, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', branchId).single();
       if (ge) {
         { const tce = tableCheck(ge); if (tce) { res.status(503).json({ error: tce }); return; } }
         res.status(ge.code === 'PGRST116' ? 404 : 500).json({ error: ge.message }); return;
@@ -412,8 +419,8 @@ export function buildFinanceRouter(): Router {
         res.status(409).json({ error: 'Сначала «Отменить проведение», затем «Удалить»' }); return;
       }
       // Аудит с копией документа
-      try { await supabase.from('crm_audit_log').insert({ entity: 'finance_cash_doc', entity_id: req.params.id, action: 'hard_deleted', performed_by: session.display_name, branch_id: BRANCH_ID, payload: doc }); } catch { /* ignore */ }
-      const { error: de } = await supabase.from('finance_cash_docs').delete().eq('id', req.params.id).eq('branch_id', BRANCH_ID);
+      try { await supabase.from('crm_audit_log').insert({ entity: 'finance_cash_doc', entity_id: req.params.id, action: 'hard_deleted', performed_by: session.display_name, branch_id: branchId, payload: doc }); } catch { /* ignore */ }
+      const { error: de } = await supabase.from('finance_cash_docs').delete().eq('id', req.params.id).eq('branch_id', branchId);
       if (de) { res.status(500).json({ error: de.message }); return; }
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -424,8 +431,9 @@ export function buildFinanceRouter(): Router {
   r.get('/kviz/api/finance/cash-docs/:id/print', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
-      const { data, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', BRANCH_ID).single();
+      const { data, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', branchId).single();
       if (ge) {
         { const tce = tableCheck(ge); if (tce) { res.status(503).json({ error: tce }); return; } }
         res.status(ge.code === 'PGRST116' ? 404 : 500).json({ error: ge.message }); return;
@@ -438,7 +446,7 @@ export function buildFinanceRouter(): Router {
         res.status(403).json({ error: 'Нет прав' }); return;
       }
 
-      const values = await buildValues(doc);
+      const values = await buildValues(doc, branchId);
       const templateFile = path.join(TEMPLATES_DIR, `${kind}.xlsx`);
       const buffer = await fillXlsxTemplate(templateFile, values);
 

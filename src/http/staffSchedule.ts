@@ -1,9 +1,9 @@
 import { Router } from 'express';
 import { supabase } from '../db/supabase';
-import { getSession, requireAdmin } from './auth';
+import { getSession, getSessionWithPerms, requireAdmin } from './auth';
 import { effectiveDay, materialize } from '../core/staffSchedule';
+import { getActiveBranchId } from '../core/branch';
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
 const TZ_MS = 5 * 3600_000;
 
 type CycleCode = '5_2' | '6_1' | '2_2' | '1_2' | '3_1';
@@ -21,9 +21,9 @@ function addDays(iso: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-function audit(action: string, userId: string, by: string, details: unknown) {
+function audit(branchId: string, action: string, userId: string, by: string, details: unknown) {
   supabase.from('crm_audit_log').insert({
-    branch_id: BRANCH_ID, entity: 'staff_schedule', entity_id: userId,
+    branch_id: branchId, entity: 'staff_schedule', entity_id: userId,
     action, changed_by: by, details,
   }).then(null, () => {});
 }
@@ -61,9 +61,11 @@ export function buildStaffScheduleRouter(): Router {
   // ── PUT /staff/:id/schedule/rule — set or update cycle rule ─────────────────
 
   r.put('/kviz/api/staff/:id/schedule/rule', async (req, res) => {
-    if (!requireAdmin(req, res)) return;
-    const s = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin') { res.status(403).json({ error: 'Forbidden' }); return; }
     const userId = req.params.id;
+    const branchId = getActiveBranchId(session);
     const body = req.body as Record<string, unknown>;
 
     const mode = String(body.mode ?? 'cycle');
@@ -106,7 +108,7 @@ export function buildStaffScheduleRouter(): Router {
         .select('id').single();
       if (error) { res.status(500).json({ error: error.message }); return; }
 
-      audit('schedule.rule_set', userId, s.display_name, { rule_id: inserted.id, mode, cycle_code: cycleCode, cycle_start: cycleStart, time_from: timeFrom, time_to: timeTo });
+      audit(branchId, 'schedule.rule_set', userId, session.display_name, { rule_id: inserted.id, mode, cycle_code: cycleCode, cycle_start: cycleStart, time_from: timeFrom, time_to: timeTo });
 
       // Materialize forward
       const today = yekToday();
@@ -121,15 +123,17 @@ export function buildStaffScheduleRouter(): Router {
   // ── DELETE /staff/:id/schedule/rule/:ruleId ──────────────────────────────────
 
   r.delete('/kviz/api/staff/:id/schedule/rule/:ruleId', async (req, res) => {
-    if (!requireAdmin(req, res)) return;
-    const s = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin') { res.status(403).json({ error: 'Forbidden' }); return; }
     const { id: userId, ruleId } = req.params;
+    const branchId = getActiveBranchId(session);
 
     try {
       const { error } = await supabase.from('staff_work_schedules').delete()
         .eq('id', ruleId).eq('user_id', userId);
       if (error) { res.status(500).json({ error: error.message }); return; }
-      audit('schedule.rule_deleted', userId, s.display_name, { rule_id: ruleId });
+      audit(branchId, 'schedule.rule_deleted', userId, session.display_name, { rule_id: ruleId });
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -137,9 +141,11 @@ export function buildStaffScheduleRouter(): Router {
   // ── PUT /staff/:id/schedule/day — set manual day ─────────────────────────────
 
   r.put('/kviz/api/staff/:id/schedule/day', async (req, res) => {
-    if (!requireAdmin(req, res)) return;
-    const s = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin') { res.status(403).json({ error: 'Forbidden' }); return; }
     const userId = req.params.id;
+    const branchId = getActiveBranchId(session);
     const body = req.body as Record<string, unknown>;
 
     const shiftDate = String(body.shift_date ?? '');
@@ -157,10 +163,10 @@ export function buildStaffScheduleRouter(): Router {
       if (!user) { res.status(404).json({ error: 'Сотрудник не найден' }); return; }
 
       const { error } = await supabase.from('staff_schedule_days')
-        .upsert({ user_id: userId, shift_date: shiftDate, is_day_off: isDayOff, time_from: timeFrom, time_to: timeTo, role, edited_by: s.display_name, edited_at: new Date().toISOString() }, { onConflict: 'user_id,shift_date' });
+        .upsert({ user_id: userId, shift_date: shiftDate, is_day_off: isDayOff, time_from: timeFrom, time_to: timeTo, role, edited_by: session.display_name, edited_at: new Date().toISOString() }, { onConflict: 'user_id,shift_date' });
       if (error) { res.status(500).json({ error: error.message }); return; }
 
-      audit('schedule.day_set', userId, s.display_name, { shift_date: shiftDate, is_day_off: isDayOff, time_from: timeFrom, time_to: timeTo });
+      audit(branchId, 'schedule.day_set', userId, session.display_name, { shift_date: shiftDate, is_day_off: isDayOff, time_from: timeFrom, time_to: timeTo });
 
       // Materialize this single day
       materialize({ userId, userName: String(user.display_name), fromDate: shiftDate, toDate: shiftDate })
@@ -173,16 +179,18 @@ export function buildStaffScheduleRouter(): Router {
   // ── DELETE /staff/:id/schedule/day/:date — remove manual override ────────────
 
   r.delete('/kviz/api/staff/:id/schedule/day/:date', async (req, res) => {
-    if (!requireAdmin(req, res)) return;
-    const s = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin') { res.status(403).json({ error: 'Forbidden' }); return; }
     const { id: userId, date: shiftDate } = req.params;
+    const branchId = getActiveBranchId(session);
 
     try {
       const { data: user } = await supabase.from('app_users').select('display_name').eq('id', userId).maybeSingle();
       await supabase.from('staff_schedule_days').delete()
         .eq('user_id', userId).eq('shift_date', shiftDate);
 
-      audit('schedule.day_deleted', userId, s.display_name, { shift_date: shiftDate });
+      audit(branchId, 'schedule.day_deleted', userId, session.display_name, { shift_date: shiftDate });
 
       // Re-materialize from cycle rule
       if (user?.display_name) {
@@ -197,9 +205,11 @@ export function buildStaffScheduleRouter(): Router {
   // ── PUT /staff/:id/schedule/fact — set fact for a day (flexible or manual) ──
 
   r.put('/kviz/api/staff/:id/schedule/fact', async (req, res) => {
-    if (!requireAdmin(req, res)) return;
-    const s = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin') { res.status(403).json({ error: 'Forbidden' }); return; }
     const userId = req.params.id;
+    const branchId = getActiveBranchId(session);
     const body = req.body as Record<string, unknown>;
 
     const shiftDate  = String(body.shift_date ?? '');
@@ -217,7 +227,7 @@ export function buildStaffScheduleRouter(): Router {
 
       const { error } = await supabase.from('control_shift_schedule')
         .upsert({
-          branch_id: BRANCH_ID, shift_date: shiftDate,
+          branch_id: branchId, shift_date: shiftDate,
           user_name: user.display_name, user_id: userId,
           fact_start: factStart, fact_end: factEnd,
           role: role ?? undefined,
@@ -225,7 +235,7 @@ export function buildStaffScheduleRouter(): Router {
         }, { onConflict: 'branch_id,shift_date,user_name', ignoreDuplicates: false });
       if (error) { res.status(500).json({ error: error.message }); return; }
 
-      audit('schedule.fact_set', userId, s.display_name, { shift_date: shiftDate, fact_start: factStart, fact_end: factEnd });
+      audit(branchId, 'schedule.fact_set', userId, session.display_name, { shift_date: shiftDate, fact_start: factStart, fact_end: factEnd });
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -251,8 +261,9 @@ export function buildStaffScheduleRouter(): Router {
   // ── GET /staff-schedule/plan-fact — plan-fact report ─────────────────────────
 
   r.get('/kviz/api/staff-schedule/plan-fact', async (req, res) => {
-    const s = getSession(req);
-    if (!s) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(session);
 
     const from   = String(req.query.from || yekToday());
     const to     = String(req.query.to   || yekToday());
@@ -262,7 +273,7 @@ export function buildStaffScheduleRouter(): Router {
       let q = supabase
         .from('control_shift_schedule')
         .select('shift_date,user_name,user_id,plan_start,plan_end,fact_start,fact_end,role,is_fact,source')
-        .eq('branch_id', BRANCH_ID)
+        .eq('branch_id', branchId)
         .gte('shift_date', from)
         .lte('shift_date', to)
         .order('shift_date')
@@ -379,7 +390,10 @@ export function buildStaffScheduleRouter(): Router {
   // ── POST /staff-schedule/import-legacy — one-time import from non-crm rows ──
 
   r.post('/kviz/api/staff-schedule/import-legacy', async (req, res) => {
-    if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin') { res.status(403).json({ error: 'Forbidden' }); return; }
+    const branchId = getActiveBranchId(session);
 
     try {
       const today = yekToday();
@@ -389,7 +403,7 @@ export function buildStaffScheduleRouter(): Router {
       const { data: legacyRows, error: le } = await supabase
         .from('control_shift_schedule')
         .select('shift_date,user_name,plan_start,plan_end,role,user_id')
-        .eq('branch_id', BRANCH_ID)
+        .eq('branch_id', branchId)
         .neq('source', 'crm')
         .gte('shift_date', daysAgo60)
         .lte('shift_date', today);

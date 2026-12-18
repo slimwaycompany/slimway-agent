@@ -4,8 +4,9 @@ import crypto from 'crypto';
 import { supabase } from '../db/supabase';
 import { getSession, getSessionWithPerms, requirePerm, requireAdmin } from './auth';
 import { postToControlSheet } from '../jobs/controlSheetSync';
+import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+const BRANCH_ID = FIRST_BRANCH_ID; // legacy — exported helpers stay on FIRST_BRANCH_ID
 const COOKIE_NAME = 'sw_device';
 const TZ_MS = 5 * 3600_000;
 
@@ -157,12 +158,14 @@ export function buildCheckinRouter(): Router {
   // ── Trusted devices (admin only) ──────────────────────────────────────────
 
   r.get('/kviz/api/checkin/devices', async (req, res) => {
-    if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    if (!session || session.role !== 'admin') { res.status(403).json({ error: 'Нет прав' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
       const { data, error } = await supabase
         .from('control_trusted_devices')
         .select('id,name,is_active,created_by,created_at,last_seen_at')
-        .eq('branch_id', BRANCH_ID)
+        .eq('branch_id', branchId)
         .order('created_at');
       if (error) { res.status(500).json({ error: error.message }); return; }
       // Mark which is current
@@ -176,8 +179,9 @@ export function buildCheckinRouter(): Router {
 
   // Register this computer as trusted (admin only, sets cookie)
   r.post('/kviz/api/checkin/register', async (req, res) => {
-    if (!requireAdmin(req, res)) return;
-    const s = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session || session.role !== 'admin') { res.status(403).json({ error: 'Нет прав' }); return; }
+    const branchId = getActiveBranchId(session);
     const name = String((req.body as Record<string, unknown>).name ?? '').trim();
     if (!name) { res.status(400).json({ error: 'Введите название компьютера' }); return; }
 
@@ -188,8 +192,8 @@ export function buildCheckinRouter(): Router {
       const { data, error } = await supabase
         .from('control_trusted_devices')
         .insert({
-          branch_id: BRANCH_ID, name, token_hash: tokenHash,
-          is_active: true, created_by: s.display_name,
+          branch_id: branchId, name, token_hash: tokenHash,
+          is_active: true, created_by: session.display_name,
         })
         .select('id')
         .single();
@@ -206,13 +210,15 @@ export function buildCheckinRouter(): Router {
 
   // Deactivate device (admin only)
   r.delete('/kviz/api/checkin/devices/:id', async (req, res) => {
-    if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    if (!session || session.role !== 'admin') { res.status(403).json({ error: 'Нет прав' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
       const { error } = await supabase
         .from('control_trusted_devices')
         .update({ is_active: false })
         .eq('id', req.params.id)
-        .eq('branch_id', BRANCH_ID);
+        .eq('branch_id', branchId);
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -249,8 +255,9 @@ export function buildCheckinRouter(): Router {
   // ── Check-in mark (Пришла / Ушла) ─────────────────────────────────────────
 
   r.post('/kviz/api/checkin/mark', async (req, res) => {
-    const s = getSession(req);
+    const s = await getSessionWithPerms(req);
     if (!s) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(s);
 
     const body = req.body as Record<string, unknown>;
     const type = String(body.type ?? '');
@@ -372,7 +379,7 @@ export function buildCheckinRouter(): Router {
 
       // Write to control_shift_marks
       const markData = {
-        branch_id: BRANCH_ID, shift_date: today, user_name: s.display_name,
+        branch_id: branchId, shift_date: today, user_name: s.display_name,
         marked_at: now, source: 'staff_shifts',
       };
       await supabase.from('control_shift_marks').upsert(markData, { onConflict: 'branch_id,shift_date,user_name', ignoreDuplicates: false });
@@ -387,7 +394,7 @@ export function buildCheckinRouter(): Router {
       const { data: nameMapCfg } = await supabase
         .from('control_settings')
         .select('value')
-        .eq('branch_id', BRANCH_ID)
+        .eq('branch_id', branchId)
         .eq('key', 'staff_name_map')
         .maybeSingle();
       const nameMap = (nameMapCfg?.value ?? {}) as Record<string, string>;

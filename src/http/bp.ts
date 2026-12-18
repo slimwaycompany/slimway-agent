@@ -6,8 +6,8 @@ import { getSessionWithPerms, can, canDo, seeAll, allow, isV3User, scopeOfAction
 import { emitLive } from '../core/liveBus';
 import { notify } from '../lib/notify';
 import { BP_PROCESS_MAP, type BpProcess, type BpStage, bpFileName } from '../core/bpProcesses';
+import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
 type Row = Record<string, unknown>;
@@ -142,10 +142,11 @@ export function buildBpRouter(): Router {
   r.get('/kviz/api/bp/shifts/closed-last', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
       const { data } = await supabase.from('crm_cash_shifts')
         .select('id,number,closing_no,closed_at,expected_cash,counted_cash,closing_doc')
-        .eq('branch_id', BRANCH_ID).eq('status', 'closed')
+        .eq('branch_id', branchId).eq('status', 'closed')
         .order('closed_at', { ascending: false }).limit(7);
       res.json(data ?? []);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -194,6 +195,7 @@ export function buildBpRouter(): Router {
   r.get('/kviz/api/bp/badges', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
       // Count cards where user is approver and card is in a stage needing approval
       const processes = ['checkin', 'z_report', 'shift_accept', 'expense', 'client_statement'];
@@ -209,7 +211,7 @@ export function buildBpRouter(): Router {
         if (!approverStages.length) continue;
         const { count } = await supabase.from('bp_cards')
           .select('id', { count: 'exact', head: true })
-          .eq('process', proc).eq('branch_id', BRANCH_ID)
+          .eq('process', proc).eq('branch_id', branchId)
           .in('stage', approverStages).eq('is_deleted', false);
         result[proc] = count ?? 0;
       }
@@ -228,9 +230,10 @@ export function buildBpRouter(): Router {
     if (!bpViewOfProcess(session, proc)) {
       res.status(403).json({ error: 'Нет прав' }); return;
     }
+    const branchId = getActiveBranchId(session);
     try {
       let q = supabase.from('bp_cards').select('*')
-        .eq('process', proc).eq('branch_id', BRANCH_ID).eq('is_deleted', false)
+        .eq('process', proc).eq('branch_id', branchId).eq('is_deleted', false)
         .order('card_date', { ascending: false }).order('created_at', { ascending: false });
       if (req.query.from)         q = q.gte('card_date', String(req.query.from));
       if (req.query.to)           q = q.lte('card_date', String(req.query.to));
@@ -321,12 +324,13 @@ export function buildBpRouter(): Router {
     if (!can(session, cfg.basePerm, 'edit') && session.role !== 'admin') {
       res.status(403).json({ error: 'Нет прав' }); return;
     }
+    const branchId = getActiveBranchId(session);
     try {
       const today = yekToday();
       const insert: Row = {
         process:         proc,
         stage:           'new',
-        branch_id:       BRANCH_ID,
+        branch_id:       branchId,
         author_user_id:  session.id,
         author_name:     session.display_name,
         subject_user_id: b.subject_user_id ?? session.id,
@@ -435,6 +439,7 @@ export function buildBpRouter(): Router {
   r.post('/kviz/api/bp/cards/:id/move', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
       const { data: card, error: ce } = await supabase.from('bp_cards').select('*').eq('id', req.params.id).single();
       if (ce || !card) { res.status(404).json({ error: 'Карточка не найдена' }); return; }
@@ -589,7 +594,7 @@ export function buildBpRouter(): Router {
 
               // Create new plan for recipient (source='manual' until 'transfer' added to check constraint)
               const { data: newPlan, error: newPlanErr } = await supabase.from('crm_client_plans').insert({
-                branch_id: BRANCH_ID, client_id: recipientId, plan_id: sp.plan_id,
+                branch_id: branchId, client_id: recipientId, plan_id: sp.plan_id,
                 name: String(sp.name ?? ''), sessions_total: sessionsToTransfer, sessions_left: sessionsToTransfer,
                 valid_until: sp.valid_until, source: 'manual',
                 transferred_from_plan_id: planId,
@@ -637,7 +642,7 @@ export function buildBpRouter(): Router {
               const approvedAmount = reqAmount > 0 ? reqAmount : calcAmount;
               const reason = String(cardData.note ?? '').trim() || `Заявление клиента №${req.params.id}`;
               const { data: refReq, error: refErr } = await supabase.from('crm_refund_requests').insert({
-                branch_id: BRANCH_ID, client_id: clientId,
+                branch_id: branchId, client_id: clientId,
                 client_plan_id: clientPlanId,
                 sale_id: saleId,
                 sale_item_id: saleItemId,
@@ -769,6 +774,7 @@ export function buildBpRouter(): Router {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     if (!req.file) { res.status(400).json({ error: 'Файл не прикреплён' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
       const { data: card, error: ce } = await supabase.from('bp_cards').select('*').eq('id', req.params.id).single();
       if (ce || !card) { res.status(404).json({ error: 'Карточка не найдена' }); return; }
@@ -800,7 +806,7 @@ export function buildBpRouter(): Router {
         }
       }
       const existingNames = ((card as Row).files as Row[] ?? []).map(f => String(f.name ?? ''));
-      const { data: branchRow } = await supabase.from('crm_branches').select('short_code').eq('id', BRANCH_ID).maybeSingle();
+      const { data: branchRow } = await supabase.from('crm_branches').select('short_code').eq('id', branchId).maybeSingle();
       const branchCode = String((branchRow as Row | null)?.short_code ?? 'Б');
       const cardData = (card as Row).data as Row ?? {};
       const autoName = bpFileName({
@@ -876,8 +882,9 @@ export function buildBpRouter(): Router {
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const hasAccess = can(session, 'bp.expense', 'view') || can(session, 'bp.expense_approve', 'view') || can(session, 'settings.expense_items', 'view') || session.role === 'admin';
     if (!hasAccess) { res.status(403).json({ error: 'Нет прав' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
-      let q = supabase.from('bp_expense_items').select('id,name,is_active,sort').eq('branch_id', BRANCH_ID).order('sort').order('name');
+      let q = supabase.from('bp_expense_items').select('id,name,is_active,sort').eq('branch_id', branchId).order('sort').order('name');
       if (!req.query.all) q = q.eq('is_active', true);
       const { data, error } = await q;
       if (error) {
@@ -894,12 +901,13 @@ export function buildBpRouter(): Router {
     if (!can(session, 'settings.expense_items', 'edit') && session.role !== 'admin') {
       res.status(403).json({ error: 'Нет прав' }); return;
     }
+    const branchId = getActiveBranchId(session);
     const name = String(req.body.name ?? '').trim();
     if (!name) { res.status(400).json({ error: 'Название обязательно' }); return; }
     try {
-      const { data: last } = await supabase.from('bp_expense_items').select('sort').eq('branch_id', BRANCH_ID).order('sort', { ascending: false }).limit(1).maybeSingle();
+      const { data: last } = await supabase.from('bp_expense_items').select('sort').eq('branch_id', branchId).order('sort', { ascending: false }).limit(1).maybeSingle();
       const sort = Number((last as Row | null)?.sort ?? 0) + 10;
-      const { data, error } = await supabase.from('bp_expense_items').insert({ branch_id: BRANCH_ID, name, sort, is_active: true }).select().single();
+      const { data, error } = await supabase.from('bp_expense_items').insert({ branch_id: branchId, name, sort, is_active: true }).select().single();
       if (error) {
         if (String(error.code) === '42P01') { res.status(503).json({ error: 'Не выполнен SQL-134' }); return; }
         res.status(500).json({ error: error.message }); return;
@@ -914,6 +922,7 @@ export function buildBpRouter(): Router {
     if (!can(session, 'settings.expense_items', 'edit') && session.role !== 'admin') {
       res.status(403).json({ error: 'Нет прав' }); return;
     }
+    const branchId = getActiveBranchId(session);
     const b = req.body as Row;
     const allowed: Row = {};
     if (b.name !== undefined) {
@@ -925,7 +934,7 @@ export function buildBpRouter(): Router {
     if (b.sort !== undefined) allowed.sort = Number(b.sort);
     if (!Object.keys(allowed).length) { res.status(400).json({ error: 'Нечего обновить' }); return; }
     try {
-      const { data, error } = await supabase.from('bp_expense_items').update(allowed).eq('id', req.params.id).eq('branch_id', BRANCH_ID).select().single();
+      const { data, error } = await supabase.from('bp_expense_items').update(allowed).eq('id', req.params.id).eq('branch_id', branchId).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       if (!data) { res.status(404).json({ error: 'Статья не найдена' }); return; }
       res.json(data);
@@ -942,12 +951,13 @@ export function buildBpRouter(): Router {
     if (!can(session, reportPerm, 'view') && session.role !== 'admin') {
       res.status(403).json({ error: 'Нет прав' }); return;
     }
+    const branchId = getActiveBranchId(session);
     try {
       const selectFields = proc === 'checkin'
         ? '*,bp_card_events(kind,from_stage,to_stage,text,user_name,created_at),staff_shifts(started_at,ended_at,status,sheet_synced_end,replacing,comment,role,position_id)'
         : '*,bp_card_events(kind,from_stage,to_stage,text,user_name,created_at)';
       let q = supabase.from('bp_cards').select(selectFields)
-        .eq('process', proc).eq('branch_id', BRANCH_ID)
+        .eq('process', proc).eq('branch_id', branchId)
         .order('card_date', { ascending: false }).order('created_at', { ascending: false });
       if (req.query.from)         q = q.gte('card_date', String(req.query.from));
       if (req.query.to)           q = q.lte('card_date', String(req.query.to));
@@ -977,10 +987,11 @@ export function buildBpRouter(): Router {
   r.post('/kviz/api/bp/z-report/backfill', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session || session.role !== 'admin') { res.status(403).json({ error: 'Только admin' }); return; }
+    const branchId = getActiveBranchId(session);
     try {
       const { data: shifts } = await supabase.from('crm_cash_shifts')
         .select('id,shift_date,opened_by,closed_by,closing_doc')
-        .eq('status', 'closed').eq('branch_id', BRANCH_ID)
+        .eq('status', 'closed').eq('branch_id', branchId)
         .not('closing_no', 'is', null);
       const toProcess = (shifts ?? []) as Row[];
       let created = 0;
@@ -990,7 +1001,7 @@ export function buildBpRouter(): Router {
         if (existing) continue;
         const doc = sh.closing_doc as Row | null;
         await supabase.from('bp_cards').insert({
-          process: 'z_report', stage: 'success', branch_id: BRANCH_ID,
+          process: 'z_report', stage: 'success', branch_id: branchId,
           author_name: String(sh.closed_by ?? sh.opened_by ?? 'Система'),
           subject_name: String(sh.closed_by ?? sh.opened_by ?? 'Система'),
           cash_shift_id: sh.id, card_date: String(sh.shift_date ?? ''),
@@ -1018,7 +1029,7 @@ const BP_STAGE_LABELS_MAP: Record<string, string> = {
 export async function createCheckinCard(shiftId: string, userId: string, userName: string, shiftDate: string): Promise<void> {
   try {
     const { data: card, error } = await supabase.from('bp_cards').insert({
-      process: 'checkin', stage: 'new', branch_id: BRANCH_ID,
+      process: 'checkin', stage: 'new', branch_id: FIRST_BRANCH_ID, // ASTANA-ONLY: called without session context
       author_user_id: userId, author_name: userName,
       subject_user_id: userId, subject_name: userName,
       staff_shift_id: shiftId, card_date: shiftDate,
@@ -1037,7 +1048,7 @@ export async function createCheckinCard(shiftId: string, userId: string, userNam
           const destPath = `checkin/${cardId}/${randomUUID()}.jpg`;
           const { error: upErr } = await supabase.storage.from('bp-files').upload(destPath, srcData, { contentType: 'image/jpeg' });
           if (!upErr) {
-            const { data: branchRow } = await supabase.from('crm_branches').select('short_code').eq('id', BRANCH_ID).maybeSingle();
+            const { data: branchRow } = await supabase.from('crm_branches').select('short_code').eq('id', FIRST_BRANCH_ID /* ASTANA-ONLY */).maybeSingle();
             const branchCode = String((branchRow as Row | null)?.short_code ?? 'Б');
             const autoName = bpFileName({ process: 'checkin', cardDate: shiftDate, subjectName: userName, branchCode, ext: 'jpg', existingNames: [] });
             const fileEntry: Row = {
@@ -1083,7 +1094,7 @@ export async function createZReportCard(
 
     const shiftDate = String(closingDoc.shift_date ?? '');
     const { error } = await supabase.from('bp_cards').insert({
-      process: 'z_report', stage: 'new', branch_id: BRANCH_ID,
+      process: 'z_report', stage: 'new', branch_id: FIRST_BRANCH_ID, // ASTANA-ONLY: called without session context
       author_name: closedBy, subject_name: closedBy,
       author_user_id: closedByUserId ?? null,
       subject_user_id: closedByUserId ?? null,

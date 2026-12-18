@@ -8,8 +8,6 @@ import { getReportSource, visitsInRange } from '../lib/reportData';
 import path from 'path';
 import fs from 'fs';
 
-const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
-
 const YEK_MS = 5 * 3600_000;
 function yekToday() { return new Date(Date.now() + YEK_MS).toISOString().slice(0, 10); }
 
