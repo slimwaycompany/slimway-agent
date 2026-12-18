@@ -115,7 +115,7 @@ export function buildImportantRouter(): Router {
           }
         })(),
 
-        // 3. Open tasks due today or overdue
+        // 3a. Legacy open tasks (crm_lead_tasks) due today or overdue
         (async () => {
           if (!hasTasks) return;
           let q = supabase.from('crm_lead_tasks')
@@ -137,6 +137,38 @@ export function buildImportantRouter(): Router {
               at: dDate,
               overdue: dDate < todayStr,
               link: { section: 'manager', params: { task_id: t.id, lead_id: t.lead_id } },
+            });
+          }
+        })(),
+
+        // 3b. Kanban cards (staff_cards) due today or overdue
+        (async () => {
+          const hasKanban = can(session, 'tasks.cards') || session.role === 'admin';
+          if (!hasKanban) return;
+          let q = supabase.from('staff_cards')
+            .select('id, title, due_at, lead_id, lead_name:crm_leads(title,name)')
+            .eq('branch_id', BRANCH_ID)
+            .eq('is_archived', false)
+            .eq('is_done', false)
+            .not('due_at', 'is', null)
+            .lte('due_at', todayStr)
+            .order('due_at')
+            .limit(50);
+          const kanbanAll = session.role === 'admin';
+          if (!kanbanAll) q = (q as typeof q).contains('assignee_ids', [session.id]);
+
+          const { data: kcards } = await q;
+          for (const k of (kcards || []) as Record<string, unknown>[]) {
+            const dDate = (k.due_at as string).slice(0, 10);
+            const ln = k.lead_name as { title?: string; name?: string } | null;
+            items.push({
+              id: `kcard_${k.id}`,
+              kind: 'task',
+              title: String(k.title || 'Задача'),
+              subtitle: dDate < todayStr ? `Просрочено: ${dDate}` : 'Срок сегодня',
+              at: dDate,
+              overdue: dDate < todayStr,
+              link: { section: 'tasks', params: { card_id: k.id } },
             });
           }
         })(),

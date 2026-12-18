@@ -18,6 +18,7 @@ import { cacheGet, cacheSet, cacheInvalidate } from '../lib/refCache';
 import { notify } from '../lib/notify';
 import { skladStockMap } from './sklad';
 import { createZReportCard } from './bp';
+import { createTaskForBooking } from '../core/tasks';
 import { invalidateReportSourceCache } from '../lib/reportData';
 import { fillXlsxTemplate, xlsxToPrintHtml, amountInWords } from '../lib/xlsxTemplate';
 
@@ -5194,6 +5195,15 @@ export function buildCrmRouter(): Router {
       const reason = b.reason ? String(b.reason) : null;
       const comment = b.comment ? String(b.comment) : null;
       const auditDetail = [reason, comment].filter(Boolean).join(': ');
+      // Create kanban task for the rescheduling reason
+      if (reason && clientId) {
+        await createTaskForBooking({
+          booking_id: req.params.id, client_id: clientId,
+          user_id: session.id, due_date: String(b.date),
+          reason, comment: comment ?? undefined,
+        });
+        emitLive({ topic: 'tasks' });
+      }
       await writeAudit('booking', req.params.id, `move_with_task${auditDetail ? ': ' + auditDetail : ''}`, session.display_name);
       emitLive({ topic: 'schedule', date: origDateActual });
       const newDate = String(b.date);

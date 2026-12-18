@@ -5,6 +5,7 @@ import {
 } from './conditions';
 import { emitLive } from '../liveBus';
 import { runLeadRules } from '../leadRules';
+import { createCard } from '../tasks';
 
 const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
 const LOG_DAYS   = 30;
@@ -514,19 +515,15 @@ async function createRuleTask(rule: AutoRule, lead: LeadRow): Promise<void> {
     .filter('meta->>rule_id', 'eq', rule.id);
   if ((count ?? 0) > 0) return;
 
-  const dueAt = task.due_in_hours > 0 ? new Date(Date.now() + task.due_in_hours * 3600_000).toISOString() : null;
+  const dueAt = task.due_in_hours > 0 ? new Date(Date.now() + task.due_in_hours * 3600_000).toISOString().slice(0, 10) : null;
   let responsible: string | null = null;
   if (task.responsible === 'lead_manager') responsible = lead.manager_user_id;
   else if (task.responsible && !['lead_manager','all_managers'].includes(task.responsible)) responsible = task.responsible;
 
-  const description = '[АВТО] ' + task.text;
-  await supabase.from('crm_lead_tasks').insert({
-    branch_id: BRANCH_ID, lead_id: lead.id, type_id: task.type_id ?? null,
-    description, due_at: dueAt, status: 'open',
-    created_by: null, responsible_user_id: responsible, fitbase_responsible: [],
-  });
+  const title = '[АВТО] ' + task.text;
+  await createCard({ title, source: 'automation', lead_id: lead.id, due_at: dueAt, assignee_ids: responsible ? [responsible] : [], created_by: 'system' });
   await supabase.from('crm_lead_activity').insert({
     branch_id: BRANCH_ID, lead_id: lead.id, kind: 'task',
-    text: description, author: 'Автоматизация', meta: { rule_id: rule.id },
+    text: title, author: 'Автоматизация', meta: { rule_id: rule.id },
   });
 }

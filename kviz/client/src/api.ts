@@ -7,12 +7,14 @@ async function req(path: string, opts?: RequestInit) {
   return r;
 }
 
-export async function apiGet(path: string) {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function apiGet<T = any>(path: string): Promise<T> {
   const r = await req(path);
   return r.json();
 }
 
-export async function apiPost(path: string, body: unknown) {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function apiPost<T = any>(path: string, body: unknown): Promise<T> {
   const r = await req(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -21,7 +23,8 @@ export async function apiPost(path: string, body: unknown) {
   return r.json();
 }
 
-export async function apiPatch(path: string, body: unknown) {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function apiPatch<T = any>(path: string, body: unknown): Promise<T> {
   const r = await req(path, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
@@ -30,7 +33,8 @@ export async function apiPatch(path: string, body: unknown) {
   return r.json();
 }
 
-export async function apiDelete(path: string) {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function apiDelete<T = any>(path: string): Promise<T> {
   const r = await req(path, { method: 'DELETE' });
   return r.json();
 }

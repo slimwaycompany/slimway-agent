@@ -99,7 +99,7 @@ async function buildMyMonth(fitbaseName: string, appUserId: string, month: strin
 
   // Phase 2: all other data in parallel
   const [
-    dimRes, shiftRes, tplRes, tdoneRes, ltaskRes,
+    dimRes, shiftRes, tplRes, tdoneRes, ltaskRes, kcardsRes,
     leadsRes, visitsRes, noShowRes, contractsAll,
     clm, trialSalesRes, histOps,
   ] = await Promise.all([
@@ -119,10 +119,15 @@ async function buildMyMonth(fitbaseName: string, appUserId: string, month: strin
     supabase.from('manager_task_done').select('template_id,task_date,done_by')
       .gte('task_date', mFrom).lte('task_date', mTo),
 
-    // 5. crm_lead_tasks for this user
+    // 5. crm_lead_tasks for this user (legacy)
     supabase.from('crm_lead_tasks')
       .select('id,description,status,due_at,lead_id,crm_leads(id,title,name,surname)')
       .eq('branch_id', BRANCH_ID).eq('responsible_user_id', appUserId).limit(500),
+
+    // 5b. staff_cards (kanban) assigned to this user
+    supabase.from('staff_cards')
+      .select('id,title,is_done,due_at,lead_id,crm_leads(id,title,name,surname)')
+      .eq('branch_id', BRANCH_ID).eq('is_archived', false).contains('assignee_ids', [appUserId]).limit(200),
 
     // 6. fitbase_leads in month (conversion)
     supabase.from('fitbase_leads').select('client_fitbase_id,manager')
@@ -272,7 +277,13 @@ async function buildMyMonth(fitbaseName: string, appUserId: string, month: strin
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const leadTasks = (ltaskRes.data ?? []) as Array<any>;
+  // Merge legacy crm_lead_tasks with kanban staff_cards
+  const kards = ((kcardsRes as { data: Array<any> | null }).data ?? []) as Array<any>;
+  const kanbanNormalized = kards.map((k: any) => ({
+    id: k.id, description: k.title, status: k.is_done ? 'done' : 'open',
+    due_at: k.due_at ?? null, lead_id: k.lead_id, crm_leads: k.crm_leads,
+  }));
+  const leadTasks = [...((ltaskRes.data ?? []) as Array<any>), ...kanbanNormalized];
   const monthLeadsDone  = leadTasks.filter(t => t.status === 'done' && t.due_at && t.due_at.slice(0,7) === month).length;
   const monthLeadsTotal = leadTasks.filter(t => t.due_at && t.due_at.slice(0,7) === month).length;
   const overdueOpen     = leadTasks.filter(t => t.status === 'open' && t.due_at && t.due_at.slice(0,10) < today);

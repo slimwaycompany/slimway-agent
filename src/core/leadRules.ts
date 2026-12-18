@@ -1,4 +1,5 @@
 import { supabase } from '../db/supabase';
+import { createCard } from './tasks';
 
 const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
 
@@ -50,20 +51,15 @@ async function applyRule(
       if (funnel && !((funnel as Record<string, string>).name ?? '').toLowerCase().includes(targetFunnel.toLowerCase())) return;
     }
 
-    const typeId = await getTaskTypeIdByName(String(p.task_type ?? 'Звонок'));
     const dueMinutes = Number(p.due_in_minutes ?? 5);
-    const dueAt = new Date(Date.now() + dueMinutes * 60_000).toISOString();
-    const description = '[АВТО] ' + String(p.text ?? 'Первый контакт');
+    const dueAt = new Date(Date.now() + dueMinutes * 60_000).toISOString().slice(0, 10);
+    const title = '[АВТО] ' + String(p.text ?? 'Первый контакт');
     const managerId = (lead as Record<string, unknown>).manager_user_id as string | null ?? null;
 
-    await supabase.from('crm_lead_tasks').insert({
-      branch_id: BRANCH_ID, lead_id: event.leadId,
-      type_id: typeId, description, due_at: dueAt,
-      status: 'open', created_by: null, responsible_user_id: managerId, fitbase_responsible: [],
-    });
+    await createCard({ title, source: 'automation', lead_id: event.leadId, due_at: dueAt, assignee_ids: managerId ? [managerId] : [], created_by: 'system' });
     await supabase.from('crm_lead_activity').insert({
       branch_id: BRANCH_ID, lead_id: event.leadId,
-      kind: 'task', text: description, author: 'система', meta: { rule_code: rule.code },
+      kind: 'task', text: title, author: 'система', meta: { rule_code: rule.code },
     });
     return;
   }
@@ -95,20 +91,15 @@ async function applyRule(
       .select('id,manager_user_id').eq('id', event.leadId).eq('branch_id', BRANCH_ID).maybeSingle();
     if (!lead) return;
 
-    const typeId = await getTaskTypeIdByName(String(p.task_type ?? 'Звонок'));
     const dueMinutes = Number(p.due_in_minutes ?? 0);
-    const dueAt = dueMinutes > 0 ? new Date(Date.now() + dueMinutes * 60_000).toISOString() : null;
-    const description = '[АВТО] ' + String(p.text ?? 'Задача по этапу');
+    const dueAt = dueMinutes > 0 ? new Date(Date.now() + dueMinutes * 60_000).toISOString().slice(0, 10) : null;
+    const title = '[АВТО] ' + String(p.text ?? 'Задача по этапу');
     const managerId = (lead as Record<string, unknown>).manager_user_id as string | null ?? null;
 
-    await supabase.from('crm_lead_tasks').insert({
-      branch_id: BRANCH_ID, lead_id: event.leadId,
-      type_id: typeId, description, due_at: dueAt,
-      status: 'open', created_by: null, responsible_user_id: managerId, fitbase_responsible: [],
-    });
+    await createCard({ title, source: 'automation', lead_id: event.leadId, due_at: dueAt, assignee_ids: managerId ? [managerId] : [], created_by: 'system' });
     await supabase.from('crm_lead_activity').insert({
       branch_id: BRANCH_ID, lead_id: event.leadId,
-      kind: 'task', text: description, author: 'система',
+      kind: 'task', text: title, author: 'система',
       meta: { rule_code: rule.code, stage_id: event.stageId },
     });
     return;

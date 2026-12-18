@@ -84,6 +84,35 @@ function AvatarList({ people, max = 5 }: { people: { id: string; name: string }[
   );
 }
 
+function TasksWidget() {
+  const [counts, setCounts] = useState<{ assigned: number; created: number; watching: number; overdue: number } | null>(null);
+  const load = useCallback(async () => {
+    const r = await fetch('/kviz/api/tasks/my-counts', { credentials: 'include' });
+    if (r.ok) setCounts(await r.json());
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  const rows: [string, number][] = counts
+    ? [['Назначено мне', counts.assigned], ['Создал', counts.created], ['Слежу', counts.watching], ['Просрочено', counts.overdue]]
+    : [];
+  return (
+    <WidgetCard title="Мои задачи" color="var(--info)">
+      {!counts ? (
+        <div style={{ fontSize: 12, color: 'var(--text-3)' }}>Загрузка…</div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          {rows.map(([label, count]) => (
+            <button key={label} onClick={() => { window.top?.postMessage({ type: 'open-tasks' }, location.origin); }}
+              style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: 'var(--text)', padding: '2px 0', background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left', width: '100%' }}>
+              <span>{label}</span>
+              <span style={{ fontWeight: 700, color: label === 'Просрочено' && count > 0 ? '#EF4444' : 'var(--text-2)' }}>{count}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </WidgetCard>
+  );
+}
+
 export function Widgets({ onScrollToPost }: { onScrollToPost?: (postId: string) => void }) {
   const canBp = usePerm('bp.refunds', 'view') || usePerm('bp.checkin', 'view') || usePerm('bp.z_report', 'view');
   const canEvent = usePerm('feed.event_create', 'edit');
@@ -189,18 +218,8 @@ export function Widgets({ onScrollToPost }: { onScrollToPost?: (postId: string) 
         </WidgetCard>
       )}
 
-      {/* Мои задачи (заглушка) */}
-      <WidgetCard title="Мои задачи" color="var(--info)">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          {[['Делаю', data.tasks.doing], ['Помогаю', data.tasks.helping], ['Поручил', data.tasks.assigned], ['Наблюдаю', data.tasks.watching]].map(([label, count]) => (
-            <div key={label as string} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: 'var(--text)', padding: '2px 0' }}>
-              <span>{label as string}</span>
-              <span style={{ fontWeight: 700, color: 'var(--text-2)' }}>{count as number}</span>
-            </div>
-          ))}
-          <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 2 }}>Скоро: появится с канбаном</div>
-        </div>
-      </WidgetCard>
+      {/* Мои задачи */}
+      <TasksWidget />
 
       {/* Популярное */}
       {data.popular.length > 0 && (

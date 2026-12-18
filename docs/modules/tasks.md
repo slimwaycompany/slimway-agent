@@ -6,10 +6,20 @@
 Один общий канбан задач студии. Механика и вид — как в Trello (образец: `templates/канбан/`, сохранённые страницы доски). Каждый сотрудник видит канбан в режиме постановщик / исполнитель / наблюдатель.
 
 ## Где код
-- Пока нет (ТЗ 130 переписывается под эту логику).
+- **Сервер:** `src/http/tasks.ts` — все `/kviz/api/tasks/*` эндпоинты (колонки, метки, доска, карточки, перемещение, наблюдение, комментарии, чеклисты, бейдж, my-counts, staff).
+- **Core:** `src/core/tasks.ts` — `createCard()`, `createTaskForBooking()`.
+- **Compat:** `src/core/tasksCompat.ts` — `hasOpenTask()`, `openTasksForLead()` — проверяют оба источника (`staff_cards` + `crm_lead_tasks`).
+- **Клиент:** `kviz/client/src/pages/crm/tasks/TasksPage.tsx` — Trello-доска (@dnd-kit/core DnD).
+- **Клиент:** `kviz/client/src/pages/crm/tasks/CardWindow.tsx` — окно карточки (детали, чеклисты, комментарии, наблюдение, архивирование).
+- **Маршрут:** `/kviz/crm/tasks` → `TasksPage` в `App.tsx`.
 
 ## Таблицы
-- Пока нет. Предложение — в «Следующем». SQL-130 в старом виде НЕ выполнять.
+- `staff_board_columns` — колонки доски (sort double, color, wip_limit, is_archived).
+- `staff_card_labels` — метки (color, sort, is_archived).
+- `staff_cards` — карточки (column_id, title, description, priority, sort double, assignee_ids uuid[], watcher_ids uuid[], label_ids uuid[], due_at date, is_done, is_archived, source, branch_id, lead_id, client_id, created_by).
+- `staff_card_checklists` — чеклисты (card_id, title, sort).
+- `staff_card_checklist_items` — пункты чеклиста (checklist_id, title, is_done, sort double).
+- `staff_card_events` — события и комментарии (card_id, kind, body, author_id, author_name, created_at).
 
 ## Ключевые решения
 - **Мобильная версия — сразу в каждой задаче (04.11.2026).**
@@ -63,13 +73,36 @@
 ## Сделано
 <!-- новые записи сверху -->
 
+### 18.12.2026 · task 165 · Канбан задач (полная реализация)
+- **Права:** `tasks.cards` (view/create/edit/status/delete, hasSeeAll), `tasks.cards.delete` (action), `tasks.columns` (настройки), `settings.tasks`. Добавлены в `src/core/permissions.ts`.
+- **API:** `src/http/tasks.ts` — CRUD колонок, меток, карточек, перемещение, наблюдение, комментарии, чеклисты, бейдж, `my-counts` (assigned/created/watching/overdue/all).
+- **Core:** `src/core/tasks.ts` — `createCard()` (вставка, sort = max+65536, уведомления); `createTaskForBooking()`.
+- **Compat:** `src/core/tasksCompat.ts` — `hasOpenTask()` / `openTasksForLead()` проверяют оба источника.
+- **Shell:** вкладка «Задачи» между Касса и БП. Оболочка: `src/http/shell.ts`, `public/shell-app.js` (badge + SSE обновление).
+- **Клиент:** `TasksPage.tsx` — DnD (@dnd-kit/core), 4 режима (assigned/created/watching/all), фильтры по метке/приоритету/сроку, мобильный scroll-snap. `CardWindow.tsx` — детали, чеклисты, комментарии (Ctrl+Enter), наблюдение, приоритет, срок, архивирование.
+- **Маршрут:** `/crm/tasks` в `App.tsx`.
+- **Compat-замена:** `leadRules.ts` и `engine.ts` теперь создают задачи через `createCard()` в `staff_cards`. `loadLeadTasks` в `conditions.ts` читает оба источника. `important.ts` добавляет просроченные kanban-карты в «Важное».
+- **Manager:** `manager.ts` читает `staff_cards` вместе с `crm_lead_tasks`.
+- **Crm:** `move-with-task` вызывает `createTaskForBooking()`.
+- **Feed:** Widgets «Мои задачи» — реальные данные из `/tasks/my-counts`.
+- **Tips:** `tips.ts` — 13 новых записей для канбана.
+
 ## Открытые баги
 - …
 
+## Открытые баги
+- Перетаскивание колонок не реализовано (только карточки).
+- Шаблоны карточек, повторение, вид «Календарь» — не реализованы.
+- Быстрое меню (✎) на карточке — не реализовано.
+
 ## Следующее
-- **16.12.2026 — Сергей, план ТЗ 154–168 (записано, ТЗ не собирать до «собирай»), полностью в `docs/plan-2026-12-16-tz.md`.**
-  - ТЗ 165: канбан по Trello (бывш. 130/146).
-- **10.12.2026 — Сергей:** вкладка «Канбан задач» между «Касса» и «Бизнес-процессы» — сначала заглушка (место под Trello, исходники `templates/канбан`), полный канбан — отдельным ТЗ после ролей и отделов.
+- Настройки задач (вкладка Настройки → Задачи): CRUD колонок и меток с UI.
+- Перетаскивание порядка колонок.
+- Шаблоны карточек и повторение (recurring).
+- Вид «Календарь».
+- Крон `/run/tasks-due` — напоминания и создание повторяющихся карточек.
+- Полный перенос `crm_lead_tasks` → удаление legacy-таблицы (после того как старые правила мигрируют).
+- **Старые черновики (не актуальны после 165):**
 - **ТЗ 130 переписать под эту механику (04.12.2026)** — после «собирай». Схема (черновик):
   - `staff_board_columns` (без board_id): name, color, sort, is_done, is_collapsed_default, is_archived — настраивает admin.
   - `staff_card_labels`: name, color, sort, is_archived — в Настройках.

@@ -221,11 +221,21 @@ export async function loadLeadTasks(leadIds: string[], branchId: string): Promis
   if (!leadIds.length) return new Map();
   const rows: Record<string, unknown>[] = [];
   for (const batch of inBatches(leadIds, 150)) {
-    const batchRows = await fetchAll<Record<string, unknown>>(
-      supabase.from('crm_lead_tasks')
-        .select('lead_id,due_at,status').in('lead_id', batch).eq('branch_id', branchId).order('id'),
-    );
-    rows.push(...batchRows);
+    const [legacyRows, kanbanRows] = await Promise.all([
+      fetchAll<Record<string, unknown>>(
+        supabase.from('crm_lead_tasks')
+          .select('lead_id,due_at,status').in('lead_id', batch).eq('branch_id', branchId).order('id'),
+      ),
+      fetchAll<Record<string, unknown>>(
+        supabase.from('staff_cards')
+          .select('lead_id,due_at,is_done').in('lead_id', batch).eq('branch_id', branchId).eq('is_archived', false).order('id'),
+      ),
+    ]);
+    rows.push(...legacyRows);
+    // normalize kanban cards to LeadTaskRow shape
+    for (const k of kanbanRows) {
+      rows.push({ lead_id: k.lead_id, due_at: k.due_at ?? null, status: k.is_done ? 'done' : 'open' });
+    }
   }
   const m = new Map<string, LeadTaskRow[]>();
   for (const t of rows) {

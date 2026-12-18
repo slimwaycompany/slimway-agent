@@ -135,6 +135,7 @@ const ICONS: Record<string, string> = {
   chats:    `<svg ${_S}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`,
   warehouse: `<svg ${_S}><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 2 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" x2="12" y1="22" y2="12"/></svg>`,
   feed:      `<svg ${_S}><path d="M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8 9h8"/><path d="M8 13h8"/><path d="M8 17h4"/></svg>`,
+  tasks:     `<svg ${_S}><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>`,
   ideas:     `<svg ${_S}><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>`,
   bell:      `<svg ${_S}><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>`,
   important: `<svg ${_S}><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>`,
@@ -492,6 +493,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
       <button class="tab-btn" id="tab-btn-funnel">${ICONS.funnel}<span class="tab-label"> Воронка</span></button>
       <!--CHATS_TAB_BTN-->
       <!--CASHIER_TAB_BTN-->
+      <!--TASKS_TAB_BTN-->
       <!--BP_TAB_BTN-->
       <!--SKLAD_TAB_BTN-->
       <!--KVIZ_TAB_BTN-->
@@ -567,6 +569,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
     </div>
     <!--CHATS_PANE-->
     <!--CASHIER_PANE-->
+    <!--TASKS_PANE-->
     <!--BP_PANE-->
     <!--SKLAD_PANE-->
     <!--KVIZ_PANE-->
@@ -639,6 +642,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
       </button>
       <!--CHATS_CHOICE_BTN-->
       <!--CASHIER_CHOICE_BTN-->
+      <!--TASKS_CHOICE_BTN-->
       <!--BP_CHOICE_BTN-->
       <!--SKLAD_CHOICE_BTN-->
       <!--KVIZ_CHOICE_BTN-->
@@ -848,8 +852,28 @@ export function mountShellRoutes(app: Application): void {
     const summaryBtn = hasSummary ? `<button id="sum-btn" aria-label="Сводка" title="Сводка" style="width:34px;height:34px;border-radius:8px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text-2);flex-shrink:0;transition:background .15s,color .15s" onmouseover="this.style.background='rgba(2,189,182,0.1)';this.style.color='var(--text)'" onmouseout="this.style.background='none';this.style.color='var(--text-2)'">${ICONS.summary}</button>` : '';
     const ideasPane = hasIdeas ? `<div class="pane hidden" id="ideas-pane"></div>` : '';
     const cashierTabBtn    = hasCash ? `<button class="tab-btn" id="tab-btn-cashier">${ICONS.cashier}<span class="tab-label"> Касса</span></button>` : '';
-    const cashierPane      = hasCash ? `<div class="pane hidden" id="cashier-pane"><!--CHATS_CASH_LEFT_BTN--><!--BP_CASH_RIGHT_BTN--></div>` : '';
+    const hasBpEarly = isAdmin || can(session, 'bp.refunds', 'view') || can(session, 'bp.refunds_approve', 'view')
+      || Object.keys(session.access).some(k => k.startsWith('bp.') && Object.values(session.access[k]).some(v => v.scope !== 'none'));
+    const hasSkladEarly = isAdmin || can(session, 'sklad.main', 'view')
+      || Object.keys(session.access).some(k => k.startsWith('sklad.') && Object.values(session.access[k]).some(v => v.scope !== 'none'));
+    const hasTasks = isAdmin || can(session, 'tasks.cards', 'view');
+    const cashRightBtnId   = hasTasks ? 'side-cash-to-tasks' : (hasBpEarly ? 'side-cash-to-bp' : (hasSkladEarly ? 'side-cash-to-sklad' : (KVIZ_TAB_VISIBLE ? 'side-cash-to-kviz' : 'side-cash-to-measure')));
+    const cashRightBtnText = hasTasks ? 'Задачи' : (hasBpEarly ? 'Бизнес-процессы' : (hasSkladEarly ? 'Склад' : (KVIZ_TAB_VISIBLE ? 'Квалификация' : 'Замеры')));
+    const cashRightBadge   = !hasTasks && hasBpEarly ? `<span class="sbadge" id="badge-side-tasks-or-bp">0</span>` : '';
+    const cashierPane      = hasCash ? `<div class="pane hidden" id="cashier-pane"><!--CHATS_CASH_LEFT_BTN--><button class="side-btn" id="${cashRightBtnId}">${cashRightBadge}<span class="side-text">${cashRightBtnText}</span></button></div>` : '';
     const cashierChoiceBtn = hasCash ? `<button class="choice-btn" id="choice-cashier"><span class="choice-icon">${ICONS.cashier}</span><span class="choice-label">Касса</span></button>` : '';
+    const tasksTabBtn      = hasTasks ? `<button class="tab-btn" id="tab-btn-tasks">${ICONS.tasks}<span class="tab-label"> Задачи</span><span class="tbadge" id="badge-tab-tasks">0</span></button>` : '';
+    const tasksBpRight     = hasBpEarly
+      ? `<button class="side-btn" id="side-tasks-to-bp"><span class="sbadge" id="badge-side-bp2">0</span><span class="side-text">Бизнес-процессы</span></button>`
+      : (hasSkladEarly
+          ? `<button class="side-btn" id="side-tasks-to-sklad"><span class="side-text">Склад</span></button>`
+          : (KVIZ_TAB_VISIBLE
+              ? `<button class="side-btn" id="side-tasks-to-kviz"><span class="side-text">Квалификация</span></button>`
+              : `<button class="side-btn" id="side-tasks-to-measure"><span class="side-text">Замеры</span></button>`));
+    const tasksPane        = hasTasks
+      ? `<div class="pane hidden" id="tasks-pane"><button class="side-btn left" id="side-tasks-to-cashier"><span class="side-text">Касса</span></button>${tasksBpRight}</div>`
+      : '';
+    const tasksChoiceBtn   = hasTasks ? `<button class="choice-btn" id="choice-tasks"><span class="cbadge" id="badge-choice-tasks">0</span><span class="choice-icon">${ICONS.tasks}</span><span class="choice-label">Задачи</span></button>` : '';
 
     const hasBp = isAdmin || can(session, 'bp.refunds', 'view') || can(session, 'bp.refunds_approve', 'view')
       || Object.keys(session.access).some(k => k.startsWith('bp.') && Object.values(session.access[k]).some(v => v.scope !== 'none'));
@@ -869,8 +893,10 @@ export function mountShellRoutes(app: Application): void {
       : (KVIZ_TAB_VISIBLE
           ? `<button class="side-btn" id="side-bp-to-kviz"><span class="side-text">Квалификация</span></button>`
           : `<button class="side-btn" id="side-bp-to-measure"><span class="side-text">Замеры</span></button>`);
+    const bpLeftId   = hasTasks ? 'side-bp-to-tasks' : 'side-bp-to-cashier';
+    const bpLeftText = hasTasks ? 'Задачи' : 'Касса';
     const bpPane = hasBp
-      ? `<div class="pane hidden" id="bp-pane"><button class="side-btn left" id="side-bp-to-cashier"><span class="side-text">Касса</span></button>${bpRightBtn}</div>`
+      ? `<div class="pane hidden" id="bp-pane"><button class="side-btn left" id="${bpLeftId}"><span class="side-text">${bpLeftText}</span></button>${bpRightBtn}</div>`
       : '';
     const bpChoiceBtn = hasBp
       ? `<button class="choice-btn" id="choice-bp"><span class="cbadge" id="badge-choice-bp">0</span><span class="choice-icon">${ICONS.bp}</span><span class="choice-label">Бизнес-процессы</span></button>`
@@ -943,7 +969,9 @@ export function mountShellRoutes(app: Application): void {
       .replace('<!--CASHIER_CHOICE_BTN-->', cashierChoiceBtn)
       .replace('<!--CHATS_CASH_LEFT_BTN-->', chatsCashLeft)
       .replace('<!--CHATS_CHOICE_BTN-->',  chatsChoiceBtn)
-      .replace('<!--BP_CASH_RIGHT_BTN-->', bpCashRight)
+      .replace('<!--TASKS_TAB_BTN-->',     tasksTabBtn)
+      .replace('<!--TASKS_PANE-->',        tasksPane)
+      .replace('<!--TASKS_CHOICE_BTN-->',  tasksChoiceBtn)
       .replace('<!--BP_TAB_BTN-->',        bpTabBtn)
       .replace('<!--BP_PANE-->',           bpPane)
       .replace('<!--BP_CHOICE_BTN-->',     bpChoiceBtn)
