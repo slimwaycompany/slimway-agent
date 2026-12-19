@@ -206,6 +206,16 @@
 
 ## Сделано
 <!-- новые записи сверху -->
+### 19.12.2026 · ТЗ 174 · Единая функция опоздания, права на редактирование графика
+
+**`src/core/staffSchedule.ts`:** добавлены `LATE_GRACE_MINUTES = 15` и `computeAttendance({ userId, date })` — единый расчёт пунктуальности из `control_shift_schedule` (план, по `user_id`) и `staff_shifts` (факт); хранимые `late_minutes`/`left_early_minutes` имеют приоритет над пересчётом. Возвращает `AttendanceResult` со статусом `ok|late|absent|day_off|flexible|no_plan`.
+
+**`src/http/checkin.ts`:** использует `computeAttendance` для получения `planStart`/`planEnd`/`planRole`; `lateMinutes` считается в момент отметки через `LATE_GRACE_MINUTES` (старый `getGraceMinutes()`/`control_settings` не используется).
+
+**`src/http/staffSchedule.ts`:** переход с `session.role !== 'admin'` на `canDo(session, 'settings.control_schedule_edit', 'edit')` — прошлые дни проверяют `settings.control_schedule_past`; факт — `settings.control_schedule_fact`. `materialize` — строго `await` с try/catch; при ошибке возвращает `warn`-поле. `PUT rule` всегда закрывает предыдущее активное правило (убрано условие `if (body.replace_active)`).
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`:** `saveRule` теперь вызывает `toast.success`/`toast.error`/`toast.info` (для `warn`); кнопка «Сохранить и применить» обёрнута в `<Tip id="staff_schedule.save">`.
+
 ### 17.12.2026 · ТЗ 160.1 · Хотфикс: «График смен» падает (TDZ + 404)
 
 **`SettingsPage.tsx` `ControlScheduleSection`:** убрана `const ym = calMonth` после IIFE — переменная использовалась внутри IIFE до объявления (TDZ). Заменено прямым использованием `calMonth` в строке `cells.push(...)`. `loadStaff` получил `else setMsg(...)` при не-ok ответе. `loadCalendar` — оба fetch получили `.catch(() => [])`. Роутинг (`src/index.ts` line 775) конфликтов нет: `mountStaffRoutes` (line 768) использует `/api/staff/*`, а `buildStaffScheduleRouter` — `/kviz/api/staff/*`.
@@ -363,6 +373,7 @@
 
 ## Следующее
 - **19.12.2026 — список Сергея (43 пункта), записано, ТЗ не собирать до «собирай».** План и ответы: `docs/plan-2026-12-19-tz.md`.
+  - **Ответы Сергея 19.12:** опоздание: план из графика 160, факт из отметки, допуск 15 мин; control_shift_schedule для расчёта не используем (ТЗ 174).
   - п.43: «Смены: план-факт» (staffSchedule.ts) берёт control_shift_schedule и зашитые 15 мин, отметки staff_shifts не читает — свести с отметкой БП в один расчёт → ТЗ 174. п.5 график смен — назначение времени иногда не срабатывает.
 - **11.12.2026 (Сергей):** контроль менеджеров на время переезда временно отключается (кроны /run/control, /run/control2, /run/probe-control снять в cron-job.org — флаг fitbase.disabled их не глушит, правила читают fitbase_*). Вернуть после перевода правил на crm_*.
 - **02.12.2026 — тред «Фиксы: метки, отметки, аварийное меню» (обсуждаем, ТЗ не собирать до «собирай»; план ТЗ 120–125, вопросы Сергею заданы 02.12).**

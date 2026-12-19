@@ -5142,6 +5142,21 @@ export function buildCrmRouter(): Router {
     if (!requirePerm(req, res, 'schedule.attend', 'edit', session)) return;
     try {
       const b = req.body as Record<string, unknown>;
+      const newStatus = String(b.status ?? '');
+
+      // Guard: confirmed cannot be set from UI
+      if (newStatus === 'confirmed') {
+        res.status(400).json({ error: 'Статус «Подтверждено» не используется' }); return;
+      }
+
+      // Guard: no_show requires session to have started
+      if (newStatus === 'no_show') {
+        const { data: bk } = await supabase.from('crm_bookings').select('starts_at').eq('id', req.params.id).maybeSingle();
+        if (bk && new Date((bk as Record<string,unknown>).starts_at as string).getTime() > Date.now()) {
+          res.status(409).json({ error: 'Сеанс ещё не начался — нельзя поставить неявку до начала' }); return;
+        }
+      }
+
       const { data, error } = await supabase.rpc('crm_booking_set_status', {
         p: { booking_id: req.params.id, status: b.status, by: session.display_name, only_this: Boolean(b.only_this) },
       });

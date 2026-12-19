@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { Request, Response } from 'express';
 import crypto from 'crypto';
 import { supabase } from '../db/supabase';
+import { computeAttendance, LATE_GRACE_MINUTES } from '../core/staffSchedule';
 import { getSession, getSessionWithPerms, requirePerm, requireAdmin } from './auth';
 import { postToControlSheet } from '../jobs/controlSheetSync';
 import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
@@ -296,33 +297,31 @@ export function buildCheckinRouter(): Router {
         photoPath = await uploadPhoto(photoBase64, String(s.id), type);
       }
 
-      // Get schedule for role + late/early calculation
-      const schedule = await getTodaySchedule(s.display_name);
-      const graceMin = await getGraceMinutes();
+      // Get schedule for role + late/early calculation (plan from control_shift_schedule by user_id)
+      const att = await computeAttendance({ userId: String(s.id), date: today });
 
       // Determine role
-      let role: string | null = schedule?.role ?? null;
+      let role: string | null = att.planRole ?? null;
       if (!role && body.role) role = String(body.role).trim() || null;
       if (!role && type === 'in') {
         res.status(400).json({ error: 'Укажите должность для смены', require_role: true }); return;
       }
 
-      // Calculate late/early minutes
+      // Calculate late/early minutes (compare now vs plan_start/plan_end)
       let lateMinutes: number | null = null;
       let leftEarlyMinutes: number | null = null;
 
-      if (type === 'in' && schedule?.start) {
-        // Late = arrived after (plan start + grace); minutes = arrivedAt - planStart
-        const planStart  = new Date(`${today}T${schedule.start}:00+05:00`).getTime();
-        const arrivedAt  = new Date(now).getTime();
-        lateMinutes = arrivedAt > planStart + graceMin * 60_000
-          ? Math.round((arrivedAt - planStart) / 60_000)
+      if (type === 'in' && att.planStart) {
+        const planMs  = new Date(`${today}T${att.planStart}:00+05:00`).getTime();
+        const nowMs   = new Date(now).getTime();
+        lateMinutes = nowMs > planMs + LATE_GRACE_MINUTES * 60_000
+          ? Math.round((nowMs - planMs) / 60_000)
           : 0;
       }
-      if (type === 'out' && schedule?.end) {
-        const scheduledEnd = new Date(`${today}T${schedule.end}:00+05:00`).getTime();
-        const leftAt = new Date(now).getTime();
-        leftEarlyMinutes = leftAt < scheduledEnd ? Math.round((scheduledEnd - leftAt) / 60_000) : 0;
+      if (type === 'out' && att.planEnd) {
+        const planEndMs = new Date(`${today}T${att.planEnd}:00+05:00`).getTime();
+        const leftMs    = new Date(now).getTime();
+        leftEarlyMinutes = leftMs < planEndMs ? Math.round((planEndMs - leftMs) / 60_000) : 0;
       }
 
       // Update or create shift

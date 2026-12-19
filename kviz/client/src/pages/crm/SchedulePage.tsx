@@ -665,6 +665,134 @@ function BookingFormPanel({
   );
 }
 
+// ── NoShowOutcome ─────────────────────────────────────────────────────────────
+
+function NoShowOutcome({ bookingId, clientName, startsAt, onClose, onDone }: {
+  bookingId: string;
+  clientName: string;
+  startsAt: string;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [moveDate, setMoveDate] = useState(todayISO());
+  const [moveTime, setMoveTime] = useState('');
+  const [reason, setReason]     = useState('');
+  const [comment, setComment]   = useState('');
+  const [busy, setBusy]         = useState('');
+  const [reasons, setReasons]   = useState<string[]>(['Болезнь','Командировка/отъезд','Не успевает по времени','Передумал(а)','Не дозвонились','Другое']);
+
+  useEffect(() => {
+    apiJ('GET', '/kviz/api/crm/settings/classes').then(({ ok, data }) => {
+      if (ok) {
+        const r = (data as Record<string,unknown>)['schedule.reschedule_reasons'];
+        if (Array.isArray(r) && r.length) setReasons(r as string[]);
+      }
+    });
+  }, []);
+
+  const timeStr = new Date(startsAt).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Yekaterinburg' });
+  const isFutureDate = moveDate > tomorrowISO();
+  const isMobile = typeof window !== 'undefined' && window.innerWidth <= 640;
+
+  async function doNoShow() {
+    setBusy('no_show');
+    const { ok, data } = await apiJ('POST', `/kviz/api/crm/schedule/bookings/${bookingId}/status`, { status: 'no_show', only_this: false });
+    setBusy('');
+    if (ok) { toast.success('Неявка зафиксирована'); onDone(); } else toast.error((data as { error: string }).error);
+  }
+
+  async function doMove() {
+    if (!moveDate || !moveTime) { toast.error('Укажите дату и время'); return; }
+    setBusy('move');
+    const { ok, data } = await apiJ('POST', `/kviz/api/crm/schedule/bookings/${bookingId}/move`, { date: moveDate, time: moveTime });
+    setBusy('');
+    if (ok) { toast.success('Запись перенесена'); onDone(); } else toast.error((data as { error: string }).error);
+  }
+
+  async function doMoveTask() {
+    if (!moveDate || !moveTime) { toast.error('Укажите дату и время'); return; }
+    if (!reason) { toast.error('Укажите причину'); return; }
+    if (reason === 'Другое' && !comment.trim()) { toast.error('Укажите комментарий'); return; }
+    setBusy('moveTask');
+    const { ok, data } = await apiJ('POST', `/kviz/api/crm/schedule/bookings/${bookingId}/move-with-task`, { date: moveDate, time: moveTime, reason, comment: comment || null });
+    setBusy('');
+    if (ok) { toast.success('Запись перенесена, касание поставлено'); onDone(); } else toast.error((data as { error: string }).error);
+  }
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', zIndex: 320,
+      display: 'flex', alignItems: isMobile ? 'flex-end' : 'center', justifyContent: 'center',
+      padding: isMobile ? 0 : 16 }} onClick={onClose}>
+      <div onClick={e => e.stopPropagation()} style={{
+        background: 'var(--surface,#fff)', borderRadius: isMobile ? '16px 16px 0 0' : 12,
+        padding: 20, width: '100%', maxWidth: 420, boxShadow: '0 20px 60px rgba(0,0,0,.2)',
+        fontFamily: "'Manrope',system-ui,sans-serif",
+        ...(isMobile ? { maxHeight: '90dvh', overflowY: 'auto' as const } : {}),
+      }}>
+        <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 4 }}>Не пришёл</div>
+        <div style={{ fontSize: 12, color: 'var(--text-2,#64748b)', marginBottom: 14 }}>{clientName} · {timeStr}</div>
+
+        {/* Неявка */}
+        <Tip id="schedule.noshow">
+          <button disabled={!!busy} onClick={doNoShow} style={{
+            width: '100%', padding: '9px 12px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 8,
+            background: 'var(--surface,#fff)', fontSize: 13, cursor: 'pointer', textAlign: 'left' as const, marginBottom: 8,
+          }}>
+            <strong>Неявка</strong> — отметить «не пришёл», сессия не списывается
+          </button>
+        </Tip>
+
+        {/* Перенести */}
+        <div style={{ border: '1px solid var(--border,#e2e8f0)', borderRadius: 8, padding: '10px 12px', marginBottom: 12 }}>
+          <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8 }}>Перенести на другое время</div>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 8, flexWrap: 'wrap' as const }}>
+            <div>
+              <label style={SS.lbl}>Дата</label>
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' as const }}>
+                <button onClick={() => setMoveDate(todayISO())} style={{ ...SS.smallBtn, ...(moveDate === todayISO() ? { background: 'var(--primary,#02BDB6)', color: '#fff', borderColor: 'var(--primary,#02BDB6)' } : {}) }}>Сегодня</button>
+                <button onClick={() => setMoveDate(tomorrowISO())} style={{ ...SS.smallBtn, ...(moveDate === tomorrowISO() ? { background: 'var(--primary,#02BDB6)', color: '#fff', borderColor: 'var(--primary,#02BDB6)' } : {}) }}>Завтра</button>
+                <input type="date" value={moveDate} onChange={e => setMoveDate(e.target.value)} style={{ ...SS.inp, margin: 0, width: 130, fontSize: 12 }} />
+              </div>
+            </div>
+            <div>
+              <label style={SS.lbl}>Время</label>
+              <input type="time" value={moveTime} onChange={e => setMoveTime(e.target.value)} style={{ ...SS.inp, margin: 0, width: 100, fontSize: 12 }} />
+            </div>
+          </div>
+          {!isFutureDate ? (
+            <button disabled={!moveDate || !moveTime || !!busy} onClick={doMove}
+              style={{ padding: '6px 14px', border: 'none', borderRadius: 7, background: 'var(--primary,#02BDB6)', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer', opacity: (!moveDate || !moveTime) ? 0.5 : 1 }}>
+              {busy === 'move' ? '...' : 'Перенести'}
+            </button>
+          ) : (
+            <div>
+              <div style={{ marginBottom: 6 }}>
+                <label style={SS.lbl}>Причина</label>
+                <select value={reason} onChange={e => setReason(e.target.value)} style={{ ...SS.inp, margin: 0 }}>
+                  <option value="">— выбрать —</option>
+                  {reasons.map(r => <option key={r} value={r}>{r}</option>)}
+                </select>
+              </div>
+              {reason === 'Другое' && (
+                <div style={{ marginBottom: 6 }}>
+                  <label style={SS.lbl}>Комментарий</label>
+                  <input value={comment} onChange={e => setComment(e.target.value)} style={{ ...SS.inp, margin: 0 }} placeholder="Укажите причину" />
+                </div>
+              )}
+              <button disabled={!moveDate || !moveTime || !reason || (reason === 'Другое' && !comment.trim()) || !!busy} onClick={doMoveTask}
+                style={{ padding: '6px 14px', border: 'none', borderRadius: 7, background: 'var(--accent,#263CD9)', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer', opacity: (!reason) ? 0.5 : 1 }}>
+                {busy === 'moveTask' ? '...' : 'Перенести + задача менеджеру'}
+              </button>
+            </div>
+          )}
+        </div>
+
+        <button onClick={onClose} style={SS.smallBtn}>← Закрыть</button>
+      </div>
+    </div>
+  );
+}
+
 // ── BookingDetailModal ────────────────────────────────────────────────────────
 
 type BookingDetails = {
@@ -709,15 +837,15 @@ function BookingDetailModal({
   const [busy, setBusy]           = useState<string | null>(null);
   const [onlyThis, setOnlyThis]   = useState(false);
   const [showMove, setShowMove]   = useState(false);
-  const [showNoShowPopup, setShowNoShowPopup] = useState(false);
-  const [showMoveWithTask, setShowMoveWithTask] = useState(false);
+  const [showNoShowOutcome, setShowNoShowOutcome] = useState(false);
   const [showCancel, setShowCancel] = useState(false);
   const [showTrainer, setShowTrainer] = useState(false);
   const [showTagPicker, setShowTagPicker] = useState(false);
   const [moveDate, setMoveDate]   = useState(booking.booking_date);
   const [moveTime, setMoveTime]   = useState(bookingSlotTime(booking.starts_at));
-  const [moveTaskDate, setMoveTaskDate] = useState(booking.booking_date);
-  const [moveTaskTime, setMoveTaskTime] = useState(bookingSlotTime(booking.starts_at));
+  const [moveReason, setMoveReason] = useState('');
+  const [moveComment, setMoveComment] = useState('');
+  const [moveReasons, setMoveReasons] = useState<string[]>(['Болезнь','Командировка/отъезд','Не успевает по времени','Передумал(а)','Не дозвонились','Другое']);
   const [cancelReason, setCancelReason] = useState('');
   const [forceEarly, setForceEarly]     = useState(false);
   const [allTags, setAllTags]     = useState<ClientTagData[]>([]);
@@ -731,6 +859,12 @@ function BookingDetailModal({
     fetch('/kviz/api/crm/client-tags', { credentials: 'include' })
       .then(r => r.json()).then((d: ClientTagData[]) => { if (Array.isArray(d)) setAllTags(d.filter(t => !t.only_dietitian && (t as Record<string,unknown>).is_active !== false)); }).catch(() => {});
     fetch('/kviz/api/crm/users', { credentials: 'include' }).then(r => r.json()).then(setUsers).catch(() => {});
+    apiJ('GET', '/kviz/api/crm/settings/classes').then(({ ok, data }) => {
+      if (ok) {
+        const r = (data as Record<string,unknown>)['schedule.reschedule_reasons'];
+        if (Array.isArray(r) && r.length) setMoveReasons(r as string[]);
+      }
+    });
   }, [booking.id]);
 
   async function setStatus(status: string) {
@@ -753,14 +887,6 @@ function BookingDetailModal({
     else toast.error((data as { error: string }).error);
   }
 
-  async function setNoShow() {
-    setBusy('no_show');
-    const { ok, data } = await apiJ('POST', `/kviz/api/crm/schedule/bookings/${booking.id}/status`, { status: 'no_show', only_this: onlyThis });
-    setBusy(null);
-    if (ok) { toast.success('Статус обновлён'); onRefresh(); setShowNoShowPopup(true); }
-    else toast.error((data as { error: string }).error);
-  }
-
   async function doMove() {
     setBusy('move');
     const { ok, data } = await apiJ('POST', `/kviz/api/crm/schedule/bookings/${booking.id}/move`, { date: moveDate, time: moveTime });
@@ -770,8 +896,10 @@ function BookingDetailModal({
   }
 
   async function doMoveWithTask() {
+    if (!moveReason) { toast.error('Укажите причину'); return; }
+    if (moveReason === 'Другое' && !moveComment.trim()) { toast.error('Укажите комментарий'); return; }
     setBusy('moveTask');
-    const { ok, data } = await apiJ('POST', `/kviz/api/crm/schedule/bookings/${booking.id}/move-with-task`, { date: moveTaskDate, time: moveTaskTime });
+    const { ok, data } = await apiJ('POST', `/kviz/api/crm/schedule/bookings/${booking.id}/move-with-task`, { date: moveDate, time: moveTime, reason: moveReason, comment: moveComment || null });
     setBusy(null);
     if (ok) { toast.success('Запись перенесена, касание поставлено'); onDone(true); }
     else toast.error((data as { error: string }).error);
@@ -790,6 +918,8 @@ function BookingDetailModal({
 
   const isCancelled = ['cancelled', 'late_cancel'].includes(booking.status);
   const isAttended  = ['attended', 'no_show'].includes(booking.status);
+  // «Не пришёл» only active after session has started (UTC+5)
+  const isStarted = new Date(booking.starts_at).getTime() <= Date.now();
 
   const statusColors: Record<string, string> = {
     booked: '#94a3b8', confirmed: '#3b82f6', attended: '#22c55e',
@@ -973,23 +1103,17 @@ function BookingDetailModal({
         )}
         {canAttend && !isCancelled && (
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
-            {!isAttended && booking.status !== 'confirmed' && (
-              <Tip id="schedule.status.confirmed"><button style={{ ...SS.smallBtn }} disabled={!!busy} onClick={() => setStatus('confirmed')}>Подтверждено</button></Tip>
-            )}
             {!isAttended && (
               <Tip id="schedule.status.attended"><button style={{ ...SS.smallBtn, background: 'var(--success,#22c55e)', color: '#fff' }} disabled={!!busy} onClick={() => setStatus('attended')}>Пришёл</button></Tip>
             )}
             {!isAttended && (
-              <Tip id="schedule.noshow"><button style={{ ...SS.smallBtn, background: 'var(--danger,#ef4444)', color: '#fff' }} disabled={!!busy} onClick={setNoShow}>Не пришёл</button></Tip>
+              <Tip id="schedule.noshow"><button style={{ ...SS.smallBtn, background: 'var(--danger,#ef4444)', color: '#fff' }} disabled={!!busy || !isStarted} title={!isStarted ? 'Доступно после начала сеанса' : ''} onClick={() => setShowNoShowOutcome(true)}>Не пришёл</button></Tip>
             )}
             {isAttended && (
               <Tip id="schedule.status.booked_return"><button style={SS.smallBtn} disabled={!!busy} onClick={() => setStatus('booked')}>Вернуть в «Записан»</button></Tip>
             )}
             {canBook && !isAttended && !isCancelled && (
-              <Tip id="schedule.transfer"><button style={SS.smallBtn} onClick={() => { setShowMove(!showMove); setShowMoveWithTask(false); }}>Перенести</button></Tip>
-            )}
-            {canRescheduleTask && !isAttended && !isCancelled && (
-              <button style={{ ...SS.smallBtn, fontSize: 12 }} onClick={() => { setShowMoveWithTask(!showMoveWithTask); setShowMove(false); }}>Перенести + задача</button>
+              <Tip id="schedule.transfer"><button style={SS.smallBtn} onClick={() => { setShowMove(!showMove); setMoveReason(''); setMoveComment(''); }}>Перенести</button></Tip>
             )}
             {canBook && !isCancelled && (
               <div style={{ position: 'relative', display: 'inline-block' }}>
@@ -1043,55 +1167,44 @@ function BookingDetailModal({
           </div>
         )}
 
-        {/* Move panel */}
+        {/* Move panel — smart: today/tomorrow → /move, future + task right → /move-with-task */}
         {showMove && canBook && !isCancelled && !isAttended && (
-          <div style={{ marginBottom: 10, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-            <div>
-              <label style={SS.lbl}>Дата</label>
-              <input type="date" style={SS.inp} value={moveDate} onChange={e => setMoveDate(e.target.value)}
-                {...(!canRescheduleFuture ? { min: todayISO(), max: tomorrowISO() } : {})} />
+          <div style={{ marginBottom: 10, padding: '10px 12px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 8 }}>
+              <div>
+                <label style={SS.lbl}>Дата</label>
+                <input type="date" style={SS.inp} value={moveDate} onChange={e => { setMoveDate(e.target.value); setMoveReason(''); setMoveComment(''); }}
+                  {...(!canRescheduleFuture && !canRescheduleTask ? { min: todayISO(), max: tomorrowISO() } : { min: todayISO() })} />
+              </div>
+              <div>
+                <label style={SS.lbl}>Время</label>
+                <input type="time" step={60} style={SS.inp} value={moveTime} onChange={e => setMoveTime(e.target.value)} />
+              </div>
             </div>
-            <div>
-              <label style={SS.lbl}>Время</label>
-              <input type="time" step={60} style={SS.inp} value={moveTime} onChange={e => setMoveTime(e.target.value)} />
-            </div>
-            <button style={{ ...SS.smallBtn, background: 'var(--primary,#02BDB6)', color: '#fff' }} disabled={busy === 'move'} onClick={doMove}>
-              {busy === 'move' ? '…' : 'Перенести'}
-            </button>
-          </div>
-        )}
-
-        {/* Move-with-task panel */}
-        {showMoveWithTask && canRescheduleTask && !isCancelled && !isAttended && (
-          <div style={{ marginBottom: 10, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-            <div>
-              <label style={SS.lbl}>Дата</label>
-              <input type="date" style={SS.inp} value={moveTaskDate} onChange={e => setMoveTaskDate(e.target.value)} min={tomorrowISO()} />
-            </div>
-            <div>
-              <label style={SS.lbl}>Время</label>
-              <input type="time" step={60} style={SS.inp} value={moveTaskTime} onChange={e => setMoveTaskTime(e.target.value)} />
-            </div>
-            <button style={{ ...SS.smallBtn, background: 'var(--accent,#263CD9)', color: '#fff' }} disabled={busy === 'moveTask'} onClick={doMoveWithTask}>
-              {busy === 'moveTask' ? '…' : 'Перенести + задача'}
-            </button>
-          </div>
-        )}
-
-        {/* No-show popup */}
-        {showNoShowPopup && (
-          <div style={{ marginBottom: 10, padding: '12px 14px', background: 'var(--surface-2,#f8fafc)', borderRadius: 10, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontWeight: 600, fontSize: 14 }}>Клиент не пришёл. Что делать?</div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <button style={{ ...SS.smallBtn, background: 'var(--success,#22c55e)', color: '#fff' }} disabled={!!busy} onClick={() => { setShowNoShowPopup(false); setStatus('attended'); }}>Пришёл</button>
-              {canBook && (
-                <button style={SS.smallBtn} onClick={() => { setShowNoShowPopup(false); setShowMove(true); }}>Перенести</button>
-              )}
-              {canRescheduleTask && (
-                <button style={{ ...SS.smallBtn, fontSize: 12 }} onClick={() => { setShowNoShowPopup(false); setShowMoveWithTask(true); }}>Перенести + задача</button>
-              )}
-              <button style={SS.smallBtn} onClick={() => setShowNoShowPopup(false)}>Закрыть</button>
-            </div>
+            {moveDate > tomorrowISO() && canRescheduleTask ? (
+              <div>
+                <div style={{ marginBottom: 6 }}>
+                  <label style={SS.lbl}>Причина</label>
+                  <select value={moveReason} onChange={e => setMoveReason(e.target.value)} style={{ ...SS.inp, margin: 0 }}>
+                    <option value="">— выбрать —</option>
+                    {moveReasons.map(r => <option key={r} value={r}>{r}</option>)}
+                  </select>
+                </div>
+                {moveReason === 'Другое' && (
+                  <div style={{ marginBottom: 6 }}>
+                    <label style={SS.lbl}>Комментарий</label>
+                    <input value={moveComment} onChange={e => setMoveComment(e.target.value)} style={{ ...SS.inp, margin: 0 }} placeholder="Укажите причину" />
+                  </div>
+                )}
+                <button style={{ ...SS.smallBtn, background: 'var(--accent,#263CD9)', color: '#fff' }} disabled={busy === 'moveTask' || !moveReason} onClick={doMoveWithTask}>
+                  {busy === 'moveTask' ? '…' : 'Перенести + задача'}
+                </button>
+              </div>
+            ) : (
+              <button style={{ ...SS.smallBtn, background: 'var(--primary,#02BDB6)', color: '#fff' }} disabled={busy === 'move'} onClick={doMove}>
+                {busy === 'move' ? '…' : 'Перенести'}
+              </button>
+            )}
           </div>
         )}
 
@@ -1105,6 +1218,15 @@ function BookingDetailModal({
             onClick={() => { onClose(); onOpenClientLead(booking.client_id); }}>Заявка в воронке</button>
         </div>
       </div>
+      {showNoShowOutcome && (
+        <NoShowOutcome
+          bookingId={booking.id}
+          clientName={booking.client?.full_name ?? '—'}
+          startsAt={booking.starts_at}
+          onClose={() => setShowNoShowOutcome(false)}
+          onDone={() => { setShowNoShowOutcome(false); onDone(true); }}
+        />
+      )}
     </div>
   );
 }
@@ -1261,13 +1383,8 @@ export default function SchedulePage() {
   const [noshowOpen, setNoshowOpen]       = useState(false);
   const [noshowMinimized, setNoshowMinimized] = useState(false);
   const [noshowBusy, setNoshowBusy]       = useState<Record<string, string>>({});
-  // second-level modal for «Не пришёл»
-  const [noshowAction, setNoshowAction]   = useState<OverdueBooking | null>(null);
-  const [noshowMoveDate, setNoshowMoveDate] = useState('');
-  const [noshowMoveTime, setNoshowMoveTime] = useState('');
-  const [rescheduleReasons, setRescheduleReasons] = useState<string[]>(['Болезнь','Командировка/отъезд','Не успевает по времени','Передумал(а)','Не дозвонились','Другое']);
-  const [noshowReason, setNoshowReason]   = useState('');
-  const [noshowComment, setNoshowComment] = useState('');
+  // second-level modal for «Не пришёл» — uses NoShowOutcome component
+  const [noshowOutcomeBooking, setNoshowOutcomeBooking] = useState<OverdueBooking | null>(null);
 
   async function loadOverdueBookings() {
     const { ok, data } = await apiJ('GET', '/kviz/api/crm/schedule/overdue-bookings');
@@ -1290,44 +1407,8 @@ export default function SchedulePage() {
     }
   }
 
-  async function noshowMove(booking: OverdueBooking) {
-    if (!noshowMoveDate || !noshowMoveTime) { toast.error('Укажите дату и время'); return; }
-    setNoshowBusy(p => ({ ...p, [booking.group_id]: 'move' }));
-    const { ok, data } = await apiJ('POST', `/kviz/api/crm/schedule/bookings/${booking.id}/move`, { date: noshowMoveDate, time: noshowMoveTime });
-    setNoshowBusy(p => { const n = { ...p }; delete n[booking.group_id]; return n; });
-    if (ok) {
-      setOverdueBookings(prev => prev.filter(b => b.group_id !== booking.group_id));
-      setNoshowAction(null);
-      loadDay(date);
-    } else {
-      toast.error((data as { error: string }).error || 'Ошибка');
-    }
-  }
-
-  async function noshowMoveWithTask(booking: OverdueBooking) {
-    if (!noshowMoveDate || !noshowMoveTime) { toast.error('Укажите дату и время'); return; }
-    if (!noshowReason) { toast.error('Укажите причину'); return; }
-    if (noshowReason === 'Другое' && !noshowComment.trim()) { toast.error('Укажите комментарий'); return; }
-    setNoshowBusy(p => ({ ...p, [booking.group_id]: 'moveTask' }));
-    const { ok, data } = await apiJ('POST', `/kviz/api/crm/schedule/bookings/${booking.id}/move-with-task`, { date: noshowMoveDate, time: noshowMoveTime, reason: noshowReason, comment: noshowComment || null });
-    setNoshowBusy(p => { const n = { ...p }; delete n[booking.group_id]; return n; });
-    if (ok) {
-      setOverdueBookings(prev => prev.filter(b => b.group_id !== booking.group_id));
-      setNoshowAction(null);
-      loadDay(date);
-    } else {
-      toast.error((data as { error: string }).error || 'Ошибка');
-    }
-  }
-
-  // Load reschedule reasons and trigger popup on mount
+  // Trigger overdue popup on mount
   useEffect(() => {
-    apiJ('GET', '/kviz/api/crm/settings/classes').then(({ ok, data }) => {
-      if (ok) {
-        const reasons = (data as Record<string,unknown>)['schedule.reschedule_reasons'];
-        if (Array.isArray(reasons) && reasons.length) setRescheduleReasons(reasons as string[]);
-      }
-    });
     loadOverdueBookings();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1910,19 +1991,7 @@ export default function SchedulePage() {
                                       <ContextMenu.Item style={SS.cmItem} onSelect={() => openDietReport(b.client_id)}>Отчёт диетолога</ContextMenu.Item>
                                       <ContextMenu.Item style={SS.cmItem} onSelect={() => openClientLead(b.client_id)}>Заявка в воронке</ContextMenu.Item>
                                       <ContextMenu.Separator style={{ height: 1, background: 'var(--border,#e2e8f0)', margin: '4px 0' }} />
-                                      <ContextMenu.Sub>
-                                        <ContextMenu.SubTrigger style={SS.cmItem}>Изменить статус ▸</ContextMenu.SubTrigger>
-                                        <ContextMenu.Portal>
-                                          <ContextMenu.SubContent style={{ background: 'var(--surface,#fff)', border: '1px solid var(--border,#e2e8f0)', borderRadius: 8, padding: 4, minWidth: 160, boxShadow: '0 4px 16px rgba(0,0,0,.12)', zIndex: 2001, fontFamily: "'Manrope',system-ui,sans-serif", fontSize: 13, color: 'var(--text,#1a202c)' }}>
-                                            {(['booked','confirmed','attended','no_show','late_cancel'] as const).map(s => (
-                                              <ContextMenu.Item key={s} style={{ ...SS.cmItem, fontWeight: b.status === s ? 700 : 400 }} onSelect={async () => {
-                                                const { ok, data: d } = await apiJ('POST', `/kviz/api/crm/schedule/bookings/${b.id}/status`, { status: s, only_this: false });
-                                                if (ok) loadDay(date); else toast.error((d as { error: string }).error);
-                                              }}>{STATUS_LABEL[s]}</ContextMenu.Item>
-                                            ))}
-                                          </ContextMenu.SubContent>
-                                        </ContextMenu.Portal>
-                                      </ContextMenu.Sub>
+                                      <ContextMenu.Item style={SS.cmItem} onSelect={() => setDetail(b)}>Открыть запись</ContextMenu.Item>
                                     </ContextMenu.Content>
                                   </ContextMenu.Portal>
                                 </ContextMenu.Root>
@@ -2088,7 +2157,7 @@ export default function SchedulePage() {
                       style={{ padding: '5px 12px', border: 'none', borderRadius: 7, background: busy === 'attended' ? '#ccc' : '#22c55e', color: '#fff', fontSize: 12, fontWeight: 700, cursor: busy ? 'default' : 'pointer' }}>
                       {busy === 'attended' ? '...' : 'Пришёл'}
                     </button>
-                    <button disabled={!!busy} onClick={() => { setNoshowAction(bk); setNoshowMoveDate(todayISO()); setNoshowMoveTime(''); setNoshowReason(''); setNoshowComment(''); }}
+                    <button disabled={!!busy} onClick={() => setNoshowOutcomeBooking(bk)}
                       style={{ padding: '5px 12px', border: 'none', borderRadius: 7, background: busy === 'no_show' ? '#ccc' : '#ef4444', color: '#fff', fontSize: 12, fontWeight: 700, cursor: busy ? 'default' : 'pointer' }}>
                       {busy === 'no_show' ? '...' : 'Не пришёл'}
                     </button>
@@ -2103,71 +2172,15 @@ export default function SchedulePage() {
         </div>
       )}
 
-      {/* ── Noshow action modal (second level) ── */}
-      {noshowAction && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', zIndex: 320, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-          <div onClick={e => e.stopPropagation()} style={{ background: 'var(--surface,#fff)', borderRadius: 12, padding: 20, width: '100%', maxWidth: 420, fontFamily: "'Manrope',system-ui,sans-serif", boxShadow: '0 20px 60px rgba(0,0,0,.2)' }}>
-            <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 4 }}>Не пришёл</div>
-            <div style={{ fontSize: 12, color: 'var(--text-2,#64748b)', marginBottom: 14 }}>
-              {noshowAction.crm_clients?.full_name ?? '—'} · {new Date(noshowAction.starts_at).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Yekaterinburg' })}
-            </div>
-
-            {/* Option A: Mark no_show */}
-            <button disabled={!!noshowBusy[noshowAction.group_id]} onClick={async () => { await noshowSetStatus(noshowAction, 'no_show'); setNoshowAction(null); }}
-              style={{ width: '100%', padding: '9px 12px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 8, background: 'var(--surface,#fff)', fontSize: 13, cursor: 'pointer', textAlign: 'left' as const, marginBottom: 8 }}>
-              <strong>Неявка</strong> — отметить как «не пришёл»
-            </button>
-
-            {/* Option B: Move (today/tomorrow) */}
-            <div style={{ border: '1px solid var(--border,#e2e8f0)', borderRadius: 8, padding: '10px 12px', marginBottom: 8 }}>
-              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8 }}>Перенести на другое время</div>
-              <div style={{ display: 'flex', gap: 8, marginBottom: 8, flexWrap: 'wrap' as const }}>
-                <div>
-                  <label style={SS.lbl}>Дата</label>
-                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' as const }}>
-                    <button onClick={() => setNoshowMoveDate(todayISO())} style={{ ...SS.smallBtn, ...(noshowMoveDate === todayISO() ? { background: 'var(--primary,#02BDB6)', color: '#fff', borderColor: 'var(--primary,#02BDB6)' } : {}) }}>Сегодня</button>
-                    <button onClick={() => setNoshowMoveDate(tomorrowISO())} style={{ ...SS.smallBtn, ...(noshowMoveDate === tomorrowISO() ? { background: 'var(--primary,#02BDB6)', color: '#fff', borderColor: 'var(--primary,#02BDB6)' } : {}) }}>Завтра</button>
-                    <input type="date" value={noshowMoveDate} onChange={e => setNoshowMoveDate(e.target.value)} style={{ ...SS.inp, margin: 0, width: 130, fontSize: 12 }} />
-                  </div>
-                </div>
-                <div>
-                  <label style={SS.lbl}>Время</label>
-                  <input type="time" value={noshowMoveTime} onChange={e => setNoshowMoveTime(e.target.value)} style={{ ...SS.inp, margin: 0, width: 100, fontSize: 12 }} />
-                </div>
-              </div>
-              <button disabled={!noshowMoveDate || !noshowMoveTime || !!noshowBusy[noshowAction.group_id]}
-                onClick={() => noshowMove(noshowAction)}
-                style={{ padding: '6px 14px', border: 'none', borderRadius: 7, background: 'var(--primary,#02BDB6)', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer', opacity: (!noshowMoveDate || !noshowMoveTime) ? 0.5 : 1 }}>
-                {noshowBusy[noshowAction.group_id] === 'move' ? '...' : 'Перенести'}
-              </button>
-            </div>
-
-            {/* Option C: Move + task */}
-            <div style={{ border: '1px solid var(--border,#e2e8f0)', borderRadius: 8, padding: '10px 12px', marginBottom: 12 }}>
-              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8 }}>Перенести + задача менеджеру</div>
-              <div style={{ marginBottom: 6 }}>
-                <label style={SS.lbl}>Причина</label>
-                <select value={noshowReason} onChange={e => setNoshowReason(e.target.value)} style={{ ...SS.inp, margin: 0 }}>
-                  <option value="">— выбрать —</option>
-                  {rescheduleReasons.map(r => <option key={r} value={r}>{r}</option>)}
-                </select>
-              </div>
-              {noshowReason === 'Другое' && (
-                <div style={{ marginBottom: 6 }}>
-                  <label style={SS.lbl}>Комментарий</label>
-                  <input value={noshowComment} onChange={e => setNoshowComment(e.target.value)} style={{ ...SS.inp, margin: 0 }} placeholder="Укажите причину" />
-                </div>
-              )}
-              <button disabled={!noshowMoveDate || !noshowMoveTime || !noshowReason || (noshowReason === 'Другое' && !noshowComment.trim()) || !!noshowBusy[noshowAction.group_id]}
-                onClick={() => noshowMoveWithTask(noshowAction)}
-                style={{ padding: '6px 14px', border: 'none', borderRadius: 7, background: '#8b5cf6', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer', opacity: (!noshowMoveDate || !noshowMoveTime || !noshowReason) ? 0.5 : 1 }}>
-                {noshowBusy[noshowAction.group_id] === 'moveTask' ? '...' : 'Перенести + задача'}
-              </button>
-            </div>
-
-            <button onClick={() => setNoshowAction(null)} style={{ ...SS.smallBtn }}>← Назад</button>
-          </div>
-        </div>
+      {/* ── Noshow action modal (second level) — shared NoShowOutcome component ── */}
+      {noshowOutcomeBooking && (
+        <NoShowOutcome
+          bookingId={noshowOutcomeBooking.id}
+          clientName={noshowOutcomeBooking.crm_clients?.full_name ?? '—'}
+          startsAt={noshowOutcomeBooking.starts_at}
+          onClose={() => setNoshowOutcomeBooking(null)}
+          onDone={() => { setNoshowOutcomeBooking(null); loadOverdueBookings(); loadDay(date); }}
+        />
       )}
     </div>
   );

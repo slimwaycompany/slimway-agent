@@ -955,7 +955,7 @@ export function buildBpRouter(): Router {
     const branchId = getActiveBranchId(session);
     try {
       const selectFields = proc === 'checkin'
-        ? '*,bp_card_events(kind,from_stage,to_stage,text,user_name,created_at),staff_shifts(started_at,ended_at,status,sheet_synced_end,replacing,comment,role,position_id)'
+        ? '*,bp_card_events(kind,from_stage,to_stage,text,user_name,created_at),staff_shifts(started_at,ended_at,status,sheet_synced_end,replacing,comment,role,position_id,late_minutes,left_early_minutes)'
         : '*,bp_card_events(kind,from_stage,to_stage,text,user_name,created_at)';
       let q = supabase.from('bp_cards').select(selectFields)
         .eq('process', proc).eq('branch_id', branchId)

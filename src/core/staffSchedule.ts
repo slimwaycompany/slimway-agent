@@ -162,6 +162,74 @@ export async function materialize(opts: MaterializeOpts): Promise<{ written: num
   return { written, deleted };
 }
 
+export const LATE_GRACE_MINUTES = 15;
+
+export interface AttendanceResult {
+  planStart: string | null;
+  planEnd: string | null;
+  planRole: string | null;
+  factStart: string | null;
+  factEnd: string | null;
+  lateMinutes: number;
+  leftEarlyMinutes: number;
+  status: 'ok' | 'late' | 'absent' | 'day_off' | 'flexible' | 'no_plan';
+}
+
+/** Plan from control_shift_schedule (by user_id), fact from staff_shifts. Stored late_minutes takes priority over recomputed. */
+export async function computeAttendance(opts: { userId: string; date: string }): Promise<AttendanceResult> {
+  const { userId, date } = opts;
+  const none: AttendanceResult = { planStart: null, planEnd: null, planRole: null, factStart: null, factEnd: null, lateMinutes: 0, leftEarlyMinutes: 0, status: 'no_plan' };
+
+  const [userRes, planRes, shiftRes] = await Promise.all([
+    supabase.from('app_users').select('flexible_schedule').eq('id', userId).maybeSingle(),
+    supabase.from('control_shift_schedule')
+      .select('plan_start,plan_end,role')
+      .eq('branch_id', BRANCH_ID).eq('shift_date', date).eq('user_id', userId)
+      .maybeSingle(),
+    supabase.from('staff_shifts')
+      .select('started_at,ended_at,late_minutes,left_early_minutes')
+      .eq('user_id', userId).eq('shift_date', date)
+      .order('started_at', { ascending: false }).limit(1).maybeSingle(),
+  ]);
+
+  if ((userRes.data as Record<string,unknown> | null)?.flexible_schedule) return { ...none, status: 'flexible' };
+  if (!planRes.data) return none;
+
+  const p = planRes.data as Record<string, unknown>;
+  const planStart = p.plan_start as string | null;
+  const planEnd   = p.plan_end   as string | null;
+  const planRole  = p.role       as string | null;
+
+  if (!planStart) return { ...none, planEnd, planRole, status: 'day_off' };
+  if (!shiftRes.data) return { ...none, planStart, planEnd, planRole, status: 'absent' };
+
+  const sh = shiftRes.data as Record<string, unknown>;
+  const factStart = sh.started_at ? new Date(new Date(sh.started_at as string).getTime() + TZ_MS).toISOString().slice(11, 16) : null;
+  const factEnd   = sh.ended_at   ? new Date(new Date(sh.ended_at   as string).getTime() + TZ_MS).toISOString().slice(11, 16) : null;
+
+  let lateMinutes: number;
+  if (sh.late_minutes !== null && sh.late_minutes !== undefined) {
+    lateMinutes = Number(sh.late_minutes);
+  } else {
+    const planMs = new Date(`${date}T${planStart}:00+05:00`).getTime();
+    const factMs = new Date(sh.started_at as string).getTime();
+    lateMinutes = factMs > planMs + LATE_GRACE_MINUTES * 60_000 ? Math.round((factMs - planMs) / 60_000) : 0;
+  }
+
+  let leftEarlyMinutes: number;
+  if (sh.left_early_minutes !== null && sh.left_early_minutes !== undefined) {
+    leftEarlyMinutes = Number(sh.left_early_minutes);
+  } else if (planEnd && sh.ended_at) {
+    const planEndMs = new Date(`${date}T${planEnd}:00+05:00`).getTime();
+    leftEarlyMinutes = new Date(sh.ended_at as string).getTime() < planEndMs
+      ? Math.round((planEndMs - new Date(sh.ended_at as string).getTime()) / 60_000) : 0;
+  } else {
+    leftEarlyMinutes = 0;
+  }
+
+  return { planStart, planEnd, planRole, factStart, factEnd, lateMinutes, leftEarlyMinutes, status: lateMinutes > 0 ? 'late' : 'ok' };
+}
+
 /** Nightly: materialize 60 days forward for all active staff. */
 export async function materializeAllStaff(): Promise<{ users: number; written: number; deleted: number }> {
   // Get users who have a schedule rule

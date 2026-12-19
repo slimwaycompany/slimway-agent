@@ -36,6 +36,9 @@ function CardChip({ card, onClick }: { card: Card; onClick: () => void }) {
   const amount = card.amount ? formatMoney(Number(card.amount)) : null;
   const disc = card.has_discrepancy as boolean | undefined;
   const result = (card.data as Record<string, unknown>)?.result as string | undefined;
+  const shift = card.staff_shifts as Record<string, unknown> | null | undefined;
+  const lateMin = shift ? Number(shift.late_minutes ?? 0) : 0;
+  const leftEarlyMin = shift ? Number(shift.left_early_minutes ?? 0) : 0;
   return (
     <div onClick={onClick} style={{
       background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10,
@@ -48,6 +51,9 @@ function CardChip({ card, onClick }: { card: Card; onClick: () => void }) {
         №{String(card.no)}
         {disc && <span style={{ background: '#FEF3C7', color: '#92400E', borderRadius: 4, fontSize: 11, padding: '1px 5px', fontWeight: 600 }}>Расхождение</span>}
         {result && <span style={{ background: result === 'even' ? '#D1FAE5' : '#FEE2E2', color: result === 'even' ? '#065F46' : '#991B1B', borderRadius: 4, fontSize: 11, padding: '1px 5px', fontWeight: 600 }}>{result === 'even' ? 'Ровно' : 'Не ровно'}</span>}
+        {shift && lateMin > 0 && <span style={{ background: '#FEE2E2', color: '#991B1B', borderRadius: 4, fontSize: 11, padding: '1px 5px', fontWeight: 600 }}>Опоздал {lateMin}мин</span>}
+        {shift && leftEarlyMin > 0 && <span style={{ background: '#FEF3C7', color: '#92400E', borderRadius: 4, fontSize: 11, padding: '1px 5px', fontWeight: 600 }}>Ушёл раньше {leftEarlyMin}мин</span>}
+        {shift && lateMin === 0 && leftEarlyMin === 0 && <span style={{ background: '#D1FAE5', color: '#065F46', borderRadius: 4, fontSize: 11, padding: '1px 5px', fontWeight: 600 }}>Вовремя</span>}
       </div>
       <div style={{ color: 'var(--text-2)', fontSize: 12 }}>{title}</div>
       {amount && <div style={{ color: 'var(--primary)', fontWeight: 600, marginTop: 4, fontSize: 12 }}>{amount}</div>}
@@ -111,6 +117,7 @@ export default function BpBoard({ cfg }: { cfg: BpProcessConfig }) {
   const [filterUsers, setFilterUsers] = useState<{ id: string; display_name: string }[]>([]);
   const [filterItems, setFilterItems] = useState<{ id: string; name: string }[]>([]);
   const [resultDlg, setResultDlg] = useState<{ card: Card; toStage: BpStage; tx: BpTransition } | null>(null);
+  const [lateFilter, setLateFilter] = useState<'all' | 'late' | 'ok'>('all');
 
   // Filter params from URL
   const fSubjectId = searchParams.get('f_subject_id') ?? '';
@@ -243,9 +250,17 @@ export default function BpBoard({ cfg }: { cfg: BpProcessConfig }) {
 
   if (!canView) return <div style={{ padding: 32, color: 'var(--text-2)' }}>Нет доступа к этому процессу</div>;
 
+  const filteredCards = cfg.key === 'checkin' && lateFilter !== 'all'
+    ? cards.filter(c => {
+        const sh = c.staff_shifts as Record<string, unknown> | null | undefined;
+        const lateMin = sh ? Number(sh.late_minutes ?? 0) : 0;
+        return lateFilter === 'late' ? lateMin > 0 : lateMin === 0;
+      })
+    : cards;
+
   const colGroups: Record<BpStage, Card[]> = {} as Record<BpStage, Card[]>;
   for (const s of cfg.stages) colGroups[s.key] = [];
-  for (const c of cards) {
+  for (const c of filteredCards) {
     const st = String(c.stage) as BpStage;
     if (colGroups[st]) colGroups[st].push(c);
   }
@@ -267,6 +282,20 @@ export default function BpBoard({ cfg }: { cfg: BpProcessConfig }) {
           {[{ l: 'Сег.', f: () => { const d = yekToday(); setFrom(d); setTo(d); } }, { l: 'Нед.', f: () => { setFrom(weekAgo()); setTo(yekToday()); } }, { l: 'Мес.', f: () => { setFrom(monthAgo()); setTo(yekToday()); } }].map(({ l, f }) => (
             <button key={l} onClick={f} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '5px 8px', fontSize: 12, background: 'var(--surface)', color: 'var(--text-2)', cursor: 'pointer', fontFamily: 'inherit' }}>{l}</button>
           ))}
+          {cfg.key === 'checkin' && (
+            <div style={{ display: 'flex', gap: 4 }}>
+              {(['all', 'late', 'ok'] as const).map(f => (
+                <button key={f} onClick={() => setLateFilter(f)} style={{
+                  border: '1px solid var(--border)', borderRadius: 8, padding: '5px 10px', fontSize: 12,
+                  background: lateFilter === f ? 'var(--primary)' : 'var(--surface)',
+                  color: lateFilter === f ? '#fff' : 'var(--text-2)',
+                  cursor: 'pointer', fontFamily: 'inherit',
+                }}>
+                  {f === 'all' ? 'Все' : f === 'late' ? 'Опоздали' : 'Вовремя'}
+                </button>
+              ))}
+            </div>
+          )}
           {cfg.key !== 'checkin' && (
             <button onClick={openFilters} style={{
               background: activeFilters > 0 ? 'var(--primary)' : 'var(--border)', color: activeFilters > 0 ? '#fff' : 'var(--text)',

@@ -4248,8 +4248,10 @@ function ControlScheduleSection() {
     });
     setSavingRule(false);
     if (r.ok) {
-      setMsg('График сохранён'); await loadStaff(); await loadCalendar(selected.id, calMonth);
-    } else setMsg(r.data?.error || 'Ошибка');
+      toast.success('График сохранён');
+      if (r.data?.warn) toast.info(r.data.warn as string);
+      await loadStaff(); await loadCalendar(selected.id, calMonth);
+    } else toast.error(r.data?.error || 'Ошибка');
   }
 
   async function toggleFlexible() {
@@ -4404,7 +4406,7 @@ function ControlScheduleSection() {
                 </div>
               </div>
               <div style={{ marginTop: 12 }}>
-                <button style={S.addBtn} onClick={saveRule} disabled={savingRule}>{savingRule ? 'Сохранение…' : 'Сохранить и применить'}</button>
+                <Tip id="staff_schedule.save"><button style={S.addBtn} onClick={saveRule} disabled={savingRule}>{savingRule ? 'Сохранение…' : 'Сохранить и применить'}</button></Tip>
               </div>
             </div>
           )}

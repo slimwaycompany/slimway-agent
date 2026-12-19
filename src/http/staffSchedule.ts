@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { supabase } from '../db/supabase';
-import { getSession, getSessionWithPerms, requireAdmin } from './auth';
+import { getSession, getSessionWithPerms, requireAdmin, canDo } from './auth';
 import { effectiveDay, materialize } from '../core/staffSchedule';
 import { getActiveBranchId } from '../core/branch';
 
@@ -63,7 +63,7 @@ export function buildStaffScheduleRouter(): Router {
   r.put('/kviz/api/staff/:id/schedule/rule', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (session.role !== 'admin') { res.status(403).json({ error: 'Forbidden' }); return; }
+    if (!canDo(session, 'settings.control_schedule_edit', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     const userId = req.params.id;
     const branchId = getActiveBranchId(session);
     const body = req.body as Record<string, unknown>;
@@ -93,14 +93,12 @@ export function buildStaffScheduleRouter(): Router {
       const { data: user } = await supabase.from('app_users').select('display_name').eq('id', userId).maybeSingle();
       if (!user) { res.status(404).json({ error: 'Сотрудник не найден' }); return; }
 
-      // Close any active rule (set valid_to = validFrom - 1 day)
-      if (body.replace_active) {
-        const closeDate = addDays(validFrom, -1);
-        await supabase.from('staff_work_schedules')
-          .update({ valid_to: closeDate })
-          .eq('user_id', userId)
-          .is('valid_to', null);
-      }
+      // Always close any active rule (set valid_to = validFrom - 1 day)
+      const closeDate = addDays(validFrom, -1);
+      await supabase.from('staff_work_schedules')
+        .update({ valid_to: closeDate })
+        .eq('user_id', userId)
+        .is('valid_to', null);
 
       const { data: inserted, error } = await supabase
         .from('staff_work_schedules')
@@ -110,13 +108,19 @@ export function buildStaffScheduleRouter(): Router {
 
       audit(branchId, 'schedule.rule_set', userId, session.display_name, { rule_id: inserted.id, mode, cycle_code: cycleCode, cycle_start: cycleStart, time_from: timeFrom, time_to: timeTo });
 
-      // Materialize forward
+      // Materialize forward (awaited — failure returns warn but save succeeded)
       const today = yekToday();
       const matFrom = validFrom > today ? validFrom : today;
-      materialize({ userId, userName: String(user.display_name), fromDate: matFrom, toDate: addDays(today, 59) })
-        .catch(e => console.warn('[staffSchedule] materialize after rule:', e));
+      let matResult = { written: 0, deleted: 0 };
+      let matWarn: string | undefined;
+      try {
+        matResult = await materialize({ userId, userName: String(user.display_name), fromDate: matFrom, toDate: addDays(today, 59) });
+      } catch (e) {
+        console.warn('[staffSchedule] materialize after rule:', e);
+        matWarn = 'Сохранено, но график не пересчитался, нажмите «Пересчитать»';
+      }
 
-      res.json({ ok: true, id: inserted.id });
+      res.json({ ok: true, id: inserted.id, ...matResult, ...(matWarn ? { warn: matWarn } : {}) });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -125,7 +129,7 @@ export function buildStaffScheduleRouter(): Router {
   r.delete('/kviz/api/staff/:id/schedule/rule/:ruleId', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (session.role !== 'admin') { res.status(403).json({ error: 'Forbidden' }); return; }
+    if (!canDo(session, 'settings.control_schedule_edit', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     const { id: userId, ruleId } = req.params;
     const branchId = getActiveBranchId(session);
 
@@ -143,7 +147,6 @@ export function buildStaffScheduleRouter(): Router {
   r.put('/kviz/api/staff/:id/schedule/day', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (session.role !== 'admin') { res.status(403).json({ error: 'Forbidden' }); return; }
     const userId = req.params.id;
     const branchId = getActiveBranchId(session);
     const body = req.body as Record<string, unknown>;
@@ -157,6 +160,9 @@ export function buildStaffScheduleRouter(): Router {
     if (!shiftDate.match(/^\d{4}-\d{2}-\d{2}$/)) {
       res.status(400).json({ error: 'Неверная дата' }); return;
     }
+    const isPast = shiftDate < yekToday();
+    const right = isPast ? 'settings.control_schedule_past' : 'settings.control_schedule_edit';
+    if (!canDo(session, right, 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
 
     try {
       const { data: user } = await supabase.from('app_users').select('display_name').eq('id', userId).maybeSingle();
@@ -168,11 +174,16 @@ export function buildStaffScheduleRouter(): Router {
 
       audit(branchId, 'schedule.day_set', userId, session.display_name, { shift_date: shiftDate, is_day_off: isDayOff, time_from: timeFrom, time_to: timeTo });
 
-      // Materialize this single day
-      materialize({ userId, userName: String(user.display_name), fromDate: shiftDate, toDate: shiftDate })
-        .catch(e => console.warn('[staffSchedule] materialize after day:', e));
+      let matResult = { written: 0, deleted: 0 };
+      let matWarn: string | undefined;
+      try {
+        matResult = await materialize({ userId, userName: String(user.display_name), fromDate: shiftDate, toDate: shiftDate });
+      } catch (e) {
+        console.warn('[staffSchedule] materialize after day:', e);
+        matWarn = 'Сохранено, но график не пересчитался, нажмите «Пересчитать»';
+      }
 
-      res.json({ ok: true });
+      res.json({ ok: true, ...matResult, ...(matWarn ? { warn: matWarn } : {}) });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -181,8 +192,10 @@ export function buildStaffScheduleRouter(): Router {
   r.delete('/kviz/api/staff/:id/schedule/day/:date', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (session.role !== 'admin') { res.status(403).json({ error: 'Forbidden' }); return; }
     const { id: userId, date: shiftDate } = req.params;
+    const isPastDay = shiftDate < yekToday();
+    const rightDay = isPastDay ? 'settings.control_schedule_past' : 'settings.control_schedule_edit';
+    if (!canDo(session, rightDay, 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     const branchId = getActiveBranchId(session);
 
     try {
@@ -193,12 +206,17 @@ export function buildStaffScheduleRouter(): Router {
       audit(branchId, 'schedule.day_deleted', userId, session.display_name, { shift_date: shiftDate });
 
       // Re-materialize from cycle rule
+      let matWarn2: string | undefined;
       if (user?.display_name) {
-        materialize({ userId, userName: String(user.display_name), fromDate: shiftDate, toDate: shiftDate })
-          .catch(e => console.warn('[staffSchedule] re-materialize after day delete:', e));
+        try {
+          await materialize({ userId, userName: String(user.display_name), fromDate: shiftDate, toDate: shiftDate });
+        } catch (e) {
+          console.warn('[staffSchedule] re-materialize after day delete:', e);
+          matWarn2 = 'Удалено, но график не пересчитался, нажмите «Пересчитать»';
+        }
       }
 
-      res.json({ ok: true });
+      res.json({ ok: true, ...(matWarn2 ? { warn: matWarn2 } : {}) });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -207,7 +225,7 @@ export function buildStaffScheduleRouter(): Router {
   r.put('/kviz/api/staff/:id/schedule/fact', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (session.role !== 'admin') { res.status(403).json({ error: 'Forbidden' }); return; }
+    if (!canDo(session, 'settings.control_schedule_fact', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     const userId = req.params.id;
     const branchId = getActiveBranchId(session);
     const body = req.body as Record<string, unknown>;

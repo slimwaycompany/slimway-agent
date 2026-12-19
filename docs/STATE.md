@@ -15,7 +15,7 @@
 | Склад | `modules/sklad.md` | Спроектировать модуль Склад | 🟡 | 19.12.2026 | ТЗ 168: новый GET /sklad/docs/:id/print — серверный рендер transfer/writeoff_act через renderDoc; клиент переключён на эндпоинт; ждёт SQL-168 |
 | Агент воронки Fitbase | `modules/agent.md` | Агент и овчарка | 🟢 | 01.12.2026 | task 119: fitbase.disabled — все Fitbase-задачи уважают флаг; fitbaseSalesMirror — зеркало продаж каждые 15 мин |
 | Овчарка (окно уведомлений) | `modules/ovcharka.md` | Агент и овчарка | 🟢 | 19.11.2026 | task 72: sw.js не перехватывает navigate-запросы — FetchEvent network error исправлен |
-| Бизнес-процессы (BP) | `modules/bp.md` | CRM: касса | 🟢 | 19.12.2026 | ТЗ 168: GET /bp/cards/:id/print/z_report — серверный рендер Z-отчёта через renderDoc; BpCardModal переключён на эндпоинт; ждёт SQL-168 |
+| Бизнес-процессы (BP) | `modules/bp.md` | CRM: касса | 🟢 | 19.12.2026 | ТЗ 174: бейджи «Опоздал/Вовремя» в CardChip, фильтр Все/Опоздали/Вовремя для checkin |
 | Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 05.12.2026 | task 131: кнопки смены удалены из ManagerPage, ссылка на /crm/bp/checkin |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 17.12.2026 | ТЗ 159: QR InBody сохраняет пол/возраст/рост в колонки, обновляет карточку CRM, баннер конфликта пола, исправлен график InBody (общая шкала кг, мини-графики), backfill-кнопка |
@@ -24,13 +24,13 @@
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
 | CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 19.12.2026 | ТЗ 168: renderDoc() в docs.ts — 14 форм, DB override → html file → xlsx fallback; SettingsPage: 14 форм по группам, /fields/:code, /render/:code; ждёт SQL-168 |
 | CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 19.12.2026 | ТЗ 168: finance.ts и crm.ts печать через renderDoc; убраны xlsxTemplate прямые вызовы; ждёт SQL-168 |
-| CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 17.12.2026 | ТЗ 161: окно неявки с попапом и стеком карточек, ранняя отмена, шарики ДР (SVG палитра) |
+| CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 19.12.2026 | ТЗ 174: NoShowOutcome (единый компонент), «Не пришёл» открывает окно исхода, ПКМ → «Открыть запись» |
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 17.12.2026 | ТЗ 158: /move-with-task обновляет next_touch_at последнего активного лида клиента |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |
 | Агрегатор мессенджеров | `modules/aggregator.md` | Агрегатор мессенджеров | 🟡 | 30.11.2026 | task 118.2: отправка 404 (fix route), channel_id из чата, реалтайм SSE, инкрементальные сообщения, кнопка «Повторить»; ждёт SQL+env |
 | UX/UI (дизайн-система, оболочка, мобильная) | `modules/ui.md` | UX/UI | 🟢 | 17.12.2026 | task 162: футер со статусом сервера, свёрнутые вкладки, панель открытых окон, система подсказок Tip |
 | Бизнес-процессы (возвраты) | `modules/bp.md` | CRM: касса | 🟢 | 05.12.2026 | task 131: теперь в bp.md; возвраты — отдельный раздел в BpPage через crm.ts refund-requests |
-| Контроль менеджеров | `modules/control.md` | Контроль | 🟡 | 17.12.2026 | ТЗ 160.1: хотфикс TDZ (ym до инициализации в IIFE), loadStaff/loadCalendar с обработкой 404; ждёт SQL-160 |
+| Контроль менеджеров | `modules/control.md` | Контроль | 🟡 | 19.12.2026 | ТЗ 174: computeAttendance единый расчёт опоздания; staffSchedule.ts → canDo вместо role; ждёт SQL-160 |
 | Telegram-бот клиентов | `modules/telegram-bot.md` | Telegram-бот клиентов | 🟡 | 17.11.2026 | task 60: InBody детальный экран — 4 блока (состав/до цели/с прошлого/со старта), навигация ‹/›, ideal_weight |
 | Виртуальная АТС (OnlinePBX) | `modules/pbx.md` | АТС (OnlinePBX) | 🟡 | 21.11.2026 | модуль создан; приёмник вебхука из task 65, объём «виртуальной АТС» уточняется |
 | OCR (лист, QR, штрих-коды, EAN) | `modules/ocr.md` | OCR | ⚪ | 25.11.2026 | модуль заведён; QR InBody уже в zamery.md, требования собираются |
