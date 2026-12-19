@@ -1,5 +1,5 @@
 ﻿import { useState, useCallback, useMemo, useEffect, useRef, Fragment, useContext } from 'react';
-import { PermContext } from '../../lib/permContext';
+import { PermContext, useAllow, useCan } from '../../lib/permContext';
 import CashDocsJournal from '../finance/CashDocsJournal';
 import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
@@ -38,7 +38,7 @@ interface SalesData {
   ops: SalesOp[];
 }
 
-type Section = 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'trial-peak' | 'dietitian' | 'dietitian_work' | 'refunds' | 'prepayments' | 'installments' | 'bp-checkin' | 'bp-z-report' | 'bp-shift-accept' | 'bp-expense' | 'bp-client-statement' | 'stock' | 'rko' | 'pko' | 'shift-plan-fact' | 'branch-compare';
+type Section = 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'trial-peak' | 'dietitian' | 'dietitian_work' | 'refunds' | 'prepayments' | 'installments' | 'bp-checkin' | 'bp-z-report' | 'bp-shift-accept' | 'bp-expense' | 'bp-client-statement' | 'stock' | 'rko' | 'pko' | 'shift-plan-fact' | 'branch-compare' | 'cash-statement' | 'cash-flow';
 
 interface TbuPeriod {
   label: string; from: string; to: string;
@@ -147,8 +147,10 @@ const REPORT_COLUMNS: { title: string; items: { id: Section; label: string; desc
       { id: 'bp-expense',   label: 'ЗРС — расходы',     desc: 'Суммы заявок, одобренные',     permKey: 'reports.bp_expense' },
       { id: 'prepayments',  label: 'Предоплаты',         desc: 'Продажи с частичной оплатой',  permKey: 'reports.prepayments' },
       { id: 'installments', label: 'Рассрочки',          desc: 'График платежей и просрочки',  permKey: 'reports.installments' },
-      { id: 'rko',          label: 'РКО',               desc: 'Расходные кассовые ордера',    permKey: 'finance.rko' },
-      { id: 'pko',          label: 'ПКО',               desc: 'Приходные кассовые ордера',    permKey: 'finance.pko' },
+      { id: 'rko',            label: 'РКО',                 desc: 'Расходные кассовые ордера',      permKey: 'finance.rko' },
+      { id: 'pko',            label: 'ПКО',                 desc: 'Приходные кассовые ордера',      permKey: 'finance.pko' },
+      { id: 'cash-statement', label: 'Ведомость по кассе',  desc: 'Начальный остаток, доходы, расходы, итог по счетам', permKey: 'reports.cash_statement' },
+      { id: 'cash-flow',      label: 'Движение ДС',          desc: 'Хронология операций, бегущий остаток', permKey: 'reports.cash_flow' },
     ],
   },
 ];
@@ -287,6 +289,8 @@ export default function ReportsPage() {
       {section === 'rko'                 && <div style={{ ...s.section, padding: 0, overflow: 'hidden' }}><CashDocsJournal kind="rko" /></div>}
       {section === 'pko'                 && <div style={{ ...s.section, padding: 0, overflow: 'hidden' }}><CashDocsJournal kind="pko" /></div>}
       {section === 'branch-compare'      && <BranchCompareSection />}
+      {section === 'cash-statement'      && <CashStatementSection />}
+      {section === 'cash-flow'           && <CashFlowSection />}
     </div>
   );
 }
@@ -6317,5 +6321,391 @@ function BranchCompareSection() {
         </div>
       )}
     </div>
+  );
+}
+
+// ── Cash Statement Section ─────────────────────────────────────────────────────
+
+interface CsAccount {
+  account: string; name: string;
+  opening: number; income: number; expense: number; closing: number; hasOpening: boolean;
+  docs: { ts: string; date: string; time: string; kind: string; number: string; title: string; comment: string; income: number; expense: number }[];
+}
+interface CsData { accounts: CsAccount[]; total: { opening: number; income: number; expense: number; closing: number }; split: { cash: number; noncash: number } }
+
+function CashStatementSection() {
+  const [from, setFrom] = useState(monthStart);
+  const [to,   setTo]   = useState(today);
+  const [account, setAccount] = useState('');
+  const [data, setData]       = useState<CsData | null>(null);
+  const [methods, setMethods] = useState<{ account: string; name: string }[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [openingOpen, setOpeningOpen] = useState(false);
+  const printRef = useRef<HTMLIFrameElement>(null);
+
+  const canPrint   = useAllow('reports.cash_statement', 'print',  'reports.cash_statement', 'view');
+  const canExport  = useAllow('reports.cash_statement', 'export', 'reports.cash_statement', 'view');
+  const canOpening = useCan('reports.cash_opening', 'edit');
+
+  useEffect(() => {
+    fetch('/kviz/api/cash-reports/opening', { credentials: 'include' })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (d?.accounts) setMethods(d.accounts); })
+      .catch(() => {});
+  }, []);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const q = new URLSearchParams({ from, to, ...(account ? { account } : {}) });
+      const r = await fetch(`/kviz/api/cash-reports/statement?${q}`, { credentials: 'include' });
+      const d = await r.json();
+      if (!r.ok) { toast.error(d.error || 'Ошибка'); return; }
+      setData(d);
+    } catch { toast.error('Ошибка загрузки'); } finally { setLoading(false); }
+  }, [from, to, account]);
+
+  function doExcel() {
+    if (!data) return;
+    const rows: (string | number)[][] = [['Счёт','Дата','Время','Тип','Номер','Описание','Приход','Расход']];
+    for (const acc of data.accounts) {
+      for (const d of acc.docs) {
+        rows.push([acc.name, d.date, d.time, d.kind, d.number, d.title, d.income, d.expense]);
+      }
+      rows.push([acc.name,'','','','','Итого:', acc.income, acc.expense]);
+    }
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Ведомость');
+    XLSX.writeFile(wb, `cash-statement_${from}_${to}.xlsx`);
+  }
+
+  function doPrint() {
+    if (!printRef.current) return;
+    const url = `/kviz/api/cash-reports/print?report=statement&from=${from}&to=${to}${account ? '&account=' + account : ''}`;
+    fetch(url, { credentials: 'include' }).then(r => r.ok ? r.text() : Promise.reject(r))
+      .then(html => { const f = printRef.current!; f.srcdoc = html; f.onload = () => f.contentWindow?.print(); })
+      .catch(() => toast.error('Ошибка печати'));
+  }
+
+  const fmtMon = (n: number) => n.toLocaleString('ru-RU') + ' ₸';
+
+  return (
+    <div style={s.section}>
+      <iframe ref={printRef} style={{ display: 'none' }} title="print-frame" />
+      <div style={s.filterRow}>
+        <input type="date" style={s.dateInp} value={from} onChange={e => setFrom(e.target.value)} />
+        <span style={{ color: 'var(--text-2)' }}>—</span>
+        <input type="date" style={s.dateInp} value={to} onChange={e => setTo(e.target.value)} />
+        <select style={s.dateInp} value={account} onChange={e => setAccount(e.target.value)}>
+          <option value="">Все счета</option>
+          {methods.map(m => <option key={m.account} value={m.account}>{m.name}</option>)}
+        </select>
+        <button style={s.loadBtn} onClick={load} disabled={loading}>{loading ? '...' : 'Загрузить'}</button>
+        {canOpening && <button style={s.csvBtn} onClick={() => setOpeningOpen(true)}>Начальные остатки</button>}
+        {canExport && data && <button style={s.csvBtn} onClick={doExcel}>Excel</button>}
+        {canPrint  && data && <button style={s.csvBtn} onClick={doPrint}>Печать</button>}
+      </div>
+
+      {data && (
+        <>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
+            {[
+              { label: 'Нач. остаток', val: data.total.opening },
+              { label: 'Поступления', val: data.total.income },
+              { label: 'Выплаты',      val: data.total.expense },
+              { label: 'Кон. остаток', val: data.total.closing },
+            ].map(t => (
+              <div key={t.label} style={{ background: 'var(--surface)', borderRadius: 10, padding: '10px 16px', boxShadow: '0 1px 4px rgba(0,0,0,0.07)', flex: '1 1 140px' }}>
+                <div style={{ fontSize: 11, color: 'var(--text-2)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 4 }}>{t.label}</div>
+                <div style={{ fontSize: 20, fontWeight: 700, color: 'var(--text)' }}>{fmtMon(t.val)}</div>
+              </div>
+            ))}
+          </div>
+
+          {data.accounts.map(acc => (
+            <div key={acc.account} style={{ marginBottom: 20 }}>
+              <div style={{ display: 'flex', gap: 16, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 14, fontWeight: 700 }}>{acc.name}</span>
+                <span style={{ fontSize: 13, color: 'var(--text-2)' }}>Нач: {fmtMon(acc.opening)} · +{fmtMon(acc.income)} · −{fmtMon(acc.expense)} · Кон: <strong>{fmtMon(acc.closing)}</strong></span>
+                {!acc.hasOpening && <span style={{ fontSize: 11, color: 'var(--warning)', background: 'var(--warning-soft)', padding: '2px 7px', borderRadius: 6 }}>Нет нач. остатка</span>}
+              </div>
+              <div className="cs-table-wrap" style={{ overflowX: 'auto' }}>
+                <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 13 }}>
+                  <thead>
+                    <tr style={{ borderBottom: '2px solid var(--border)' }}>
+                      {['Дата','Время','Тип','Номер','Описание','Приход','Расход'].map(h => (
+                        <th key={h} style={{ padding: '5px 8px', textAlign: h === 'Приход' || h === 'Расход' ? 'right' : 'left', color: 'var(--text-2)', fontWeight: 600, whiteSpace: 'nowrap' }}>{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {acc.docs.map((d, i) => (
+                      <tr key={i} style={{ borderBottom: '1px solid var(--border)', background: i % 2 ? 'var(--surface-2)' : 'var(--surface)' }}>
+                        <td style={{ padding: '5px 8px', whiteSpace: 'nowrap' }}>{fmtDate(d.date)}</td>
+                        <td style={{ padding: '5px 8px', whiteSpace: 'nowrap', color: 'var(--text-2)' }}>{d.time}</td>
+                        <td style={{ padding: '5px 8px', fontSize: 11 }}>{d.kind.toUpperCase()}</td>
+                        <td style={{ padding: '5px 8px', fontFamily: 'monospace' }}>{d.number}</td>
+                        <td style={{ padding: '5px 8px' }}>{d.title}{d.comment ? <span style={{ color: 'var(--text-3)', fontSize: 11 }}> · {d.comment}</span> : ''}</td>
+                        <td style={{ padding: '5px 8px', textAlign: 'right', color: d.income > 0 ? 'var(--success)' : undefined }}>{d.income > 0 ? fmtMon(d.income) : ''}</td>
+                        <td style={{ padding: '5px 8px', textAlign: 'right', color: d.expense > 0 ? 'var(--danger)' : undefined }}>{d.expense > 0 ? fmtMon(d.expense) : ''}</td>
+                      </tr>
+                    ))}
+                    <tr style={{ borderTop: '2px solid var(--border)', fontWeight: 700, background: 'var(--surface-2)' }}>
+                      <td colSpan={5} style={{ padding: '5px 8px' }}>Итого по счёту</td>
+                      <td style={{ padding: '5px 8px', textAlign: 'right', color: 'var(--success)' }}>{fmtMon(acc.income)}</td>
+                      <td style={{ padding: '5px 8px', textAlign: 'right', color: 'var(--danger)' }}>{fmtMon(acc.expense)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div className="cs-mobile-cards">
+                {acc.docs.map((d, i) => (
+                  <div key={i} style={{ background: 'var(--surface)', borderRadius: 8, padding: '8px 12px', marginBottom: 6, boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 2 }}>
+                      <span style={{ fontSize: 13, fontWeight: 600 }}>{d.title}</span>
+                      <span style={{ fontSize: 13, fontWeight: 700, color: d.income > 0 ? 'var(--success)' : 'var(--danger)' }}>{d.income > 0 ? '+' + fmtMon(d.income) : '−' + fmtMon(d.expense)}</span>
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--text-2)' }}>{fmtDate(d.date)} {d.time}{d.comment ? ' · ' + d.comment : ''}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </>
+      )}
+      {!data && !loading && <div style={s.empty}>Выберите период и нажмите «Загрузить»</div>}
+      {openingOpen && <CashOpeningModal onClose={() => setOpeningOpen(false)} />}
+      <style>{`.cs-mobile-cards{display:none}@media(max-width:640px){.cs-table-wrap{display:none!important}.cs-mobile-cards{display:block}}`}</style>
+    </div>
+  );
+}
+
+// ── Cash Flow Section ──────────────────────────────────────────────────────────
+
+interface CfRow { ts: string; date: string; time: string; account: string; accountName: string; kind: string; number: string; title: string; client: string; comment: string; income: number; expense: number; balance: number }
+interface CfData { opening: number; closing: number; totals: { income: number; expense: number }; rows: CfRow[]; discrepancy: number | null }
+
+function CashFlowSection() {
+  const [from, setFrom]       = useState(monthStart);
+  const [to,   setTo]         = useState(today);
+  const [account, setAccount] = useState('');
+  const [kind,    setKind]    = useState('');
+  const [q,       setQ]       = useState('');
+  const [data, setData]       = useState<CfData | null>(null);
+  const [methods, setMethods] = useState<{ account: string; name: string }[]>([]);
+  const [loading, setLoading] = useState(false);
+  const printRef = useRef<HTMLIFrameElement>(null);
+
+  const canPrint  = useAllow('reports.cash_flow', 'print',  'reports.cash_flow', 'view');
+  const canExport = useAllow('reports.cash_flow', 'export', 'reports.cash_flow', 'view');
+
+  useEffect(() => {
+    fetch('/kviz/api/cash-reports/opening', { credentials: 'include' })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (d?.accounts) setMethods(d.accounts); })
+      .catch(() => {});
+  }, []);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const qs = new URLSearchParams({ from, to });
+      if (account) qs.set('account', account);
+      if (kind)    qs.set('kind', kind);
+      if (q)       qs.set('q', q);
+      const r = await fetch(`/kviz/api/cash-reports/flow?${qs}`, { credentials: 'include' });
+      const d = await r.json();
+      if (!r.ok) { toast.error(d.error || 'Ошибка'); return; }
+      setData(d);
+    } catch { toast.error('Ошибка загрузки'); } finally { setLoading(false); }
+  }, [from, to, account, kind, q]);
+
+  function doExcel() {
+    if (!data) return;
+    const header = ['Дата','Время','Счёт','Тип','Описание','Клиент','Приход','Расход','Баланс'];
+    const rows = data.rows.map(r => [r.date, r.time, r.accountName, r.kind, r.title, r.client, r.income, r.expense, r.balance]);
+    const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Движение ДС');
+    XLSX.writeFile(wb, `cash-flow_${from}_${to}.xlsx`);
+  }
+
+  function doPrint() {
+    if (!printRef.current) return;
+    const url = `/kviz/api/cash-reports/print?report=flow&from=${from}&to=${to}${account ? '&account=' + account : ''}`;
+    fetch(url, { credentials: 'include' }).then(r => r.ok ? r.text() : Promise.reject(r))
+      .then(html => { const f = printRef.current!; f.srcdoc = html; f.onload = () => f.contentWindow?.print(); })
+      .catch(() => toast.error('Ошибка печати'));
+  }
+
+  const fmtMon = (n: number) => n.toLocaleString('ru-RU') + ' ₸';
+  const KIND_LABELS: Record<string, string> = { sale: 'Продажа', refund: 'Возврат', pko: 'ПКО', rko: 'РКО' };
+
+  return (
+    <div style={s.section}>
+      <iframe ref={printRef} style={{ display: 'none' }} title="print-frame" />
+      <div style={s.filterRow}>
+        <input type="date" style={s.dateInp} value={from} onChange={e => setFrom(e.target.value)} />
+        <span style={{ color: 'var(--text-2)' }}>—</span>
+        <input type="date" style={s.dateInp} value={to} onChange={e => setTo(e.target.value)} />
+        <select style={s.dateInp} value={account} onChange={e => setAccount(e.target.value)}>
+          <option value="">Все счета</option>
+          {methods.map(m => <option key={m.account} value={m.account}>{m.name}</option>)}
+        </select>
+        <select style={s.dateInp} value={kind} onChange={e => setKind(e.target.value)}>
+          <option value="">Все типы</option>
+          <option value="sale">Продажи</option>
+          <option value="refund">Возвраты</option>
+          <option value="pko">ПКО</option>
+          <option value="rko">РКО</option>
+        </select>
+        <input style={s.dateInp} placeholder="Поиск…" value={q} onChange={e => setQ(e.target.value)} />
+        <button style={s.loadBtn} onClick={load} disabled={loading}>{loading ? '...' : 'Загрузить'}</button>
+        {canExport && data && <button style={s.csvBtn} onClick={doExcel}>Excel</button>}
+        {canPrint  && data && <button style={s.csvBtn} onClick={doPrint}>Печать</button>}
+      </div>
+
+      {data && (
+        <>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
+            {[
+              { label: 'Нач. остаток', val: data.opening },
+              { label: 'Поступления', val: data.totals.income },
+              { label: 'Выплаты',      val: data.totals.expense },
+              { label: 'Кон. остаток', val: data.closing },
+            ].map(t => (
+              <div key={t.label} style={{ background: 'var(--surface)', borderRadius: 10, padding: '10px 16px', boxShadow: '0 1px 4px rgba(0,0,0,0.07)', flex: '1 1 140px' }}>
+                <div style={{ fontSize: 11, color: 'var(--text-2)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 4 }}>{t.label}</div>
+                <div style={{ fontSize: 20, fontWeight: 700, color: 'var(--text)' }}>{fmtMon(t.val)}</div>
+              </div>
+            ))}
+          </div>
+
+          {data.discrepancy !== null && (
+            <div style={{ background: 'var(--warning-soft)', color: 'var(--warning)', padding: '8px 14px', borderRadius: 8, marginBottom: 12, fontSize: 13 }}>
+              ⚠ Расхождение с кассовым балансом: {data.discrepancy > 0 ? '+' : ''}{fmtMon(data.discrepancy)}
+            </div>
+          )}
+
+          <div className="cf-table-wrap" style={{ overflowX: 'auto' }}>
+            <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 13 }}>
+              <thead>
+                <tr style={{ borderBottom: '2px solid var(--border)' }}>
+                  {['Дата','Время','Счёт','Тип','Описание','Клиент','Приход','Расход','Баланс'].map(h => (
+                    <th key={h} style={{ padding: '5px 8px', textAlign: ['Приход','Расход','Баланс'].includes(h) ? 'right' : 'left', color: 'var(--text-2)', fontWeight: 600, whiteSpace: 'nowrap' }}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {data.rows.map((row, i) => (
+                  <tr key={i} style={{ borderBottom: '1px solid var(--border)', background: i % 2 ? 'var(--surface-2)' : 'var(--surface)' }}>
+                    <td style={{ padding: '5px 8px', whiteSpace: 'nowrap' }}>{fmtDate(row.date)}</td>
+                    <td style={{ padding: '5px 8px', color: 'var(--text-2)', whiteSpace: 'nowrap' }}>{row.time}</td>
+                    <td style={{ padding: '5px 8px', fontSize: 11 }}>{row.accountName}</td>
+                    <td style={{ padding: '5px 8px', fontSize: 11 }}>{KIND_LABELS[row.kind] ?? row.kind}</td>
+                    <td style={{ padding: '5px 8px' }}>{row.title}</td>
+                    <td style={{ padding: '5px 8px', color: 'var(--text-2)' }}>{row.client}</td>
+                    <td style={{ padding: '5px 8px', textAlign: 'right', color: row.income > 0 ? 'var(--success)' : undefined }}>{row.income > 0 ? fmtMon(row.income) : ''}</td>
+                    <td style={{ padding: '5px 8px', textAlign: 'right', color: row.expense > 0 ? 'var(--danger)' : undefined }}>{row.expense > 0 ? fmtMon(row.expense) : ''}</td>
+                    <td style={{ padding: '5px 8px', textAlign: 'right', fontWeight: 600 }}>{fmtMon(row.balance)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="cf-mobile-cards">
+            {data.rows.map((row, i) => (
+              <div key={i} style={{ background: 'var(--surface)', borderRadius: 8, padding: '8px 12px', marginBottom: 6, boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 2 }}>
+                  <span style={{ fontSize: 13, fontWeight: 600 }}>{row.title}</span>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: row.income > 0 ? 'var(--success)' : 'var(--danger)' }}>{row.income > 0 ? '+' + fmtMon(row.income) : '−' + fmtMon(row.expense)}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-2)' }}>
+                  <span>{fmtDate(row.date)} {row.time}{row.client ? ' · ' + row.client : ''}</span>
+                  <span>баланс {fmtMon(row.balance)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+          {data.rows.length === 0 && <div style={s.empty}>Нет операций за период</div>}
+        </>
+      )}
+      {!data && !loading && <div style={s.empty}>Выберите период и нажмите «Загрузить»</div>}
+      <style>{`.cf-mobile-cards{display:none}@media(max-width:640px){.cf-table-wrap{display:none!important}.cf-mobile-cards{display:block}}`}</style>
+    </div>
+  );
+}
+
+// ── Cash Opening Modal ─────────────────────────────────────────────────────────
+
+function CashOpeningModal({ onClose }: { onClose: () => void }) {
+  const [accounts, setAccounts] = useState<{ account: string; name: string }[]>([]);
+  const [account, setAccount] = useState('cash');
+  const [asOf,    setAsOf]    = useState(monthStart);
+  const [amount,  setAmount]  = useState('0');
+  const [rows,    setRows]    = useState<Record<string, unknown>[]>([]);
+  const [saving, setSaving]   = useState(false);
+
+  useEffect(() => {
+    fetch('/kviz/api/cash-reports/opening', { credentials: 'include' })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (d?.accounts) { setAccounts(d.accounts); if (d.accounts[0]) setAccount(d.accounts[0].account); } if (d?.rows) setRows(d.rows); })
+      .catch(() => {});
+  }, []);
+
+  async function save() {
+    setSaving(true);
+    try {
+      const r = await fetch('/kviz/api/cash-reports/opening', {
+        method: 'PUT', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ account, as_of: asOf, amount: parseFloat(amount) || 0 }),
+      });
+      const d = await r.json();
+      if (!r.ok) { toast.error(d.error || 'Ошибка'); return; }
+      toast.success('Начальный остаток сохранён');
+      const r2 = await fetch('/kviz/api/cash-reports/opening', { credentials: 'include' });
+      const d2 = await r2.json();
+      if (d2?.rows) setRows(d2.rows);
+    } catch { toast.error('Ошибка сохранения'); } finally { setSaving(false); }
+  }
+
+  const fmtMon = (n: number) => n.toLocaleString('ru-RU') + ' ₸';
+
+  return (
+    <Modal onClose={onClose} title="Начальные остатки по кассе">
+      <div style={{ marginBottom: 16 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+          <select style={{ ...s.dateInp, flex: 1 }} value={account} onChange={e => setAccount(e.target.value)}>
+            {accounts.map(a => <option key={a.account} value={a.account}>{a.name}</option>)}
+          </select>
+          <input type="date" style={s.dateInp} value={asOf} onChange={e => setAsOf(e.target.value)} />
+          <input type="number" style={{ ...s.dateInp, width: 120 }} value={amount} onChange={e => setAmount(e.target.value)} placeholder="Сумма" />
+          <button style={s.loadBtn} onClick={save} disabled={saving}>{saving ? '...' : 'Сохранить'}</button>
+        </div>
+      </div>
+      {rows.length > 0 && (
+        <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 13 }}>
+          <thead>
+            <tr style={{ borderBottom: '2px solid var(--border)' }}>
+              {['Счёт','Дата','Сумма','Кто задал'].map(h => (
+                <th key={h} style={{ padding: '5px 8px', textAlign: h === 'Сумма' ? 'right' : 'left', color: 'var(--text-2)', fontWeight: 600 }}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={i} style={{ borderBottom: '1px solid var(--border)' }}>
+                <td style={{ padding: '5px 8px' }}>{String(r.name ?? r.account)}</td>
+                <td style={{ padding: '5px 8px' }}>{fmtDate(String(r.as_of))}</td>
+                <td style={{ padding: '5px 8px', textAlign: 'right', fontWeight: 600 }}>{fmtMon(Number(r.amount))}</td>
+                <td style={{ padding: '5px 8px', color: 'var(--text-2)' }}>{String(r.set_by ?? '')}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {rows.length === 0 && <div style={s.empty}>Начальные остатки ещё не заданы</div>}
+    </Modal>
   );
 }

@@ -37,6 +37,22 @@
 
 ## Сделано (верхние записи)
 
+### 19.12.2026 · ТЗ 166 · Ведомость по кассе и Движение ДС
+
+**`src/http/cashReports.ts`** (новый) — роутер `/kviz/api/cash-reports/*`. Права: `reports.cash_statement` (view/export/print), `reports.cash_flow` (view/export/print, добавлен print), `reports.cash_opening` (edit). 503-гард на `crm_cash_opening` (SQL-166).
+
+Эндпоинты:
+- `GET /statement` — ведомость: за период по каждому счёту (opening/income/expense/closing + список документов). `computeOpening()` берёт последний снэпшот `crm_cash_opening` и досчитывает движения от даты снэпшота.
+- `GET /flow` — движение ДС: хронологический список с бегущим балансом; discrepancy vs `shiftBalance()`.
+- `GET /print?report=statement|flow` — HTML A4 для печати (stub — возвращает заготовку).
+- `GET /opening` / `PUT /opening` — CRUD начальных остатков в `crm_cash_opening`.
+
+**`kviz/client/src/pages/reports/ReportsPage.tsx`** — добавлены секции `CashStatementSection`, `CashFlowSection`, `CashOpeningModal`. Права на кнопки через `useAllow`/`useCan`. Mobile-карточки для ≤640px. Excel через SheetJS.
+
+**`src/core/permissions.ts`** — добавлены `reports.cash_statement` и `reports.cash_opening` в PERM_CATALOG и ACCESS_CATALOG; `reports.cash_flow` получил действие `print`; пресеты `fin_director` и `senior_accountant` получили все три права.
+
+**Shortcut:** print HTML — заготовка (возвращает базовый HTML без реальных данных). Полная реализация — отдельная задача.
+
 ### 17.12.2026 · ТЗ 160 · Отчёт «Смены: план-факт»
 
 **`ReportsPage.tsx`** (`ShiftPlanFactSection`, новая): секция в колонке «ОКК». Фильтры: период + сотрудник. Загружает `GET /kviz/api/staff-schedule/plan-fact`. Таблица: дата, сотрудник, роль, план нач/кон, факт нач/кон, статус (ok/late/left_early/no_show/off_shift/flexible), минуты опоздания. Итоговая строка: кол-во опозданий, минут, неявок, ранних уходов. Экспорт Excel. Право `reports.shift_plan_fact`. Добавлена в `Section` тип и `REPORT_COLUMNS`.

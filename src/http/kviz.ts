@@ -24,6 +24,7 @@ import { buildKbRouter } from './kb';
 import { buildBpRouter } from './bp';
 import { buildSkladRouter } from './sklad';
 import { buildFinanceRouter } from './finance';
+import { buildCashReportsRouter } from './cashReports';
 import { buildDocsRouter } from './docs';
 import { getBuildInfo, getStartedAt } from '../core/serverBoots';
 import { buildImportantRouter, invalidateImportantCache } from './important';
@@ -835,6 +836,7 @@ export function mountKvizRoutes(app: Application): void {
     app.use(buildBpRouter());
     app.use(buildSkladRouter());
     app.use(buildFinanceRouter());
+    app.use(buildCashReportsRouter());
     app.use(buildDocsRouter());
     app.use(buildImportantRouter());
   } catch (e) {
