@@ -231,6 +231,7 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'kb.edit',               label: 'База знаний (редакт.)', kind: 'row' },
       { key: 'settings.docs_templates', label: 'Шаблоны документов', kind: 'row' },
       { key: 'staff.print_acts',        label: 'Печать актов сотрудника', kind: 'row' },
+      { key: 'settings.important',      label: 'Важное (что видит отдел)', kind: 'row' },
     ],
   },
   {

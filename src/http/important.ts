@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { supabase } from '../db/supabase';
-import { getSessionWithPerms, can } from './auth';
+import { getSessionWithPerms, can, scopeOfAction, isV3User } from './auth';
 import { almatyNow } from '../core/almatyNow';
 import { getActiveBranchId } from '../core/branch';
 
@@ -18,15 +18,21 @@ function minsAgo(iso: string): string {
   return `${Math.floor(h / 24)} дн назад`;
 }
 
+type ImpKind = 'lead' | 'touch' | 'task' | 'booking' | 'no_show' | 'plan_ending' | 'bp_waiting' | 'refund_waiting';
+
 type ImpItem = {
   id: string;
-  kind: 'lead' | 'touch' | 'task' | 'booking';
+  kind: ImpKind;
   title: string;
   subtitle: string;
   at: string;
   overdue?: boolean;
   link: { section: string; params: Record<string, unknown> };
 };
+
+const DEFAULT_KINDS_BY_DEPT: Record<string, ImpKind[]> = {}; // empty → all defaults apply
+
+const KIND_DEFAULTS: ImpKind[] = ['lead', 'touch', 'task', 'booking'];
 
 export function buildImportantRouter(): Router {
   const r = Router();
@@ -46,11 +52,64 @@ export function buildImportantRouter(): Router {
     const tz = almatyNow();
     const todayStr = `${tz.getUTCFullYear()}-${String(tz.getUTCMonth() + 1).padStart(2, '0')}-${String(tz.getUTCDate()).padStart(2, '0')}`;
 
+    // Load department-based kinds config
+    let kindsByDept: Record<string, ImpKind[]> = DEFAULT_KINDS_BY_DEPT;
+    try {
+      const { data: setting } = await supabase.from('crm_settings')
+        .select('value').eq('branch_id', branchId).eq('key', 'important.kinds_by_department').maybeSingle();
+      if (setting?.value) kindsByDept = setting.value as Record<string, ImpKind[]>;
+    } catch {}
+
+    // Determine which kinds this user can see based on their departments
+    const userDeptIds: string[] = ((session as unknown as Record<string, unknown>).unit_ids as string[]) || [];
+    let enabledKinds: ImpKind[];
+    if (session.role === 'admin' || userDeptIds.length === 0) {
+      // Admin or no-dept: use defaults + any configured
+      const allConfigured = new Set<ImpKind>(
+        Object.values(kindsByDept).flat()
+      );
+      enabledKinds = allConfigured.size > 0 ? [...allConfigured] : KIND_DEFAULTS;
+    } else {
+      // Union of kinds from user's departments + 'none' fallback
+      const kinds = new Set<ImpKind>();
+      let hasDeptConfig = false;
+      for (const deptId of userDeptIds) {
+        if (kindsByDept[deptId]) {
+          hasDeptConfig = true;
+          kindsByDept[deptId].forEach(k => kinds.add(k));
+        }
+      }
+      // If no config, check 'none' fallback
+      if (!hasDeptConfig && kindsByDept['none']) {
+        kindsByDept['none'].forEach(k => kinds.add(k));
+      }
+      enabledKinds = kinds.size > 0 ? [...kinds] : KIND_DEFAULTS;
+    }
+
+    // v3 scopes
     const hasLeads    = can(session, 'funnel.leads')    || session.role === 'admin';
     const hasTasks    = can(session, 'manager.tasks')   || session.role === 'admin';
+    const hasKanban   = can(session, 'tasks.cards')     || session.role === 'admin';
     const hasSchedule = can(session, 'schedule.main')   || session.role === 'admin';
-    const leadsAll    = !hasLeads ? false : (session.role === 'admin' || !!(session.perms?.['funnel.leads']?.see_all));
-    const tasksAll    = !hasTasks ? false : (session.role === 'admin' || !!(session.perms?.['manager.tasks']?.see_all));
+    const hasClients  = can(session, 'crm.clients')     || session.role === 'admin';
+    const hasBp       = can(session, 'bp.refunds')      || can(session, 'bp.trial') || session.role === 'admin';
+    const hasRefunds  = can(session, 'kassa.refunds')   || session.role === 'admin';
+
+    // v3 scope: 'own'→self only, 'branch'/'city'/'network'→all allowed
+    function leadsOwnOnly(): boolean {
+      if (!session) return true;
+      if (session.role === 'admin') return false;
+      if (isV3User(session)) return scopeOfAction(session, 'funnel.leads', 'view') === 'own';
+      return !((session.perms?.['funnel.leads'] as unknown as Record<string,unknown> | undefined)?.see_all);
+    }
+    function tasksOwnOnly(): boolean {
+      if (!session) return true;
+      if (session.role === 'admin') return false;
+      if (isV3User(session)) return scopeOfAction(session, 'tasks.cards', 'view') === 'own';
+      return !((session.perms?.['manager.tasks'] as unknown as Record<string,unknown> | undefined)?.see_all);
+    }
+    const leadsAll = hasLeads && !leadsOwnOnly();
+    const tasksAll = hasTasks && !tasksOwnOnly();
 
     const items: ImpItem[] = [];
 
@@ -59,6 +118,7 @@ export function buildImportantRouter(): Router {
         // 1. Leads in inbox stage without touch or open task
         (async () => {
           if (!hasLeads) return;
+          if (!enabledKinds.includes('lead')) return;
           const { data: stage } = await supabase.from('crm_funnel_stages')
             .select('id').eq('branch_id', branchId).eq('kind', 'inbox').is('funnel_id', null).maybeSingle();
           const inboxId = (stage as Record<string, unknown> | null)?.id as string | null;
@@ -90,6 +150,7 @@ export function buildImportantRouter(): Router {
         // 2. Touches due today or overdue
         (async () => {
           if (!hasLeads) return;
+          if (!enabledKinds.includes('touch')) return;
           let q = supabase.from('crm_leads')
             .select('id, title, name, next_touch_at, manager_user_id')
             .eq('branch_id', branchId)
@@ -118,6 +179,7 @@ export function buildImportantRouter(): Router {
         // 3a. Legacy open tasks (crm_lead_tasks) due today or overdue
         (async () => {
           if (!hasTasks) return;
+          if (!enabledKinds.includes('task')) return;
           let q = supabase.from('crm_lead_tasks')
             .select('id, lead_id, text, due_date, responsible_user_id')
             .eq('status', 'open')
@@ -143,8 +205,8 @@ export function buildImportantRouter(): Router {
 
         // 3b. Kanban cards (staff_cards) due today or overdue
         (async () => {
-          const hasKanban = can(session, 'tasks.cards') || session.role === 'admin';
           if (!hasKanban) return;
+          if (!enabledKinds.includes('task')) return;
           let q = supabase.from('staff_cards')
             .select('id, title, due_at, lead_id, lead_name:crm_leads(title,name)')
             .eq('branch_id', branchId)
@@ -176,11 +238,12 @@ export function buildImportantRouter(): Router {
         // 4. Bookings without status (booked/confirmed) where session has ended
         (async () => {
           if (!hasSchedule) return;
+          if (!enabledKinds.includes('booking')) return;
           const { data: bookings } = await supabase.from('crm_bookings')
-            .select('id, group_id, date, ends_at')
+            .select('id, group_id, booking_date, ends_at')
             .eq('branch_id', branchId)
             .in('status', ['booked', 'confirmed'])
-            .eq('date', todayStr)
+            .eq('booking_date', todayStr)
             .lt('ends_at', new Date().toISOString())
             .order('ends_at')
             .limit(50);
@@ -197,7 +260,96 @@ export function buildImportantRouter(): Router {
               subtitle: `Сеанс завершён, статус не проставлен`,
               at: b.ends_at as string,
               overdue: true,
-              link: { section: 'schedule', params: { date: b.date } },
+              link: { section: 'schedule', params: { date: b.booking_date } },
+            });
+          }
+        })(),
+
+        // 5. No-show: bookings with status=no_show today
+        (async () => {
+          if (!hasSchedule) return;
+          if (!enabledKinds.includes('no_show')) return;
+          const { data: ns } = await supabase.from('crm_bookings')
+            .select('id, booking_date, starts_at, crm_clients(full_name)')
+            .eq('branch_id', branchId).eq('status', 'no_show').eq('booking_date', todayStr)
+            .order('starts_at').limit(50);
+          for (const b of (ns || []) as Record<string, unknown>[]) {
+            const clientName = (b.crm_clients as Record<string,unknown> | null)?.full_name ?? 'Клиент';
+            items.push({
+              id: `noshow_${b.id}`,
+              kind: 'no_show',
+              title: String(clientName),
+              subtitle: 'Не пришёл на занятие',
+              at: b.starts_at as string,
+              overdue: true,
+              link: { section: 'schedule', params: { date: b.booking_date } },
+            });
+          }
+        })(),
+
+        // 6. Plans expiring in 7 days
+        (async () => {
+          if (!hasClients) return;
+          if (!enabledKinds.includes('plan_ending')) return;
+          const in7 = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+          const { data: plans } = await supabase.from('crm_client_plans')
+            .select('id, client_id, valid_until, sessions_left, crm_clients(full_name)')
+            .eq('branch_id', branchId).eq('status', 'active')
+            .gte('valid_until', todayStr).lte('valid_until', in7)
+            .order('valid_until').limit(50);
+          for (const p of (plans || []) as Record<string, unknown>[]) {
+            const clientName = (p.crm_clients as Record<string,unknown> | null)?.full_name ?? 'Клиент';
+            items.push({
+              id: `plan_${p.id}`,
+              kind: 'plan_ending',
+              title: String(clientName),
+              subtitle: `Абонемент истекает ${p.valid_until}${p.sessions_left ? `, осталось ${p.sessions_left} сес.` : ''}`,
+              at: p.valid_until as string,
+              overdue: false,
+              link: { section: 'clients', params: { client_id: p.client_id } },
+            });
+          }
+        })(),
+
+        // 7. BP cards waiting for user action (review/considering stages)
+        (async () => {
+          if (!hasBp) return;
+          if (!enabledKinds.includes('bp_waiting')) return;
+          const { data: cards } = await supabase.from('bp_cards')
+            .select('id, title, process, stage, created_at')
+            .eq('branch_id', branchId).eq('is_archived', false)
+            .in('stage', ['review', 'considering'])
+            .order('created_at').limit(50);
+          for (const c of (cards || []) as Record<string, unknown>[]) {
+            items.push({
+              id: `bp_${c.id}`,
+              kind: 'bp_waiting',
+              title: String(c.title || 'Заявка'),
+              subtitle: 'Ожидает решения',
+              at: c.created_at as string,
+              overdue: false,
+              link: { section: 'bp', params: { card_id: c.id } },
+            });
+          }
+        })(),
+
+        // 8. Refund requests waiting approval
+        (async () => {
+          if (!hasRefunds) return;
+          if (!enabledKinds.includes('refund_waiting')) return;
+          const { data: refunds } = await supabase.from('crm_refund_requests')
+            .select('id, client_name, amount, created_at')
+            .eq('branch_id', branchId).in('status', ['new', 'approved'])
+            .order('created_at').limit(50);
+          for (const rf of (refunds || []) as Record<string, unknown>[]) {
+            items.push({
+              id: `refund_${rf.id}`,
+              kind: 'refund_waiting',
+              title: String(rf.client_name || 'Клиент'),
+              subtitle: `Возврат ${rf.amount ? Number(rf.amount).toLocaleString('ru') + ' ₸' : ''}`,
+              at: rf.created_at as string,
+              overdue: false,
+              link: { section: 'cashier', params: { refund_id: rf.id } },
             });
           }
         })(),
@@ -213,15 +365,11 @@ export function buildImportantRouter(): Router {
       return new Date(b.at).getTime() - new Date(a.at).getTime();
     });
 
-    const counts = {
-      total: items.length,
-      lead:    items.filter(i => i.kind === 'lead').length,
-      touch:   items.filter(i => i.kind === 'touch').length,
-      task:    items.filter(i => i.kind === 'task').length,
-      booking: items.filter(i => i.kind === 'booking').length,
-    };
+    const sliced = items.slice(0, 200);
+    const counts: Record<string, number> = { total: sliced.length };
+    for (const kind of enabledKinds) counts[kind] = sliced.filter(i => i.kind === kind).length;
 
-    const data = { items: items.slice(0, 200), counts, server_time: new Date().toISOString() };
+    const data = { items: sliced, counts, available_kinds: enabledKinds, server_time: new Date().toISOString() };
     _cache.set(session.id, { ts: now, data });
     res.json(data);
   });

@@ -405,14 +405,16 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
 #imp-fab-badge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;border-radius:10px;
   background:var(--red);color:#fff;font-size:11px;font-weight:700;display:none;
   align-items:center;justify-content:center;padding:0 4px;border:2px solid var(--bg);font-family:inherit}
-#imp-backdrop{position:fixed;inset:0;z-index:148;display:none;background:rgba(26,32,44,.35);
-  backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px)}
-#imp-backdrop.open{display:block}
+#imp-backdrop{position:fixed;inset:0;z-index:148;background:rgba(26,32,44,.35);
+  backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);
+  opacity:0;visibility:hidden;transition:opacity .2s,visibility .2s}
+#imp-backdrop.open{opacity:1;visibility:visible}
 #imp-panel{position:fixed;top:0;right:0;bottom:0;width:380px;z-index:149;
   background:var(--surface);border-left:1px solid var(--border);
   box-shadow:-4px 0 24px rgba(2,49,100,.13);display:flex;flex-direction:column;
-  transform:translateX(102%);transition:transform .25s ease;overflow:hidden}
+  transform:translateX(102%);transition:transform .24s cubic-bezier(.2,.8,.2,1);overflow:hidden}
 #imp-panel.open{transform:translateX(0)}
+@media(prefers-reduced-motion:reduce){#imp-backdrop,#imp-panel{transition:none}}
 .imp-head{display:flex;align-items:center;gap:8px;padding:14px 16px;
   border-bottom:1px solid var(--border);flex-shrink:0}
 .imp-head-title{font-size:15px;font-weight:700;color:var(--text);flex:1}
@@ -447,7 +449,8 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
 @media(max-width:640px){
   #imp-fab{bottom:70px}
   #imp-panel{width:100%;top:auto;bottom:0;height:85dvh;border-radius:20px 20px 0 0;
-    border-left:none;border-top:1px solid var(--border);transform:translateY(102%)}
+    border-left:none;border-top:1px solid var(--border);
+    transform:translateY(102%);transition:transform .24s cubic-bezier(.2,.8,.2,1)}
   #imp-panel.open{transform:translateY(0)}
 }
 
@@ -511,7 +514,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
     <div id="bell-wrap" class="ua-wrap">
       <button id="bell-btn" aria-label="Уведомления" title="Уведомления" style="width:34px;height:34px;border-radius:8px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text-2);flex-shrink:0;position:relative;transition:background .15s,color .15s" onmouseover="this.style.background='rgba(2,189,182,0.1)';this.style.color='var(--text)'" onmouseout="this.style.background='none';this.style.color='var(--text-2)'">${ICONS.bell}<span id="bell-badge" style="display:none;position:absolute;top:-3px;right:-3px;min-width:16px;height:16px;border-radius:8px;background:var(--red);color:#fff;font-size:10px;font-weight:700;align-items:center;justify-content:center;padding:0 3px">0</span></button>
       <div id="bell-panel" style="display:none;position:absolute;right:0;top:calc(100% + 6px);width:min(360px,calc(100vw - 16px));background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:0 6px 24px rgba(2,49,100,.14);z-index:300;overflow:hidden">
-        <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border)"><span style="font-size:14px;font-weight:700;color:var(--text)">Уведомления</span><button id="bell-read-all" style="background:none;border:none;font-size:12px;color:var(--brand);cursor:pointer;font-family:inherit;font-weight:600">Всё прочитано</button></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border)"><span style="font-size:14px;font-weight:700;color:var(--text)">Уведомления</span><div style="display:flex;gap:8px"><button id="bell-read-all" style="background:none;border:none;font-size:12px;color:var(--brand);cursor:pointer;font-family:inherit;font-weight:600">Прочитать все</button><button id="bell-clear-all" style="background:none;border:none;font-size:12px;color:var(--text-2);cursor:pointer;font-family:inherit">Очистить</button><button id="bell-history-btn" style="background:none;border:none;font-size:12px;color:var(--text-2);cursor:pointer;font-family:inherit">История</button></div></div>
         <div id="bell-list" style="max-height:420px;overflow-y:auto;padding:4px 0"></div>
       </div>
     </div>
@@ -674,13 +677,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
     <span class="imp-head-title">Важное</span>
     <button class="imp-close" id="imp-close" aria-label="Закрыть">✕</button>
   </div>
-  <div class="imp-chips">
-    <button class="imp-chip active" data-kind="">Все <span id="imp-cnt-total"></span></button>
-    <button class="imp-chip" data-kind="lead">Лиды <span id="imp-cnt-lead"></span></button>
-    <button class="imp-chip" data-kind="touch">Касания <span id="imp-cnt-touch"></span></button>
-    <button class="imp-chip" data-kind="task">Задачи <span id="imp-cnt-task"></span></button>
-    <button class="imp-chip" data-kind="booking">Записи <span id="imp-cnt-booking"></span></button>
-  </div>
+  <div class="imp-chips" id="imp-chips"></div>
   <div id="imp-list" class="imp-list"></div>
 </div>
 
@@ -692,6 +689,30 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
     <button class="sum-close" id="sum-close" aria-label="Закрыть">✕</button>
   </div>
   <div class="sum-body" id="sum-body"></div>
+</div>
+
+<!-- Bell history modal -->
+<div id="bell-hist-backdrop" style="display:none;position:fixed;inset:0;z-index:350;background:rgba(26,32,44,.4);backdrop-filter:blur(2px)"></div>
+<div id="bell-hist-modal" style="display:none;position:fixed;inset:0;z-index:351;flex-direction:column;background:var(--bg);font-family:'Manrope',system-ui,sans-serif">
+  <div style="height:52px;flex-shrink:0;display:flex;align-items:center;gap:10px;padding:0 16px;background:var(--glass);backdrop-filter:blur(18px);border-bottom:1px solid var(--border)">
+    <span style="font-size:15px;font-weight:700;color:var(--text);flex:1">История уведомлений (30 дней)</span>
+    <select id="bell-hist-kind" style="padding:5px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:13px;font-family:inherit;background:var(--input-bg);color:var(--text);outline:none">
+      <option value="">Все типы</option>
+      <option value="refund_new">Возврат (новый)</option>
+      <option value="refund_decided">Возврат (решение)</option>
+      <option value="idea_status">Идея</option>
+      <option value="post_important">Важное</option>
+      <option value="post_comment">Комментарий</option>
+      <option value="thanks">Благодарность</option>
+      <option value="birthday">День рождения</option>
+      <option value="system">Системное</option>
+    </select>
+    <button id="bell-hist-close" style="width:36px;height:36px;border-radius:8px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text-2);font-size:20px" aria-label="Закрыть">✕</button>
+  </div>
+  <div id="bell-hist-list" style="flex:1;overflow-y:auto;padding:8px 0;max-width:720px;width:100%;margin:0 auto"></div>
+  <div style="padding:12px 16px;text-align:center;flex-shrink:0">
+    <button id="bell-hist-more" style="display:none;padding:8px 20px;border:1.5px solid var(--border);border-radius:8px;background:none;font-size:13px;cursor:pointer;font-family:inherit;color:var(--text)">Загрузить ещё</button>
+  </div>
 </div>
 
 <!-- База знаний -->

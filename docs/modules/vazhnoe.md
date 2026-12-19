@@ -20,17 +20,18 @@
 <!-- Брейкпоинты: ≤640 телефон · 641–1024 планшет · >1024 десктоп -->
 
 ## Где код
-- **`src/http/important.ts`** — `GET /kviz/api/important`: 15 с per-user cache (`Map<userId,{ts,data}>`), 4 параллельных запроса (inbox-лиды без `next_touch_at`, касания воронки на сегодня, задачи с `due_date ≤ сегодня`, записи расписания без статуса после прошедшего времени). Экспортирует `buildImportantRouter()` и `invalidateImportantCache()`.
-- **`src/http/kviz.ts`** — функции `weatherCodeToIcon`, `fetchWeather` (Open-Meteo, coords из `crm_branches.lat/lon`, 30 мин кэш), `getGreeting`; `GET/PUT /kviz/api/me/prefs/sounds`; `GET/PUT /kviz/api/me/prefs/summary`; `GET /kviz/api/summary` (приветствие + погода + кол-во важных); пост-мутационный middleware эмитит `emitLive({topic:'important'})` и зовёт `invalidateImportantCache()`.
-- **`src/http/shell.ts`** — иконки `important` и `summary`; `<script src="/ui/sounds.js">` после tips.js; CSS FAB-кнопки и боковой панели «Важное»; CSS модала «Сводка»; HTML: `#imp-fab`, `#imp-backdrop`, `#imp-panel` (чипы-фильтры, список карточек), `#sum-backdrop`, `#sum-modal`; `permsScript` += `SW_HAS_IMPORTANT`/`SW_HAS_SUMMARY`; плейсхолдер `<!--SUMMARY_BTN-->` → кнопка «Сводка» в топ-баре.
-- **`public/shell-app.js`** — Important IIFE: `loadImportant`, `window._impLoad`, `openPanel`/`closePanel`, фильтр-чипы, карточки с кнопкой «Перейти»; Summary IIFE: `renderSummary`, `openSummary`/`closeSummary`, автоматическое открытие раз в день (сравнение `last_auto_date` с UTC+5-сегодня), сохранение в `/me/prefs/summary`; SSE relay: `d.topic === 'important' → window._impLoad()`.
-- **`public/ui/sounds.js`** — 8 WebAudio melody generators (без файлов): `new_lead`, `touch_due`, `task_due`, `booking_missed`, `shift_start`, `message`, `feed`, `summary_open`; `tone()` через `OscillatorNode` + `GainNode` envelope; разблокировка `AudioContext` на первый `click`/`keydown`; загрузка префов из `/kviz/api/me/prefs/sounds`; `window.ui.playSound(type)` и `window.ui.initSounds()`.
-- **`kviz/client/src/pages/crm/SettingsPage.tsx`** — `SoundsSection` (enabled-toggle + 8 чекбоксов событий); `SummaryPrefsSection` (enabled + auto_open); разделы «Звуки» и «Сводка» в группе «Моё» навигации.
-- **`kviz/client/src/tips/tips.ts`** — ключи `settings.sounds`, `settings.summary`, `shell.imp.fab`, `shell.imp.filter`, `shell.imp.go`, `shell.sum.btn`.
+- **`src/http/important.ts`** — `GET /kviz/api/important`: 15 с per-user cache; 8 параллельных блоков по видам (лиды, касания, задачи, записи, неявки, кончающиеся абонементы, БП-ожидание, возвраты-ожидание); `ImpKind` тип; `DEFAULT_KINDS_BY_DEPT` и `KIND_DEFAULTS`; настройка видов из `crm_settings.important.kinds_by_department`; `enabledKinds` по отделам пользователя (admin → все); охваты через `scopeOfAction`/`isV3User` с фоллбеком на `see_all`; ответ включает `available_kinds`. `GET/PUT /kviz/api/settings/important/kinds`.
+- **`src/http/kviz.ts`** — функции `weatherCodeToIcon`, `fetchWeather`, `getGreeting`; `GET/PUT /me/prefs/sounds`; `GET/PUT /me/prefs/summary` (принимает `blocks: string[]`); `GET /kviz/api/summary` — 60 с per-user cache `_summaryCache`, 8 параллельных блоков (my_bookings/my_tasks/my_sales_shift/branch_plan/new_leads/birthdays/plans_ending/next_shift); `prefsTableError()` → 503 при отсутствии таблицы `app_user_prefs`.
+- **`src/http/shell.ts`** — анимация `#imp-backdrop`: `opacity/visibility` + `cubic-bezier(.2,.8,.2,1)`; `prefers-reduced-motion` отключает переходы; чипы `#imp-chips` динамические (пустой div); колокольчик: кнопки «Очистить» и «История»; модал истории `#bell-hist-backdrop`.
+- **`public/shell-app.js`** — `rebuildChips(availKinds, counts)` строит чипы из `available_kinds` ответа; `renderItems`/`renderList`; bell: `bellClearAll`, history modal (`openHistModal`/`closeHistModal`/`loadHistPage`/`renderHistItem`/`fmtNotifDate`); per-row X-кнопка очистки; `renderSummary` — greeting_name + date + weather + блоки в responsive grid.
+- **`kviz/client/src/pages/crm/SettingsPage.tsx`** — `SoundsSection` с откатом при ошибке; `SummaryPrefsSection` с переключением и упорядочиванием блоков (`ALL_SUMMARY_BLOCKS`, ↑/↓); `ImportantSection` — таблица отдел × 8 видов, загрузка/сохранение через `/kviz/api/settings/important/kinds`, охраняется `usePerm('settings.important', 'edit')`; раздел «Важное по отделам» в группе «Автоматизация».
+- **`kviz/client/src/tips/tips.ts`** — ключи `settings.sounds`, `settings.summary`, `settings.important`, `settings.summary.blocks`, `shell.bell.clear`, `shell.bell.history`, `shell.imp.fab`, `shell.imp.filter`, `shell.imp.go`, `shell.sum.btn`, `shell.imp.kinds`.
 
 ## Таблицы
-- **`app_user_prefs`** — `user_id PK`, `sounds jsonb` (`{enabled, new_lead, touch_due, ...}`), `summary jsonb` (`{enabled, auto_open, last_auto_date, ...}`), `updated_at`.
+- **`app_user_prefs`** — `user_id PK`, `sounds jsonb`, `summary jsonb` (`{enabled, auto_open, last_auto_date, blocks: string[]}`), `updated_at`. SQL-169: CREATE TABLE IF NOT EXISTS.
 - **`crm_branches.lat, crm_branches.lon`** — координаты филиала для Open-Meteo (SQL-163 выполнен).
+- **`app_notifications.cleared_at`** — timestamptz; нотификации с `cleared_at IS NOT NULL` скрыты из колокольчика, но видны в истории 30 дней. SQL-169: ALTER TABLE ADD COLUMN IF NOT EXISTS.
+- **`crm_settings`** (key/value, branch_id) — ключ `important.kinds_by_department`: `{[deptId]: ImpKind[]}` — какие виды видит каждый отдел.
 
 ## Ключевые решения
 - **15 с per-user кэш «Важного»** — Map на сервере; инвалидируется при любой мутации leads/lead_tasks/schedule.
@@ -44,6 +45,19 @@
 
 ## Сделано
 <!-- новые записи сверху -->
+
+### 19.12.2026 · task 169 · Важное по отделам, сводка с блоками, очистка и история уведомлений
+
+- **Фикс 500 префов** (`src/http/kviz.ts`): `prefsTableError()` возвращает 503 при отсутствии `app_user_prefs`; GET/PUT `prefs/sounds` и `prefs/summary` используют явную проверку `{data,error}` без try/catch.
+- **Сводка с блоками** (`src/http/kviz.ts`): `GET /kviz/api/summary` → 8 параллельных блоков (my_bookings/my_tasks/my_sales_shift/branch_plan/new_leads/birthdays/plans_ending/next_shift), 60 с per-user cache `_summaryCache`; `SummaryPrefsSection` в Настройках позволяет выбирать и упорядочивать блоки; `renderSummary` в shell-app.js отображает блоки как grid-карточки.
+- **Важное по отделам** (`src/http/important.ts`): 8 видов (`ImpKind`), конфигурация отдел × виды в `crm_settings`; `GET/PUT /kviz/api/settings/important/kinds`; v3 охваты через `scopeOfAction`/`isV3User`; исправлен баг `booking_date` (было `date`); ответ добавляет `available_kinds`.
+- **Плавная анимация** (`src/http/shell.ts`): `opacity/visibility` вместо `display` на `#imp-backdrop`; `cubic-bezier(.2,.8,.2,1)`; `prefers-reduced-motion` отключает анимации.
+- **Чипы динамические** (`public/shell-app.js`): `rebuildChips(availKinds, counts)` строит кнопки из `available_kinds` ответа; статические чипы убраны.
+- **Уведомления: «Очистить» + история** (`src/http/feed.ts`): `GET /notifications` фильтрует по `cleared_at IS NULL`; `POST /notifications/clear` ставит `cleared_at`; `GET /notifications/history` — 30 дней, курсорная пагинация, фильтр по виду; cleanup ≥30 дней в `runFeedAuto`.
+- **Bell-история modal** (`public/shell-app.js`): `openHistModal`/`loadHistPage`/`renderHistItem`; per-row X-кнопка каждого уведомления.
+- **Настройки → «Важное по отделам»** (`SettingsPage.tsx`): `ImportantSection` — таблица отдел × 8 видов; право `settings.important`; группа «Автоматизация».
+- **Права**: `settings.important` добавлен в `ACCESS_CATALOG`.
+- **Подсказки**: 5 новых ключей в `tips.ts`.
 
 ### 17.12.2026 · task 163 · Панель «Важное», сводка, звуки
 
@@ -59,10 +73,9 @@
 - …
 
 ## Следующее
-- **19.12.2026 — список Сергея (43 пункта), записано, ТЗ не собирать до «собирай».** План и ответы: `docs/plan-2026-12-19-tz.md`.
-  - п.7 баг: `PUT /kviz/api/me/prefs/summary` и `/prefs/sounds` → 500 (src/http/kviz.ts ~338/362; вероятно нет таблицы `app_user_prefs` — SQL-163 не выполнен; диагностика выдана в треде) → ТЗ 169.
-  - п.8 сводка пустая: сервер `/kviz/api/summary` отдаёт только приветствие и погоду, блоков нет, в настройках выбора блоков нет (prefs/summary принимает только enabled/auto_open) → ТЗ 169.
-  - п.9 панель «Важное» открывается дёргано — плавная анимация; настройка «что в Важном для какого отдела» (для Сергея) → ТЗ 169. п.33 права: Доступы → «Оболочка» → «Панель «Важное»»; охваты берутся из старых see_all, перевести на v3.
+- **SQL-169 (Сергей выполняет вручную):**
+  1. `ALTER TABLE app_notifications ADD COLUMN IF NOT EXISTS cleared_at timestamptz;`
+  2. `CREATE TABLE IF NOT EXISTS app_user_prefs (user_id uuid PRIMARY KEY REFERENCES app_users(id), sounds jsonb DEFAULT '{}', summary jsonb DEFAULT '{}', updated_at timestamptz DEFAULT now());`
 - Звуки пока только инфраструктура (`sounds.js`); вызов `window.ui.playSound(type)` нужно добавлять по местам событий (новый лид, сообщение, etc.) в отдельной задаче.
-- Блоки «Важного» можно расширить: неявки, кончающиеся абонементы, БП ждут реакции — по отдельной задаче.
-- Сводка сейчас показывает только погоду + приветствие; дополнительные блоки (записи дня, задачи, план) — по отдельной задаче.
+- Блок «Следующая смена» в сводке (`next_shift`) требует таблицы `staff_schedule_days` с заполненными данными.
+- Блок `branch_plan` в сводке показывает `null` пока нет таблицы плана по филиалу — graceful fallback уже есть.

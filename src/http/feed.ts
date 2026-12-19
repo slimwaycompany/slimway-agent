@@ -834,10 +834,57 @@ export function mountFeedRoutes(app: Application): void {
     const { data, error } = await supabase.from('app_notifications')
       .select('id, kind, title, body, link, entity_type, entity_id, created_at, read_at')
       .eq('user_id', session.id)
+      .is('cleared_at', null)
       .order('created_at', { ascending: false })
       .limit(limit);
     if (error) { res.status(500).json({ error: error.message }); return; }
     res.json(data || []);
+  });
+
+  app.get('/kviz/api/notifications/history', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+
+    const limit = Math.min(Number(req.query.limit) || 50, 100);
+    const before = req.query.before as string | undefined;
+    const kind   = req.query.kind   as string | undefined;
+    const cutoff = new Date(Date.now() - 30 * 24 * 3600_000).toISOString();
+
+    let q = supabase.from('app_notifications')
+      .select('id, kind, title, body, link, entity_type, entity_id, created_at, read_at, cleared_at')
+      .eq('user_id', session.id)
+      .gte('created_at', cutoff)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (before) q = q.lt('created_at', before);
+    if (kind)   q = q.eq('kind', kind);
+
+    const { data, error } = await q;
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    res.json(data || []);
+  });
+
+  app.post('/kviz/api/notifications/clear', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const now = new Date().toISOString();
+    await supabase.from('app_notifications')
+      .update({ cleared_at: now, read_at: now })
+      .eq('user_id', session.id)
+      .is('cleared_at', null);
+    res.json({ ok: true });
+  });
+
+  app.post('/kviz/api/notifications/:id/clear', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const now = new Date().toISOString();
+    await supabase.from('app_notifications')
+      .update({ cleared_at: now, read_at: now })
+      .eq('id', req.params.id)
+      .eq('user_id', session.id)
+      .is('cleared_at', null);
+    res.json({ ok: true });
   });
 
   app.get('/kviz/api/notifications/unread-count', async (req, res) => {
@@ -1095,6 +1142,11 @@ export async function runFeedAuto(): Promise<{ created: number; skipped: number 
       }
     }
   }
+
+  // Cleanup notifications older than 30 days
+  await supabase.from('app_notifications')
+    .delete()
+    .lt('created_at', new Date(Date.now() - 30 * 24 * 3600_000).toISOString());
 
   return { created, skipped };
 }

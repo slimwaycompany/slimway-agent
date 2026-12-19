@@ -30,7 +30,7 @@ import {
   Palette, Cpu, CalendarDays, Monitor, Ticket, Sparkles, Tag, Package, Truck,
   CreditCard, Banknote, Filter, Megaphone, XCircle, Hash, CheckSquare,
   MessageSquare, Users, CalendarCheck, BarChart2, Layers, Laptop, Link, Phone, Activity, User, Building2, Lock, RefreshCw, Shield, Receipt, Wrench, MapPin, FileText,
-  Volume2, Sun,
+  Volume2, Sun, Bell,
 } from 'lucide-react';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -5242,6 +5242,7 @@ function SoundsSection() {
   }, []);
 
   async function toggle(key: string, val: boolean) {
+    const prev = { ...prefs };
     const updated = { ...prefs, [key]: val };
     setPrefs(updated);
     setBusy(true);
@@ -5251,8 +5252,12 @@ function SoundsSection() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updated),
       });
-      if (!r.ok) throw new Error();
-    } catch { toast.error('Ошибка сохранения'); }
+      if (!r.ok) {
+        const data = await r.json().catch(() => ({}));
+        toast.error((data as Record<string,string>).error || 'Ошибка сохранения');
+        setPrefs(prev);
+      }
+    } catch { toast.error('Ошибка сохранения'); setPrefs(prev); }
     finally { setBusy(false); }
   }
 
@@ -5285,18 +5290,31 @@ function SoundsSection() {
 
 // ── SummaryPrefsSection ───────────────────────────────────────────────────────
 
+const ALL_SUMMARY_BLOCKS: { code: string; label: string }[] = [
+  { code: 'my_bookings',    label: 'Расписание на сегодня' },
+  { code: 'my_tasks',       label: 'Мои задачи' },
+  { code: 'next_shift',     label: 'Следующая смена' },
+  { code: 'my_sales_shift', label: 'Мои продажи сегодня' },
+  { code: 'branch_plan',    label: 'Продажи филиала' },
+  { code: 'new_leads',      label: 'Новые заявки' },
+  { code: 'birthdays',      label: 'Дни рождения' },
+  { code: 'plans_ending',   label: 'Абонементы заканчиваются' },
+];
+const DEFAULT_BLOCKS = ['my_bookings', 'my_tasks', 'next_shift'];
+
 function SummaryPrefsSection() {
-  const [prefs, setPrefs] = useState<Record<string, unknown>>({ enabled: true, auto_open: true });
+  const [prefs, setPrefs] = useState<Record<string, unknown>>({ enabled: true, auto_open: true, blocks: DEFAULT_BLOCKS });
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     fetch('/kviz/api/me/prefs/summary', { credentials: 'include' })
       .then(r => r.ok ? r.json() : {})
-      .then(d => setPrefs(d as Record<string, unknown>))
+      .then(d => setPrefs({ ...{ enabled: true, auto_open: true, blocks: DEFAULT_BLOCKS }, ...(d as Record<string, unknown>) }))
       .catch(() => {});
   }, []);
 
   async function update(patch: Record<string, unknown>) {
+    const prev = { ...prefs };
     const updated = { ...prefs, ...patch };
     setPrefs(updated);
     setBusy(true);
@@ -5306,30 +5324,76 @@ function SummaryPrefsSection() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updated),
       });
-      if (!r.ok) throw new Error();
-    } catch { toast.error('Ошибка сохранения'); }
+      if (!r.ok) {
+        const data = await r.json().catch(() => ({}));
+        toast.error((data as Record<string,string>).error || 'Ошибка сохранения');
+        setPrefs(prev);
+      }
+    } catch { toast.error('Ошибка сохранения'); setPrefs(prev); }
     finally { setBusy(false); }
+  }
+
+  const blocks: string[] = Array.isArray(prefs.blocks) ? (prefs.blocks as string[]) : DEFAULT_BLOCKS;
+
+  function toggleBlock(code: string) {
+    const next = blocks.includes(code) ? blocks.filter(b => b !== code) : [...blocks, code];
+    update({ blocks: next });
+  }
+  function moveBlock(code: string, dir: -1 | 1) {
+    const idx = blocks.indexOf(code);
+    if (idx < 0) return;
+    const next = [...blocks];
+    const swap = idx + dir;
+    if (swap < 0 || swap >= next.length) return;
+    [next[idx], next[swap]] = [next[swap], next[idx]];
+    update({ blocks: next });
   }
 
   return (
     <div style={S.section}>
       <div style={S.subheader}><div style={S.subTitle}>Сводка</div></div>
       <p style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 20 }}>
-        Показывает погоду и приветствие при входе в приложение.
+        Показывает погоду, приветствие и блоки с данными при входе.
       </p>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 360 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 420 }}>
         <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', userSelect: 'none' as const }}>
           <input type="checkbox" checked={prefs.enabled !== false} onChange={e => update({ enabled: e.target.checked })} disabled={busy}
             style={{ width: 16, height: 16, cursor: 'pointer', accentColor: 'var(--primary)' }} />
           <span style={{ fontSize: 14, color: 'var(--text)' }}>Показывать сводку</span>
         </label>
-        {prefs.enabled !== false && (
+        {prefs.enabled !== false && (<>
           <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', userSelect: 'none' as const }}>
             <input type="checkbox" checked={prefs.auto_open !== false} onChange={e => update({ auto_open: e.target.checked })} disabled={busy}
               style={{ width: 16, height: 16, cursor: 'pointer', accentColor: 'var(--primary)' }} />
             <span style={{ fontSize: 14, color: 'var(--text)' }}>Открывать автоматически один раз в день</span>
           </label>
-        )}
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)', marginBottom: 10 }}>Блоки в сводке</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {ALL_SUMMARY_BLOCKS.map(b => {
+                const active = blocks.includes(b.code);
+                const idx = blocks.indexOf(b.code);
+                return (
+                  <div key={b.code} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, cursor: 'pointer', userSelect: 'none' as const }}>
+                      <input type="checkbox" checked={active} onChange={() => toggleBlock(b.code)} disabled={busy}
+                        style={{ width: 15, height: 15, cursor: 'pointer', accentColor: 'var(--primary)' }} />
+                      <span style={{ fontSize: 13, color: 'var(--text)' }}>{b.label}</span>
+                    </label>
+                    {active && (
+                      <div style={{ display: 'flex', gap: 2 }}>
+                        <button onClick={() => moveBlock(b.code, -1)} disabled={busy || idx <= 0} title="Вверх"
+                          style={{ background: 'none', border: 'none', cursor: idx > 0 ? 'pointer' : 'default', color: idx > 0 ? 'var(--text-2)' : 'var(--border)', fontSize: 12, padding: '2px 4px' }}>↑</button>
+                        <button onClick={() => moveBlock(b.code, 1)} disabled={busy || idx >= blocks.length - 1} title="Вниз"
+                          style={{ background: 'none', border: 'none', cursor: idx < blocks.length - 1 ? 'pointer' : 'default', color: idx < blocks.length - 1 ? 'var(--text-2)' : 'var(--border)', fontSize: 12, padding: '2px 4px' }}>↓</button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </>)}
       </div>
     </div>
   );
@@ -6254,6 +6318,97 @@ function BranchesSection() {
   );
 }
 
+// ── ImportantSection ──────────────────────────────────────────────────────────
+
+const IMP_KINDS: { code: string; label: string }[] = [
+  { code: 'lead',           label: 'Лиды' },
+  { code: 'touch',          label: 'Касания' },
+  { code: 'task',           label: 'Задачи' },
+  { code: 'booking',        label: 'Записи' },
+  { code: 'no_show',        label: 'Неявки' },
+  { code: 'plan_ending',    label: 'Абонементы' },
+  { code: 'bp_waiting',     label: 'БП' },
+  { code: 'refund_waiting', label: 'Возвраты' },
+];
+
+function ImportantSection() {
+  const [depts, setDepts] = useState<{ id: string; name: string }[]>([]);
+  const [config, setConfig] = useState<Record<string, string[]>>({});
+  const [busy, setBusy] = useState(false);
+  const canEdit = usePerm('settings.important', 'edit');
+
+  useEffect(() => {
+    api('GET', '/kviz/api/settings/important/kinds').then(({ ok, data }) => {
+      if (ok) {
+        setDepts((data as Record<string, unknown>).departments as { id: string; name: string }[]);
+        setConfig((data as Record<string, unknown>).config as Record<string, string[]> ?? {});
+      }
+    });
+  }, []);
+
+  function getKinds(deptId: string): string[] {
+    return config[deptId] ?? IMP_KINDS.filter(k => ['lead','touch','task','booking'].includes(k.code)).map(k => k.code);
+  }
+
+  async function toggle(deptId: string, kind: string) {
+    if (!canEdit) return;
+    const cur = getKinds(deptId);
+    const next = cur.includes(kind) ? cur.filter(k => k !== kind) : [...cur, kind];
+    const newConfig = { ...config, [deptId]: next };
+    setConfig(newConfig);
+    setBusy(true);
+    const { ok, data } = await api('PUT', '/kviz/api/settings/important/kinds', { config: newConfig });
+    setBusy(false);
+    if (!ok) {
+      setConfig(config);
+      toast.error((data as Record<string,string>).error || 'Ошибка сохранения');
+    }
+  }
+
+  const rows = [...depts, { id: 'none', name: 'Без отдела' }];
+
+  return (
+    <div style={S.section}>
+      <div style={S.subheader}><div style={S.subTitle}>Важное — по отделам</div></div>
+      <p style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 16 }}>
+        Выберите, какие типы событий видит каждый отдел в панели «Важное».
+      </p>
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ borderCollapse: 'collapse', fontSize: 13, minWidth: 500 }}>
+          <thead>
+            <tr>
+              <th style={{ textAlign: 'left', padding: '6px 12px 6px 0', color: 'var(--text-2)', fontWeight: 600, borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' }}>Отдел</th>
+              {IMP_KINDS.map(k => (
+                <th key={k.code} style={{ padding: '6px 8px', color: 'var(--text-2)', fontWeight: 600, borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap', textAlign: 'center', fontSize: 11 }}>
+                  {k.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(dept => (
+              <tr key={dept.id} style={{ borderBottom: '1px solid var(--border)' }}>
+                <td style={{ padding: '8px 12px 8px 0', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap' }}>{dept.name}</td>
+                {IMP_KINDS.map(k => {
+                  const enabled = getKinds(dept.id).includes(k.code);
+                  return (
+                    <td key={k.code} style={{ padding: '8px', textAlign: 'center' }}>
+                      <input type="checkbox" checked={enabled} disabled={busy || !canEdit}
+                        onChange={() => toggle(dept.id, k.code)}
+                        style={{ width: 15, height: 15, cursor: canEdit ? 'pointer' : 'default', accentColor: 'var(--primary)' }} />
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {!canEdit && <p style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 12 }}>Только просмотр. Для редактирования нужно право settings.important (edit).</p>}
+    </div>
+  );
+}
+
 const NAV_GROUPS_DEF: NavGroupDef[] = [
   { id: 'mine',   label: 'Моё',           sections: [
     { id: 'profile',    label: 'Профиль',      Icon: User },
@@ -6299,6 +6454,7 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
   ]},
   { id: 'automate', label: 'Автоматизация', sections: [
     { id: 'automation', label: 'Правила воронок', Icon: Cpu, permKey: 'settings.automation' },
+    { id: 'important', label: 'Важное по отделам', Icon: Bell, permKey: 'settings.important', tip: 'Настройте, какие типы событий отображаются в панели «Важное» для каждого отдела.' },
   ]},
   { id: 'team',   label: 'Команда',       sections: [
     { id: 'staff',            label: 'Сотрудники',           Icon: Users,         permKey: 'settings.staff' },
@@ -7267,6 +7423,7 @@ export default function SettingsPage() {
         {section === 'vault'            && <VaultSection />}
         {section === 'security'         && <SecuritySection />}
         {section === 'docs'             && <DocumentsSection />}
+        {section === 'important'        && <ImportantSection />}
       </div>
     </div>
   );

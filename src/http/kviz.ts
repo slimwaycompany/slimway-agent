@@ -325,14 +325,22 @@ function buildRouter(): Router {
     res.json({ ok: true });
   });
 
+  // ── Personal prefs helpers ───────────────────────────────────────────────────
+
+  function prefsTableError(error: { code?: string; message?: string }): string {
+    const msg = error.message || '';
+    if (error.code === '42P01' || msg.includes('does not exist') || msg.includes('PGRST205'))
+      return 'SQL_MISSING';
+    return 'OTHER';
+  }
+
   // Personal sounds prefs
   router.get('/kviz/api/me/prefs/sounds', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    try {
-      const { data } = await supabase.from('app_user_prefs').select('sounds').eq('user_id', session.id).maybeSingle();
-      res.json((data?.sounds as Record<string, unknown>) ?? {});
-    } catch { res.json({}); }
+    const { data, error } = await supabase.from('app_user_prefs').select('sounds').eq('user_id', session.id).maybeSingle();
+    if (error) { console.error('prefs/sounds GET', error.code, error.message); res.json({}); return; }
+    res.json((data?.sounds as Record<string, unknown>) ?? {});
   });
 
   router.put('/kviz/api/me/prefs/sounds', async (req, res) => {
@@ -345,7 +353,14 @@ function buildRouter(): Router {
     }
     const { error } = await supabase.from('app_user_prefs')
       .upsert({ user_id: session.id, sounds, updated_at: new Date().toISOString() }, { onConflict: 'user_id' });
-    if (error) { console.error('prefs/sounds', error); res.status(500).json({ error: 'Ошибка сохранения' }); return; }
+    if (error) {
+      console.error('prefs/sounds PUT', error.code, error.message, error.details);
+      const kind = prefsTableError(error);
+      res.status(kind === 'SQL_MISSING' ? 503 : 500).json({
+        error: kind === 'SQL_MISSING' ? 'Не выполнен SQL-169 (таблица app_user_prefs)' : 'Не удалось сохранить настройку',
+      });
+      return;
+    }
     res.json({ ok: true });
   });
 
@@ -353,10 +368,9 @@ function buildRouter(): Router {
   router.get('/kviz/api/me/prefs/summary', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    try {
-      const { data } = await supabase.from('app_user_prefs').select('summary').eq('user_id', session.id).maybeSingle();
-      res.json((data?.summary as Record<string, unknown>) ?? { enabled: true, auto_open: true });
-    } catch { res.json({ enabled: true, auto_open: true }); }
+    const { data, error } = await supabase.from('app_user_prefs').select('summary').eq('user_id', session.id).maybeSingle();
+    if (error) { console.error('prefs/summary GET', error.code, error.message); }
+    res.json((data?.summary as Record<string, unknown>) ?? { enabled: true, auto_open: true });
   });
 
   router.put('/kviz/api/me/prefs/summary', async (req, res) => {
@@ -369,18 +383,206 @@ function buildRouter(): Router {
     if (typeof body.enabled === 'boolean') patch.enabled = body.enabled;
     if (typeof body.auto_open === 'boolean') patch.auto_open = body.auto_open;
     if (typeof body.last_auto_date === 'string') patch.last_auto_date = body.last_auto_date;
+    if (Array.isArray(body.blocks)) {
+      const KNOWN_BLOCKS = ['my_bookings','my_tasks','my_sales_shift','branch_plan','new_leads','birthdays','plans_ending','next_shift'];
+      patch.blocks = (body.blocks as unknown[]).filter(b => typeof b === 'string' && KNOWN_BLOCKS.includes(b as string));
+    }
     const { error } = await supabase.from('app_user_prefs')
       .upsert({ user_id: session.id, summary: patch, updated_at: new Date().toISOString() }, { onConflict: 'user_id' });
-    if (error) { console.error('prefs/summary', error); res.status(500).json({ error: 'Ошибка сохранения' }); return; }
+    if (error) {
+      console.error('prefs/summary PUT', error.code, error.message, error.details);
+      const kind = prefsTableError(error);
+      res.status(kind === 'SQL_MISSING' ? 503 : 500).json({
+        error: kind === 'SQL_MISSING' ? 'Не выполнен SQL-169 (таблица app_user_prefs)' : 'Не удалось сохранить настройку',
+      });
+      return;
+    }
     res.json({ ok: true });
   });
 
-  // Summary endpoint: weather + greeting
+  // ── Summary endpoint with blocks ─────────────────────────────────────────────
+
+  const _summaryCache = new Map<string, { ts: number; data: unknown }>();
+
   router.get('/kviz/api/summary', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+
+    const now = Date.now();
+    const cached = _summaryCache.get(session.id);
+    if (cached && now - cached.ts < 60_000) { res.json(cached.data); return; }
+
+    const tz = almatyNow();
+    const p2 = (n: number) => String(n).padStart(2, '0');
+    const todayStr = `${tz.getUTCFullYear()}-${p2(tz.getUTCMonth() + 1)}-${p2(tz.getUTCDate())}`;
+    const mmdd = `${p2(tz.getUTCMonth() + 1)}-${p2(tz.getUTCDate())}`;
+    const branchId = getActiveBranchId(session);
+
+    // Load user's summary prefs to know which blocks they want
+    const { data: prefsRow } = await supabase.from('app_user_prefs').select('summary').eq('user_id', session.id).maybeSingle();
+    const prefs = (prefsRow?.summary as Record<string, unknown>) ?? {};
+    const DEFAULT_BLOCKS = ['my_bookings', 'my_tasks', 'next_shift'];
+    const wantedBlocks: string[] = Array.isArray(prefs.blocks) ? (prefs.blocks as string[]) : DEFAULT_BLOCKS;
+
+    const blocks: Record<string, unknown> = {};
+
+    await Promise.all(wantedBlocks.map(async (code) => {
+      try {
+        if (code === 'my_bookings' && can(session, 'schedule.main')) {
+          const { data } = await supabase.from('crm_bookings')
+            .select('id, starts_at, status')
+            .eq('branch_id', branchId).eq('booking_date', todayStr)
+            .not('status', 'in', '("cancelled")')
+            .order('starts_at').limit(20);
+          const items = (data || []) as Record<string, unknown>[];
+          blocks[code] = { count: items.length, upcoming: items.filter(b => new Date(b.starts_at as string) > new Date()).length };
+        }
+        else if (code === 'my_tasks' && can(session, 'tasks.cards')) {
+          const q = supabase.from('staff_cards')
+            .select('id, title, due_at')
+            .eq('branch_id', branchId).eq('is_archived', false).eq('is_done', false)
+            .contains('assignee_ids', [session.id])
+            .order('due_at', { nullsFirst: false }).limit(10);
+          const { data } = await q;
+          const items = (data || []) as Record<string, unknown>[];
+          blocks[code] = {
+            count: items.length,
+            overdue: items.filter(t => t.due_at && (t.due_at as string).slice(0,10) < todayStr).length,
+            items: items.slice(0, 5).map(t => ({ id: t.id, title: t.title, due_at: t.due_at })),
+          };
+        }
+        else if (code === 'my_sales_shift' && can(session, 'kassa.window')) {
+          const dayStart = `${todayStr}T00:00:00+05:00`;
+          const dayEnd   = `${todayStr}T23:59:59+05:00`;
+          const { data } = await supabase.from('crm_sales')
+            .select('id, total')
+            .eq('branch_id', branchId).eq('status', 'completed')
+            .eq('cashier_user_id', session.id)
+            .gte('paid_at', dayStart).lte('paid_at', dayEnd);
+          const items = (data || []) as Record<string, unknown>[];
+          const total = items.reduce((s, r) => s + (Number(r.total) || 0), 0);
+          blocks[code] = { count: items.length, total };
+        }
+        else if (code === 'branch_plan' && can(session, 'reports.sales')) {
+          const dayStart = `${todayStr}T00:00:00+05:00`;
+          const dayEnd   = `${todayStr}T23:59:59+05:00`;
+          const { data } = await supabase.from('crm_sales')
+            .select('id, total')
+            .eq('branch_id', branchId).eq('status', 'completed')
+            .gte('paid_at', dayStart).lte('paid_at', dayEnd);
+          const items = (data || []) as Record<string, unknown>[];
+          const total = items.reduce((s, r) => s + (Number(r.total) || 0), 0);
+          blocks[code] = { count: items.length, total };
+        }
+        else if (code === 'new_leads' && can(session, 'funnel.leads')) {
+          const { data: stage } = await supabase.from('crm_funnel_stages')
+            .select('id').eq('branch_id', branchId).eq('kind', 'inbox').is('funnel_id', null).maybeSingle();
+          const inboxId = (stage as Record<string, unknown> | null)?.id as string | null;
+          if (inboxId) {
+            const { count } = await supabase.from('crm_leads')
+              .select('id', { count: 'exact', head: true })
+              .eq('branch_id', branchId).eq('is_archived', false).eq('stage_id', inboxId);
+            blocks[code] = { count: count || 0 };
+          } else {
+            blocks[code] = { count: 0 };
+          }
+        }
+        else if (code === 'birthdays' && can(session, 'crm.clients')) {
+          const { data } = await supabase.from('app_users')
+            .select('id, display_name').eq('is_active', true).is('fired_at', null);
+          const items = ((data || []) as Record<string, unknown>[])
+            .filter(u => u.birth_date && String(u.birth_date).slice(5) === mmdd);
+          blocks[code] = { items: items.map(u => ({ id: u.id, name: u.display_name })) };
+        }
+        else if (code === 'plans_ending' && can(session, 'crm.clients')) {
+          const in7 = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+          const { data } = await supabase.from('crm_client_plans')
+            .select('id, client_id, valid_until, sessions_left, crm_clients(full_name)')
+            .eq('branch_id', branchId).eq('status', 'active')
+            .gte('valid_until', todayStr).lte('valid_until', in7)
+            .order('valid_until').limit(10);
+          const items = (data || []) as Record<string, unknown>[];
+          blocks[code] = {
+            count: items.length,
+            items: items.map(p => ({
+              id: p.id, client_name: (p.crm_clients as Record<string,unknown>)?.full_name, valid_until: p.valid_until, sessions_left: p.sessions_left,
+            })),
+          };
+        }
+        else if (code === 'next_shift') {
+          // Find next non-day-off entry in staff_schedule_days within 14 days
+          const dates: string[] = [];
+          for (let i = 0; i <= 14; i++) {
+            const d = new Date(Date.now() + (5 + i) * 3600000); // approx UTC+5 days
+            const dd = new Date(todayStr + 'T00:00:00Z');
+            dd.setUTCDate(dd.getUTCDate() + i);
+            dates.push(dd.toISOString().slice(0, 10));
+          }
+          const { data } = await supabase.from('staff_schedule_days')
+            .select('shift_date, time_from, time_to, role')
+            .eq('user_id', session.id).eq('is_day_off', false)
+            .in('shift_date', dates)
+            .order('shift_date').limit(1);
+          const row = ((data || []) as Record<string, unknown>[])[0] ?? null;
+          blocks[code] = row ? { date: row.shift_date, time_from: row.time_from, time_to: row.time_to } : null;
+        }
+      } catch (e) {
+        console.error('[summary] block error', code, e);
+        blocks[code] = null; // "Нет данных" on client
+      }
+    }));
+
+    const greeting_name = session.display_name.split(' ')[0];
     const weather = await fetchWeather();
-    res.json({ greeting: getGreeting(), weather, server_time: new Date().toISOString() });
+    const data = {
+      greeting: getGreeting(), greeting_name,
+      date: `${tz.getUTCDate()} ${['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'][tz.getUTCMonth()]}`,
+      weather,
+      blocks,
+      server_time: new Date().toISOString(),
+    };
+    _summaryCache.set(session.id, { ts: now, data });
+    res.json(data);
+  });
+
+  // ── Settings: Important kinds per department ──────────────────────────────────
+
+  router.get('/kviz/api/settings/important/kinds', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin' && !can(session, 'settings.important')) {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    const branchId = getActiveBranchId(session);
+    const [{ data: depts }, { data: setting }] = await Promise.all([
+      supabase.from('app_org_units').select('id, name').eq('branch_id', branchId).eq('kind', 'department').eq('is_archived', false).order('name'),
+      supabase.from('crm_settings').select('value').eq('branch_id', branchId).eq('key', 'important.kinds_by_department').maybeSingle(),
+    ]);
+    const config = (setting?.value as Record<string, string[]>) ?? {};
+    res.json({ departments: depts || [], config });
+  });
+
+  router.put('/kviz/api/settings/important/kinds', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin' && !can(session, 'settings.important', 'edit')) {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    const branchId = getActiveBranchId(session);
+    const body = req.body as Record<string, unknown>;
+    if (!body.config || typeof body.config !== 'object') {
+      res.status(400).json({ error: 'config обязателен' }); return;
+    }
+    const VALID_KINDS = ['lead','touch','task','booking','no_show','plan_ending','bp_waiting','refund_waiting'];
+    const config: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(body.config as Record<string, unknown>)) {
+      if (Array.isArray(v)) config[k] = (v as unknown[]).filter(x => typeof x === 'string' && VALID_KINDS.includes(x as string)) as string[];
+    }
+    const { error } = await supabase.from('crm_settings')
+      .upsert({ branch_id: branchId, key: 'important.kinds_by_department', value: config }, { onConflict: 'branch_id,key' });
+    if (error) { console.error('settings/important/kinds', error); res.status(500).json({ error: 'Ошибка сохранения' }); return; }
+    invalidateImportantCache();
+    res.json({ ok: true });
   });
 
   // Public: permissions catalog
