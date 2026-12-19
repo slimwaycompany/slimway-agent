@@ -1,5 +1,4 @@
 import crypto from 'crypto';
-import path from 'path';
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { supabase } from '../db/supabase';
@@ -20,13 +19,13 @@ import { skladStockMap } from './sklad';
 import { createZReportCard } from './bp';
 import { createTaskForBooking } from '../core/tasks';
 import { invalidateReportSourceCache } from '../lib/reportData';
-import { fillXlsxTemplate, xlsxToPrintHtml, amountInWords } from '../lib/xlsxTemplate';
+import { amountInWords } from '../lib/xlsxTemplate';
+import { renderDoc } from './docs';
 import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
 
 const BRANCH_ID         = FIRST_BRANCH_ID; // legacy — being replaced per-handler; ASTANA-ONLY uses stay
 const GENERIC_CRM_ERROR = 'Ошибка кассы, сообщите администратору';
 const BCRYPT_RE         = /^\$2[aby]\$\d{2}\$.{53}$/;
-const REFUND_TEMPLATES  = path.resolve(process.cwd(), 'templates', 'kassa-docs');
 
 let _sql155Available: boolean | null = null;
 async function checkSql155Available(): Promise<boolean> {
@@ -6727,8 +6726,8 @@ export function buildCrmRouter(): Router {
   // GET /kviz/api/crm/refund-requests/:id/print/:doc — print RKO / statement / receipt
   r.get('/kviz/api/crm/refund-requests/:id/print/:doc', async (req, res) => {
     const session = await getSessionWithPerms(req);
-    const doc = req.params.doc as 'rko' | 'statement' | 'receipt';
-    if (!['rko', 'statement', 'receipt'].includes(doc)) { res.status(400).json({ error: 'doc must be rko|statement|receipt' }); return; }
+    const doc = req.params.doc as 'rko' | 'statement' | 'receipt' | 'buyer';
+    if (!['rko', 'statement', 'receipt', 'buyer'].includes(doc)) { res.status(400).json({ error: 'doc must be rko|statement|receipt|buyer' }); return; }
     // print requires kassa.refunds print OR reports.refunds print (for reprint from Reports)
     const canPrint = canDo(session, 'kassa.refunds', 'print') || canDo(session, 'reports.refunds', 'print') || can(session, 'kassa.refunds', 'edit');
     if (!canPrint) { if (!session) { res.status(401).json({ error: 'Не авторизован' }); return; } res.status(403).json({ error: 'Нет прав на печать' }); return; }
@@ -6822,6 +6821,7 @@ export function buildCrmRouter(): Router {
           doc_date:            docDate,
         };
       } else {
+        // receipt or buyer — same structure
         values = {
           request_no:          String((rq as any).number ?? ''),
           doc_date:            docDate,
@@ -6838,8 +6838,8 @@ export function buildCrmRouter(): Router {
         };
       }
 
-      const templateFile = path.join(REFUND_TEMPLATES, doc === 'rko' ? 'rko.xlsx' : doc === 'statement' ? 'refund-statement.xlsx' : 'refund-receipt.xlsx');
-      const buffer = await fillXlsxTemplate(templateFile, values);
+      const docCode = doc === 'statement' ? 'refund_statement' : doc === 'receipt' ? 'refund_receipt' : doc === 'buyer' ? 'refund_buyer' : 'rko';
+      const html = await renderDoc(docCode, values);
 
       // Mark printed_at on first print
       const col = `${doc}_printed_at` as const;
@@ -6850,17 +6850,8 @@ export function buildCrmRouter(): Router {
         } as Record<string, unknown>).eq('id', req.params.id);
       }
 
-      const format = (req.query.format as string) || 'html';
-      if (format === 'xlsx') {
-        const filename = `${doc.toUpperCase()}_${(rq as any).number ?? req.params.id}.xlsx`;
-        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(filename)}"`);
-        res.send(buffer);
-      } else {
-        const html = await xlsxToPrintHtml(buffer);
-        res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        res.send(html);
-      }
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.send(html);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

@@ -27,6 +27,12 @@
 
 ## Сделано
 
+### 19.12.2026 · ТЗ 168 · Единый рендер печатных форм — finance.ts и crm.ts
+
+**`src/http/finance.ts`:** убраны `fillXlsxTemplate`/`xlsxToPrintHtml`/`import path`/`TEMPLATES_DIR`; добавлен `import { renderDoc } from './docs'`; эндпоинт `GET /:id/print` теперь вызывает `renderDoc(kind, values)` вместо прямой xlsx-сборки.
+
+**`src/http/crm.ts`:** убраны те же xlsx-импорты; добавлен `import { renderDoc } from './docs'`; `GET /refund-requests/:id/print/:doc` принимает doc = `'rko'|'statement'|'receipt'|'buyer'` → маппинг в коды `renderDoc`; `printed_at`-логика сохранена.
+
 ### 17.12.2026 · ТЗ 161 · Защита закрытия смены
 
 **`src/http/crm.ts`:** `getCloseCheckData(shiftId, session)` — читает `kassa.close_guard_enabled`, pending approved refunds, booking'и сегодня без статуса (starts_at ≤ now); `GET /shifts/:id/close-check`; guard в `PATCH /shifts/:id/close` и `close-with-doc`: если guard включён и списки непустые — 409 с `{guard:true,refunds,bookings}`, пропускает если `force:true` + право `kassa.shift_close_override` (аудит в `crm_audit_log`).

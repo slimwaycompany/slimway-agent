@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Остатки товаров</title>
+<style>
+@page{size:A4;margin:15mm 15mm 20mm 20mm}
+*{box-sizing:border-box}body{margin:0;font-family:Arial,sans-serif;font-size:10pt;color:#000;background:#fff}
+h2{font-size:12pt;margin:0 0 6px}
+.org{font-size:9pt;margin-bottom:8px}
+.info{margin-bottom:4px;font-size:9pt}.info b{display:inline-block;min-width:110px}
+table{width:100%;border-collapse:collapse;margin:10px 0;font-size:9pt}
+th{background:#eee;border:1px solid #aaa;padding:4px 6px;text-align:center;font-weight:700}
+td{border:1px solid #aaa;padding:3px 6px}
+.c{text-align:center}.r{text-align:right}
+.total{font-weight:700;border-top:2px solid #555}
+@media screen{body{padding:20px;background:#ddd}body>*{background:#fff;padding:20px;max-width:800px;margin:0 auto}}
+</style></head><body>
+<h2>Остатки товаров на {{as_of_date}}</h2>
+<div class="org">{{org_name}}</div>
+<div class="info"><b>Склад:</b> {{wh_name}}</div>
+{{items_table}}
+</body></html>

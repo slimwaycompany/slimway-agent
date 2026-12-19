@@ -86,6 +86,12 @@
 
 ## Сделано
 
+### 19.12.2026 · ТЗ 168 · Серверный эндпоинт печати документов склада
+
+**`src/http/sklad.ts`:** новый `GET /kviz/api/sklad/docs/:id/print` — загружает документ с `crm_products(name,unit)`, читает имена складов из `sklad_warehouses`, строит HTML `items_table`; для `transfer` и `writeoff` формирует `vars` и вызывает `renderDoc('transfer'/'writeoff_act', vars)`; ответ `text/html`. Импорт `renderDoc` из `./docs`.
+
+**`kviz/client/src/pages/crm/SkladPage.tsx`:** `printDoc()` для `transfer`/`writeoff` теперь вызывает серверный эндпоинт вместо клиентских `transferDocHtml`/`writeoffActHtml`; `receipt` и `reprice` по-прежнему клиентские.
+
 ### 17.12.2026 · ТЗ 156.1 · Хотфикс — Настройки → Склады пустые; «Оприходование» из меню шапки
 
 **`SettingsPage.tsx` `WarehousesSection`:** исправлены 4 URL (`/api/sklad/warehouses` → `/kviz/api/sklad/warehouses`); исправлена обработка ответа (`{ ok, data }` вместо прямого массива и `r?.error`); убрана колонка «Сорт.» из таблицы; переименован заголовок «Тип» → «Назначение»; добавлена колонка «Остаток, шт.» (берётся из `stock_qty` в ответе сервера).

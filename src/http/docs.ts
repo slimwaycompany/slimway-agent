@@ -4,18 +4,154 @@ import { Router } from 'express';
 import { supabase } from '../db/supabase';
 import { getSession, getSessionWithPerms } from './auth';
 import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
-const DOCS_DIR  = path.resolve(process.cwd(), 'templates', 'docs');
+import { fillXlsxTemplate, xlsxToPrintHtml, amountInWords } from '../lib/xlsxTemplate';
+
+const DOCS_DIR   = path.resolve(process.cwd(), 'templates', 'docs');
+const KASSA_DOCS = path.resolve(process.cwd(), 'templates', 'kassa-docs');
+const TEMPLATES2 = path.resolve(process.cwd(), 'templates', '2');
+
 type Row = Record<string, unknown>;
 
-const CODE_META: Record<string, string> = {
+export const CODE_META: Record<string, string> = {
   anketa:           'Анкета клиента',
   contract:         'Договор',
   contract_partial: 'Договор с предоплатой / рассрочкой',
+  rko:              'РКО',
+  pko:              'ПКО',
+  refund_statement: 'Заявление на возврат',
+  refund_receipt:   'Возвратный чек',
+  refund_buyer:     'Возврат покупателю',
+  transfer:         'Перемещение товара',
+  writeoff_act:     'Акт списания',
+  z_report:         'Z-отчёт',
+  stock:            'Остатки товаров',
+  absence_act:      'Акт об отсутствии',
+  explanatory:      'Объяснительная записка',
 };
+
+const KIND_META: Record<string, 'html' | 'sheet'> = {
+  anketa: 'html', contract: 'html', contract_partial: 'html',
+  refund_statement: 'html', writeoff_act: 'html', transfer: 'html',
+  z_report: 'html', stock: 'html', absence_act: 'html', explanatory: 'html',
+  rko: 'sheet', pko: 'sheet', refund_receipt: 'sheet', refund_buyer: 'sheet',
+};
+
+const GROUP_META: Record<string, string> = {
+  anketa: 'Продажа и клиент', contract: 'Продажа и клиент', contract_partial: 'Продажа и клиент',
+  rko: 'Касса и финансы', pko: 'Касса и финансы', refund_statement: 'Касса и финансы',
+  refund_receipt: 'Касса и финансы', refund_buyer: 'Касса и финансы', z_report: 'Касса и финансы',
+  transfer: 'Склад', writeoff_act: 'Склад', stock: 'Склад',
+  absence_act: 'Сотрудники', explanatory: 'Сотрудники',
+};
+
 // fallback file (without .html)
 const FILE_MAP: Record<string, string> = {
   anketa: 'anketa', contract: 'dogovor', contract_partial: 'dogovor',
+  refund_statement: 'refund_statement', writeoff_act: 'writeoff_act',
+  transfer: 'transfer', z_report: 'z_report', stock: 'stock',
+  absence_act: 'absence_act', explanatory: 'explanatory',
 };
+
+// xlsx fallback for sheet forms
+const XLSX_FALLBACK: Record<string, string> = {
+  rko:            path.join(KASSA_DOCS, 'rko.xlsx'),
+  pko:            path.join(KASSA_DOCS, 'pko.xlsx'),
+  refund_receipt: path.join(KASSA_DOCS, 'refund-receipt.xlsx'),
+  refund_buyer:   path.join(TEMPLATES2, 'Возврат покупателю.xlsx'),
+};
+
+// FORM_FIELDS: list of available {{vars}} per form for the fields panel
+const FORM_FIELDS: Record<string, { key: string; label: string }[]> = {
+  rko: [
+    { key: 'org_name', label: 'Организация' }, { key: 'bin', label: 'БИН' },
+    { key: 'doc_no', label: 'Номер' }, { key: 'doc_date', label: 'Дата' },
+    { key: 'doc_date_long', label: 'Дата прописью' }, { key: 'amount', label: 'Сумма' },
+    { key: 'amount_words', label: 'Сумма прописью' }, { key: 'person_name', label: 'Получатель' },
+    { key: 'basis', label: 'Основание' }, { key: 'director', label: 'Директор' },
+    { key: 'chief_accountant', label: 'Гл. бухгалтер' }, { key: 'cashier', label: 'Кассир' },
+  ],
+  pko: [
+    { key: 'org_name', label: 'Организация' }, { key: 'bin', label: 'БИН' },
+    { key: 'doc_no', label: 'Номер' }, { key: 'doc_date', label: 'Дата' },
+    { key: 'doc_date_long', label: 'Дата прописью' }, { key: 'amount', label: 'Сумма' },
+    { key: 'amount_words', label: 'Сумма прописью' }, { key: 'person_name', label: 'Плательщик' },
+    { key: 'basis', label: 'Основание' }, { key: 'director', label: 'Директор' },
+    { key: 'chief_accountant', label: 'Гл. бухгалтер' }, { key: 'cashier', label: 'Кассир' },
+  ],
+  refund_statement: [
+    { key: 'org_name', label: 'Организация' }, { key: 'client_fio', label: 'ФИО клиента' },
+    { key: 'client_iin', label: 'ИИН' }, { key: 'client_address', label: 'Адрес' },
+    { key: 'client_phone', label: 'Телефон' }, { key: 'sale_date', label: 'Дата продажи' },
+    { key: 'plan_name', label: 'Абонемент' }, { key: 'sale_no', label: 'Номер договора' },
+    { key: 'sale_price', label: 'Стоимость' }, { key: 'reason', label: 'Причина' },
+    { key: 'refund_amount', label: 'Сумма возврата' }, { key: 'refund_amount_words', label: 'Прописью' },
+    { key: 'refund_method', label: 'Метод возврата' }, { key: 'doc_date', label: 'Дата' },
+  ],
+  refund_receipt: [
+    { key: 'request_no', label: 'Номер заявки' }, { key: 'doc_date', label: 'Дата' },
+    { key: 'org_name', label: 'Организация' }, { key: 'bin', label: 'БИН' },
+    { key: 'client_fio', label: 'ФИО клиента' }, { key: 'client_phone', label: 'Телефон' },
+    { key: 'plan_name', label: 'Абонемент' }, { key: 'refund_amount', label: 'Сумма' },
+    { key: 'refund_amount_words', label: 'Прописью' }, { key: 'cash_amount', label: 'Наличными' },
+    { key: 'card_amount', label: 'Безналично' }, { key: 'cashier', label: 'Кассир' },
+  ],
+  transfer: [
+    { key: 'doc_no', label: 'Номер' }, { key: 'doc_date', label: 'Дата' },
+    { key: 'org_name', label: 'Организация' }, { key: 'org_bin', label: 'БИН' },
+    { key: 'org_address', label: 'Адрес' }, { key: 'wh_from_label', label: 'Откуда' },
+    { key: 'wh_to_label', label: 'Куда' }, { key: 'created_by', label: 'Составил' },
+    { key: 'items_table', label: 'Таблица позиций' }, { key: 'comment_block', label: 'Комментарий' },
+  ],
+  writeoff_act: [
+    { key: 'doc_no', label: 'Номер' }, { key: 'doc_date', label: 'Дата' },
+    { key: 'org_name', label: 'Организация' }, { key: 'org_bin', label: 'БИН' },
+    { key: 'org_address', label: 'Адрес' }, { key: 'wh_label', label: 'Склад' },
+    { key: 'reason', label: 'Причина' }, { key: 'created_by', label: 'Составил' },
+    { key: 'items_table', label: 'Таблица позиций' },
+  ],
+  z_report: [
+    { key: 'closing_no', label: 'Номер закрытия' }, { key: 'org', label: 'Организация' },
+    { key: 'address', label: 'Адрес' }, { key: 'opened_at', label: 'Начало смены' },
+    { key: 'closed_at', label: 'Конец смены' }, { key: 'opening_cash', label: 'Остаток на открытие' },
+    { key: 'kassa_name', label: 'Касса' }, { key: 'cash_in', label: 'Приход нал.' },
+    { key: 'cash_out', label: 'Расход нал.' }, { key: 'cash_left', label: 'Остаток нал.' },
+    { key: 'card_in', label: 'Приход безнал.' }, { key: 'card_out', label: 'Расход безнал.' },
+    { key: 'counted_cash', label: 'Пересчитано' }, { key: 'handed_sum', label: 'Сдано' },
+    { key: 'handed_fio', label: 'Кто сдал' },
+  ],
+  stock: [
+    { key: 'org_name', label: 'Организация' }, { key: 'as_of_date', label: 'Дата' },
+    { key: 'wh_name', label: 'Склад' }, { key: 'items_table', label: 'Таблица остатков' },
+  ],
+  absence_act: [
+    { key: 'org_name', label: 'Организация' }, { key: 'act_date', label: 'Дата составления' },
+    { key: 'employee_name', label: 'ФИО сотрудника' }, { key: 'position', label: 'Должность' },
+    { key: 'absence_date', label: 'Дата отсутствия' }, { key: 'time_from', label: 'Время с' },
+    { key: 'time_to', label: 'Время до' }, { key: 'reason', label: 'Причина' },
+    { key: 'compiled_by', label: 'Составил' },
+  ],
+  explanatory: [
+    { key: 'org_name', label: 'Организация' }, { key: 'act_date', label: 'Дата' },
+    { key: 'employee_name', label: 'ФИО сотрудника' }, { key: 'position', label: 'Должность' },
+    { key: 'event_date', label: 'Дата события' }, { key: 'text', label: 'Текст объяснения' },
+    { key: 'compiled_by', label: 'Составил' },
+  ],
+};
+
+// Add contract fields to FORM_FIELDS
+['anketa', 'contract', 'contract_partial'].forEach(c => {
+  FORM_FIELDS[c] = [
+    { key: 'fio', label: 'ФИО клиента' }, { key: 'phone', label: 'Телефон' },
+    { key: 'birth_day', label: 'Дата рождения' }, { key: 'passport_address', label: 'Адрес' },
+    { key: 'client_iin', label: 'ИИН' }, { key: 'contract_today_date', label: 'Дата договора' },
+    { key: 'contract_price', label: 'Сумма продажи' }, { key: 'contract_template_name', label: 'Абонементы' },
+    { key: 'contract_end_date', label: 'Дата окончания' }, { key: 'contract_plans_table', label: 'Таблица абонементов' },
+    { key: 'contract_legal_name', label: 'Юрлицо' }, { key: 'contract_legal_bin', label: 'БИН' },
+    { key: 'branch_address', label: 'Адрес филиала' }, { key: 'branch_hours', label: 'Часы работы' },
+    { key: 'paid_amount', label: 'Оплачено' }, { key: 'debt_amount', label: 'Остаток долга' },
+    { key: 'pay_mode_label', label: 'Вид оплаты' }, { key: 'installments_table', label: 'График рассрочки' },
+  ];
+});
 
 function htmlEsc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -47,13 +183,54 @@ function iinToDob(iin: string): string | null {
   if (+mm < 1 || +mm > 12 || +dd < 1 || +dd > 31) return null;
   return `${century}${yy}-${mm}-${dd}`;
 }
+function isFullDoc(html: string): boolean {
+  const s = html.trimStart();
+  return s.startsWith('<!DOCTYPE') || s.startsWith('<html');
+}
+
+function wrapPrint(body: string, title: string): string {
+  return `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>${htmlEsc(title)}</title><style>@page{size:A4;margin:10mm}body{margin:0;font-family:Arial,sans-serif}@media print{body{margin:0}}</style></head><body>${body}</body></html>`;
+}
+
+// Get DB HTML only (for checking if override exists)
+async function getDbHtml(code: string): Promise<string | null> {
+  try {
+    const { data } = await supabase.from('crm_doc_templates').select('html').eq('code', code).maybeSingle();
+    if (data && (data as Row).html) return (data as Row).html as string;
+    return null;
+  } catch { return null; }
+}
 
 async function getTpl(code: string): Promise<string | null> {
-  const { data } = await supabase.from('crm_doc_templates').select('html').eq('code', code).maybeSingle();
-  if (data && (data as Row).html) return (data as Row).html as string;
+  const dbHtml = await getDbHtml(code);
+  if (dbHtml) return dbHtml;
   const fp = path.join(DOCS_DIR, `${FILE_MAP[code] ?? code}.html`);
   if (fs.existsSync(fp)) return fs.readFileSync(fp, 'utf-8');
   return null;
+}
+
+/** Unified render: DB HTML override → HTML file → xlsx fallback (sheet forms) */
+export async function renderDoc(code: string, vars: Record<string, string>): Promise<string> {
+  // 1. DB HTML
+  const dbHtml = await getDbHtml(code);
+  if (dbHtml) {
+    const rendered = subst(dbHtml, vars);
+    return isFullDoc(rendered) ? rendered : wrapPrint(rendered, CODE_META[code] ?? code);
+  }
+  // 2. HTML file fallback
+  const fp = path.join(DOCS_DIR, `${FILE_MAP[code] ?? code}.html`);
+  if (fs.existsSync(fp)) {
+    const html = fs.readFileSync(fp, 'utf-8');
+    const rendered = subst(html, vars);
+    return isFullDoc(rendered) ? rendered : wrapPrint(rendered, CODE_META[code] ?? code);
+  }
+  // 3. xlsx fallback for sheet forms
+  const xlsxPath = XLSX_FALLBACK[code];
+  if (xlsxPath && fs.existsSync(xlsxPath)) {
+    const buffer = await fillXlsxTemplate(xlsxPath, vars);
+    return xlsxToPrintHtml(buffer);
+  }
+  throw new Error(`Шаблон не найден: ${code}`);
 }
 
 async function buildVars(clientId?: string, saleId?: string, branchId: string = FIRST_BRANCH_ID): Promise<Record<string, string>> {
@@ -147,11 +324,59 @@ async function buildVars(clientId?: string, saleId?: string, branchId: string = 
   return v;
 }
 
-function wrapPrint(body: string, title: string): string {
-  return `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>${htmlEsc(title)}</title><style>@page{size:A4;margin:10mm}body{margin:0;font-family:Arial,sans-serif}@media print{body{margin:0}}</style></head><body>${body}</body></html>`;
+function sampleVars(branch: Row | null): Record<string,string> {
+  const b = branch ?? {};
+  const today = fmtRu(new Date(Date.now() + 5*3600_000));
+  return {
+    fio: 'Тестова Анна Ивановна', phone: '+7 777 123 45 67',
+    birth_day: '01.01.1990', passport_address: 'г. Астана, ул. Кабанбай батыра, 1', client_iin: '900101300001',
+    contract_today_date: today, contract_end_date: addDays(new Date(Date.now()+5*3600_000).toISOString().slice(0,10), 44),
+    contract_price: '45 000 ₸', contract_template_name: 'Результат 10 сеансов',
+    contract_plans_table: '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr><th style="border:1px solid #000;padding:3px 6px;text-align:left">Абонемент</th><th style="border:1px solid #000;padding:3px 6px">Дней</th><th style="border:1px solid #000;padding:3px 6px">До</th><th style="border:1px solid #000;padding:3px 6px">Сумма</th></tr></thead><tbody><tr><td style="border:1px solid #000;padding:3px 6px">Результат 10 сеансов</td><td style="border:1px solid #000;padding:3px 6px;text-align:center">30</td><td style="border:1px solid #000;padding:3px 6px;text-align:center">01.03.2027</td><td style="border:1px solid #000;padding:3px 6px;text-align:right">45 000 ₸</td></tr></tbody></table>',
+    contract_legal_name: htmlEsc(String(b.legal_name ?? 'SlimWay')),
+    contract_legal_bin:  htmlEsc(String(b.bin ?? '260240005545')),
+    branch_address:      htmlEsc(`г. ${b.city ?? 'Астана'}, ${b.address ?? 'ул. Байтурсынова, 2'}`),
+    branch_hours:        htmlEsc(String(b.work_hours ?? 'ПН-СБ 08:00-22:00, ВС выходной')),
+    paid_amount: '10 000 ₸', debt_amount: '35 000 ₸', pay_mode_label: 'Предоплата',
+    installments_table: '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr><th style="border:1px solid #000;padding:3px 6px">№</th><th style="border:1px solid #000;padding:3px 6px">Дата</th><th style="border:1px solid #000;padding:3px 6px">Сумма</th><th style="border:1px solid #000;padding:3px 6px">Статус</th></tr></thead><tbody><tr><td style="border:1px solid #000;padding:3px 6px;text-align:center">1</td><td style="border:1px solid #000;padding:3px 6px">01.02.2027</td><td style="border:1px solid #000;padding:3px 6px;text-align:right">11 667 ₸</td><td style="border:1px solid #000;padding:3px 6px">Оплачен</td></tr></tbody></table>',
+    // Sheet form samples
+    org_name: htmlEsc(String(b.legal_name ?? 'ТОО «SlimWay Astana»')),
+    bin: htmlEsc(String(b.bin ?? '260240005545')),
+    branch_address_short: htmlEsc(String(b.address ?? 'ул. Байтурсынова, 2')),
+    doc_no: '123', doc_date: today, doc_date_long: today,
+    amount: '10 000', amount_words: 'Десять тысяч тенге 00 тиын',
+    person_name: 'Тестова Анна Ивановна', basis: 'Возврат по договору',
+    director: htmlEsc(String(b.director_name ?? 'Директор')),
+    chief_accountant: htmlEsc(String(b.chief_accountant_name ?? 'Гл. бухгалтер')),
+    cashier: 'Кассир Иванова',
+    client_fio: 'Тестова Анна Ивановна',
+    client_address: 'г. Астана, ул. Кабанбай батыра, 1', client_phone: '+7 777 123 45 67',
+    sale_date: today, plan_name: 'Результат 10 сеансов', sale_no: '456', sale_price: '45 000 ₸',
+    reason: 'По состоянию здоровья', refund_amount: '45 000', refund_amount_words: 'Сорок пять тысяч тенге',
+    refund_method: 'наличными', request_no: '78', cash_amount: '45 000', card_amount: '0',
+    org_bin: htmlEsc(String(b.bin ?? '260240005545')), org_address: htmlEsc(String(b.address ?? 'ул. Байтурсынова, 2')),
+    wh_from_label: 'Основной склад', wh_to_label: 'Аптечный склад',
+    wh_label: 'К списанию', created_by: 'Менеджер Сидорова',
+    items_table: '<table style="width:100%;border-collapse:collapse;font-size:9pt"><thead><tr><th style="border:1px solid #aaa;padding:4px">№</th><th style="border:1px solid #aaa;padding:4px">Наименование</th><th style="border:1px solid #aaa;padding:4px;text-align:center">Кол-во</th><th style="border:1px solid #aaa;padding:4px;text-align:right">Сумма</th></tr></thead><tbody><tr><td style="border:1px solid #aaa;padding:4px;text-align:center">1</td><td style="border:1px solid #aaa;padding:4px">Товар 1</td><td style="border:1px solid #aaa;padding:4px;text-align:center">5</td><td style="border:1px solid #aaa;padding:4px;text-align:right">5 000</td></tr></tbody></table>',
+    comment_block: '', total_amount_words: 'Пять тысяч тенге',
+    as_of_date: today, wh_name: 'Основной склад',
+    act_date: today, employee_name: 'Иванов Иван Иванович', position: 'Менеджер',
+    absence_date: today, time_from: '09:00', time_to: '18:00',
+    compiled_by: 'Директор Петрова А.А.', event_date: today, text: 'Объяснение…',
+    // z_report
+    closing_no: '42', org: 'ТОО «SlimWay» БИН:260240005545',
+    address: 'г. Астана, ул. Байтурсынова, 2',
+    opened_at: today + ' 09:00', closed_at: today + ' 21:00',
+    opening_cash: '50 000', kassa_name: 'Касса 1',
+    cash_in: '120 000', cash_out: '5 000', cash_left: '165 000',
+    card_in: '80 000', card_out: '0',
+    n500: '10', n1000: '50', n2000: '20', n5000: '10', n10000: '5', n20000: '0',
+    c200: '5', c100: '10', c50: '20', c20: '5', c10: '10', c5: '5', c2: '3', c1: '10',
+    counted_cash: '165 000', handed_sum: '165 000', handed_fio: 'Иванова А.А.',
+  };
 }
 
-// receipt render (server-side, same layout as receiptHtml.ts)
+// receipt render (server-side)
 async function buildReceiptHtml(saleId: string): Promise<string | null> {
   const { data: s } = await supabase.from('crm_sales')
     .select('number,paid_at,cashier,manager,total,crm_sale_items(item_type,name,qty,unit_price),crm_sale_payments(payment_method_id,amount)')
@@ -171,36 +396,28 @@ async function buildReceiptHtml(saleId: string): Promise<string | null> {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Квитанция №${sale.number}</title><style>@page{size:80mm auto;margin:4mm}*{box-sizing:border-box}body{font-family:Arial,sans-serif;font-size:10pt;color:#000;background:#fff;margin:0;width:72mm}h3{font-size:11pt;text-align:center;margin:0 0 4pt}p{text-align:center;font-size:9pt;margin:0 0 4pt;color:#333}hr{border:none;border-top:1px dashed #000;margin:6pt 0}table{width:100%;border-collapse:collapse}td{font-size:9.5pt;padding:2pt 0;vertical-align:top}td.r{text-align:right;white-space:nowrap;padding-left:4pt}.total td{font-size:11pt;font-weight:bold;border-top:1px solid #000;padding-top:3pt}.thanks{text-align:center;font-size:9pt;margin-top:8pt;color:#333}</style></head><body><h3>SlimWay</h3><p>Квитанция №${sale.number}</p><p>${dt}</p><p>Кассир: ${cashier}${manager && manager !== cashier ? ` · Менеджер: ${manager}` : ''}</p><hr><table><tbody>${itemRows}</tbody></table><hr><table><tbody>${payRows}</tbody><tbody class="total"><tr><td>ИТОГО</td><td class="r">${fmt(Number(sale.total ?? 0))}</td></tr></tbody></table><p class="thanks">Спасибо за покупку!</p></body></html>`;
 }
 
-function sampleVars(branch: Row | null): Record<string,string> {
-  const b = branch ?? {};
-  const today = fmtRu(new Date(Date.now() + 5*3600_000));
-  return {
-    fio: 'Тестова Анна Ивановна', phone: '+7 777 123 45 67',
-    birth_day: '01.01.1990', passport_address: 'г. Астана, ул. Кабанбай батыра, 1', client_iin: '900101300001',
-    contract_today_date: today, contract_end_date: addDays(new Date(Date.now()+5*3600_000).toISOString().slice(0,10), 44),
-    contract_price: '45 000 ₸', contract_template_name: 'Результат 10 сеансов',
-    contract_plans_table: '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr><th style="border:1px solid #000;padding:3px 6px;text-align:left">Абонемент</th><th style="border:1px solid #000;padding:3px 6px">Дней</th><th style="border:1px solid #000;padding:3px 6px">До</th><th style="border:1px solid #000;padding:3px 6px">Сумма</th></tr></thead><tbody><tr><td style="border:1px solid #000;padding:3px 6px">Результат 10 сеансов</td><td style="border:1px solid #000;padding:3px 6px;text-align:center">30</td><td style="border:1px solid #000;padding:3px 6px;text-align:center">01.03.2027</td><td style="border:1px solid #000;padding:3px 6px;text-align:right">45 000 ₸</td></tr></tbody></table>',
-    contract_legal_name: htmlEsc(String(b.legal_name ?? 'SlimWay')),
-    contract_legal_bin:  htmlEsc(String(b.bin ?? '260240005545')),
-    branch_address:      htmlEsc(`г. ${b.city ?? 'Астана'}, ${b.address ?? 'ул. Байтурсынова, 2'}`),
-    branch_hours:        htmlEsc(String(b.work_hours ?? 'ПН-СБ 08:00-22:00, ВС выходной')),
-    paid_amount: '10 000 ₸', debt_amount: '35 000 ₸', pay_mode_label: 'Предоплата',
-    installments_table: '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr><th style="border:1px solid #000;padding:3px 6px">№</th><th style="border:1px solid #000;padding:3px 6px">Дата</th><th style="border:1px solid #000;padding:3px 6px">Сумма</th><th style="border:1px solid #000;padding:3px 6px">Статус</th></tr></thead><tbody><tr><td style="border:1px solid #000;padding:3px 6px;text-align:center">1</td><td style="border:1px solid #000;padding:3px 6px">01.02.2027</td><td style="border:1px solid #000;padding:3px 6px;text-align:right">11 667 ₸</td><td style="border:1px solid #000;padding:3px 6px">Оплачен</td></tr></tbody></table>',
-  };
+function tableCheck503(err: unknown): string | null {
+  const msg = String((err as Row).message ?? (err as Row).code ?? err);
+  if (msg.includes('42P01') || msg.includes('does not exist')) return 'Не выполнен SQL-168';
+  if (msg.includes('PGRST204') || msg.includes('42703') || msg.includes('Could not find the')) return 'Не выполнен SQL-168 (обратитесь к администратору)';
+  return null;
 }
 
 export function buildDocsRouter(): Router {
   const r = Router();
 
-  // List templates
+  // List templates with kind/group
   r.get('/kviz/api/docs/templates', async (req, res) => {
     const session = getSession(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     try {
-      const { data } = await supabase.from('crm_doc_templates').select('code,name,version,updated_by,updated_at');
+      const { data, error } = await supabase.from('crm_doc_templates').select('code,name,version,updated_by,updated_at');
+      if (error) { const tce = tableCheck503(error); if (tce) { res.status(503).json({ error: tce }); return; } }
       const byCode = new Map((data ?? []).map((d: Row) => [d.code as string, d]));
       res.json(Object.keys(CODE_META).map(code => ({
         code, name: CODE_META[code],
+        kind: KIND_META[code] ?? 'html',
+        group: GROUP_META[code] ?? 'Прочее',
         ...(byCode.get(code) ?? {}),
       })));
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -214,8 +431,17 @@ export function buildDocsRouter(): Router {
     if (!CODE_META[code]) { res.status(404).json({ error: 'Шаблон не найден' }); return; }
     try {
       const html = await getTpl(code);
-      res.json({ code, name: CODE_META[code], html: html ?? '' });
+      res.json({ code, name: CODE_META[code], kind: KIND_META[code] ?? 'html', html: html ?? '' });
     } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // Get fields list for the fields panel
+  r.get('/kviz/api/docs/fields/:code', (req, res) => {
+    const session = getSession(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const { code } = req.params;
+    if (!CODE_META[code]) { res.status(404).json({ error: 'Шаблон не найден' }); return; }
+    res.json(FORM_FIELDS[code] ?? []);
   });
 
   // Save template (admin only)
@@ -270,7 +496,7 @@ export function buildDocsRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
-  // Reset to file (admin only) — sets html = '' so getTpl falls back to file
+  // Reset to file (admin only)
   r.post('/kviz/api/docs/templates/:code/reset', async (req, res) => {
     const session = getSession(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
@@ -283,7 +509,7 @@ export function buildDocsRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
-  // Render (returns full A4 HTML for printing)
+  // Render by ID (anketa/contract — keep legacy; absence_act/explanatory use POST body)
   r.get('/kviz/api/docs/render/:code', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).send('Unauthorized'); return; }
@@ -293,14 +519,13 @@ export function buildDocsRouter(): Router {
     const clientId = req.query.client_id ? String(req.query.client_id) : undefined;
     const saleId   = req.query.sale_id   ? String(req.query.sale_id)   : undefined;
     try {
-      const [tpl, vars] = await Promise.all([getTpl(code), buildVars(clientId, saleId, branchId)]);
-      if (!tpl) { res.status(404).send('Шаблон не найден'); return; }
+      const vars = await buildVars(clientId, saleId, branchId);
       res.set('Content-Type', 'text/html; charset=utf-8');
-      res.send(wrapPrint(subst(tpl, vars), CODE_META[code]));
+      res.send(await renderDoc(code, vars));
     } catch (e) { res.status(500).send(String(e)); }
   });
 
-  // Receipt render
+  // Render receipt
   r.get('/kviz/api/docs/render/receipt', async (req, res) => {
     const session = getSession(req);
     if (!session) { res.status(401).send('Unauthorized'); return; }
@@ -309,6 +534,29 @@ export function buildDocsRouter(): Router {
     try {
       const html = await buildReceiptHtml(saleId);
       if (!html) { res.status(404).send('Продажа не найдена'); return; }
+      res.set('Content-Type', 'text/html; charset=utf-8');
+      res.send(html);
+    } catch (e) { res.status(500).send(String(e)); }
+  });
+
+  // Render with custom vars from body (for absence_act, explanatory, etc.)
+  r.post('/kviz/api/docs/render/:code', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).send('Unauthorized'); return; }
+    const branchId = getActiveBranchId(session);
+    const { code } = req.params;
+    if (!CODE_META[code]) { res.status(404).send('Шаблон не найден'); return; }
+    const bodyVars = (req.body as { vars?: Record<string, string> }).vars ?? {};
+    try {
+      const { data: branchRaw } = await supabase.from('crm_branches').select('legal_name,bin,address,city').eq('id', branchId).single();
+      const br = (branchRaw as Row) ?? {};
+      const vars: Record<string, string> = {
+        org_name: htmlEsc(String(br.legal_name ?? '')),
+        branch_address: htmlEsc(`г. ${br.city ?? ''}, ${br.address ?? ''}`),
+        ...Object.fromEntries(Object.entries(bodyVars).map(([k, v]) => [k, htmlEsc(String(v))])),
+      };
+      const html = await renderDoc(code, vars);
+      try { await supabase.from('crm_audit_log').insert({ entity: 'doc_print', entity_id: code, action: 'print', performed_by: session.display_name, branch_id: branchId, payload: bodyVars }); } catch { /* ignore */ }
       res.set('Content-Type', 'text/html; charset=utf-8');
       res.send(html);
     } catch (e) { res.status(500).send(String(e)); }
@@ -323,11 +571,23 @@ export function buildDocsRouter(): Router {
     if (!CODE_META[code]) { res.status(404).send('Шаблон не найден'); return; }
     try {
       const tpl = await getTpl(code);
-      if (!tpl) { res.status(404).send('Шаблон не найден'); return; }
-      const { data: branchRaw } = await supabase.from('crm_branches').select('legal_name,bin,address,city,work_hours').eq('id', branchId).single();
+      const { data: branchRaw } = await supabase.from('crm_branches').select('legal_name,bin,address,city,work_hours,director_name,chief_accountant_name').eq('id', branchId).single();
       const vars = sampleVars((branchRaw ?? null) as Row | null);
-      res.set('Content-Type', 'text/html; charset=utf-8');
-      res.send(wrapPrint(subst(tpl, vars), `Образец: ${CODE_META[code]}`));
+      if (tpl) {
+        const rendered = subst(tpl, vars);
+        res.set('Content-Type', 'text/html; charset=utf-8');
+        res.send(isFullDoc(rendered) ? rendered : wrapPrint(rendered, `Образец: ${CODE_META[code]}`));
+        return;
+      }
+      // Sheet forms: render from xlsx with sample vars
+      const xlsxPath = XLSX_FALLBACK[code];
+      if (xlsxPath && fs.existsSync(xlsxPath)) {
+        const buffer = await fillXlsxTemplate(xlsxPath, vars);
+        res.set('Content-Type', 'text/html; charset=utf-8');
+        res.send(await xlsxToPrintHtml(buffer));
+        return;
+      }
+      res.status(404).send('Шаблон не найден');
     } catch (e) { res.status(500).send(String(e)); }
   });
 
@@ -341,10 +601,11 @@ export function buildDocsRouter(): Router {
     const { html } = req.body as { html?: string };
     if (typeof html !== 'string') { res.status(400).send('html required'); return; }
     try {
-      const { data: branchRaw } = await supabase.from('crm_branches').select('legal_name,bin,address,city,work_hours').eq('id', branchId).single();
+      const { data: branchRaw } = await supabase.from('crm_branches').select('legal_name,bin,address,city,work_hours,director_name,chief_accountant_name').eq('id', branchId).single();
       const vars = sampleVars((branchRaw ?? null) as Row | null);
+      const rendered = subst(html, vars);
       res.set('Content-Type', 'text/html; charset=utf-8');
-      res.send(wrapPrint(subst(html, vars), `Образец: ${CODE_META[code]}`));
+      res.send(isFullDoc(rendered) ? rendered : wrapPrint(rendered, `Образец: ${CODE_META[code]}`));
     } catch (e) { res.status(500).send(String(e)); }
   });
 

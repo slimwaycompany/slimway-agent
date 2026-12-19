@@ -60,6 +60,12 @@
 
 ## Сделано
 
+### 19.12.2026 · ТЗ 168 · Серверная печать Z-отчёта; BpCardModal переключён на эндпоинт
+
+**`src/http/bp.ts`:** новый `GET /kviz/api/bp/cards/:id/print/z_report` — загружает `bp_card` (process=z_report, закрытый), считает `cashIn/cashOut/cashLeft` из `data`, строит `vars` с `kassa_name` и `cnt()` по купюрам; вызывает `renderDoc('z_report', vars)`. Импорт `renderDoc` из `./docs`.
+
+**`kviz/client/src/pages/crm/bp/BpCardModal.tsx`:** `ZReportAutoFields` теперь принимает `cardId` и делает `GET .../print/z_report`; клиентский `closingDocHtml` убран из этого файла. Для этого `BpDataFields` прокидывает `cardId` в `ZReportAutoFields`.
+
 ### 16.12.2026 · ТЗ 156 · Новые фильтры на доске БП; убран дубль заголовка
 
 **`BpBoard.tsx`:** добавлены быстрые кнопки периода «Сег.» / «Нед.» / «Мес.» (считают даты UTC+5); текстовый поиск `f_q` по имени субъекта и автора; multi-select стадии `f_stage` (чекбоксы по `cfg.stages`); все новые параметры передаются в URL и включены в `activeFilters` / `clearFilters`.

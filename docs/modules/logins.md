@@ -60,6 +60,12 @@
 
 ## Сделано
 
+### 19.12.2026 · ТЗ 168 · Права docs.templates и staff.print_acts; кнопки актов в StaffPage
+
+**`src/core/permissions.ts`:** в `ACCESS_CATALOG` добавлены `docs.templates` («Шаблоны документов», block=settings) и `staff.print_acts` («Печать актов сотрудника», block=settings, actions: view+print).
+
+**`kviz/client/src/pages/crm/StaffPage.tsx`:** компонент `ActsPrintSection` — две кнопки «Акт об отсутствии» и «Объяснительная записка»; inline-форма с полями (дата, время, причина, составил); POST `/kviz/api/docs/render/:code` → iframe → print. Добавлен в `StaffDetail`.
+
 ### 17.12.2026 · ТЗ 161 · Права для окна неявки, ранней отмены, обхода гарда кассы
 
 **`src/core/permissions.ts`:** в блок `schedule` добавлены:

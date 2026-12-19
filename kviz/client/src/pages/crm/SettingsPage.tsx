@@ -6703,29 +6703,8 @@ function CitiesSection() {
 
 // ── DocumentsSection ──────────────────────────────────────────────────────────
 
-interface DocTpl { code: string; name: string; version?: number; updated_by?: string | null; updated_at?: string | null }
+interface DocTpl { code: string; name: string; kind: string; group: string; version?: number; updated_by?: string | null; updated_at?: string | null }
 interface DocVersion { version: number; html: string; created_by: string | null; created_at: string | null }
-
-const DOC_VARS: { key: string; label: string }[] = [
-  { key: 'fio',                   label: 'ФИО клиента' },
-  { key: 'phone',                 label: 'Телефон' },
-  { key: 'birth_day',             label: 'Дата рождения' },
-  { key: 'passport_address',      label: 'Адрес' },
-  { key: 'client_iin',            label: 'ИИН' },
-  { key: 'contract_today_date',   label: 'Дата договора' },
-  { key: 'contract_price',        label: 'Сумма продажи' },
-  { key: 'contract_template_name',label: 'Абонементы' },
-  { key: 'contract_end_date',     label: 'Дата окончания' },
-  { key: 'contract_plans_table',  label: 'Таблица абонементов' },
-  { key: 'contract_legal_name',   label: 'Юрлицо' },
-  { key: 'contract_legal_bin',    label: 'БИН' },
-  { key: 'branch_address',        label: 'Адрес филиала' },
-  { key: 'branch_hours',          label: 'Часы работы' },
-  { key: 'paid_amount',           label: 'Оплачено' },
-  { key: 'debt_amount',           label: 'Остаток долга' },
-  { key: 'pay_mode_label',        label: 'Вид оплаты' },
-  { key: 'installments_table',    label: 'График рассрочки' },
-];
 
 function DocumentsSection() {
   const [templates, setTemplates]   = useState<DocTpl[]>([]);
@@ -6736,6 +6715,7 @@ function DocumentsSection() {
   const [saving, setSaving]         = useState(false);
   const [versions, setVersions]     = useState<DocVersion[] | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const [formFields, setFormFields] = useState<{ key: string; label: string }[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const previewIframeRef = useRef<HTMLIFrameElement>(null);
   const previewDebounce = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -6748,10 +6728,14 @@ function DocumentsSection() {
   }, []);
 
   async function loadTemplate(code: string) {
-    setLoading(true); setSelCode(code); setVersions(null); setShowHistory(false);
+    setLoading(true); setSelCode(code); setVersions(null); setShowHistory(false); setFormFields([]);
     try {
-      const r = await fetch(`/kviz/api/docs/templates/${code}`, { credentials: 'include' });
-      if (r.ok) { const d = await r.json() as { html: string }; setHtml(d.html ?? ''); }
+      const [tplRes, fieldsRes] = await Promise.all([
+        fetch(`/kviz/api/docs/templates/${code}`, { credentials: 'include' }),
+        fetch(`/kviz/api/docs/fields/${code}`, { credentials: 'include' }),
+      ]);
+      if (tplRes.ok) { const d = await tplRes.json() as { html: string }; setHtml(d.html ?? ''); }
+      if (fieldsRes.ok) { const f = await fieldsRes.json() as { key: string; label: string }[]; if (Array.isArray(f)) setFormFields(f); }
     } finally { setLoading(false); }
   }
 
@@ -6837,23 +6821,32 @@ function DocumentsSection() {
   const selTpl = templates.find(t => t.code === selCode);
 
   if (!selCode) {
+    const groups = Array.from(new Map(templates.map(t => [t.group, true])).keys());
     return (
       <div>
         <div style={{ fontSize: 20, fontWeight: 700, marginBottom: 16 }}>Документы</div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 480 }}>
-          {templates.map(t => (
-            <div key={t.code} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--surface)', borderRadius: 10, padding: '10px 16px', border: '1px solid var(--border)', cursor: 'pointer' }}
-              onClick={() => loadTemplate(t.code)}>
-              <div>
-                <div style={{ fontWeight: 600 }}>{t.name}</div>
-                <div style={{ fontSize: 12, color: 'var(--text-2)' }}>
-                  Версия {t.version}{t.updated_by ? ` · ${t.updated_by}` : ''}{t.updated_at ? ` · ${new Date(t.updated_at).toLocaleDateString('ru')}` : ''}
+        {groups.map(g => (
+          <div key={g} style={{ marginBottom: 20 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 }}>{g}</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 540 }}>
+              {templates.filter(t => t.group === g).map(t => (
+                <div key={t.code} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--surface)', borderRadius: 10, padding: '10px 16px', border: '1px solid var(--border)', cursor: 'pointer' }}
+                  onClick={() => loadTemplate(t.code)}>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span style={{ fontWeight: 600 }}>{t.name}</span>
+                      <span style={{ fontSize: 11, padding: '1px 7px', borderRadius: 10, background: t.kind === 'sheet' ? 'var(--accent-soft, #ede9fe)' : 'var(--success-soft, #dcfce7)', color: t.kind === 'sheet' ? 'var(--accent)' : 'var(--success)' }}>{t.kind === 'sheet' ? 'Таблица' : 'Текст'}</span>
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>
+                      Версия {t.version ?? 1}{t.updated_by ? ` · ${t.updated_by}` : ''}{t.updated_at ? ` · ${new Date(t.updated_at).toLocaleDateString('ru')}` : ''}
+                    </div>
+                  </div>
+                  <span style={{ color: 'var(--primary)', fontSize: 13 }}>Открыть →</span>
                 </div>
-              </div>
-              <span style={{ color: 'var(--primary)', fontSize: 13 }}>Открыть →</span>
+              ))}
             </div>
-          ))}
-        </div>
+          </div>
+        ))}
       </div>
     );
   }
@@ -6902,18 +6895,20 @@ function DocumentsSection() {
               onChange={e => setHtml(e.target.value)}
               style={{ flex: 1, minHeight: 440, fontFamily: 'monospace', fontSize: 12, padding: 8, border: '1px solid var(--border)', borderRadius: 8, resize: 'vertical', background: 'var(--surface)', color: 'var(--text)', lineHeight: 1.5 }}
             />
-            <div style={{ marginTop: 8 }}>
-              <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 4 }}>Переменные</div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                {DOC_VARS.map(dv => (
-                  <button key={dv.key} onClick={() => insertVar(dv.key)}
-                    title={`{{${dv.key}}}`}
-                    style={{ fontSize: 11, padding: '2px 8px', background: 'var(--accent-soft, #ede9fe)', color: 'var(--accent)', border: '1px solid var(--accent)33', borderRadius: 20, cursor: 'pointer' }}>
-                    {dv.label}
-                  </button>
-                ))}
+            {formFields.length > 0 && (
+              <div style={{ marginTop: 8 }}>
+                <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 4 }}>Переменные</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  {formFields.map(dv => (
+                    <button key={dv.key} onClick={() => insertVar(dv.key)}
+                      title={`{{${dv.key}}}`}
+                      style={{ fontSize: 11, padding: '2px 8px', background: 'var(--accent-soft, #ede9fe)', color: 'var(--accent)', border: '1px solid var(--accent)33', borderRadius: 20, cursor: 'pointer' }}>
+                      {dv.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )}
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>

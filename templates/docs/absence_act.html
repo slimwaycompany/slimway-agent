@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Акт об отсутствии на рабочем месте</title>
+<style>
+@page{size:A4;margin:20mm 20mm 20mm 25mm}
+*{box-sizing:border-box}body{margin:0;font-family:Arial,sans-serif;font-size:11pt;color:#000;background:#fff}
+h2{font-size:13pt;text-align:center;margin:0 0 20px}
+p{margin:8px 0;line-height:1.6}
+.field{display:inline-block;min-width:200px;border-bottom:1px solid #000;padding:0 4px}
+.sigs{margin-top:50px;display:flex;gap:40px}
+.sig{flex:1;border-top:1px solid #000;padding-top:4px;font-size:9pt}
+@media print{body{margin:0}}
+</style></head><body>
+<h2>АКТ об отсутствии на рабочем месте</h2>
+<p>Дата составления: <span class="field">{{act_date}}</span></p>
+<p>Организация: <span class="field">{{org_name}}</span></p>
+<p>Сотрудник (ФИО): <span class="field">{{employee_name}}</span></p>
+<p>Должность: <span class="field">{{position}}</span></p>
+<p>Дата отсутствия: <span class="field">{{absence_date}}</span></p>
+<p>Время отсутствия: с <span class="field" style="min-width:80px">{{time_from}}</span> до <span class="field" style="min-width:80px">{{time_to}}</span></p>
+<p>Причина отсутствия: <span class="field" style="min-width:300px">{{reason}}</span></p>
+<p>&nbsp;</p>
+<p>Настоящий акт составлен в подтверждение факта отсутствия сотрудника на рабочем месте.</p>
+<div class="sigs">
+  <div class="sig">Составил: {{compiled_by}}<br><span style="color:#666;font-size:9pt">(ФИО, подпись)</span></div>
+  <div class="sig">Свидетель 1: ______________________________</div>
+  <div class="sig">Свидетель 2: ______________________________</div>
+</div>
+</body></html>

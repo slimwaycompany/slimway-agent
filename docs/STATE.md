@@ -8,22 +8,22 @@
 |---|---|---|---|---|---|
 | Лента, уведомления, идеи | `modules/feed.md` | Агент и овчарка | 🟢 | 18.12.2026 | task 164: визуал по образцу — Composer/PostCard/Widgets, адресаты, просмотры, события, виджеты (На смене/События/БП/Задачи/Популярное) |
 | Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 17.12.2026 | task 162: футер, свёрнутые вкладки, панель окон, подсказки, server_boots heartbeat, /kviz/api/status |
-| Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 18.12.2026 | ТЗ 167: staff.ts загружает app_user_branches; StaffPage блок «Доступ к филиалам»; branch_ids в PATCH сотрудника |
+| Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 19.12.2026 | ТЗ 168: права docs.templates + staff.print_acts в ACCESS_CATALOG; ActsPrintSection в StaffPage (акт об отсутствии, объяснительная) |
 | Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 05.12.2026 | task 126.2: флаги maintenance/pz1 в app_system_flags, loadFlagsFromDb+setInterval 10 с, честные ошибки АЗ5 через Render |
 | Задачи (канбан) | `modules/tasks.md` | Спроектировать канбан и базу знаний | 🟢 | 18.12.2026 | task 165.3: хотфикс путей API (/tasks → /api/tasks), parseJson, loadError+retry, prefs 500, favicon |
 | База знаний и обучение | `modules/kb.md` | Спроектировать канбан и базу знаний | 🟢 | 05.12.2026 | task 132: 5 вкладок, типы статей, картинки/галерея/вложения, 40+ статей (оборудование, скрипты, обучение Хармози, регламенты/СОП/бланки) |
-| Склад | `modules/sklad.md` | Спроектировать модуль Склад | 🟡 | 17.12.2026 | ТЗ 156.1: хотфикс Настройки→Склады (URL /kviz/api, {ok,data}, Остаток шт.), убрано «Оприходование» из меню; ждёт SQL-156 |
+| Склад | `modules/sklad.md` | Спроектировать модуль Склад | 🟡 | 19.12.2026 | ТЗ 168: новый GET /sklad/docs/:id/print — серверный рендер transfer/writeoff_act через renderDoc; клиент переключён на эндпоинт; ждёт SQL-168 |
 | Агент воронки Fitbase | `modules/agent.md` | Агент и овчарка | 🟢 | 01.12.2026 | task 119: fitbase.disabled — все Fitbase-задачи уважают флаг; fitbaseSalesMirror — зеркало продаж каждые 15 мин |
 | Овчарка (окно уведомлений) | `modules/ovcharka.md` | Агент и овчарка | 🟢 | 19.11.2026 | task 72: sw.js не перехватывает navigate-запросы — FetchEvent network error исправлен |
-| Бизнес-процессы (BP) | `modules/bp.md` | CRM: касса | 🟢 | 16.12.2026 | ТЗ 156: фильтры на доске — период, поиск, multi-select стадии; убран дубль заголовка в BpPage |
+| Бизнес-процессы (BP) | `modules/bp.md` | CRM: касса | 🟢 | 19.12.2026 | ТЗ 168: GET /bp/cards/:id/print/z_report — серверный рендер Z-отчёта через renderDoc; BpCardModal переключён на эндпоинт; ждёт SQL-168 |
 | Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 05.12.2026 | task 131: кнопки смены удалены из ManagerPage, ссылка на /crm/bp/checkin |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 17.12.2026 | ТЗ 159: QR InBody сохраняет пол/возраст/рост в колонки, обновляет карточку CRM, баннер конфликта пола, исправлен график InBody (общая шкала кг, мини-графики), backfill-кнопка |
 | Отчёты | `modules/reports.md` | Отчёты | 🟢 | 19.12.2026 | ТЗ 166: Ведомость по кассе (cash-statement) и Движение ДС (cash-flow) — сервер cashReports.ts, два новых раздела, права, начальные остатки |
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 17.11.2026 | task 64: живой фон (blob-анимация), тени/стекло/покачивание, переходы слайдов, точки, прогресс, блик, вспышка, эффекты в редакторе |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
-| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 18.12.2026 | ТЗ 167: мультифилиальность — переключатель «Все филиалы», мастер филиала, доступ к браншам сотрудника, сравнение филиалов |
-| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 17.12.2026 | ТЗ 161: гард закрытия смены — проверяет записи без статуса и неисполненные возвраты |
+| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 19.12.2026 | ТЗ 168: renderDoc() в docs.ts — 14 форм, DB override → html file → xlsx fallback; SettingsPage: 14 форм по группам, /fields/:code, /render/:code; ждёт SQL-168 |
+| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 19.12.2026 | ТЗ 168: finance.ts и crm.ts печать через renderDoc; убраны xlsxTemplate прямые вызовы; ждёт SQL-168 |
 | CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 17.12.2026 | ТЗ 161: окно неявки с попапом и стеком карточек, ранняя отмена, шарики ДР (SVG палитра) |
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 17.12.2026 | ТЗ 158: /move-with-task обновляет next_touch_at последнего активного лида клиента |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |

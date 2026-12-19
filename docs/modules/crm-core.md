@@ -62,6 +62,16 @@
 
 ## Сделано
 
+### 19.12.2026 · ТЗ 168 · Единый рендер docs.ts — 14 форм, редактор «Документы», renderDoc()
+
+**`src/http/docs.ts`** (полная переработка): `renderDoc(code, vars)` — загружает HTML-переопределение из `crm_doc_templates`, fallback на `templates/docs/<code>.html`, для sheet-форм (`rko|pko|refund_receipt|refund_buyer`) — fallback `fillXlsxTemplate`+`xlsxToPrintHtml`; `isFullDoc(html)` избегает двойной обёртки. 14 кодов форм с `CODE_META`/`KIND_META`/`GROUP_META`/`FILE_MAP`. Новые эндпоинты: `GET /kviz/api/docs/fields/:code` (переменные формы), `POST /kviz/api/docs/render/:code` (рендер без id документа, для absence_act/explanatory). Аудит в `crm_audit_log`. Гард 503 при отсутствии `crm_doc_templates`.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx` (DocumentsSection):** список 14 форм сгруппирован по 4 группам; значки вида «Таблица»/«Текст»; переменные загружаются из `/docs/fields/:code` вместо статического массива `DOC_VARS`; интерфейс `DocTpl` расширен полями `kind`/`group`.
+
+**Новые HTML-шаблоны:** `templates/docs/z_report.html`, `refund_statement.html`, `writeoff_act.html`, `transfer.html`, `absence_act.html`, `explanatory.html`, `stock.html`.
+
+**Нужен SQL-168:** таблицы `crm_doc_templates` и `crm_doc_template_versions` (Сергей выполняет на проде).
+
 ### 18.12.2026 · ТЗ 167 · Мультифилиальность — части 4-8
 
 **`kviz/client/src/pages/crm/ClientsPage.tsx`:**

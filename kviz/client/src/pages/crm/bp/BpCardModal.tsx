@@ -6,7 +6,6 @@ import { toast } from '../../../lib/toast';
 import { type BpProcessConfig, type BpStage, type BpTransition, BP_STAGE_LABELS, BP_STAGE_COLORS, formatMoney } from './BpConfig';
 import { compressImage } from '../../../lib/compressImage';
 import FileThumbs, { type FileEntry } from '../../../components/FileThumbs';
-import { closingDocHtml } from '../../../lib/closingDocHtml';
 import CashDocsJournal from '../../finance/CashDocsJournal';
 
 type Card = Record<string, unknown>;
@@ -341,7 +340,7 @@ function BpDataFields({ process, data, card }: { process: string; data: Record<s
     // Manual new format has cash_report key
     const isNew = !isAuto && data.cash_report !== undefined;
     if (isAuto) {
-      return <ZReportAutoFields data={data} />;
+      return <ZReportAutoFields data={data} cardId={String(card.id ?? '')} />;
     }
     if (!isNew) {
       return (
@@ -430,14 +429,17 @@ function BpDataFields({ process, data, card }: { process: string; data: Record<s
   return null;
 }
 
-function ZReportAutoFields({ data }: { data: Record<string, unknown> }) {
+function ZReportAutoFields({ data, cardId }: { data: Record<string, unknown>; cardId: string }) {
   const printRef = useRef<HTMLIFrameElement>(null);
   const diff = Number(data.difference ?? 0);
 
-  function handlePrint() {
-    if (!printRef.current) return;
+  async function handlePrint() {
+    if (!printRef.current || !cardId) return;
+    const r = await fetch(`/kviz/api/bp/cards/${cardId}/print/z_report`, { credentials: 'include' });
+    if (!r.ok) return;
+    const html = await r.text();
     const iframe = printRef.current;
-    iframe.srcdoc = closingDocHtml(data as Parameters<typeof closingDocHtml>[0]);
+    iframe.srcdoc = html;
     iframe.onload = () => { iframe.contentWindow?.print(); };
   }
 

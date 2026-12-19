@@ -1,15 +1,14 @@
-import path from 'path';
 import { Router } from 'express';
 import { supabase } from '../db/supabase';
 import { getSessionWithPerms, can, canDo, scopeOfAction, allow, scopeCoversDoc, accessFilter, isV3User } from './auth';
 import { emitLive } from '../core/liveBus';
 import { cashInShift } from './crm';
-import { fillXlsxTemplate, xlsxToPrintHtml, amountInWords } from '../lib/xlsxTemplate';
+import { amountInWords } from '../lib/xlsxTemplate';
+import { renderDoc } from './docs';
 import { getActiveBranchId } from '../core/branch';
 
 type Row = Record<string, unknown>;
 
-const TEMPLATES_DIR = path.resolve(process.cwd(), 'templates', 'kassa-docs');
 
 function tableCheck(err: unknown): string | null {
   const msg = String((err as Row).message ?? (err as Row).code ?? err);
@@ -441,28 +440,14 @@ export function buildFinanceRouter(): Router {
       const doc = data as Row;
       const kind = String(doc.kind);
       const permKey = kind === 'pko' ? 'finance.pko' : 'finance.rko';
-      const reqAction = req.query.format === 'xlsx' ? 'export' : 'print';
-      if (!allow(session, permKey, reqAction, permKey, 'view')) {
+      if (!allow(session, permKey, 'print', permKey, 'view')) {
         res.status(403).json({ error: 'Нет прав' }); return;
       }
 
       const values = await buildValues(doc, branchId);
-      const templateFile = path.join(TEMPLATES_DIR, `${kind}.xlsx`);
-      const buffer = await fillXlsxTemplate(templateFile, values);
-
-      const format = (req.query.format as string) || 'html';
-      if (format === 'xlsx') {
-        const shortCode = values.branch_short || '';
-        const dateStr = values.doc_date.replace(/\./g, '.');
-        const filename = `${kind.toUpperCase()}_${shortCode}_${fmtNo(Number(doc.number ?? 0))}_${dateStr}.xlsx`;
-        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(filename)}"`);
-        res.send(buffer);
-      } else {
-        const html = await xlsxToPrintHtml(buffer);
-        res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        res.send(html);
-      }
+      const html = await renderDoc(kind, values);
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.send(html);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

@@ -137,6 +137,11 @@ function Journal({ kind, warehouses, canPost, canDelete, onNew }: {
   const canPrintKind = kind === 'transfer' || kind === 'writeoff' || kind === 'receipt' || kind === 'reprice';
   async function printDoc(docId: string, e: React.MouseEvent) {
     e.stopPropagation();
+    if (kind === 'transfer' || kind === 'writeoff') {
+      const r = await fetch(`/kviz/api/sklad/docs/${docId}/print`, { credentials: 'include' });
+      if (!r.ok) { const d = await r.json().catch(() => ({})) as { error?: string }; toast.error(d.error || 'Ошибка печати'); return; }
+      printHtml(await r.text()); return;
+    }
     const full = await apiGet(`/api/sklad/docs/${docId}`);
     if (full?.error) { toast.error(full.error); return; }
     try { printHtml(buildPrintHtml(full, kind, warehouses)); } catch (ex) { toast.error(String(ex)); }
@@ -464,6 +469,11 @@ function DocForm({ docId, kind, warehouses, canPost, canDelete, onClose }: {
         <div style={{ paddingTop: 8 }}>
           {printIframe}
           <button onClick={async () => {
+            if (kind === 'transfer' || kind === 'writeoff') {
+              const r = await fetch(`/kviz/api/sklad/docs/${docId}/print`, { credentials: 'include' });
+              if (!r.ok) { const d = await r.json().catch(() => ({})) as { error?: string }; toast.error(d.error || 'Ошибка печати'); return; }
+              printHtml(await r.text()); return;
+            }
             const full = await apiGet(`/api/sklad/docs/${docId}`);
             if (full?.error) { toast.error(full.error); return; }
             try { printHtml(buildPrintHtml(full, kind, warehouses)); } catch (ex) { toast.error(String(ex)); }

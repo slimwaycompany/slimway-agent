@@ -613,6 +613,101 @@ function StaffAccessTab({ memberId }: { memberId: string }) {
 
 // ── Staff detail ───────────────────────────────────────────────────────────────
 
+function ActsPrintSection({ member, positions }: { member: StaffMember; positions: Position[] }) {
+  const [act, setAct] = useState<'absence_act' | 'explanatory' | null>(null);
+  const printRef = { current: null as HTMLIFrameElement | null };
+  const ifrRef = (el: HTMLIFrameElement | null) => { printRef.current = el; };
+  const today = new Date().toISOString().slice(0, 10);
+  const posName = positions.find(p => p.id === member.position_id)?.name ?? '';
+  const empName = member.full_name || member.display_name;
+
+  const [f, setF] = useState({
+    act_date: today, absence_date: today, time_from: '09:00', time_to: '18:00',
+    reason: '', event_date: today, text: '', compiled_by: '',
+  });
+
+  async function handlePrint(code: 'absence_act' | 'explanatory') {
+    const vars: Record<string, string> = {
+      employee_name: empName, position: posName,
+      act_date: f.act_date, compiled_by: f.compiled_by,
+      ...(code === 'absence_act'
+        ? { absence_date: f.absence_date, time_from: f.time_from, time_to: f.time_to, reason: f.reason }
+        : { event_date: f.event_date, text: f.text }),
+    };
+    const r = await fetch(`/kviz/api/docs/render/${code}`, {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ vars }),
+    });
+    if (!r.ok) { toast.error('Ошибка печати'); return; }
+    const html = await r.text();
+    if (!printRef.current) return;
+    const ifr = printRef.current;
+    ifr.srcdoc = html;
+    ifr.onload = () => { ifr.contentWindow?.print(); ifr.onload = null; };
+  }
+
+  const inp = { style: { width: '100%', border: '1px solid var(--border)', borderRadius: 6, padding: '5px 8px', fontSize: 13, background: 'var(--surface)', color: 'var(--text)', boxSizing: 'border-box' as const } };
+
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <iframe ref={ifrRef} style={{ display: 'none' }} title="print-act" />
+      <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 8 }}>Документы сотрудника</div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' as const, marginBottom: 8 }}>
+        <button onClick={() => setAct(a => a === 'absence_act' ? null : 'absence_act')} style={{ padding: '5px 12px', background: act === 'absence_act' ? 'var(--primary-soft)' : 'var(--surface-2)', border: `1px solid ${act === 'absence_act' ? 'var(--primary)' : 'var(--border)'}`, borderRadius: 7, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit', color: act === 'absence_act' ? 'var(--primary)' : 'var(--text)' }}>Акт об отсутствии</button>
+        <button onClick={() => setAct(a => a === 'explanatory' ? null : 'explanatory')} style={{ padding: '5px 12px', background: act === 'explanatory' ? 'var(--primary-soft)' : 'var(--surface-2)', border: `1px solid ${act === 'explanatory' ? 'var(--primary)' : 'var(--border)'}`, borderRadius: 7, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit', color: act === 'explanatory' ? 'var(--primary)' : 'var(--text)' }}>Объяснительная</button>
+      </div>
+      {act && (
+        <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: 14, maxWidth: 480 }}>
+          <div style={{ display: 'flex', flexDirection: 'column' as const, gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <div style={{ flex: 1 }}>
+                <label style={{ fontSize: 11, color: 'var(--text-2)' }}>Дата составления</label>
+                <input {...inp} type="date" value={f.act_date} onChange={e => setF(x => ({ ...x, act_date: e.target.value }))} />
+              </div>
+              {act === 'absence_act' ? (
+                <div style={{ flex: 1 }}>
+                  <label style={{ fontSize: 11, color: 'var(--text-2)' }}>Дата отсутствия</label>
+                  <input {...inp} type="date" value={f.absence_date} onChange={e => setF(x => ({ ...x, absence_date: e.target.value }))} />
+                </div>
+              ) : (
+                <div style={{ flex: 1 }}>
+                  <label style={{ fontSize: 11, color: 'var(--text-2)' }}>Дата события</label>
+                  <input {...inp} type="date" value={f.event_date} onChange={e => setF(x => ({ ...x, event_date: e.target.value }))} />
+                </div>
+              )}
+            </div>
+            {act === 'absence_act' && (
+              <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ flex: 1 }}>
+                  <label style={{ fontSize: 11, color: 'var(--text-2)' }}>Время с</label>
+                  <input {...inp} type="time" value={f.time_from} onChange={e => setF(x => ({ ...x, time_from: e.target.value }))} />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label style={{ fontSize: 11, color: 'var(--text-2)' }}>Время до</label>
+                  <input {...inp} type="time" value={f.time_to} onChange={e => setF(x => ({ ...x, time_to: e.target.value }))} />
+                </div>
+              </div>
+            )}
+            <div>
+              <label style={{ fontSize: 11, color: 'var(--text-2)' }}>{act === 'absence_act' ? 'Причина' : 'Текст объяснения'}</label>
+              <textarea {...inp} rows={3} value={act === 'absence_act' ? f.reason : f.text}
+                onChange={e => setF(x => act === 'absence_act' ? { ...x, reason: e.target.value } : { ...x, text: e.target.value })}
+                style={{ ...inp.style, resize: 'vertical' }} />
+            </div>
+            <div>
+              <label style={{ fontSize: 11, color: 'var(--text-2)' }}>Составил (ФИО)</label>
+              <input {...inp} value={f.compiled_by} onChange={e => setF(x => ({ ...x, compiled_by: e.target.value }))} placeholder="Иванова В.А." />
+            </div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+              <button onClick={() => handlePrint(act)} style={{ padding: '7px 16px', background: 'var(--primary)', color: 'var(--on-primary, #fff)', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>Печать</button>
+              <button onClick={() => setAct(null)} style={{ padding: '7px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit' }}>Отмена</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, onRefresh, isAdmin }: {
   member: StaffMember; catalog: PermBlock[]; allStaff: StaffMember[];
@@ -1068,6 +1163,9 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
       ) : (
         <div style={{ color: 'var(--text-2)', fontSize: 13, fontStyle: 'italic', marginBottom: 16 }}>Разработчик — полный доступ ко всему.</div>
       )}
+
+      <div style={S.divider} />
+      <ActsPrintSection member={member} positions={positions} />
 
       <div style={S.divider} />
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' as const }}>

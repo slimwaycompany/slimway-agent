@@ -7,6 +7,7 @@ import { emitLive } from '../core/liveBus';
 import { notify } from '../lib/notify';
 import { BP_PROCESS_MAP, type BpProcess, type BpStage, bpFileName } from '../core/bpProcesses';
 import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
+import { renderDoc } from './docs';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
@@ -1012,6 +1013,73 @@ export function buildBpRouter(): Router {
         created++;
       }
       res.json({ ok: true, created });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Z-report print ───────────────────────────────────────────────────────────
+
+  r.get('/kviz/api/bp/cards/:id/print/z_report', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(session);
+    try {
+      const { data: card, error } = await supabase.from('bp_cards')
+        .select('id,process,data').eq('id', req.params.id).eq('branch_id', branchId).single();
+      if (error) { res.status(error.code === 'PGRST116' ? 404 : 500).json({ error: error.message }); return; }
+      const d = (card as Row).data as Row ?? {};
+      if ((card as Row).process !== 'z_report' || d.closing_no === undefined) {
+        res.status(400).json({ error: 'Это не карточка Z-отчёта' }); return;
+      }
+
+      function fmtMoney(n: unknown): string {
+        const v = Math.round(Number(n ?? 0));
+        return isNaN(v) ? '0' : v.toLocaleString('ru-RU');
+      }
+      function fmtDT(iso: unknown): string {
+        if (!iso) return '';
+        try {
+          const parts = new Intl.DateTimeFormat('ru-RU', {
+            timeZone: 'Asia/Yekaterinburg', day: '2-digit', month: '2-digit', year: 'numeric',
+            hour: '2-digit', minute: '2-digit',
+          }).formatToParts(new Date(String(iso)));
+          const get = (t: string) => parts.find(x => x.type === t)?.value ?? '';
+          return `${get('day')}.${get('month')}.${get('year')} ${get('hour')}:${get('minute')}`;
+        } catch { return String(iso); }
+      }
+
+      const cashIn  = Number(d.cash_sales ?? 0) + Number(d.mov_in ?? 0);
+      const cashOut = Number(d.cash_refunds ?? 0) + Number(d.mov_out ?? 0);
+      const cashLeft = Number(d.opening_cash ?? 0) + cashIn - cashOut;
+      const addressParts = [d.city, d.address].filter(Boolean).join(', ');
+      const org = (d.legal_name && d.bin) ? `ТОО "${d.legal_name}" БИН:${d.bin}` : String(d.legal_name ?? '');
+      const kassaName = 'Касса 1  ' + addressParts;
+      const cc = (d.cash_count as Record<string, unknown>) ?? {};
+      const cnt = (k: number) => String(cc[String(k)] ?? 0);
+
+      const vars: Record<string, string> = {
+        closing_no:   String(d.closing_no ?? ''),
+        org, address: addressParts,
+        opened_at:    fmtDT(d.opened_at),
+        closed_at:    fmtDT(d.closed_at),
+        opening_cash: fmtMoney(d.opening_cash),
+        kassa_name:   kassaName,
+        cash_in:      fmtMoney(cashIn),
+        cash_out:     fmtMoney(cashOut),
+        cash_left:    fmtMoney(cashLeft),
+        card_in:      fmtMoney(d.card_sales),
+        card_out:     fmtMoney(d.card_refunds),
+        n500: cnt(500), n1000: cnt(1000), n2000: cnt(2000),
+        n5000: cnt(5000), n10000: cnt(10000), n20000: cnt(20000),
+        c200: cnt(200), c100: cnt(100), c50: cnt(50), c20: cnt(20),
+        c10: cnt(10), c5: cnt(5), c2: cnt(2), c1: cnt(1),
+        counted_cash: fmtMoney(d.counted_cash),
+        handed_sum:   fmtMoney(d.counted_cash),
+        handed_fio:   String(d.closed_by ?? ''),
+      };
+
+      const html = await renderDoc('z_report', vars);
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.send(html);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

@@ -229,6 +229,8 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'settings.fb_sync',      label: 'Синк с Fitbase',        kind: 'row' },
       { key: 'settings.aggregator',   label: 'Агрегатор',             kind: 'row' },
       { key: 'kb.edit',               label: 'База знаний (редакт.)', kind: 'row' },
+      { key: 'settings.docs_templates', label: 'Шаблоны документов', kind: 'row' },
+      { key: 'staff.print_acts',        label: 'Печать актов сотрудника', kind: 'row' },
     ],
   },
   {
@@ -756,6 +758,8 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'settings.aggregator':         { label: 'Агрегатор',               block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
   'settings.departments':        { label: 'Отделы',                  block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
   'kb.edit':                     { label: 'База знаний (редакт.)',   block: 'settings', actions: { view: 'Видеть', edit: 'Редактировать' } },
+  'docs.templates':              { label: 'Шаблоны документов',     block: 'settings', actions: { view: 'Видеть' } },
+  'staff.print_acts':            { label: 'Печать актов сотрудника', block: 'settings', actions: { view: 'Видеть', print: 'Печать' } },
   // ── Остальное ─────────────────────────────────────────────────────────────
   'agent.window':  { label: 'Агент',                       block: 'other', actions: { view: 'Видеть', edit: 'Управлять' } },
   'chats.main':    { label: 'Чаты',                        block: 'other', actions: { view: 'Видеть', create: 'Писать' } },

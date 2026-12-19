@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { supabase } from '../db/supabase';
 import { getSessionWithPerms, can, canDo } from './auth';
 import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
+import { renderDoc } from './docs';
 
 type Row = Record<string, unknown>;
 
@@ -571,6 +572,88 @@ export function buildSkladRouter(): Router {
       if (error) { res.status(400).json({ error: error.message }); return; }
       await writeAudit('sklad_doc', req.params.id, 'delete', session.display_name, branchId);
       res.json({ ok: true, data });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Print ────────────────────────────────────────────────────────────────────
+
+  r.get('/kviz/api/sklad/docs/:id/print', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'sklad.main', 'view') && session.role !== 'admin') {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    const branchId = getActiveBranchId(session);
+    try {
+      const [docRes, linesRes, branchRes] = await Promise.all([
+        supabase.from('sklad_docs').select('*').eq('id', req.params.id).eq('branch_id', branchId).single(),
+        supabase.from('sklad_doc_lines').select('*,crm_products(name,unit)').eq('doc_id', req.params.id).order('sort'),
+        supabase.from('crm_branches').select('legal_name,bin,city,address').eq('id', branchId).maybeSingle(),
+      ]);
+      if (docRes.error) { res.status(docRes.error.code === 'PGRST116' ? 404 : 500).json({ error: docRes.error.message }); return; }
+      const doc = docRes.data as Row;
+      const kind = String(doc.kind);
+      if (!['transfer', 'writeoff'].includes(kind)) { res.status(400).json({ error: 'Печать доступна для перемещения и списания' }); return; }
+
+      const br = (branchRes.data as Row) ?? {};
+      const fmtDate = (d: string) => { const dt = new Date(d); return `${String(dt.getDate()).padStart(2,'0')}.${String(dt.getMonth()+1).padStart(2,'0')}.${dt.getFullYear()}`; };
+
+      // Load warehouse names
+      const whIds = [doc.warehouse_from_id, doc.warehouse_to_id].filter(Boolean) as string[];
+      const whMap = new Map<string, string>();
+      if (whIds.length) {
+        const { data: whs } = await supabase.from('sklad_warehouses').select('id,name').in('id', whIds);
+        for (const w of (whs as Row[] ?? [])) whMap.set(String(w.id), String(w.name ?? ''));
+      }
+
+      // Build items HTML table
+      const lines = (linesRes.data as Row[]) ?? [];
+      const city = String(br.city ?? ''); const addr = String(br.address ?? '');
+      const rows = lines.map((l, i) => {
+        const prod = l.crm_products as Row | null;
+        const name = String(prod?.name ?? l.name ?? '');
+        const unit = String(prod?.unit ?? '');
+        const qty  = Number(l.qty ?? 0);
+        const price = Number(l.retail_price ?? l.purchase_price ?? 0);
+        const sum  = qty * price;
+        return `<tr><td class="c">${i+1}</td><td>${name}</td><td class="c">${unit}</td><td class="r">${qty}</td><td class="r">${price > 0 ? price.toLocaleString('ru-RU') : ''}</td><td class="r">${sum > 0 ? sum.toLocaleString('ru-RU') : ''}</td></tr>`;
+      });
+      const totalQty = lines.reduce((s, l) => s + Number(l.qty ?? 0), 0);
+      rows.push(`<tr class="total"><td colspan="3">Итого</td><td class="r">${totalQty}</td><td></td><td></td></tr>`);
+      const items_table = `<table><thead><tr><th style="width:30px">№</th><th>Наименование</th><th style="width:60px">Ед.</th><th style="width:60px">Кол-во</th><th style="width:90px">Цена</th><th style="width:90px">Сумма</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
+
+      let vars: Record<string, string>;
+      if (kind === 'transfer') {
+        const comment = String(doc.comment ?? '');
+        vars = {
+          doc_no:        String(doc.number ?? '').padStart(6, '0'),
+          doc_date:      doc.created_at ? fmtDate(String(doc.created_at)) : '',
+          org_name:      String(br.legal_name ?? ''),
+          org_bin:       String(br.bin ?? ''),
+          org_address:   [city, addr].filter(Boolean).join(', '),
+          wh_from_label: doc.warehouse_from_id ? (whMap.get(String(doc.warehouse_from_id)) ?? '') : '',
+          wh_to_label:   doc.warehouse_to_id   ? (whMap.get(String(doc.warehouse_to_id))   ?? '') : '',
+          created_by:    String(doc.created_by ?? ''),
+          items_table,
+          comment_block: comment ? `<div class="comment">Комментарий: ${comment}</div>` : '',
+        };
+      } else {
+        vars = {
+          doc_no:      String(doc.number ?? '').padStart(6, '0'),
+          doc_date:    doc.created_at ? fmtDate(String(doc.created_at)) : '',
+          org_name:    String(br.legal_name ?? ''),
+          org_bin:     String(br.bin ?? ''),
+          org_address: [city, addr].filter(Boolean).join(', '),
+          wh_label:    doc.warehouse_from_id ? (whMap.get(String(doc.warehouse_from_id)) ?? '') : '',
+          reason:      String(doc.comment ?? ''),
+          created_by:  String(doc.created_by ?? ''),
+          items_table,
+        };
+      }
+
+      const html = await renderDoc(kind === 'transfer' ? 'transfer' : 'writeoff_act', vars);
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.send(html);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

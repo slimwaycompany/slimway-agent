@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Заявление на возврат</title>
+<style>
+@page{size:A4;margin:20mm 20mm 20mm 25mm}
+*{box-sizing:border-box}body{margin:0;font-family:Arial,sans-serif;font-size:11pt;color:#000;background:#fff}
+h2{font-size:13pt;text-align:center;margin:0 0 16px}
+.org{font-size:10pt;text-align:right;margin-bottom:24px;line-height:1.6}
+p{margin:8px 0;line-height:1.6}
+.field{display:inline-block;min-width:200px;border-bottom:1px solid #000;padding:0 4px}
+.sigs{margin-top:40px;display:flex;gap:40px}
+.sig{flex:1;border-top:1px solid #000;padding-top:4px;font-size:9pt}
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:10pt}
+th{border:1px solid #000;padding:4px 6px;background:#f0f0f0;font-weight:700;text-align:center}
+td{border:1px solid #000;padding:4px 6px}
+@media print{body{margin:0}}
+</style></head><body>
+<div class="org">{{org_name}}</div>
+<h2>ЗАЯВЛЕНИЕ НА ВОЗВРАТ ДЕНЕЖНЫХ СРЕДСТВ</h2>
+<p>Дата: <span class="field">{{doc_date}}</span></p>
+<p>ФИО клиента: <span class="field">{{client_fio}}</span></p>
+<p>ИИН: <span class="field">{{client_iin}}</span></p>
+<p>Адрес: <span class="field">{{client_address}}</span></p>
+<p>Телефон: <span class="field">{{client_phone}}</span></p>
+<p>Дата продажи: <span class="field">{{sale_date}}</span></p>
+<p>Договор / абонемент: <span class="field">{{plan_name}}</span></p>
+<p>№ договора: <span class="field">{{sale_no}}</span></p>
+<p>Стоимость: <span class="field">{{sale_price}}</span></p>
+<p>Причина возврата: <span class="field" style="min-width:300px">{{reason}}</span></p>
+<p>Сумма возврата цифрами: <span class="field">{{refund_amount}}</span> тенге</p>
+<p>Сумма возврата прописью: <span class="field" style="min-width:280px">{{refund_amount_words}}</span></p>
+<p>Метод возврата: <span class="field">{{refund_method}}</span></p>
+<div class="sigs">
+  <div class="sig">Клиент: ______________________________<br>{{client_fio}}</div>
+  <div class="sig">Менеджер: ______________________________</div>
+</div>
+</body></html>
