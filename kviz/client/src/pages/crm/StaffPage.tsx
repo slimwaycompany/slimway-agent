@@ -1,8 +1,10 @@
-﻿import { useState, useEffect, useCallback, useMemo } from 'react';
+﻿import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
 import { useRole, useUserId, useCanChangePasswords } from '../../lib/permContext';
 import { ACTION_COLUMNS } from '../../lib/accessLabels';
+import { Avatar } from '../../components/ui/Avatar';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -13,7 +15,7 @@ interface StaffMember {
   position_id: string | null; position_name: string | null;
   custom_permissions: boolean; branch_id: string | null; all_branches: boolean; branch_ids: string[];
   is_dietitian: boolean; departments: string[]; units: Array<{ id: string; path: string }>; has_password_enc: boolean;
-  can_change_passwords?: boolean;
+  can_change_passwords?: boolean; photo_path?: string | null; photo_url?: string | null;
 }
 
 interface Position {
@@ -713,6 +715,7 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
   member: StaffMember; catalog: PermBlock[]; allStaff: StaffMember[];
   positions: Position[]; positionsLoaded: boolean; onRefresh: () => void; isAdmin: boolean;
 }) {
+  const navigate = useNavigate();
   const currentUserId = useUserId();
   const canChangePasswords = useCanChangePasswords();
   const isAdminMember = member.role === 'admin';
@@ -896,7 +899,7 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
   return (
     <div style={S.content}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20, flexWrap: 'wrap' as const }}>
-        <div style={{ ...S.avatar, width: 40, height: 40, fontSize: 16 }}>{member.display_name[0]?.toUpperCase()}</div>
+        <Avatar photoUrl={member.photo_url} name={member.display_name} size={40} />
         <div style={{ flex: 1, minWidth: 120 }}>
           <div style={{ fontSize: 16, fontWeight: 700 }}>{member.display_name}</div>
           <div style={{ color: 'var(--text-2)', fontSize: 12 }}>
@@ -905,6 +908,7 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
           </div>
         </div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' as const }}>
+          <button style={{ ...S.btn, ...S.btnSecondary, fontSize: 11 }} onClick={() => navigate(`/crm/profile/${member.id}`)}>Профиль</button>
           <button style={{ ...S.btn, ...S.btnSecondary, fontSize: 11 }} onClick={loadLog}>Журнал</button>
           {confirm === 'logout'
             ? <><button style={{ ...S.btn, ...S.btnDanger, fontSize: 11 }} onClick={logoutAll}>Да, завершить</button>
@@ -1183,8 +1187,10 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
 export default function StaffPage() {
   const role = useRole();
   const isAdmin = role === 'admin';
+  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<'staff' | 'positions'>('staff');
   const [staff, setStaff] = useState<StaffMember[]>([]);
+  const [onlineIds, setOnlineIds] = useState<string[]>([]);
   const [positions, setPositions] = useState<Position[]>([]);
   const [positionsLoaded, setPositionsLoaded] = useState(false);
   const [catalog, setCatalog] = useState<PermBlock[]>([]);
@@ -1206,6 +1212,19 @@ export default function StaffPage() {
     const r = await api('GET', '/api/positions');
     if (r.ok) setPositions(r.data as Position[]);
     setPositionsLoaded(true);
+  }, []);
+
+  // Poll online presence every 30s
+  useEffect(() => {
+    async function poll() {
+      try {
+        const r = await fetch('/kviz/api/presence');
+        if (r.ok) setOnlineIds(await r.json());
+      } catch {}
+    }
+    poll();
+    const id = setInterval(poll, 30_000);
+    return () => clearInterval(id);
   }, []);
 
   useEffect(() => {
@@ -1273,7 +1292,7 @@ export default function StaffPage() {
           {activeTab === 'staff' && visibleStaff.map(s => (
             <div key={s.id} style={{ ...S.listItem, ...(selected === s.id ? S.listItemActive : {}), opacity: s.is_active ? 1 : 0.5 }}
               onClick={() => { setSelected(s.id); setSelectedPos(null); }}>
-              <div style={S.avatar}>{s.display_name[0]?.toUpperCase()}</div>
+              <Avatar photoUrl={s.photo_url} name={s.display_name} size={32} online={onlineIds.includes(s.id)} />
               <div style={{ overflow: 'hidden', flex: 1 }}>
                 <div style={S.itemName}>{s.display_name}</div>
                 <div style={S.itemSub}>{s.position_name || (s.role === 'admin' ? '⭐ Разработчик' : 'нет должности')}</div>

@@ -8,6 +8,7 @@ import { PERM_CATALOG, ACCESS_CATALOG } from '../core/permissions';
 import { KVIZ_TAB_VISIBLE } from '../core/featureFlags';
 import { getActiveBranchId, getAllowedBranches } from '../core/branch';
 import { encryptTotp, decryptTotp } from './vault';
+import { getShellPhotoUrl } from './profile';
 
 const SHELL_APP_JS = fs.readFileSync(
   path.join(__dirname, '../../public/shell-app.js'),
@@ -809,7 +810,7 @@ export function mountShellRoutes(app: Application): void {
     const isAdmin = session.role === 'admin';
 
     // Fetch user theme + profile for ua-menu
-    const { data: themeRow } = await supabase.from('app_users').select('ui_theme, full_name, position_id, ui_tabs_collapsed, ui_tips_enabled').eq('id', session.id).maybeSingle();
+    const { data: themeRow } = await supabase.from('app_users').select('ui_theme, full_name, position_id, ui_tabs_collapsed, ui_tips_enabled, photo_path').eq('id', session.id).maybeSingle();
     const userTheme = (themeRow?.ui_theme as string) || 'light';
     // Build ua-menu identity block
     let positionName = '';
@@ -824,6 +825,11 @@ export function mountShellRoutes(app: Application): void {
     const themeAttr  = userTheme === 'dark' ? ' data-theme="dark"' : '';
     const metaColor  = userTheme === 'dark' ? '#0b0f14' : '#02BDB6';
     const initial    = escapeHtml((session.display_name || '?')[0].toUpperCase());
+    const photoPath  = (themeRow as any)?.photo_path as string | null | undefined;
+    const photoUrl   = photoPath ? await getShellPhotoUrl(session.id, photoPath) : null;
+    const uaBtnInner = photoUrl
+      ? `<img src="${escapeHtml(photoUrl)}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%">`
+      : initial;
 
     // Build SW_PERMS: for admin — all keys edit/see_all; for others — their resolved perm map
     let swPerms: string;
@@ -935,7 +941,7 @@ export function mountShellRoutes(app: Application): void {
     const html = SHELL_HTML
       .replace('<!--SHELL_THEME-->', themeAttr)
       .replace('<!--META_COLOR-->', metaColor)
-      .replace('<!--INITIAL-->', initial)
+      .replace('<!--INITIAL-->', uaBtnInner)
       .replace('<!--DNAME-->', uaMenuName)
       .replace('<!--REPORTS_TAB_BTN-->', `<button class="tab-btn" id="tab-btn-reports">${ICONS.reports}<span class="tab-label"> Отчёты</span></button>`)
       .replace('<!--REPORTS_PANE-->', reportsPane)

@@ -39,6 +39,11 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 21.12.2026 · task 171 · Профиль сотрудника и связь с «Командой»
+
+**`src/core/presence.ts`** (новый) — `track(userId, ±1)`, `online(userId)`, `onlineIds()`, `canConnect(userId <5)`. **`src/http/kviz.ts`** — `sseCounts` → `presence.track/canConnect`; `mountKvizRoutes` += `buildProfileRouter()`. **`src/http/shell.ts`** — `photo_path` в select app_users, `getShellPhotoUrl()` из profile.ts, `uaBtnInner` (img или initial) в `<!--INITIAL-->`. **`public/shell-app.js`** — «Мой профиль»: `sw-nav → sw-navigate`, находит активный iframe, иначе шлёт в settings-iframe.
+
+---
 ### 21.12.2026 · task 170 · Оболочка: значки шапки, боковые кнопки из порядка вкладок, тема, мобильная шапка, режим ожидания, подсказки поверх всего
 
 **`src/http/shell.ts`** — `.hdr-icon-btn` (единый класс для значков kb/bell/ideas/sum вместо inline-style); `--border-strong`/`--shadow-sm` на шапке/футере; `#sf-clock` (дата-время UTC+5); `#sf-idle-btn`; `#idle-screen` (логотип + градиент, z-index 10100); «Мой профиль» в `#ua-menu`; мобильная шапка ≤640: скрыты ideas/sum/kb; `#top-bar` токены тени; CSS `.drawer-extra-only` (только ≤640 в drawer); `#idle-screen.active{display:flex}`.

@@ -28,6 +28,7 @@ import SkladPage from './pages/crm/SkladPage';
 import FeedPage from './pages/crm/FeedPage';
 import IdeasPage from './pages/crm/IdeasPage';
 import TasksPage from './pages/crm/tasks/TasksPage';
+import ProfilePage from './pages/crm/ProfilePage';
 import { isEmbedded } from './utils/iframe';
 import { PermContext } from './lib/permContext';
 import type { PermEntry, OrgUnit, AccessScope } from './lib/permContext';
@@ -207,6 +208,7 @@ export default function App() {
       <Route path="/crm/feed" element={<ErrorBoundary name="feed"><RequireAuth><FeedPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/ideas" element={<ErrorBoundary name="ideas"><RequireAuth><IdeasPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/tasks" element={<ErrorBoundary name="tasks"><RequireAuth><TasksPage /></RequireAuth></ErrorBoundary>} />
+      <Route path="/crm/profile/:userId" element={<ErrorBoundary name="profile"><RequireAuth><ProfilePage /></RequireAuth></ErrorBoundary>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
     <Toaster />

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useContext } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { PermContext } from '../../../lib/permContext';
 import { toast } from '../../../lib/toast';
 import { showConfirm } from '../../../lib/confirm';
@@ -207,6 +208,7 @@ export function PostCard({ post, canEdit, isMod, myName, myId, onReact, onRead, 
   onMuteToggle: (id: string, muted: boolean) => void;
   onScrolledIntoView: (id: string) => void;
 }) {
+  const navigate = useNavigate();
   const [showComments, setShowComments] = useState(false);
   const [pendingVotes, setPendingVotes] = useState<number[]>([]);
   const [voting, setVoting] = useState(false);
@@ -301,7 +303,8 @@ export function PostCard({ post, canEdit, isMod, myName, myId, onReact, onRead, 
       {/* Header */}
       <div style={{ display: 'flex', gap: 10, marginBottom: 10 }}>
         {/* Avatar */}
-        <div style={{ width: 40, height: 40, borderRadius: '50%', background: avatarColor(post.author_id), display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, color: '#fff', fontWeight: 700, flexShrink: 0, marginTop: 2 }}>
+        <div style={{ width: 40, height: 40, borderRadius: '50%', background: avatarColor(post.author_id), display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, color: '#fff', fontWeight: 700, flexShrink: 0, marginTop: 2, cursor: post.author_id ? 'pointer' : undefined }}
+          onClick={() => post.author_id && navigate(`/crm/profile/${post.author_id}`)}>
           {initials(post.author_name)}
         </div>
         {/* Meta */}
@@ -309,7 +312,8 @@ export function PostCard({ post, canEdit, isMod, myName, myId, onReact, onRead, 
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
             {post.is_pinned && <span style={{ fontSize: 13, color: 'var(--primary)' }}>📌</span>}
             {isAuto && <span style={{ fontSize: 11, background: 'var(--primary-soft)', color: 'var(--primary)', borderRadius: 'var(--r-sm)', padding: '1px 7px', fontWeight: 600 }}>{KIND_LABEL[post.kind] || post.kind}</span>}
-            <span style={{ fontWeight: 700, fontSize: 14, color: 'var(--primary)' }}>{post.author_name || 'Система'}</span>
+            <span style={{ fontWeight: 700, fontSize: 14, color: 'var(--primary)', cursor: post.author_id ? 'pointer' : undefined }}
+              onClick={() => post.author_id && navigate(`/crm/profile/${post.author_id}`)}>{post.author_name || 'Система'}</span>
             {post.audience_label && (
               <>
                 <span style={{ color: 'var(--text-3)', fontSize: 13 }}>›</span>

@@ -5,6 +5,7 @@ import { getSessionWithPerms, requireAdmin, invalidateUserCache, invalidatePosit
 import { PERM_CATALOG, POSITION_PRESETS, ACCESS_CATALOG, ACCESS_BLOCKS, AccessScope, AccessAction } from '../core/permissions';
 import { env } from '../config';
 import type { ExtendedSession, OrgNode } from './auth';
+import { getPhotoUrl } from './profile';
 
 // AES-256-GCM helpers for staff password copy
 function encryptStaffPwd(plaintext: string): string | null {
@@ -299,7 +300,7 @@ export function mountStaffRoutes(app: Application): void {
     if (!r) return;
     const sql154 = r.session.can_change_passwords !== undefined;
     let q = (supabase.from('app_users') as any)
-      .select(`id, login, display_name, full_name, role, phone, iin, is_active, fired_at, last_login_at, created_at, position_id, custom_permissions, branch_id, all_branches, is_dietitian, password_enc${r.isAdmin && sql154 ? ', can_change_passwords' : ''}`)
+      .select(`id, login, display_name, full_name, role, phone, iin, is_active, fired_at, last_login_at, created_at, position_id, custom_permissions, branch_id, all_branches, is_dietitian, password_enc, photo_path${r.isAdmin && sql154 ? ', can_change_passwords' : ''}`)
       .order('display_name', { ascending: true });
     // Non-admin: only own branch, no admins
     if (!r.isAdmin) {
@@ -340,7 +341,10 @@ export function mountStaffRoutes(app: Application): void {
       if (!iin || iin.length < 6) return iin;
       return iin.slice(0, 4) + '••••••' + iin.slice(-2);
     }
-    res.json(data.map((u: any) => ({
+    // Generate signed photo URLs for all users who have one
+    const photoPaths = data.map((u: any) => u.photo_path as string | null);
+    const photoUrls = await Promise.all(photoPaths.map(p => p ? getPhotoUrl(p) : Promise.resolve(null)));
+    res.json(data.map((u: any, i: number) => ({
       ...u,
       iin: maskIin(u.iin as string | null),
       position_name: u.position_id ? (posMap[u.position_id as string] || null) : null,
@@ -349,6 +353,7 @@ export function mountStaffRoutes(app: Application): void {
       branch_ids: branchIdsByUser[u.id as string] || [],
       has_password_enc: Boolean(u.password_enc),
       password_enc: undefined, // never expose the encrypted value in list
+      photo_url: photoUrls[i] || null,
       can_change_passwords: r.isAdmin && sql154 ? Boolean(u.can_change_passwords) : undefined,
     })));
   });

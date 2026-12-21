@@ -233,6 +233,8 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'settings.docs_templates', label: 'Шаблоны документов', kind: 'row' },
       { key: 'staff.print_acts',        label: 'Печать актов сотрудника', kind: 'row' },
       { key: 'settings.important',      label: 'Важное (что видит отдел)', kind: 'row' },
+      { key: 'staff.profile_view',      label: 'Видеть профили коллег',   kind: 'row' },
+      { key: 'staff.profile_admin',     label: 'Изменять должность и город', kind: 'row' },
     ],
   },
   {
@@ -765,6 +767,8 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'kb.edit':                     { label: 'База знаний (редакт.)',   block: 'settings', actions: { view: 'Видеть', edit: 'Редактировать' } },
   'docs.templates':              { label: 'Шаблоны документов',     block: 'settings', actions: { view: 'Видеть' } },
   'staff.print_acts':            { label: 'Печать актов сотрудника', block: 'settings', actions: { view: 'Видеть', print: 'Печать' } },
+  'staff.profile_view':          { label: 'Видеть профили коллег',   block: 'settings', actions: { view: 'Видеть профиль коллеги' } },
+  'staff.profile_admin':         { label: 'Изменять должность и город', block: 'settings', actions: { edit: 'Изменить должность, город, дату приёма' } },
   // ── Остальное ─────────────────────────────────────────────────────────────
   'agent.window':  { label: 'Агент',                       block: 'other', actions: { view: 'Видеть', edit: 'Управлять' } },
   'chats.main':    { label: 'Чаты',                        block: 'other', actions: { view: 'Видеть', create: 'Писать' } },

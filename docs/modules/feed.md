@@ -82,6 +82,11 @@ _Нет_
 
 ## Сделано
 
+### 21.12.2026 · task 171 · Клик по автору → профиль
+
+**`kviz/client/src/pages/crm/feed/PostCard.tsx`**: `useNavigate` добавлен; аватар и `author_name` при клике вызывают `navigate('/crm/profile/' + post.author_id)` если `author_id` не null.
+
+---
 ### 19.12.2026 · task 169 · Очистка и история уведомлений колокольчика
 
 - **`src/http/feed.ts`**: `GET /kviz/api/notifications` добавляет фильтр `.is('cleared_at', null)` — очищенные не попадают в счётчик/список; `POST /notifications/clear` — ставит `cleared_at` + `read_at` на все нечищеные; `POST /notifications/:id/clear` — то же для одного; `GET /notifications/history` — 30 дней, `before`-курсор, фильтр по `kind`; `runFeedAuto` чистит записи старше 30 дней.

@@ -60,6 +60,10 @@
 
 ## Сделано
 
+### 21.12.2026 · task 171 · Профиль сотрудника и связь с «Командой»
+
+**`src/http/profile.ts`** (новый): `getPhotoUrl(path)` 50-мин кэш, `getShellPhotoUrl(userId, knownPath?)`, `buildProfile()`, `buildProfileRouter()` — 7 эндпоинтов (`GET /kviz/api/presence`, `GET/PATCH /kviz/api/profile/me`, `GET /kviz/api/profile/:userId`, `PATCH /kviz/api/profile/:userId/admin`, `POST/DELETE /kviz/api/profile/me/photo`). `src/core/permissions.ts`: `staff.profile_view` и `staff.profile_admin` в PERM_CATALOG + ACCESS_CATALOG. `src/http/staff.ts`: `photo_path` в select, `getPhotoUrl()` для всех → поле `photo_url` в ответе. **`kviz/client/src/components/ui/Avatar.tsx`** (новый): показывает фото или инициал-на-градиенте, зелёная точка при `online=true`. **`kviz/client/src/pages/crm/ProfilePage.tsx`** (новый): двухколоночный профиль — фото/статус/благодарности слева, «О себе»/контакты/смены справа; `PATCH /kviz/api/profile/me` для себя. `StaffPage.tsx`: `Avatar` вместо initials-div, polling `/kviz/api/presence` каждые 30 с, кнопка «Профиль» в `StaffDetail`. Таблицы (нужен SQL): `app_users + photo_path/about/preferences/birth_date/hired_on/city_id`, `app_user_contacts`.
+
 ### 19.12.2026 · ТЗ 168 · Права docs.templates и staff.print_acts; кнопки актов в StaffPage
 
 **`src/core/permissions.ts`:** в `ACCESS_CATALOG` добавлены `docs.templates` («Шаблоны документов», block=settings) и `staff.print_acts` («Печать актов сотрудника», block=settings, actions: view+print).

@@ -28,6 +28,8 @@ import { buildCashReportsRouter } from './cashReports';
 import { buildDocsRouter } from './docs';
 import { getBuildInfo, getStartedAt } from '../core/serverBoots';
 import { buildImportantRouter, invalidateImportantCache } from './important';
+import * as presence from '../core/presence';
+import { buildProfileRouter } from './profile';
 import { almatyNow } from '../core/almatyNow';
 import { getActiveBranchId, getAllowedBranches, FIRST_BRANCH_ID, checkSql176 } from '../core/branch';
 import { checkSql167Available, invalidateUserCache } from './auth';
@@ -57,7 +59,7 @@ function shareRateOk(ip: string): boolean {
   return entry.count <= 30;
 }
 
-const sseCounts = new Map<string, number>();
+// sseCounts replaced by src/core/presence
 
 let _weatherCache: { ts: number; data: { icon: string; temp: number; description: string } | null } | null = null;
 
@@ -601,7 +603,7 @@ function buildRouter(): Router {
     const session = getSession(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const sid = session.id;
-    if ((sseCounts.get(sid) ?? 0) >= 5) { res.status(429).json({ error: 'Слишком много SSE-соединений' }); return; }
+    if (!presence.canConnect(sid)) { res.status(429).json({ error: 'Слишком много SSE-соединений' }); return; }
 
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
@@ -612,7 +614,7 @@ function buildRouter(): Router {
     res.write('retry: 3000\n\n');
     res.write(`data: ${JSON.stringify({ type: 'connected' })}\n\n`);
 
-    sseCounts.set(sid, (sseCounts.get(sid) ?? 0) + 1);
+    presence.track(sid, 1);
 
     const ping = setInterval(() => { try { res.write(':ping\n\n'); } catch {} }, 25_000);
 
@@ -624,7 +626,7 @@ function buildRouter(): Router {
     req.on('close', () => {
       clearInterval(ping);
       liveBus.off('live', onEvent);
-      sseCounts.set(sid, Math.max(0, (sseCounts.get(sid) ?? 1) - 1));
+      presence.track(sid, -1);
     });
   });
 
@@ -1173,6 +1175,7 @@ export function mountKvizRoutes(app: Application): void {
     app.use(buildCashReportsRouter());
     app.use(buildDocsRouter());
     app.use(buildImportantRouter());
+    app.use(buildProfileRouter());
   } catch (e) {
     console.warn('[kviz] failed to mount routes:', (e as Error).message);
   }

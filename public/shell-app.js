@@ -1050,11 +1050,24 @@
   if (uaMyProfile) {
     uaMyProfile.onclick = function () {
       if (uaMenu) uaMenu.classList.remove('open');
+      var uid = window.SW_USER_ID || '';
+      if (!uid) return;
+      var dest = '/crm/profile/' + uid;
+      // navigate the active kviz iframe to the profile page
+      var allF = document.querySelectorAll('iframe.pane-frame');
+      for (var fi2 = 0; fi2 < allF.length; fi2++) {
+        var f2 = allF[fi2];
+        if (f2.style && f2.style.display !== 'none') {
+          try { f2.contentWindow.postMessage({ type: 'sw-navigate', path: dest }, origin); } catch (e) {}
+          return;
+        }
+      }
+      // fallback: open settings tab and navigate there
       showTab('settings');
       var sf = $('settings-iframe');
       if (sf && sf.contentWindow) {
         setTimeout(function () {
-          try { sf.contentWindow.postMessage({ type: 'sw-nav', path: '/crm/settings/profile' }, origin); } catch (e) {}
+          try { sf.contentWindow.postMessage({ type: 'sw-navigate', path: dest }, origin); } catch (e) {}
         }, 300);
       }
     };
