@@ -172,8 +172,8 @@ html,body{height:100%;overflow:hidden;font-family:'Manrope',system-ui,sans-serif
 #work-area{display:flex;flex-direction:column;height:100vh;height:100dvh;position:relative;z-index:1}
 #top-bar{height:48px;flex-shrink:0;display:none;align-items:center;justify-content:space-between;
   padding:0 8px;background:var(--glass);backdrop-filter:blur(18px) saturate(140%);
-  -webkit-backdrop-filter:blur(18px) saturate(140%);border-bottom:1px solid var(--glass-border);
-  box-shadow:0 1px 8px rgba(2,49,100,0.06);gap:6px;position:relative;z-index:10}
+  -webkit-backdrop-filter:blur(18px) saturate(140%);border-bottom:1px solid var(--border-strong);
+  box-shadow:var(--shadow-sm);gap:6px;position:relative;z-index:10}
 .tabs{display:flex;gap:2px;flex:1;min-width:0;overflow-x:auto;-webkit-overflow-scrolling:touch;
   scrollbar-width:none;-ms-overflow-style:none;padding-bottom:1px}
 .tabs::-webkit-scrollbar{display:none}
@@ -187,6 +187,13 @@ html,body{height:100%;overflow:hidden;font-family:'Manrope',system-ui,sans-serif
 .tbadge{min-width:18px;height:18px;border-radius:9px;background:var(--red);color:#fff;
   font-size:11px;font-weight:700;display:none;align-items:center;justify-content:center;
   padding:0 4px;font-family:inherit}
+/* Uniform header icon buttons (34×34, hover via CSS) */
+.hdr-icon-btn{width:34px;height:34px;border-radius:8px;background:none;border:none;cursor:pointer;
+  display:flex;align-items:center;justify-content:center;color:var(--text-2);flex-shrink:0;
+  transition:background .15s,color .15s;position:relative}
+.hdr-icon-btn:hover{background:rgba(2,189,182,0.1);color:var(--text)}
+.hdr-icon-btn svg{width:20px;height:20px}
+
 /* User avatar button (all breakpoints) */
 .ua-wrap{position:relative;flex-shrink:0;display:block;z-index:50}
 .ua-btn{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,var(--brand),var(--accent));
@@ -304,6 +311,9 @@ iframe.frame{flex:1;border:none;min-width:0;height:100%;display:block}
 .drawer-ibadge{margin-left:auto;min-width:18px;height:18px;border-radius:9px;
   background:var(--red);color:#fff;font-size:11px;font-weight:700;
   display:none;align-items:center;justify-content:center;padding:0 4px;flex-shrink:0}
+.drawer-sep{height:1px;background:rgba(2,189,182,0.12);margin:4px 18px}
+.drawer-extra-only{display:none!important}
+@media(max-width:640px){.drawer-extra-only{display:flex!important}}
 .drawer-foot{padding:12px 18px;border-top:1px solid rgba(2,189,182,0.15)}
 .drawer-exit-btn{width:100%;padding:10px;background:var(--danger-soft);border:1px solid var(--danger);
   border-radius:8px;font-size:14px;font-weight:600;color:var(--danger);
@@ -313,6 +323,9 @@ iframe.frame{flex:1;border:none;min-width:0;height:100%;display:block}
   #ham-btn{display:flex}
   .tabs{display:none!important}
   #tab-label{display:block}
+}
+@media(max-width:640px){
+  #kb-btn,#ideas-btn,#sum-btn{display:none!important}
 }
 
 /* Choice screen: 2-column tiles + greeting on mobile */
@@ -372,8 +385,8 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
 /* Footer strip */
 #shell-footer{height:26px;flex-shrink:0;display:flex;align-items:center;gap:6px;
   padding:0 12px;background:var(--glass);backdrop-filter:blur(8px);
-  border-top:1px solid var(--glass-border);font-size:11px;color:var(--text-2);
-  position:relative;user-select:none}
+  border-top:1px solid var(--border-strong);box-shadow:0 -1px 2px rgba(2,49,100,.04);
+  font-size:11px;color:var(--text-2);position:relative;user-select:none}
 @media(max-width:1024px){#shell-footer{display:none!important}}
 .sf-dot{cursor:pointer;font-size:13px;line-height:1}
 .sf-dot.green{color:#22c55e}.sf-dot.yellow{color:#f59e0b}
@@ -383,6 +396,24 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
   background:rgba(15,23,42,0.92);color:#fff;padding:7px 11px;
   border-radius:8px;font-size:12px;line-height:1.5;white-space:pre;
   pointer-events:none;display:none;z-index:400;min-width:200px;max-width:360px}
+#sf-clock{position:absolute;left:50%;transform:translateX(-50%);font-size:11px;font-weight:500;color:var(--text-2);pointer-events:none}
+#sf-idle-btn{margin-left:auto;height:22px;padding:0 7px;border-radius:5px;border:none;background:none;
+  cursor:pointer;font-size:11px;color:var(--text-2);display:flex;align-items:center;gap:4px;
+  font-family:inherit;transition:background .15s,color .15s}
+#sf-idle-btn:hover{background:rgba(2,189,182,0.1);color:var(--text)}
+#sf-idle-btn svg{width:12px;height:12px}
+
+/* Idle screen overlay */
+#idle-screen{position:fixed;inset:0;z-index:10100;display:none;flex-direction:column;
+  align-items:center;justify-content:center;gap:14px;cursor:pointer;
+  background:linear-gradient(135deg,var(--primary-soft) 0%,var(--bg) 50%,var(--accent-soft) 100%);
+  background-size:400% 400%;animation:idle-grad 25s ease infinite}
+#idle-screen.active{display:flex}
+@keyframes idle-grad{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
+@media(prefers-reduced-motion:reduce){#idle-screen{animation:none}}
+#idle-logo{width:220px;max-width:60vw;opacity:.85}
+#idle-tagline{font-size:19px;font-weight:600;color:var(--text-2);letter-spacing:.02em;
+  filter:blur(0.15px);opacity:.8;font-family:'Manrope',system-ui,sans-serif}
 
 /* Collapsed tabs */
 .tab-collapse-btn{color:var(--text-2);padding:7px 8px!important;flex-shrink:0;opacity:.7}
@@ -508,11 +539,11 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
       <!--METRICS_TAB_BTN-->
       <!--SETTINGS_TAB_BTN-->
     </div>
-    <button id="kb-btn" aria-label="База знаний" title="База знаний" style="width:34px;height:34px;border-radius:8px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text-2);flex-shrink:0;transition:background .15s,color .15s" onmouseover="this.style.background='rgba(2,189,182,0.1)';this.style.color='var(--text)'" onmouseout="this.style.background='none';this.style.color='var(--text-2)'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></button>
+    <button id="kb-btn" class="hdr-icon-btn" aria-label="База знаний" title="База знаний"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></button>
     <!--IDEAS_BTN-->
     <!--SUMMARY_BTN-->
     <div id="bell-wrap" class="ua-wrap">
-      <button id="bell-btn" aria-label="Уведомления" title="Уведомления" style="width:34px;height:34px;border-radius:8px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text-2);flex-shrink:0;position:relative;transition:background .15s,color .15s" onmouseover="this.style.background='rgba(2,189,182,0.1)';this.style.color='var(--text)'" onmouseout="this.style.background='none';this.style.color='var(--text-2)'">${ICONS.bell}<span id="bell-badge" style="display:none;position:absolute;top:-3px;right:-3px;min-width:16px;height:16px;border-radius:8px;background:var(--red);color:#fff;font-size:10px;font-weight:700;align-items:center;justify-content:center;padding:0 3px">0</span></button>
+      <button id="bell-btn" class="hdr-icon-btn" aria-label="Уведомления" title="Уведомления" style="position:relative">${ICONS.bell}<span id="bell-badge" style="display:none;position:absolute;top:-3px;right:-3px;min-width:16px;height:16px;border-radius:8px;background:var(--red);color:#fff;font-size:10px;font-weight:700;align-items:center;justify-content:center;padding:0 3px">0</span></button>
       <div id="bell-panel" style="display:none;position:absolute;right:0;top:calc(100% + 6px);width:min(360px,calc(100vw - 16px));background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:0 6px 24px rgba(2,49,100,.14);z-index:300;overflow:hidden">
         <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border)"><span style="font-size:14px;font-weight:700;color:var(--text)">Уведомления</span><div style="display:flex;gap:8px"><button id="bell-read-all" style="background:none;border:none;font-size:12px;color:var(--brand);cursor:pointer;font-family:inherit;font-weight:600">Прочитать все</button><button id="bell-clear-all" style="background:none;border:none;font-size:12px;color:var(--text-2);cursor:pointer;font-family:inherit">Очистить</button><button id="bell-history-btn" style="background:none;border:none;font-size:12px;color:var(--text-2);cursor:pointer;font-family:inherit">История</button></div></div>
         <div id="bell-list" style="max-height:420px;overflow-y:auto;padding:4px 0"></div>
@@ -523,6 +554,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
       <div class="ua-menu" id="ua-menu">
         <div class="ua-menu-name"><!--DNAME--></div>
         <div id="ua-branch"></div>
+        <button id="ua-my-profile" style="width:100%;background:none;border:none;text-align:left;padding:7px 0;font-size:13px;font-weight:600;color:var(--primary);cursor:pointer;font-family:inherit;margin-bottom:4px;border-bottom:1px solid var(--border)">Мой профиль</button>
         <div class="ua-theme" role="group" aria-label="Тема">
           <button class="ua-theme-btn" data-theme-val="light">Светлая</button>
           <button class="ua-theme-btn" data-theme-val="dark">Тёмная</button>
@@ -534,56 +566,20 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
   <div id="win-bar"></div>
   <div id="panes">
     <!--FEED_PANE-->
-    <div class="pane hidden" id="manager-pane">
-      <!--FEED_MAN_LEFT_BTN-->
-      <button class="side-btn" id="side-to-agent">
-        <span class="sbadge" id="badge-side-agent">0</span>
-        <span class="side-text">Агент</span>
-      </button>
-    </div>
+    <div class="pane hidden" id="manager-pane"></div>
     <div class="pane" id="agent-pane">
-      <button class="side-btn left" id="side-to-manager">
-        <span class="sbadge" id="badge-side-manager">0</span>
-        <span class="side-text">Менеджер</span>
-      </button>
       <iframe class="frame" id="agent-iframe" src="/window" allow="clipboard-write"></iframe>
-      <button class="side-btn" id="side-to-schedule">
-        <span class="side-text">Расписание</span>
-      </button>
     </div>
-    <div class="pane hidden" id="schedule-pane">
-      <button class="side-btn left" id="side-sched-to-agent">
-        <span class="sbadge" id="badge-side-agent2">0</span>
-        <span class="side-text">Агент</span>
-      </button>
-      <button class="side-btn" id="side-sched-to-clients">
-        <span class="side-text">Клиенты</span>
-      </button>
-    </div>
-    <div class="pane hidden" id="clients-pane">
-      <button class="side-btn left" id="side-cl-to-schedule">
-        <span class="side-text">Расписание</span>
-      </button>
-      <button class="side-btn" id="side-cl-to-funnel">
-        <span class="side-text">Воронка</span>
-      </button>
-    </div>
-    <div class="pane hidden" id="funnel-pane">
-      <button class="side-btn left" id="side-fn-to-clients">
-        <span class="side-text">Клиенты</span>
-      </button>
-      <!--CHATS_FN_RIGHT_BTN-->
-    </div>
+    <div class="pane hidden" id="schedule-pane"></div>
+    <div class="pane hidden" id="clients-pane"></div>
+    <div class="pane hidden" id="funnel-pane"></div>
     <!--CHATS_PANE-->
     <!--CASHIER_PANE-->
     <!--TASKS_PANE-->
     <!--BP_PANE-->
     <!--SKLAD_PANE-->
     <!--KVIZ_PANE-->
-    <div class="pane hidden" id="measure-pane">
-      <!--KVIZ_MEAS_LEFT_BTN-->
-      <!--REPORTS_SIDE_FROM_MEASURE-->
-    </div>
+    <div class="pane hidden" id="measure-pane"></div>
     <!--REPORTS_PANE-->
     <!--METRICS_PANE-->
     <!--SETTINGS_PANE-->
@@ -594,6 +590,8 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
     <span class="sf-sep">·</span>
     <span class="sf-dot gray" id="sf-dot" title="">●</span>
     <div id="sf-tooltip" class="sf-tt" role="tooltip" aria-hidden="true"></div>
+    <span id="sf-clock"></span>
+    <button id="sf-idle-btn" title="Скрыть экран. Вернуться — любое действие"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></svg>Режим ожидания</button>
   </div>
 </div>
 
@@ -662,6 +660,11 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
       <!--SETTINGS_CHOICE_BTN-->
     </div>
   </div>
+</div>
+
+<div id="idle-screen" aria-hidden="true">
+  <img id="idle-logo" src="/img/logonev.png" alt="SlimWay">
+  <div id="idle-tagline">Делаем мир стройнее</div>
 </div>
 
 <div id="shell-toast"></div>
@@ -852,9 +855,9 @@ export function mountShellRoutes(app: Application): void {
     const swAccess = JSON.stringify(swAccessMap);
 
     // Settings tab is visible to ALL users; inside the page, users without settings.* see only "Оформление"
-    const reportsPane    = `<div class="pane hidden" id="reports-pane"><button class="side-btn left" id="side-to-measure2"><span class="side-text">Замеры</span></button><button class="side-btn" id="side-to-settings"><span class="side-text">Настройки</span></button></div>`;
+    const reportsPane    = `<div class="pane hidden" id="reports-pane"></div>`;
     const settingsBtn    = `<button class="tab-btn" id="tab-btn-settings">${ICONS.settings}<span class="tab-label"> Настройки</span></button>`;
-    const settingsPane   = '<div class="pane hidden" id="settings-pane"><button class="side-btn left" id="side-set-to-reports"><span class="side-text">Отчёты</span></button></div>';
+    const settingsPane   = '<div class="pane hidden" id="settings-pane"></div>';
     const settingsCh     = `<button class="choice-btn" id="choice-settings"><span class="choice-icon">${ICONS.settings}</span><span class="choice-label">Настройки</span></button>`;
     const tabsCollapsed  = !!(themeRow?.ui_tabs_collapsed);
     const tipsEnabled    = themeRow?.ui_tips_enabled !== false;
@@ -892,34 +895,17 @@ export function mountShellRoutes(app: Application): void {
     const hasCash  = isAdmin || canDo(session, 'kassa.window', 'view');
 
     const feedTabBtn    = hasFeed ? `<button class="tab-btn" id="tab-btn-feed">${ICONS.feed}<span class="tab-label"> Лента</span></button>` : '';
-    const feedPane      = hasFeed ? `<div class="pane hidden" id="feed-pane"><button class="side-btn" id="side-feed-to-manager"><span class="side-text">Менеджер</span></button></div>` : '';
+    const feedPane      = hasFeed ? `<div class="pane hidden" id="feed-pane"></div>` : '';
     const feedChoiceBtn = hasFeed ? `<button class="choice-btn" id="choice-feed"><span class="choice-icon">${ICONS.feed}</span><span class="choice-label">Лента</span></button>` : '';
-    const feedManLeftBtn = hasFeed ? `<button class="side-btn left" id="side-man-to-feed"><span class="side-text">Лента</span></button>` : '';
-    const ideasBtn  = hasIdeas ? `<button id="ideas-btn" aria-label="Идеи" title="Идеи" style="width:34px;height:34px;border-radius:8px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text-2);flex-shrink:0;transition:background .15s,color .15s" onmouseover="this.style.background='rgba(2,189,182,0.1)';this.style.color='var(--text)'" onmouseout="this.style.background='none';this.style.color='var(--text-2)'">${ICONS.ideas}</button>` : '';
-    const summaryBtn = hasSummary ? `<button id="sum-btn" aria-label="Сводка" title="Сводка" style="width:34px;height:34px;border-radius:8px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text-2);flex-shrink:0;transition:background .15s,color .15s" onmouseover="this.style.background='rgba(2,189,182,0.1)';this.style.color='var(--text)'" onmouseout="this.style.background='none';this.style.color='var(--text-2)'">${ICONS.summary}</button>` : '';
+    const ideasBtn  = hasIdeas  ? `<button id="ideas-btn" class="hdr-icon-btn" aria-label="Идеи" title="Идеи">${ICONS.ideas}</button>` : '';
+    const summaryBtn = hasSummary ? `<button id="sum-btn" class="hdr-icon-btn" aria-label="Сводка" title="Сводка">${ICONS.summary}</button>` : '';
     const ideasPane = hasIdeas ? `<div class="pane hidden" id="ideas-pane"></div>` : '';
     const cashierTabBtn    = hasCash ? `<button class="tab-btn" id="tab-btn-cashier">${ICONS.cashier}<span class="tab-label"> Касса</span></button>` : '';
-    const hasBpEarly = isAdmin || can(session, 'bp.refunds', 'view') || can(session, 'bp.refunds_approve', 'view')
-      || Object.keys(session.access).some(k => k.startsWith('bp.') && Object.values(session.access[k]).some(v => v.scope !== 'none'));
-    const hasSkladEarly = isAdmin || can(session, 'sklad.main', 'view')
-      || Object.keys(session.access).some(k => k.startsWith('sklad.') && Object.values(session.access[k]).some(v => v.scope !== 'none'));
-    const hasTasks = isAdmin || can(session, 'tasks.cards', 'view');
-    const cashRightBtnId   = hasTasks ? 'side-cash-to-tasks' : (hasBpEarly ? 'side-cash-to-bp' : (hasSkladEarly ? 'side-cash-to-sklad' : (KVIZ_TAB_VISIBLE ? 'side-cash-to-kviz' : 'side-cash-to-measure')));
-    const cashRightBtnText = hasTasks ? 'Задачи' : (hasBpEarly ? 'Бизнес-процессы' : (hasSkladEarly ? 'Склад' : (KVIZ_TAB_VISIBLE ? 'Квалификация' : 'Замеры')));
-    const cashRightBadge   = !hasTasks && hasBpEarly ? `<span class="sbadge" id="badge-side-tasks-or-bp">0</span>` : '';
-    const cashierPane      = hasCash ? `<div class="pane hidden" id="cashier-pane"><!--CHATS_CASH_LEFT_BTN--><button class="side-btn" id="${cashRightBtnId}">${cashRightBadge}<span class="side-text">${cashRightBtnText}</span></button></div>` : '';
+    const cashierPane      = hasCash ? `<div class="pane hidden" id="cashier-pane"></div>` : '';
     const cashierChoiceBtn = hasCash ? `<button class="choice-btn" id="choice-cashier"><span class="choice-icon">${ICONS.cashier}</span><span class="choice-label">Касса</span></button>` : '';
+    const hasTasks = isAdmin || can(session, 'tasks.cards', 'view');
     const tasksTabBtn      = hasTasks ? `<button class="tab-btn" id="tab-btn-tasks">${ICONS.tasks}<span class="tab-label"> Задачи</span><span class="tbadge" id="badge-tab-tasks">0</span></button>` : '';
-    const tasksBpRight     = hasBpEarly
-      ? `<button class="side-btn" id="side-tasks-to-bp"><span class="sbadge" id="badge-side-bp2">0</span><span class="side-text">Бизнес-процессы</span></button>`
-      : (hasSkladEarly
-          ? `<button class="side-btn" id="side-tasks-to-sklad"><span class="side-text">Склад</span></button>`
-          : (KVIZ_TAB_VISIBLE
-              ? `<button class="side-btn" id="side-tasks-to-kviz"><span class="side-text">Квалификация</span></button>`
-              : `<button class="side-btn" id="side-tasks-to-measure"><span class="side-text">Замеры</span></button>`));
-    const tasksPane        = hasTasks
-      ? `<div class="pane hidden" id="tasks-pane"><button class="side-btn left" id="side-tasks-to-cashier"><span class="side-text">Касса</span></button>${tasksBpRight}</div>`
-      : '';
+    const tasksPane        = hasTasks ? `<div class="pane hidden" id="tasks-pane"></div>` : '';
     const tasksChoiceBtn   = hasTasks ? `<button class="choice-btn" id="choice-tasks"><span class="cbadge" id="badge-choice-tasks">0</span><span class="choice-icon">${ICONS.tasks}</span><span class="choice-label">Задачи</span></button>` : '';
 
     const hasBp = isAdmin || can(session, 'bp.refunds', 'view') || can(session, 'bp.refunds_approve', 'view')
@@ -927,64 +913,21 @@ export function mountShellRoutes(app: Application): void {
     const hasSklad = isAdmin || can(session, 'sklad.main', 'view')
       || Object.keys(session.access).some(k => k.startsWith('sklad.') && Object.values(session.access[k]).some(v => v.scope !== 'none'));
     const bpTabBtn    = hasBp ? `<button class="tab-btn" id="tab-btn-bp">${ICONS.bp}<span class="tab-label"> Бизнес-процессы</span><span class="tbadge" id="badge-tab-bp">0</span></button>` : '';
-    const bpCashRight = hasBp
-      ? `<button class="side-btn" id="side-cash-to-bp"><span class="sbadge" id="badge-side-bp">0</span><span class="side-text">Бизнес-процессы</span></button>`
-      : (hasSklad
-          ? `<button class="side-btn" id="side-cash-to-sklad"><span class="side-text">Склад</span></button>`
-          : (KVIZ_TAB_VISIBLE
-              ? `<button class="side-btn" id="side-cash-to-kviz"><span class="sbadge" id="badge-side-kviz">0</span><span class="side-text">Квалификация</span></button>`
-              : `<button class="side-btn" id="side-cash-to-measure"><span class="side-text">Замеры</span></button>`));
-    // BP pane right: → Склад (if hasSklad), else KVIZ/Measure
-    const bpRightBtn = hasSklad
-      ? `<button class="side-btn" id="side-bp-to-sklad"><span class="side-text">Склад</span></button>`
-      : (KVIZ_TAB_VISIBLE
-          ? `<button class="side-btn" id="side-bp-to-kviz"><span class="side-text">Квалификация</span></button>`
-          : `<button class="side-btn" id="side-bp-to-measure"><span class="side-text">Замеры</span></button>`);
-    const bpLeftId   = hasTasks ? 'side-bp-to-tasks' : 'side-bp-to-cashier';
-    const bpLeftText = hasTasks ? 'Задачи' : 'Касса';
-    const bpPane = hasBp
-      ? `<div class="pane hidden" id="bp-pane"><button class="side-btn left" id="${bpLeftId}"><span class="side-text">${bpLeftText}</span></button>${bpRightBtn}</div>`
-      : '';
+    const bpPane      = hasBp ? `<div class="pane hidden" id="bp-pane"></div>` : '';
     const bpChoiceBtn = hasBp
       ? `<button class="choice-btn" id="choice-bp"><span class="cbadge" id="badge-choice-bp">0</span><span class="choice-icon">${ICONS.bp}</span><span class="choice-label">Бизнес-процессы</span></button>`
       : '';
-
-    // Sklad pane: left=BP or Cashier, right=KVIZ or Measure
-    const skladLeftBtn = hasBp
-      ? `<button class="side-btn left" id="side-sklad-to-bp"><span class="side-text">Бизнес-процессы</span></button>`
-      : `<button class="side-btn left" id="side-sklad-to-cashier"><span class="side-text">Касса</span></button>`;
-    const skladRightBtn = KVIZ_TAB_VISIBLE
-      ? `<button class="side-btn" id="side-sklad-to-kviz"><span class="side-text">Квалификация</span></button>`
-      : `<button class="side-btn" id="side-sklad-to-measure"><span class="side-text">Замеры</span></button>`;
     const skladTabBtn    = hasSklad ? `<button class="tab-btn" id="tab-btn-sklad">${ICONS.warehouse}<span class="tab-label"> Склад</span></button>` : '';
-    const skladPane      = hasSklad ? `<div class="pane hidden" id="sklad-pane">${skladLeftBtn}${skladRightBtn}</div>` : '';
+    const skladPane      = hasSklad ? `<div class="pane hidden" id="sklad-pane"></div>` : '';
     const skladChoiceBtn = hasSklad ? `<button class="choice-btn" id="choice-sklad"><span class="choice-icon">${ICONS.warehouse}</span><span class="choice-label">Склад</span></button>` : '';
 
-    // KVIZ pane left: → Склад (if hasSklad), else BP or Cashier
-    const kvizLeftId   = hasSklad ? 'side-kviz-to-sklad' : (hasBp ? 'side-kviz-to-bp' : 'side-kviz-to-cashier');
-    const kvizLeftText = hasSklad ? 'Склад' : (hasBp ? 'Бизнес-процессы' : 'Касса');
     const kvizTabBtn     = KVIZ_TAB_VISIBLE ? `<button class="tab-btn" id="tab-btn-kviz">${ICONS.kviz}<span class="tab-label"> <span id="kviz-tab-text">Квалификация</span></span><span class="tbadge" id="badge-tab-kviz">0</span></button>` : '';
-    const kvizPane       = KVIZ_TAB_VISIBLE ? `<div class="pane hidden" id="kviz-pane"><button class="side-btn left" id="${kvizLeftId}"><span class="side-text">${kvizLeftText}</span></button><button class="side-btn" id="side-to-measure"><span class="side-text">Замеры</span></button></div>` : '';
-    const kvizMeasLeft   = KVIZ_TAB_VISIBLE
-      ? `<button class="side-btn left" id="side-to-kviz2"><span class="side-text">Квалификация</span></button>`
-      : (hasSklad
-          ? `<button class="side-btn left" id="side-meas-to-sklad"><span class="side-text">Склад</span></button>`
-          : (hasBp
-              ? `<button class="side-btn left" id="side-meas-to-bp"><span class="side-text">Бизнес-процессы</span></button>`
-              : `<button class="side-btn left" id="side-meas-to-cashier"><span class="side-text">Касса</span></button>`));
+    const kvizPane       = KVIZ_TAB_VISIBLE ? `<div class="pane hidden" id="kviz-pane"></div>` : '';
     const kvizChoiceBtn  = KVIZ_TAB_VISIBLE ? `<button class="choice-btn" id="choice-kviz"><span class="cbadge" id="badge-choice-kviz">0</span><span class="choice-icon">${ICONS.kviz}</span><span class="choice-label">Квалификация</span></button>` : '';
 
     const hasChats    = isAdmin || can(session, 'chats.main', 'view');
     const chatsTabBtn    = hasChats ? `<button class="tab-btn" id="tab-btn-chats">${ICONS.chats}<span class="tab-label"> Чаты</span><span class="tbadge" id="badge-tab-chats">0</span></button>` : '';
-    const chatsFnRight   = hasChats
-      ? `<button class="side-btn" id="side-fn-to-chats"><span class="sbadge" id="badge-side-chats">0</span><span class="side-text">Чаты</span></button>`
-      : `<button class="side-btn" id="side-fn-to-cashier"><span class="side-text">Касса</span></button>`;
-    const chatsPane      = hasChats
-      ? `<div class="pane hidden" id="chats-pane"><button class="side-btn left" id="side-chats-to-funnel"><span class="side-text">Воронка</span></button><button class="side-btn" id="side-chats-to-cashier"><span class="side-text">Касса</span></button></div>`
-      : '';
-    const chatsCashLeft  = hasChats
-      ? `<button class="side-btn left" id="side-cash-to-chats"><span class="sbadge" id="badge-side-chats2">0</span><span class="side-text">Чаты</span></button>`
-      : `<button class="side-btn left" id="side-cash-to-funnel"><span class="side-text">Воронка</span></button>`;
+    const chatsPane      = hasChats ? `<div class="pane hidden" id="chats-pane"></div>` : '';
     const chatsChoiceBtn = hasChats
       ? `<button class="choice-btn" id="choice-chats"><span class="cbadge" id="badge-choice-chats">0</span><span class="choice-icon">${ICONS.chats}</span><span class="choice-label">Чаты</span></button>`
       : '';
@@ -995,12 +938,10 @@ export function mountShellRoutes(app: Application): void {
       .replace('<!--INITIAL-->', initial)
       .replace('<!--DNAME-->', uaMenuName)
       .replace('<!--REPORTS_TAB_BTN-->', `<button class="tab-btn" id="tab-btn-reports">${ICONS.reports}<span class="tab-label"> Отчёты</span></button>`)
-      .replace('<!--REPORTS_SIDE_FROM_MEASURE-->', '<button class="side-btn" id="side-to-reports"><span class="side-text">Отчёты</span></button>')
       .replace('<!--REPORTS_PANE-->', reportsPane)
       .replace('<!--REPORTS_CHOICE_BTN-->', `<button class="choice-btn" id="choice-reports"><span class="choice-icon">${ICONS.reports}</span><span class="choice-label">Отчёты</span></button>`)
       .replace('<!--FEED_TAB_BTN-->',       feedTabBtn)
       .replace('<!--FEED_PANE-->',          feedPane)
-      .replace('<!--FEED_MAN_LEFT_BTN-->', feedManLeftBtn)
       .replace('<!--FEED_CHOICE_BTN-->',   feedChoiceBtn)
       .replace('<!--IDEAS_BTN-->',          ideasBtn)
       .replace('<!--SUMMARY_BTN-->',        summaryBtn)
@@ -1009,12 +950,10 @@ export function mountShellRoutes(app: Application): void {
       .replace('<!--METRICS_PANE-->', '')
       .replace('<!--METRICS_CHOICE_BTN-->', '')
       .replace('<!--CHATS_TAB_BTN-->',     chatsTabBtn)
-      .replace('<!--CHATS_FN_RIGHT_BTN-->', chatsFnRight)
       .replace('<!--CHATS_PANE-->',        chatsPane)
       .replace('<!--CASHIER_TAB_BTN-->',   cashierTabBtn)
       .replace('<!--CASHIER_PANE-->',      cashierPane)
       .replace('<!--CASHIER_CHOICE_BTN-->', cashierChoiceBtn)
-      .replace('<!--CHATS_CASH_LEFT_BTN-->', chatsCashLeft)
       .replace('<!--CHATS_CHOICE_BTN-->',  chatsChoiceBtn)
       .replace('<!--TASKS_TAB_BTN-->',     tasksTabBtn)
       .replace('<!--TASKS_PANE-->',        tasksPane)
@@ -1027,7 +966,6 @@ export function mountShellRoutes(app: Application): void {
       .replace('<!--SKLAD_CHOICE_BTN-->',  skladChoiceBtn)
       .replace('<!--KVIZ_TAB_BTN-->',      kvizTabBtn)
       .replace('<!--KVIZ_PANE-->',         kvizPane)
-      .replace('<!--KVIZ_MEAS_LEFT_BTN-->', kvizMeasLeft)
       .replace('<!--KVIZ_CHOICE_BTN-->',   kvizChoiceBtn)
       .replace('<!--SETTINGS_TAB_BTN-->', settingsBtn)
       .replace('<!--SETTINGS_PANE-->', settingsPane)

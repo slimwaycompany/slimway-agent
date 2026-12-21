@@ -110,6 +110,16 @@
   --radius-panel: var(--r-xl);
   --radius-card: var(--r-md);
 
+  /* Z-index layers */
+  --z-tooltip: 10000;
+  --z-modal: 9000;
+
+  /* Shadows */
+  --shadow-sm: 0 1px 3px rgba(2,49,100,.06), 0 1px 1px rgba(2,49,100,.04);
+
+  /* Stronger border (header/footer separator) */
+  --border-strong: rgba(2,49,100,.13);
+
   /* Plan battery stage colors (bg = pastel, sat = saturated stripe) */
   --stage-1-bg: #EDE9FE; --stage-1-sat: #7C3AED; /* purple — extra period */
   --stage-2-bg: #FEE2E2; --stage-2-sat: #DC2626; /* red — last session */
@@ -156,6 +166,8 @@
   --row-hover: rgba(255,255,255,0.04);
   --row-alt: rgba(255,255,255,0.02);
   --glass-strong: rgba(21,26,33,0.88);
+  --shadow-sm: 0 1px 3px rgba(0,0,0,.18), 0 1px 1px rgba(0,0,0,.14);
+  --border-strong: rgba(255,255,255,.12);
 
   /* Plan battery stage colors — dark theme */
   --stage-1-bg: #2D1F4E; --stage-1-sat: #A78BFA;

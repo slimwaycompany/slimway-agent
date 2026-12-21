@@ -190,6 +190,20 @@
 
 ## Сделано
 <!-- новые записи сверху -->
+### 21.12.2026 · task 170 · Оболочка: значки, боковые кнопки, тема, мобильная шапка, режим ожидания, подсказки поверх всего
+
+**`public/ui/tokens.css`** — добавлены `--z-tooltip:10000`, `--z-modal:9000`, `--shadow-sm`, `--border-strong` (обе темы).
+
+**`kviz/client/src/index.css`** — `ui-modal-overlay` → `var(--z-modal,9000)`; toast → 10001.
+
+**`kviz/client/src/components/Tip.tsx`** — переписан на `createPortal` → тултип в `document.body`, `position:fixed`, z-index 10000. Больше не обрезается `overflow:hidden` родителями.
+
+**`kviz/client/src/tips/tips.ts`** — ≥35 новых tip-id по экранам (касса, расписание, клиенты, воронка, БП, склад, отчёты, настройки).
+
+**`src/http/shell.ts`** — `.hdr-icon-btn` (единый класс вместо inline-style/onmouseover); `--border-strong`/`--shadow-sm` на `#top-bar`/`#shell-footer`; `#sf-clock`; `#sf-idle-btn`; `#idle-screen` (логотип `logonev.png`, градиент, z-index 10100); «Мой профиль» в ua-menu; `@media ≤640`: ideas/sum/kb скрыты из шапки; `.drawer-extra-only` (drawer только на ≤640).
+
+**`public/shell-app.js`** — `buildSideBtns()` из `ALL_TABS_ORDER` + `canTab()`; `setSideBadge(tabName, count)`; `lazyIframe(paneId, iframeId, src)` без 4-го arg; `applyTheme(val, {save})`; `sw-theme`/`sw-activity` listeners; «Мой профиль» → settings + sw-nav; `#sf-clock` IIFE (UTC+5, 30 с); idle IIFE (5 мин, `window.__swBusy`, `window.resetIdle`); KB/Ideas/Sum extras в drawer (`.drawer-extra-only`).
+
 ### 17.12.2026 · task 162 · Футер статуса, свёрнутые вкладки, открытые окна, подсказки
 
 **`src/http/shell.ts`** — футер `#shell-footer` (≈26 px): версия сборки + точка статуса (зел/жёлт/красн); скрыт ≤1024, данные дублируются в drawer. Полоса `#win-bar` под вкладками (прокрутка, до 12 чипов). Кнопка `#tabs-collapse-btn` — переключает `.tabs.collapsed` (только иконки). `window.SW_TABS_COLLAPSED`, `window.SW_TIPS_ENABLED` инжектируются server-side.

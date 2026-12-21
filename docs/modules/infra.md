@@ -26,7 +26,7 @@
 - Cron: `/health` 7:25, 7:35, 7:45, 7:55; trial каждые 5 мин 8–22; budget в 8,10,…,22; daily-summary 22:25 будни / 20:55 выходные.
 - Cookie `swtoken`: HMAC-SHA256 (ключ `WINDOW_SECRET || CRON_SECRET`), 30 дней, HttpOnly, Secure, SameSite=Lax. Bearer — для iframe расширения.
 - Экран выбора — только сразу после входа; при перезагрузке — та же вкладка (localStorage `sw_tab`).
-- 11 вкладок: Менеджер → Агент → Расписание → Клиенты → Воронка → Чаты → Касса → Бизнес-процессы → Квалификация → Замеры → Отчёты → Настройки (только admin). Бизнес-процессы — task 121, права `bp.refunds` / `bp.refunds_approve`. Боковые кнопки по этому порядку.
+- 11+ вкладок: Лента → Менеджер → Агент → Расписание → Клиенты → Воронка → Чаты → Касса → Задачи → Бизнес-процессы → Склад → Квалификация → Замеры → Отчёты → Настройки. Боковые кнопки генерируются динамически в `buildSideBtns()` из `ALL_TABS_ORDER` + `canTab()` (task 170), без хардкода id. Значки шапки: `.hdr-icon-btn` (task 170). Режим ожидания: `#idle-screen` (5 мин, `window.__swBusy`, task 170).
 - Повторный клик по активной вкладке = возврат на начальный экран.
 - `/api/*` без входа → 401 JSON, никогда не редирект. Прямой заход на `/window`, `/kviz/*` → редирект на `/`.
 - Батник `slimway_start.bat` у Сергея открывает Chrome с рабочими вкладками.
@@ -39,6 +39,20 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 21.12.2026 · task 170 · Оболочка: значки шапки, боковые кнопки из порядка вкладок, тема, мобильная шапка, режим ожидания, подсказки поверх всего
+
+**`src/http/shell.ts`** — `.hdr-icon-btn` (единый класс для значков kb/bell/ideas/sum вместо inline-style); `--border-strong`/`--shadow-sm` на шапке/футере; `#sf-clock` (дата-время UTC+5); `#sf-idle-btn`; `#idle-screen` (логотип + градиент, z-index 10100); «Мой профиль» в `#ua-menu`; мобильная шапка ≤640: скрыты ideas/sum/kb; `#top-bar` токены тени; CSS `.drawer-extra-only` (только ≤640 в drawer); `#idle-screen.active{display:flex}`.
+
+**`public/shell-app.js`** — `buildSideBtns()`: динамически создаёт левые/правые боковые кнопки по `ALL_TABS_ORDER` + `canTab()`, удалены все хардкодные id вида `side-cash-to-bp`; `setSideBadge(tabName, count)` вместо `setBadge('badge-side-X', n)`; `lazyIframe(paneId, iframeId, src)` без 4-го arg — позиция определяется автоматически; `applyTheme(val, {save})` вместо `applyShellTheme`; слушатель `sw-theme` и `sw-activity` из iframe; «Мой профиль» открывает Settings + postMessage `sw-nav`; `#sf-clock` IIFE (UTC+5, тик каждые 30 с); idle IIFE (5 мин, активность, `window.__swBusy`, `window.resetIdle`); KB/Ideas/Sum в drawer (`.drawer-extra-only`, только ≤640).
+
+**`kviz/client/src/components/Tip.tsx`** — переписан на `createPortal` → тултип рендерится в `document.body`, `position:fixed`, z-index 10000.
+
+**`kviz/client/src/index.css`** — `ui-modal-overlay` → `z-index:var(--z-modal,9000)`; toast → 10001.
+
+**`public/ui/tokens.css`** — добавлены `--z-tooltip:10000`, `--z-modal:9000`, `--shadow-sm`, `--border-strong` (обе темы).
+
+**`kviz/client/src/tips/tips.ts`** — ≥35 новых tip-id: касса, расписание, клиенты, воронка, БП, склад, отчёты, настройки.
+
 ### 17.12.2026 · task 162 · Журнал запусков сервера, статус-эндпоинт, футер, свёрнутые вкладки, открытые окна, подсказки
 
 **`scripts/write-build-info.js`** — запускается в `npm run build` перед `tsc`; пишет `dist/build-info.json` и `src/buildInfo.json` с `{commit, built_at, number}`.
