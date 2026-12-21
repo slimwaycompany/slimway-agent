@@ -244,6 +244,19 @@ async function computeOpening(branchId: string, account: string, fromDate: strin
     .lte('as_of', fromDate).order('as_of', { ascending: false }).limit(1);
 
   const openRow = (openRows as Row[] | null)?.[0];
+
+  // For cash: if no manual override, use counted_cash from last closed shift
+  if (account === 'cash' && !openRow) {
+    const { data: shiftRows } = await supabase.from('crm_cash_shifts')
+      .select('counted_cash, shift_date')
+      .eq('branch_id', branchId).eq('status', 'closed')
+      .lt('shift_date', fromDate)
+      .order('shift_date', { ascending: false }).limit(1);
+    const shift = (shiftRows as Row[] | null)?.[0];
+    if (!shift) return { amount: 0, hasOpening: false };
+    return { amount: Number(shift.counted_cash ?? 0), hasOpening: true };
+  }
+
   if (!openRow) return { amount: 0, hasOpening: false };
 
   const baseAmount = Number(openRow.amount ?? 0);
@@ -429,7 +442,16 @@ export function buildCashReportsRouter(): Router {
         noncash: noncashAccs.reduce((s, a) => s + a.closing, 0),
       };
 
-      res.json({ accounts: results, total, split });
+      // Discrepancy: compare computed closing with open shift balance
+      let discrepancy: { computed: number; shift_cash: number; diff: number } | null = null;
+      if (cashAcc) {
+        const bal = await shiftBalance(branchId);
+        if (bal.cash !== undefined) {
+          discrepancy = { computed: cashAcc.closing, shift_cash: bal.cash, diff: cashAcc.closing - bal.cash };
+        }
+      }
+
+      res.json({ accounts: results, total, split, discrepancy });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

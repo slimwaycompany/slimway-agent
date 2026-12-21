@@ -1,8 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { apiGet, apiPost, apiPatch } from '../../api';
-import { usePerm, useAllow, useCanOnDoc } from '../../lib/permContext';
+import { usePerm, useAllow, useCanOnDoc, useScope } from '../../lib/permContext';
 import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
+import { Tip } from '../../components/Tip';
 
 type CashDoc = {
   id: string;
@@ -68,13 +69,32 @@ function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost, canUnp
   const [saving, setSaving] = useState(false);
   const [posting, setPosting] = useState(false);
   const [showExtra, setShowExtra] = useState(false);
+  const [expenseItems, setExpenseItems] = useState<{ id: string; name: string; code?: string | null }[]>([]);
+  const [branches, setBranches] = useState<{ id: string; name: string }[]>([]);
+  const [selectedItem, setSelectedItem] = useState('');
+  const [selectedBranch, setSelectedBranch] = useState('');
+  const [selectedSource, setSelectedSource] = useState<'cash' | 'safe'>('cash');
   const printRef = useRef<HTMLIFrameElement>(null);
+
+  const canSafe = usePerm('kassa.safe', 'view');
+  const scope = useScope(`finance.${kind}`, 'create');
+  const showBranchSelect = (scope === 'city' || scope === 'network') && branches.length > 1;
 
   const canPostDoc   = useCanOnDoc(`finance.${kind}`, 'post',   `finance.${kind}_post`, 'edit', doc);
   const canUnpostDoc = useCanOnDoc(`finance.${kind}`, 'unpost', `finance.${kind}_post`, 'edit', doc);
   const canDeleteDoc = useCanOnDoc(`finance.${kind}`, 'delete', `finance.${kind}_post`, 'edit', doc);
 
   const basisOptions = kind === 'rko' ? RKO_BASIS : PKO_BASIS;
+
+  useEffect(() => {
+    const itemKind = kind === 'rko' ? 'expense' : 'income';
+    apiGet(`/api/bp/expense-items?kind=${itemKind}`).then(d => {
+      if (Array.isArray(d)) setExpenseItems(d);
+    });
+    if (scope === 'city' || scope === 'network') {
+      apiGet('/api/finance/branches').then(d => { if (Array.isArray(d)) setBranches(d); });
+    }
+  }, [kind, scope]);
 
   async function load() {
     if (!docId) { setDoc(null); setLoading(false); return; }
@@ -110,6 +130,9 @@ function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost, canUnp
     if (!body.person_name) { toast.error(kind === 'rko' ? 'Укажите «Кому выдать»' : 'Укажите «От кого принято»'); return null; }
     if (!body.basis) { toast.error('Укажите основание'); return null; }
     if (current?.expense_card_id) body.expense_card_id = current.expense_card_id;
+    if (selectedItem) body.item_id = selectedItem;
+    if (selectedBranch && showBranchSelect) body.branch_id = selectedBranch;
+    if (canSafe) body.source = selectedSource;
 
     setSaving(true);
     let saved: CashDoc;
@@ -222,6 +245,45 @@ function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost, canUnp
       <form ref={form} style={{ flex: 1, overflowY: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
         {current?.created_at && (
           <div style={{ fontSize: 13, color: 'var(--text-2)' }}>Дата: {fmtDT(String(current.created_at))}</div>
+        )}
+        {isDraft && showBranchSelect && (
+          <Tip id="finance.doc.branch">
+            <label style={Sf.label}>
+              Филиал
+              <select style={Sf.inp} value={selectedBranch} onChange={e => setSelectedBranch(e.target.value)}>
+                <option value="">— текущий филиал —</option>
+                {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
+            </label>
+          </Tip>
+        )}
+        {isDraft && expenseItems.length > 0 && (
+          <Tip id="finance.doc.item">
+            <label style={Sf.label}>
+              Статья
+              <select style={Sf.inp} value={selectedItem} onChange={e => {
+                setSelectedItem(e.target.value);
+              }}>
+                <option value="">— выберите —</option>
+                {expenseItems.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
+              </select>
+            </label>
+          </Tip>
+        )}
+        {isDraft && canSafe && (
+          <Tip id="finance.doc.source">
+            <div style={{ marginBottom: 12 }}>
+              <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 6 }}>Источник</div>
+              <div style={{ display: 'flex', gap: 16 }}>
+                {(['cash', 'safe'] as const).map(s => (
+                  <label key={s} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }}>
+                    <input type="radio" name="source" value={s} checked={selectedSource === s} onChange={() => setSelectedSource(s)} />
+                    {s === 'cash' ? 'Касса' : 'Сейф'}
+                  </label>
+                ))}
+              </div>
+            </div>
+          </Tip>
         )}
         <label style={Sf.label}>
           Сумма, ₸ <span style={{ color: 'var(--danger)' }}>*</span>

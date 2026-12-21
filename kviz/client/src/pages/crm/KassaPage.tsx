@@ -953,6 +953,8 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
   const canCloseShift = useCan('kassa.shift_open_close', 'create') || usePerm('kassa.shift', 'edit');
   const canTopup = useCan('kassa.sale_topup', 'edit') || usePerm('kassa.sale', 'edit');
   const canCloseOverride = usePerm('kassa.shift_close_override', 'edit');
+  const canSafe = useCan('kassa.safe', 'view') || usePerm('kassa.safe', 'view');
+  const [safeBalance, setSafeBalance] = useState<number | null>(null);
 
   interface CloseGuardData { enabled: boolean; can_override: boolean; refunds: { id: string; client_name: string; amount: number }[]; bookings: { id: string; group_id: string; starts_at: string; client_name: string; device_type_code: string }[] }
   const [closeGuardData, setCloseGuardData] = useState<CloseGuardData | null>(null);
@@ -985,7 +987,10 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
       if (data?.cash !== undefined) setShiftNow({ cash: Number(data.cash), noncash: Number(data.noncash ?? 0) });
     });
     api('GET', '/kviz/api/crm/refund-requests?status=approved&limit=20').then(({ data }) => { if (Array.isArray(data)) setApprovedRequests(data); });
-  }, [shift.id, kassaToken, isSalesMode]);
+    if (canSafe) {
+      api('GET', '/kviz/api/finance/safe').then(({ data }) => { if (data?.balance !== undefined) setSafeBalance(Number(data.balance)); });
+    }
+  }, [shift.id, kassaToken, isSalesMode, canSafe]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -1028,6 +1033,14 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
               </span>
             </div>
           )}
+          {canSafe && safeBalance !== null && (
+            <Tip id="kassa.safe">
+              <div style={S.infoRow}>
+                <span style={S.infoKey}>Сейф</span>
+                <b style={{ color: 'var(--text)' }}>{fmtMoney(safeBalance)}</b>
+              </div>
+            </Tip>
+          )}
         </div>
         <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
           <button style={{ ...S.saveBtn, width: '100%' }} onClick={onNewSale}>+ Новая продажа</button>
@@ -1036,6 +1049,20 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
               {canPko && <Tip id="kassa.pko" pos="top"><button style={{ ...S.outlineBtn, flex: 1, fontSize: 12 }} onClick={() => setCashDocKind('pko')}>+ ПКО</button></Tip>}
               {canRko && <Tip id="kassa.rko" pos="top"><button style={{ ...S.outlineBtn, flex: 1, fontSize: 12 }} onClick={() => setCashDocKind('rko')}>− РКО</button></Tip>}
             </div>
+          )}
+          {!isSalesMode && canSafe && canRko && (
+            <Tip id="kassa.safe.incasso" pos="top">
+              <button style={{ ...S.outlineBtn, width: '100%', fontSize: 12 }} onClick={() => setCashDocKind('rko')}>
+                Инкассация →
+              </button>
+            </Tip>
+          )}
+          {!isSalesMode && canSafe && canPko && (
+            <Tip id="kassa.safe.from" pos="top">
+              <button style={{ ...S.outlineBtn, width: '100%', fontSize: 12 }} onClick={() => setCashDocKind('pko')}>
+                ← Из сейфа
+              </button>
+            </Tip>
           )}
           {canCloseShift && (
             <Tip id="kassa.shift.close">

@@ -885,11 +885,22 @@ export function buildBpRouter(): Router {
     if (!hasAccess) { res.status(403).json({ error: 'Нет прав' }); return; }
     const branchId = getActiveBranchId(session);
     try {
-      let q = supabase.from('bp_expense_items').select('id,name,is_active,sort').eq('branch_id', branchId).order('sort').order('name');
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let q: any = supabase.from('bp_expense_items').select('id,name,is_active,sort,kind,code,is_system').eq('branch_id', branchId).order('sort').order('name');
       if (!req.query.all) q = q.eq('is_active', true);
-      const { data, error } = await q;
+      if (req.query.kind) q = q.eq('kind', String(req.query.kind));
+      let { data, error } = await q;
       if (error) {
         if (String(error.code) === '42P01') { res.status(503).json({ error: 'Не выполнен SQL-134' }); return; }
+        // SQL-175 columns not yet added — fall back to base columns
+        if (String((error as Row).code ?? '') === 'PGRST204' || String((error as Row).message ?? '').includes('42703') || String((error as Row).message ?? '').includes('Could not find')) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          let qFallback: any = supabase.from('bp_expense_items').select('id,name,is_active,sort').eq('branch_id', branchId).order('sort').order('name');
+          if (!req.query.all) qFallback = qFallback.eq('is_active', true);
+          const fb = await qFallback;
+          if (fb.error) { res.status(500).json({ error: fb.error.message }); return; }
+          res.json(fb.data ?? []); return;
+        }
         res.status(500).json({ error: error.message }); return;
       }
       res.json(data ?? []);
@@ -905,10 +916,11 @@ export function buildBpRouter(): Router {
     const branchId = getActiveBranchId(session);
     const name = String(req.body.name ?? '').trim();
     if (!name) { res.status(400).json({ error: 'Название обязательно' }); return; }
+    const kind = ['income', 'expense'].includes(String(req.body.kind ?? '')) ? String(req.body.kind) : 'expense';
     try {
       const { data: last } = await supabase.from('bp_expense_items').select('sort').eq('branch_id', branchId).order('sort', { ascending: false }).limit(1).maybeSingle();
       const sort = Number((last as Row | null)?.sort ?? 0) + 10;
-      const { data, error } = await supabase.from('bp_expense_items').insert({ branch_id: branchId, name, sort, is_active: true }).select().single();
+      const { data, error } = await supabase.from('bp_expense_items').insert({ branch_id: branchId, name, sort, is_active: true, kind }).select().single();
       if (error) {
         if (String(error.code) === '42P01') { res.status(503).json({ error: 'Не выполнен SQL-134' }); return; }
         res.status(500).json({ error: error.message }); return;
@@ -925,6 +937,11 @@ export function buildBpRouter(): Router {
     }
     const branchId = getActiveBranchId(session);
     const b = req.body as Row;
+    // Block system items from name edits
+    const { data: existing } = await supabase.from('bp_expense_items').select('is_system').eq('id', req.params.id).eq('branch_id', branchId).maybeSingle();
+    if ((existing as Row | null)?.is_system && b.name !== undefined) {
+      res.status(409).json({ error: 'Системную статью нельзя переименовать' }); return;
+    }
     const allowed: Row = {};
     if (b.name !== undefined) {
       const n = String(b.name).trim();

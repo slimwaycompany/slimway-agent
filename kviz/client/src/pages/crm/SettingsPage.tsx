@@ -1037,6 +1037,7 @@ function WarehousesSection() {
 function PromoCodesSection() {
   const [rows, setRows]   = useState<PromoCode[]>([]);
   const [edit, setEdit]   = useState<PromoCode | null | 'new'>(null);
+  const [unlimited, setUnlimited] = useState(false);
   const [confirm, setConfirm] = useState<{ message: string; action: () => void } | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [err, setErr]     = useState('');
@@ -1054,15 +1055,17 @@ function PromoCodesSection() {
     const body: Record<string, unknown> = {
       code: fd.get('code'), discount_type: fd.get('discount_type'),
       discount_value: Number(fd.get('discount_value') || 0),
-      max_uses: fd.get('max_uses') || null, max_uses_per_client: fd.get('max_uses_per_client') || null,
-      expires_at: fd.get('expires_at') || null, applies_to_all: fd.get('applies_to_all') === 'on',
+      max_uses: unlimited ? null : (fd.get('max_uses') || null),
+      max_uses_per_client: unlimited ? null : (fd.get('max_uses_per_client') || null),
+      expires_at: unlimited ? null : (fd.get('expires_at') || null),
+      applies_to_all: unlimited ? true : fd.get('applies_to_all') === 'on',
     };
     if (edit !== 'new') body.is_active = fd.get('is_active') === 'on';
     const { ok, data } = await api(edit === 'new' ? 'POST' : 'PATCH',
       edit === 'new' ? '/kviz/api/crm/promo-codes' : `/kviz/api/crm/promo-codes/${(edit as PromoCode).id}`, body);
     setLoading(false);
     if (!ok) { setErr(data.error || 'Ошибка'); return; }
-    setEdit(null); load();
+    setUnlimited(false); setEdit(null); load();
   }
 
   async function doDelete(id: string) {
@@ -1088,6 +1091,9 @@ function PromoCodesSection() {
             <div>
               <span style={{ fontWeight: 700, letterSpacing: 1 }}>{r.code}</span>
               {!r.is_active && <span style={S.badge}>неактивен</span>}
+              {r.max_uses === null && r.max_uses_per_client === null && r.expires_at === null && r.applies_to_all && (
+                <span style={{ ...S.badge, background: 'var(--primary)', color: '#fff', marginLeft: 6 }}>Без ограничений</span>
+              )}
               <span style={S.meta}>
                 {r.discount_type === 'percent' ? `${r.discount_value}%` : fmtPrice(r.discount_value)}
                 {r.uses_count > 0 ? ` · использован ${r.uses_count} раз` : ''}
@@ -1095,7 +1101,10 @@ function PromoCodesSection() {
               </span>
             </div>
             <div style={S.rowActions}>
-              <button style={S.editBtn} onClick={() => setEdit(r)}>✎</button>
+              <button style={S.editBtn} onClick={() => {
+                const isUnlimited = r.max_uses === null && r.max_uses_per_client === null && r.expires_at === null && r.applies_to_all;
+                setUnlimited(isUnlimited); setEdit(r);
+              }}>✎</button>
               <button style={S.editBtn} onClick={() => api('PATCH', `/kviz/api/crm/promo-codes/${r.id}`, { is_active: !r.is_active }).then(load)}>
                 {r.is_active ? 'В архив' : 'Восстановить'}
               </button>
@@ -1106,7 +1115,7 @@ function PromoCodesSection() {
         {!visible.length && <div style={S.empty}>Промокоды не добавлены</div>}
       </div>
       {edit && (
-        <Modal title={edit === 'new' ? 'Новый промокод' : 'Редактировать'} onClose={() => { setEdit(null); setErr(''); }}>
+        <Modal title={edit === 'new' ? 'Новый промокод' : 'Редактировать'} onClose={() => { setUnlimited(false); setEdit(null); setErr(''); }}>
           <form onSubmit={save}>
             {err && <div style={S.errBox}>{err}</div>}
             {edit === 'new' && <Field label="Код *"><input style={S.inp} name="code" required placeholder="PROMO2025" /></Field>}
@@ -1117,19 +1126,30 @@ function PromoCodesSection() {
               </select>
             </Field>
             <Field label="Размер скидки *"><input style={S.inp} name="discount_value" type="number" min="0" required defaultValue={edit === 'new' ? '' : (edit as PromoCode).discount_value} /></Field>
-            <Field label="Макс. использований"><input style={S.inp} name="max_uses" type="number" defaultValue={edit === 'new' ? '' : ((edit as PromoCode).max_uses ?? '')} /></Field>
-            <Field label="Макс. на клиента"><input style={S.inp} name="max_uses_per_client" type="number" defaultValue={edit === 'new' ? '' : ((edit as PromoCode).max_uses_per_client ?? '')} /></Field>
-            <Field label="Действует до"><input style={S.inp} name="expires_at" type="date" defaultValue={edit === 'new' ? '' : ((edit as PromoCode).expires_at?.slice(0, 10) ?? '')} /></Field>
-            <div style={{ display: 'flex', gap: 16, marginBottom: 12 }}>
-              <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }}>
-                <input type="checkbox" name="applies_to_all" defaultChecked={edit === 'new' ? true : (edit as PromoCode).applies_to_all} /> На все планы
+            <Tip id="settings.promo.unlimited">
+              <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, marginBottom: 10 }}>
+                <input type="checkbox" checked={unlimited} onChange={e => setUnlimited(e.target.checked)} /> Без ограничений (нет срока, лимитов, применяется ко всем)
               </label>
-              {edit !== 'new' && (
+            </Tip>
+            {!unlimited && (
+              <>
+                <Field label="Макс. использований"><input style={S.inp} name="max_uses" type="number" defaultValue={edit === 'new' ? '' : ((edit as PromoCode).max_uses ?? '')} /></Field>
+                <Field label="Макс. на клиента"><input style={S.inp} name="max_uses_per_client" type="number" defaultValue={edit === 'new' ? '' : ((edit as PromoCode).max_uses_per_client ?? '')} /></Field>
+                <Field label="Действует до"><input style={S.inp} name="expires_at" type="date" defaultValue={edit === 'new' ? '' : ((edit as PromoCode).expires_at?.slice(0, 10) ?? '')} /></Field>
+                <div style={{ display: 'flex', gap: 16, marginBottom: 12 }}>
+                  <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }}>
+                    <input type="checkbox" name="applies_to_all" defaultChecked={edit === 'new' ? true : (edit as PromoCode).applies_to_all} /> На все планы
+                  </label>
+                </div>
+              </>
+            )}
+            {edit !== 'new' && (
+              <div style={{ marginBottom: 12 }}>
                 <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }}>
                   <input type="checkbox" name="is_active" defaultChecked={(edit as PromoCode).is_active} /> Активен
                 </label>
-              )}
-            </div>
+              </div>
+            )}
             <div style={S.mBtns}>
               <button type="button" style={S.cancelBtn} onClick={() => { setEdit(null); setErr(''); }}>Отмена</button>
               <button type="submit" style={S.saveBtn} disabled={loading}>{loading ? '…' : 'Сохранить'}</button>
@@ -3094,10 +3114,11 @@ function LostReasonsSection() {
 
 // ── Expense Items (ЗРС) ───────────────────────────────────────────────────────
 
-interface ExpenseItem { id: string; name: string; is_active: boolean; sort: number }
+interface ExpenseItem { id: string; name: string; is_active: boolean; sort: number; kind?: string; code?: string | null; is_system?: boolean }
 
 function ExpenseItemsSection() {
   const [items, setItems] = useState<ExpenseItem[]>([]);
+  const [tab, setTab] = useState<'expense' | 'income'>('expense');
   const [err, setErr] = useState('');
   const [newName, setNewName] = useState('');
   const [editing, setEditing] = useState<ExpenseItem | null>(null);
@@ -3115,7 +3136,7 @@ function ExpenseItemsSection() {
     if (!newName.trim()) return;
     const r = await fetch('/kviz/api/bp/expense-items', {
       method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: newName.trim() }),
+      body: JSON.stringify({ name: newName.trim(), kind: tab }),
     });
     const d = await r.json() as { error?: string };
     if (!r.ok) { setErr(d.error ?? 'Ошибка'); return; }
@@ -3134,6 +3155,7 @@ function ExpenseItemsSection() {
   }
 
   async function archive(item: ExpenseItem) {
+    if (item.is_system) { setErr('Системную статью нельзя архивировать'); return; }
     const r = await fetch(`/kviz/api/bp/expense-items/${item.id}`, {
       method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ is_active: !item.is_active }),
@@ -3142,15 +3164,30 @@ function ExpenseItemsSection() {
     load();
   }
 
+  // Show items matching current tab (fall back to all if kind not supported yet)
+  const hasKind = items.some(i => i.kind);
+  const visible = hasKind ? items.filter(i => (i.kind ?? 'expense') === tab) : items;
+
   return (
     <div style={S.section}>
       {err && <div style={S.errBox}>{err}<button style={{ marginLeft: 8, background: 'none', border: 'none', cursor: 'pointer' }} onClick={() => setErr('')}>✕</button></div>}
-      <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-        <input style={{ ...S.inp, flex: 1 }} placeholder="Статья расходов" value={newName} onChange={e => setNewName(e.target.value)} onKeyDown={e => e.key === 'Enter' && create()} />
-        <button style={S.addBtn} onClick={create}>+ Статья</button>
-      </div>
+      {hasKind && (
+        <div style={{ display: 'flex', gap: 0, marginBottom: 12, border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden', width: 'fit-content' }}>
+          {(['expense', 'income'] as const).map(k => (
+            <button key={k} onClick={() => { setTab(k); setNewName(''); }} style={{ padding: '6px 20px', border: 'none', background: tab === k ? 'var(--primary)' : 'transparent', color: tab === k ? '#fff' : 'var(--text)', cursor: 'pointer', fontSize: 13, fontWeight: tab === k ? 600 : 400 }}>
+              {k === 'expense' ? 'Расход (РКО)' : 'Приход (ПКО)'}
+            </button>
+          ))}
+        </div>
+      )}
+      <Tip id="settings.items">
+        <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+          <input style={{ ...S.inp, flex: 1 }} placeholder={tab === 'expense' ? 'Статья расхода' : 'Статья прихода'} value={newName} onChange={e => setNewName(e.target.value)} onKeyDown={e => e.key === 'Enter' && create()} />
+          <button style={S.addBtn} onClick={create}>+ Статья</button>
+        </div>
+      </Tip>
       <div style={S.list}>
-        {items.map(item => (
+        {visible.map(item => (
           <div key={item.id} style={{ ...S.row, opacity: item.is_active ? 1 : 0.5 }}>
             {editing?.id === item.id ? (
               <>
@@ -3162,16 +3199,19 @@ function ExpenseItemsSection() {
               </>
             ) : (
               <>
-                <span style={{ fontSize: 13, color: 'var(--text)' }}>{item.name}{!item.is_active ? ' (архив)' : ''}</span>
+                <span style={{ fontSize: 13, color: 'var(--text)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {item.is_system && <span title="Системная статья" style={{ color: 'var(--text-3)', fontSize: 11 }}>🔒</span>}
+                  {item.name}{!item.is_active ? ' (архив)' : ''}
+                </span>
                 <div style={S.rowActions}>
-                  <button style={S.editBtn} onClick={() => { setEditing(item); setEditName(item.name); }}>Изменить</button>
-                  <button style={S.editBtn} onClick={() => archive(item)}>{item.is_active ? 'В архив' : 'Восстановить'}</button>
+                  {!item.is_system && <button style={S.editBtn} onClick={() => { setEditing(item); setEditName(item.name); }}>Изменить</button>}
+                  {!item.is_system && <button style={S.editBtn} onClick={() => archive(item)}>{item.is_active ? 'В архив' : 'Восстановить'}</button>}
                 </div>
               </>
             )}
           </div>
         ))}
-        {items.length === 0 && <div style={S.empty}>Статьи расходов не созданы</div>}
+        {visible.length === 0 && <div style={S.empty}>Статьи не созданы</div>}
       </div>
     </div>
   );
@@ -6434,7 +6474,7 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
     { id: 'services',   label: 'Услуги',         Icon: Sparkles, permKey: 'settings.services' },
     { id: 'promos',     label: 'Промокоды',      Icon: Tag,      permKey: 'settings.promos' },
     { id: 'products',      label: 'Товары',               Icon: Package,  permKey: 'settings.products' },
-    { id: 'expense-items', label: 'Статьи расходов (ЗРС)', Icon: Receipt,  permKey: 'settings.expense_items' },
+    { id: 'expense-items', label: 'Статьи РКО и ПКО', Icon: Receipt, permKey: 'settings.expense_items', tip: 'Справочник категорий для расходных и приходных ордеров.' },
     { id: 'suppliers',     label: 'Поставщики',            Icon: Truck,    permKey: 'settings.suppliers' },
     { id: 'warehouses',    label: 'Склады',                Icon: Package,  permKey: 'settings.sklad_warehouses' },
   ]},

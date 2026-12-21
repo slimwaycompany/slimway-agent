@@ -27,6 +27,20 @@
 
 ## Сделано
 
+### 21.12.2026 · ТЗ 175 · Сейф, статьи РКО/ПКО, промокод без ограничений, атомарное проведение
+
+**`src/core/permissions.ts`:** добавлен `kassa.safe` в PERM_CATALOG и ACCESS_CATALOG; добавлен в пресеты `branch_manager`, `fin_director`, `senior_accountant`. Переименована метка `settings.expense_items` → «Статьи РКО и ПКО».
+
+**`src/http/finance.ts`:** `checkSql175()` / `getSafeBalance(branchId)`; `GET /kviz/api/finance/safe` (остаток сейфа, право kassa.safe); `GET /kviz/api/finance/branches` (список филиалов по scope); create принимает `item_id`, `source`, `branch_id`; `POST /:id/post` — атомарный UPDATE WHERE status='draft', при ошибке движения откатывает в draft; источник safe → crm_safe_movements вместо crm_cash_movements; item code 'safe_in'/'safe_out' создаёт двойную запись (касса + сейф); unpost обращает safe-движение.
+
+**`src/http/crm.ts`:** промокоды POST/PATCH/DELETE — `requireAdmin` → `allow(settings.promos, edit)`.
+
+**`kviz/client/src/pages/crm/KassaPage.tsx`:** `canSafe`, `safeBalance`; загрузка баланса сейфа при canSafe; строка «Сейф: N ₸» в сайдбаре; кнопки «Инкассация →» и «← Из сейфа» (только при canSafe).
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`:** `PromoCodesSection` — checkbox «Без ограничений» скрывает срок/лимиты/applies_to_all, бейдж в списке; `ExpenseItemsSection` — два таба Расход/Приход, lock-иконка для is_system; label «Статьи РКО и ПКО».
+
+**Ожидает SQL-175:** crm_safe_movements, finance_cash_docs.source, bp_expense_items.kind/code/is_system. До SQL — существующие РКО/ПКО работают без изменений.
+
 ### 19.12.2026 · ТЗ 168 · Единый рендер печатных форм — finance.ts и crm.ts
 
 **`src/http/finance.ts`:** убраны `fillXlsxTemplate`/`xlsxToPrintHtml`/`import path`/`TEMPLATES_DIR`; добавлен `import { renderDoc } from './docs'`; эндпоинт `GET /:id/print` теперь вызывает `renderDoc(kind, values)` вместо прямой xlsx-сборки.
@@ -258,6 +272,7 @@
 
 ## Следующее
 - **19.12.2026 — список Сергея (43 пункта), записано, ТЗ не собирать до «собирай».** План и ответы: `docs/plan-2026-12-19-tz.md`.
+  - **Ответы Сергея 19.12:** сейф — счёт на филиал, РКО «Инкассация» → сейф, ПКО «Пополнение из сейфа», РКО можно «из сейфа», право «Касса: сейф»; один справочник статей приход/расход (ЗРС берёт расходные, системные не удаляются); РКО/ПКО черновик — любой филиал в охвате, провести — при открытой смене филиала (ТЗ 175).
   - п.13 боковая кнопка «Бизнес-процессы» в Кассе прилипла к левому краю — перенести вправо (старый баг 10.12, лечить сборкой боковых кнопок из порядка вкладок) → ТЗ 170.
   - п.24 ведомость 0 при 202 036 ₸ в кассе: ведомость берёт начальный остаток только из crm_cash_opening (нет записи → 0), смены не смотрит; баг двойного счёта, если as_of > начала периода → ТЗ 175: начальный остаток нала из смен автоматически.
   - п.30 Сейф: в кассе 50–100 тыс., излишек — инкассация вручную в сейф. РКО со статьёй «Инкассация» → деньги в сейф; ПКО «Пополнение кассы из сейфа» → из сейфа; уполномоченный видит остаток сейфа в Кассе → ТЗ 175.

@@ -81,8 +81,62 @@ async function buildValues(doc: Row, branchId: string): Promise<Record<string, s
   };
 }
 
+// ── SQL-175 guard ─────────────────────────────────────────────────────────────
+
+let _sql175Available: boolean | null = null;
+async function checkSql175(): Promise<boolean> {
+  if (_sql175Available !== null) return _sql175Available;
+  const { error } = await supabase.from('crm_safe_movements').select('id').limit(1);
+  _sql175Available = !(error && String((error as unknown as Row).message ?? '').includes('42P01'));
+  return _sql175Available;
+}
+
+async function getSafeBalance(branchId: string): Promise<number> {
+  const { data } = await supabase.from('crm_safe_movements').select('type, amount').eq('branch_id', branchId);
+  let bal = 0;
+  for (const m of (data ?? []) as Row[]) bal += (m.type === 'in' ? 1 : -1) * Number(m.amount ?? 0);
+  return bal;
+}
+
 export function buildFinanceRouter(): Router {
   const r = Router();
+
+  // ── Safe balance ──────────────────────────────────────────────────────────────
+
+  r.get('/kviz/api/finance/safe', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!allow(session, 'kassa.safe', 'view', 'kassa.safe', 'view')) {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    if (!await checkSql175()) {
+      res.status(503).json({ error: 'Не выполнен SQL-175 (crm_safe_movements)' }); return;
+    }
+    const branchId = getActiveBranchId(session);
+    try {
+      const balance = await getSafeBalance(branchId);
+      res.json({ balance });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Branches (for finance scope) ──────────────────────────────────────────────
+
+  r.get('/kviz/api/finance/branches', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!allow(session, 'finance.rko', 'view', 'finance.rko', 'view') &&
+        !allow(session, 'finance.pko', 'view', 'finance.pko', 'view')) {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    try {
+      const f = accessFilter(session, 'finance.rko', 'view');
+      let q = supabase.from('crm_branches').select('id, name, short_code').eq('is_active', true).order('name');
+      if (!('all' in f) && f.branchIds.length > 0) q = q.in('id', f.branchIds);
+      const { data, error } = await q;
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      res.json(data ?? []);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
 
   // ── Journal ───────────────────────────────────────────────────────────────────
 
@@ -172,7 +226,6 @@ export function buildFinanceRouter(): Router {
   r.post('/kviz/api/finance/cash-docs', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    const branchId = getActiveBranchId(session);
     const b = req.body as Row;
     const kind = String(b.kind ?? '');
     if (!['rko', 'pko'].includes(kind)) { res.status(400).json({ error: 'kind должен быть rko или pko' }); return; }
@@ -180,6 +233,9 @@ export function buildFinanceRouter(): Router {
     if (!allow(session, permKey, 'create', permKey, 'edit')) {
       res.status(403).json({ error: 'Нет прав' }); return;
     }
+    // Branch: use provided branch_id if user has city/network scope, else active branch
+    const activeBranch = getActiveBranchId(session);
+    const branchId = b.branch_id && canDo(session, permKey, 'view') ? String(b.branch_id) : activeBranch;
     if (!b.amount || Number(b.amount) <= 0) { res.status(400).json({ error: 'Укажите сумму > 0' }); return; }
     if (!b.basis || !String(b.basis).trim()) { res.status(400).json({ error: 'Укажите основание' }); return; }
     if (!b.person_name || !String(b.person_name).trim()) { res.status(400).json({ error: 'Укажите получателя / плательщика' }); return; }
@@ -192,6 +248,7 @@ export function buildFinanceRouter(): Router {
           .order('number', { ascending: false }).limit(1).maybeSingle();
         const nextNo = Number((maxRow as Row | null)?.number ?? 0) + 1;
 
+        const sql175 = await checkSql175();
         const insert: Row = {
           branch_id:        branchId,
           kind,
@@ -210,6 +267,10 @@ export function buildFinanceRouter(): Router {
           created_by_id:    session.id,
           expense_card_id:  b.expense_card_id ? String(b.expense_card_id) : null,
         };
+        if (sql175) {
+          if (b.item_id) insert.item_id = String(b.item_id);
+          if (b.source && ['cash', 'safe'].includes(String(b.source))) insert.source = String(b.source);
+        }
 
         const { data, error } = await supabase.from('finance_cash_docs').insert(insert).select('*').single();
         if (error) {
@@ -271,31 +332,38 @@ export function buildFinanceRouter(): Router {
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const branchId = getActiveBranchId(session);
     try {
-      const { data: existing, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', branchId).single();
+      // Read doc for permission check (not status — will be checked atomically)
+      const { data: existing, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).single();
       if (ge) {
         { const tce = tableCheck(ge); if (tce) { res.status(503).json({ error: tce }); return; } }
         res.status(ge.code === 'PGRST116' ? 404 : 500).json({ error: ge.message }); return;
       }
-      const doc = existing as Row;
-      const kind = String(doc.kind);
+      const docPre = existing as Row;
+      const kind = String(docPre.kind);
+      const docBranchId = docPre.branch_id ? String(docPre.branch_id) : branchId;
       const permKey = kind === 'pko' ? 'finance.pko' : 'finance.rko';
       const postPerm = kind === 'pko' ? 'finance.pko_post' : 'finance.rko_post';
       if (!allow(session, permKey, 'post', postPerm, 'edit')) {
         res.status(403).json({ error: 'Нет прав на проведение' }); return;
       }
-      if (!scopeCoversDoc(session, permKey, 'post', doc)) {
+      if (!scopeCoversDoc(session, permKey, 'post', docPre)) {
         res.status(403).json({ error: 'Нет права «Провести» для документов этого филиала' }); return;
       }
-      if (doc.status !== 'draft') { res.status(409).json({ error: 'Провести можно только черновик' }); return; }
 
-      // Need open shift
-      const shift = await openShift(branchId);
-      if (!shift) { res.status(409).json({ error: 'Нет открытой смены кассы. Откройте смену в Кассе' }); return; }
+      const sql175 = await checkSql175();
+      const source = sql175 && docPre.source ? String(docPre.source) : 'cash';
 
-      const amount = Number(doc.amount ?? 0);
+      // For cash source: need open shift in doc's branch
+      let shift: Row | null = null;
+      if (source === 'cash') {
+        shift = await openShift(docBranchId);
+        if (!shift) { res.status(409).json({ error: 'Нет открытой смены кассы. Откройте смену в Кассе' }); return; }
+      }
 
-      // For РКО: check cash balance
-      if (kind === 'rko') {
+      const amount = Number(docPre.amount ?? 0);
+
+      // For РКО cash: check balance
+      if (kind === 'rko' && source === 'cash' && shift) {
         const cashNow = await cashInShift(String(shift.id));
         if (amount > cashNow) {
           const allowNeg = (req.body as Row).allow_negative === true;
@@ -309,36 +377,68 @@ export function buildFinanceRouter(): Router {
         }
       }
 
-      // Insert movement
-      const movType = kind === 'pko' ? 'in' : 'out';
-      const movComment = `${kind.toUpperCase()} № ${fmtNo(Number(doc.number ?? 0))}: ${doc.basis}, ${doc.person_name}`;
-      const { data: mov, error: me } = await supabase.from('crm_cash_movements').insert({
-        shift_id:   String(shift.id),
-        type:       movType,
-        amount,
-        comment:    movComment,
-        created_by: session.display_name,
-        doc_id:     req.params.id,
-        doc_kind:   kind,
-      }).select('id').single();
-      if (me) { res.status(500).json({ error: `Ошибка движения: ${me.message}` }); return; }
+      // Atomic: set status='posted' only if still 'draft' (prevents double-post)
+      const now = new Date().toISOString();
+      const { data: atomicDoc, error: ae } = await supabase.from('finance_cash_docs')
+        .update({ status: 'posted', posted_by: session.display_name, posted_by_id: session.id, posted_at: now })
+        .eq('id', req.params.id).eq('status', 'draft')
+        .select('*').single();
+      if (ae) {
+        if (ae.code === 'PGRST116') { res.status(409).json({ error: 'Провести можно только черновик (документ уже проводится)' }); return; }
+        res.status(500).json({ error: ae.message }); return;
+      }
+      const doc = atomicDoc as Row;
 
-      // Update doc
-      const { data: updated, error: ue } = await supabase.from('finance_cash_docs').update({
-        status:      'posted',
-        shift_id:    String(shift.id),
-        movement_id: String((mov as Row).id),
-        posted_by:    session.display_name,
-        posted_by_id: session.id,
-        posted_at:    new Date().toISOString(),
-      }).eq('id', req.params.id).select('*').single();
-      if (ue) { res.status(500).json({ error: ue.message }); return; }
+      try {
+        const movComment = `${kind.toUpperCase()} № ${fmtNo(Number(doc.number ?? 0))}: ${doc.basis}, ${doc.person_name}`;
+        let movementId: string | null = null;
 
-      await writeAudit('finance_cash_doc', req.params.id, 'posted', session.display_name, branchId);
-      emitLive({ topic: 'kassa.changed', action: 'POST' });
+        if (source === 'cash' && shift) {
+          const movType = kind === 'pko' ? 'in' : 'out';
+          const { data: mov, error: me } = await supabase.from('crm_cash_movements').insert({
+            shift_id: String(shift.id), type: movType, amount,
+            comment: movComment, created_by: session.display_name,
+            doc_id: req.params.id, doc_kind: kind,
+          }).select('id').single();
+          if (me) throw new Error(me.message);
+          movementId = String((mov as Row).id);
+        } else if (source === 'safe' && sql175) {
+          const safeMov = kind === 'pko' ? 'in' : 'out';
+          const { data: mov, error: me } = await supabase.from('crm_safe_movements').insert({
+            branch_id: docBranchId, type: safeMov, amount,
+            comment: movComment, created_by: session.display_name,
+            doc_id: req.params.id, doc_kind: kind,
+          }).select('id').single();
+          if (me) throw new Error(me.message);
+          movementId = String((mov as Row).id);
+        }
 
-      const updDoc = updated as Row;
-      res.json({ ...updDoc, number: fmtNo(Number(updDoc.number ?? 0)) });
+        // Check if item has safe side-effect (incasso: RKO cash → also safe in; PKO from safe → also safe out)
+        if (sql175 && source === 'cash' && doc.item_id && shift) {
+          const { data: itemRow } = await supabase.from('bp_expense_items').select('code').eq('id', String(doc.item_id)).maybeSingle();
+          const code = (itemRow as Row | null)?.code;
+          if (code === 'safe_in') {
+            await supabase.from('crm_safe_movements').insert({ branch_id: docBranchId, type: 'in', amount, comment: movComment, created_by: session.display_name, doc_id: req.params.id, doc_kind: kind });
+          } else if (code === 'safe_out') {
+            await supabase.from('crm_safe_movements').insert({ branch_id: docBranchId, type: 'out', amount, comment: movComment, created_by: session.display_name, doc_id: req.params.id, doc_kind: kind });
+          }
+        }
+
+        const updFields: Row = {};
+        if (shift) updFields.shift_id = String(shift.id);
+        if (movementId) updFields.movement_id = movementId;
+        if (Object.keys(updFields).length) {
+          await supabase.from('finance_cash_docs').update(updFields).eq('id', req.params.id);
+        }
+
+        await writeAudit('finance_cash_doc', req.params.id, 'posted', session.display_name, docBranchId);
+        emitLive({ topic: 'kassa.changed', action: 'POST' });
+        res.json({ ...doc, ...updFields, number: fmtNo(Number(doc.number ?? 0)) });
+      } catch (e) {
+        // Revert to draft on movement failure
+        await supabase.from('finance_cash_docs').update({ status: 'draft', posted_by: null, posted_by_id: null, posted_at: null }).eq('id', req.params.id);
+        res.status(500).json({ error: `Ошибка проведения: ${e}` });
+      }
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -368,21 +468,38 @@ export function buildFinanceRouter(): Router {
       if (doc.status === 'deleted') { res.status(409).json({ error: 'Уже помечен на удаление' }); return; }
 
       if (doc.status === 'posted') {
-        const { data: shift } = await supabase.from('crm_cash_shifts').select('id,status').eq('id', String(doc.shift_id)).maybeSingle();
-        if (!shift || (shift as Row).status !== 'open') {
-          res.status(409).json({ error: 'Смена уже закрыта (Z-отчёт). Оформите обратный документ' }); return;
-        }
-        const revType = kind === 'pko' ? 'out' : 'in';
+        const sql175 = await checkSql175();
+        const source = sql175 && doc.source ? String(doc.source) : 'cash';
+        const amount = Number(doc.amount ?? 0);
         const revComment = `Отмена ${kind.toUpperCase()} № ${fmtNo(Number(doc.number ?? 0))}`;
-        await supabase.from('crm_cash_movements').insert({
-          shift_id:   String(doc.shift_id),
-          type:       revType,
-          amount:     Number(doc.amount ?? 0),
-          comment:    revComment,
-          created_by: session.display_name,
-          doc_id:     req.params.id,
-          doc_kind:   `${kind}_cancel`,
-        });
+
+        if (source === 'cash' && doc.shift_id) {
+          const { data: shift } = await supabase.from('crm_cash_shifts').select('id,status').eq('id', String(doc.shift_id)).maybeSingle();
+          if (!shift || (shift as Row).status !== 'open') {
+            res.status(409).json({ error: 'Смена уже закрыта (Z-отчёт). Оформите обратный документ' }); return;
+          }
+          const revType = kind === 'pko' ? 'out' : 'in';
+          await supabase.from('crm_cash_movements').insert({
+            shift_id: String(doc.shift_id), type: revType, amount,
+            comment: revComment, created_by: session.display_name,
+            doc_id: req.params.id, doc_kind: `${kind}_cancel`,
+          });
+          // Reverse safe side-effect if applicable
+          if (sql175 && doc.item_id) {
+            const { data: itemRow } = await supabase.from('bp_expense_items').select('code').eq('id', String(doc.item_id)).maybeSingle();
+            const code = (itemRow as Row | null)?.code;
+            const docBranchId = doc.branch_id ? String(doc.branch_id) : branchId;
+            if (code === 'safe_in') {
+              await supabase.from('crm_safe_movements').insert({ branch_id: docBranchId, type: 'out', amount, comment: revComment, created_by: session.display_name, doc_id: req.params.id, doc_kind: `${kind}_cancel` });
+            } else if (code === 'safe_out') {
+              await supabase.from('crm_safe_movements').insert({ branch_id: docBranchId, type: 'in', amount, comment: revComment, created_by: session.display_name, doc_id: req.params.id, doc_kind: `${kind}_cancel` });
+            }
+          }
+        } else if (source === 'safe' && sql175) {
+          const docBranchId = doc.branch_id ? String(doc.branch_id) : branchId;
+          const revType = kind === 'pko' ? 'out' : 'in';
+          await supabase.from('crm_safe_movements').insert({ branch_id: docBranchId, type: revType, amount, comment: revComment, created_by: session.display_name, doc_id: req.params.id, doc_kind: `${kind}_cancel` });
+        }
         emitLive({ topic: 'kassa.changed', action: 'POST' });
       }
 

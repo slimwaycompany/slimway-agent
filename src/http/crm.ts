@@ -1570,8 +1570,11 @@ export function buildCrmRouter(): Router {
   });
 
   r.post('/kviz/api/crm/promo-codes', async (req, res) => {
-    if (!requireAdmin(req, res)) return;
-    const session = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!allow(session, 'settings.promos', 'edit', 'settings.promos', 'edit')) {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
     try {
       const b = req.body as Record<string, unknown>;
       if (!b.code)          { res.status(400).json({ error: 'Укажите код промокода' }); return; }
@@ -1590,8 +1593,11 @@ export function buildCrmRouter(): Router {
   });
 
   r.patch('/kviz/api/crm/promo-codes/:id', async (req, res) => {
-    if (!requireAdmin(req, res)) return;
-    const session = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!allow(session, 'settings.promos', 'edit', 'settings.promos', 'edit')) {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
     try {
       const b = req.body as Record<string, unknown>;
       const upd: Record<string, unknown> = {};
@@ -1606,8 +1612,11 @@ export function buildCrmRouter(): Router {
   });
 
   r.delete('/kviz/api/crm/promo-codes/:id', async (req, res) => {
-    if (!requireAdmin(req, res)) return;
-    const session = getSession(req)!;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!allow(session, 'settings.promos', 'edit', 'settings.promos', 'edit')) {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
     try {
       const { data: promo } = await supabase.from('crm_promo_codes').select('uses_count').eq('id', req.params.id).single();
       if (!promo) { res.status(404).json({ error: 'Не найден' }); return; }

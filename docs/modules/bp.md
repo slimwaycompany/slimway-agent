@@ -60,6 +60,10 @@
 
 ## Сделано
 
+### 21.12.2026 · ТЗ 175 · Статьи РКО/ПКО: kind, code, is_system (ожидает SQL-175)
+
+**`src/http/bp.ts`:** `GET /expense-items` — добавлены `kind,code,is_system` в select; параметр `?kind=expense|income`; fallback на базовые колонки при ошибке PGRST204 (SQL-175 ещё не выполнен). `POST /expense-items` — принимает `kind` (default 'expense'). `PATCH /expense-items/:id` — блокирует rename для `is_system=true` статей. **Ожидает SQL-175:** колонки `kind,code,is_system` в `bp_expense_items`.
+
 ### 19.12.2026 · ТЗ 174 · Бейджи опоздания/«Вовремя» в БП-отметке, фильтр «Все/Опоздали/Вовремя»
 
 **`kviz/client/src/pages/crm/bp/BpBoard.tsx`:**
