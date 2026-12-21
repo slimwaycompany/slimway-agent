@@ -59,6 +59,7 @@ interface DayData {
   date: string; day_start: string; day_end: string; now: string;
   blocks: DayBlock[]; bookings: BookingData[]; is_open?: boolean;
   special_day?: { is_open: boolean; note: string | null } | null;
+  branch?: { id: string; short_code: string | null; name: string | null; city: string | null; is_active: boolean } | null;
 }
 interface DayNote { id: string; text: string; author: string; author_user_id: string; created_at: string; edited: boolean; can_edit: boolean }
 interface ClientOption {
@@ -1786,6 +1787,13 @@ export default function SchedulePage() {
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 15, color: 'var(--text-2,#64748b)' }}>
           <span>Филиал в этот день не работает</span>
           {dayData.special_day?.note && <span style={{ fontSize: 13, color: 'var(--text-3,#94a3b8)' }}>{dayData.special_day.note}</span>}
+        </div>
+      )}
+
+      {/* No devices in the active branch (wrong / archived branch selected) */}
+      {dayData && dayData.is_open !== false && dayData.blocks.length === 0 && (
+        <div style={{ padding: '10px 16px', background: 'var(--warning-soft,#fef9c3)', borderBottom: '1px solid var(--warning,#fbbf24)', fontSize: 13, color: 'var(--text,#1a202c)', flexShrink: 0 }}>
+          В филиале «{dayData.branch ? [dayData.branch.short_code, dayData.branch.name].filter(Boolean).join(' ') || dayData.branch.id : '—'}» нет аппаратов{dayData.branch && !dayData.branch.is_active ? ' (филиал в архиве или удалён)' : ''}. Проверьте филиал в профиле (кружок справа вверху) или аппараты в Настройках.
         </div>
       )}
 

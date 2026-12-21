@@ -4430,13 +4430,16 @@ export function buildCrmRouter(): Router {
       const dateStr = String(req.query.date || todayUtc5());
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) { res.status(400).json({ error: 'Неверная дата' }); return; }
 
-      const [settingsRows, deviceTypesRaw, devicesRaw, dayHoursRes, exRes] = await Promise.all([
+      const [settingsRows, deviceTypesRaw, devicesRaw, dayHoursRes, exRes, branchRes] = await Promise.all([
         supabase.from('crm_settings').select('key,value').in('key', ['schedule.day_start','schedule.day_end']),
         supabase.from('crm_device_types').select('code,name,sort,grid_step_minutes').order('sort'),
         supabase.from('crm_devices').select('id,type_code,number,status,session_minutes,is_virtual').eq('branch_id', branchId).not('status', 'eq', 'disabled').order('number'),
         supabase.rpc('crm_day_hours', { p_date: dateStr }),
         supabase.from('crm_branch_hours_exceptions').select('is_open,note').eq('branch_id', branchId).eq('day', dateStr).maybeSingle(),
+        (supabase.from('crm_branches') as any).select('id,short_code,name,city,is_active').eq('id', branchId).maybeSingle(),
       ]);
+      const br = (branchRes as { data: Record<string, unknown> | null }).data;
+      const branch = { id: branchId, short_code: (br?.short_code as string | null) ?? null, name: (br?.name as string | null) ?? null, city: (br?.city as string | null) ?? null, is_active: br ? br.is_active !== false : false };
 
       const settingsMap: Record<string, string> = {};
       for (const s of settingsRows.data || []) settingsMap[s.key as string] = s.value as string;
@@ -4452,7 +4455,7 @@ export function buildCrmRouter(): Router {
       const special_day = exRow ? { is_open: exRow.is_open, note: exRow.note } : null;
 
       if (!is_open) {
-        res.json({ date: dateStr, day_start: dayStart, day_end: dayEnd, now: new Date().toISOString(), blocks: [], bookings: [], is_open: false, special_day });
+        res.json({ date: dateStr, day_start: dayStart, day_end: dayEnd, now: new Date().toISOString(), blocks: [], bookings: [], is_open: false, special_day, branch });
         return;
       }
 
@@ -4639,7 +4642,7 @@ export function buildCrmRouter(): Router {
       });
 
       const now = new Date().toISOString();
-      res.json({ date: dateStr, day_start: dayStart, day_end: dayEnd, now, blocks, bookings, is_open: true, special_day });
+      res.json({ date: dateStr, day_start: dayStart, day_end: dayEnd, now, blocks, bookings, is_open: true, special_day, branch });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

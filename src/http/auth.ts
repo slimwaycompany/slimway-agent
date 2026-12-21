@@ -133,6 +133,18 @@ export async function checkSql167Available(): Promise<boolean> {
   return _sql167Available;
 }
 
+// Fix 176.1: active_branch_id may point to an archived/deleted branch → schedule, clients etc. go empty
+let _activeBranchSet: { ids: Set<string>; exp: number } | null = null;
+async function getActiveBranchIdSet(): Promise<Set<string> | null> {
+  if (_activeBranchSet && Date.now() < _activeBranchSet.exp) return _activeBranchSet.ids;
+  const { data, error } = await (supabase.from('crm_branches') as any).select('id, is_active');
+  if (error || !data) return null; // unknown → do not filter
+  const ids = new Set<string>(((data as any[]) || []).filter((b: any) => b.is_active !== false).map((b: any) => b.id as string));
+  _activeBranchSet = { ids, exp: Date.now() + 60_000 };
+  return ids;
+}
+export function resetActiveBranchSetCache(): void { _activeBranchSet = null; }
+
 let _cityExpanded: { map: Map<string, string[]>; exp: number } | null = null;
 
 async function cityExpandBranches(branchIds: string[] | 'all'): Promise<string[] | 'all'> {
@@ -603,6 +615,17 @@ export async function getSessionWithPerms(req: express.Request): Promise<Extende
     }
   }
 
+  // Ignore an active branch that no longer exists or is archived; put live branches first
+  const liveBranches = await getActiveBranchIdSet();
+  let activeBranchIdChecked: string | null = sql167 ? ((user as any).active_branch_id as string | null) ?? null : null;
+  if (activeBranchIdChecked && liveBranches && !liveBranches.has(activeBranchIdChecked)) {
+    console.warn(`[auth] user ${base.id}: active_branch_id ${activeBranchIdChecked} is archived/missing — ignored`);
+    activeBranchIdChecked = null;
+  }
+  if (liveBranches && Array.isArray(branches) && branches.length > 1) {
+    branches = [...branches].sort((a, b) => Number(liveBranches.has(b)) - Number(liveBranches.has(a)));
+  }
+
   const extended: ExtendedSession = {
     ...base,
     perms,
@@ -615,7 +638,7 @@ export async function getSessionWithPerms(req: express.Request): Promise<Extende
     access,
     subordinates,
     can_change_passwords: sql154 ? Boolean((user as any).can_change_passwords) : undefined,
-    active_branch_id: sql167 ? ((user as any).active_branch_id as string | null) ?? null : null,
+    active_branch_id: activeBranchIdChecked,
   };
   permCache.set(base.id, { session: extended, exp: Date.now() + 30_000 });
   return extended;

@@ -25,6 +25,11 @@
 
 ## Сделано
 
+### 21.12.2026 · хотфикс 176.1 · Расписание пустое при «чужом» активном филиале
+- Причина: `/crm/schedule/day` фильтрует аппараты и записи по `getActiveBranchId(session)`; ответ 152 байта = `blocks:[]`, `bookings:[]` (и `/crm/clients` = 22 байта, тоже пусто) → у пользователя `app_users.active_branch_id` указывал на филиал без аппаратов/клиентов (новый или архивный).
+- `src/http/auth.ts`: при сборке сессии `active_branch_id`, которого нет среди живых `crm_branches` (is_active ≠ false), игнорируется (фоллбек — первый разрешённый / FIRST_BRANCH_ID); живые филиалы — первыми в `session.branches`. Кэш списка 60 с.
+- `/crm/schedule/day` отдаёт `branch {id, short_code, name, city, is_active}`; `SchedulePage.tsx` при `blocks.length === 0` показывает плашку «В филиале «…» нет аппаратов…».
+
 ### 19.12.2026 · ТЗ 174 · Карточка записи по новой логике, ПКМ, NoShowOutcome
 
 **`kviz/client/src/pages/crm/SchedulePage.tsx`:**
