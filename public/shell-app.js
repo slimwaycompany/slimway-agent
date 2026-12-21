@@ -500,7 +500,7 @@
     }
   }
   applyPermissions();
-  buildSideBtns();
+  // buildSideBtns() вызывается ниже, после объявления TAB_LABEL (иначе TypeError и весь скрипт оболочки падает)
 
   // ── Keyboard shortcuts: Alt+1-0 ────────────────────────────────────────────
   // Order: 1=Manager,2=Agent,3=Schedule,4=Clients,5=Funnel,6=Cashier,7=Kviz,8=Measure,9=Reports,0=Settings
@@ -834,6 +834,7 @@
     clients: 'Клиенты', funnel: 'Воронка', chats: 'Чаты', cashier: 'Касса', tasks: 'Задачи',
     bp: 'Бизнес-процессы', sklad: 'Склад', kviz: 'Квалификация', measure: 'Замеры', reports: 'Отчёты', settings: 'Настройки',
   };
+  buildSideBtns();
   var _S = 'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"';
   var TAB_ICON = {
     feed:    '<svg ' + _S + '><path d="M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8 9h8"/><path d="M8 13h8"/><path d="M8 17h4"/></svg>',
