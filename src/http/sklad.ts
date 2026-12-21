@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { supabase } from '../db/supabase';
 import { getSessionWithPerms, can, canDo } from './auth';
-import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
+import { getActiveBranchId, FIRST_BRANCH_ID, checkSql176 } from '../core/branch';
+import { notify } from '../lib/notify';
 import { renderDoc } from './docs';
 
 type Row = Record<string, unknown>;
@@ -100,7 +101,10 @@ export function buildSkladRouter(): Router {
       const isAdmin = session.role === 'admin';
       const branchRes = await supabase.from('crm_branches').select('short_code').eq('id', branchId).maybeSingle();
       const shortCode = String((branchRes.data as Row | null)?.short_code ?? '');
-      const { data, error } = await supabase.from('sklad_warehouses').select('id,code,kind,name,sort').eq('branch_id', branchId).eq('is_deleted', false).order('sort');
+      const allBranches = req.query.all === '1';
+      let whQuery = supabase.from('sklad_warehouses').select('id,code,kind,name,sort,branch_id').eq('is_deleted', false).order('sort');
+      if (!allBranches) whQuery = whQuery.eq('branch_id', branchId);
+      const { data, error } = await whQuery;
       if (error) {
         if (tableCheck(error)) { res.status(503).json({ error: 'Не выполнен SQL-135-A' }); return; }
         res.status(500).json({ error: error.message }); return;
@@ -114,12 +118,24 @@ export function buildSkladRouter(): Router {
         const wid = String(s.warehouse_id);
         stockByWh.set(wid, (stockByWh.get(wid) ?? 0) + Number(s.remaining));
       }
+      // If all branches, load branch short_codes
+      let branchCodeMap = new Map<string, string>();
+      if (allBranches) {
+        const branchIds = [...new Set((data || []).map((w: Row) => String(w.branch_id ?? '')).filter(Boolean))];
+        if (branchIds.length) {
+          const { data: brs } = await (supabase.from('crm_branches') as any).select('id,short_code,name').in('id', branchIds);
+          for (const br of (brs || []) as Row[]) {
+            branchCodeMap.set(String(br.id), String(br.short_code ?? br.name ?? ''));
+          }
+        }
+      }
       const prefix = shortCode ? `${shortCode}_` : '';
       res.json((data || []).map((w: Row) => {
         const code = String(w.code ?? '');
-        const label = isAdmin && code ? `${prefix}${code} · ${w.name}` : String(w.name ?? '');
+        const branchPrefix = allBranches ? (branchCodeMap.get(String(w.branch_id ?? '')) + '_' || '') : prefix;
+        const label = isAdmin && code ? `${branchPrefix}${code} · ${w.name}` : String(w.name ?? '');
         const stock_qty = stockByWh.get(String(w.id)) ?? 0;
-        const base = { id: w.id, kind: w.kind, name: w.name, sort: w.sort, label, stock_qty };
+        const base = { id: w.id, kind: w.kind, name: w.name, sort: w.sort, label, stock_qty, branch_id: w.branch_id };
         return isAdmin ? { ...base, code } : base;
       }));
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -259,9 +275,27 @@ export function buildSkladRouter(): Router {
       const statusFilter = req.query.status as string | undefined;
       const createdBy = req.query.created_by as string | undefined;
 
-      let query = supabase.from('sklad_docs').select('*').eq('branch_id', branchId)
-        .gte('doc_date', from).lte('doc_date', to).order('doc_date', { ascending: false }).order('number', { ascending: false });
-      if (kind) query = query.eq('kind', kind);
+      // For transfer kind with SQL-176, also fetch incoming transfers to this branch
+      let isTransferWide = false;
+      let myWhIds: string[] = [];
+      if (kind === 'transfer' && await checkSql176()) {
+        const { data: whs } = await supabase.from('sklad_warehouses').select('id').eq('branch_id', branchId).eq('is_deleted', false);
+        myWhIds = (whs as Row[] ?? []).map(w => String(w.id));
+        isTransferWide = myWhIds.length > 0;
+      }
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let query: any;
+      if (isTransferWide) {
+        query = supabase.from('sklad_docs').select('*')
+          .or(`branch_id.eq.${branchId},warehouse_to_id.in.(${myWhIds.join(',')})`)
+          .eq('kind', 'transfer')
+          .gte('doc_date', from).lte('doc_date', to).order('doc_date', { ascending: false }).order('number', { ascending: false });
+      } else {
+        query = supabase.from('sklad_docs').select('*').eq('branch_id', branchId)
+          .gte('doc_date', from).lte('doc_date', to).order('doc_date', { ascending: false }).order('number', { ascending: false });
+        if (kind) query = query.eq('kind', kind);
+      }
       if (statusFilter) query = query.eq('status', statusFilter);
       else if (!showDeleted) query = query.neq('status', 'deleted');
       if (warehouseId) query = query.or(`warehouse_from_id.eq.${warehouseId},warehouse_to_id.eq.${warehouseId}`);
@@ -278,6 +312,41 @@ export function buildSkladRouter(): Router {
         res.status(500).json({ error: error.message }); return;
       }
       const [whStock, whWriteoff] = await Promise.all([whIdByKind('stock', branchId), whIdByKind('writeoff', branchId)]);
+
+      // Enrich transfer docs with from/to branch+warehouse names
+      if (kind === 'transfer' && (data as Row[]).length > 0) {
+        const whIdSet = new Set<string>();
+        for (const d of data as Row[]) {
+          if (d.warehouse_from_id) whIdSet.add(String(d.warehouse_from_id));
+          if (d.warehouse_to_id) whIdSet.add(String(d.warehouse_to_id));
+        }
+        const whInfoMap = new Map<string, { name: string; branchId: string }>();
+        const branchNameMap = new Map<string, string>();
+        if (whIdSet.size > 0) {
+          const { data: whs } = await supabase.from('sklad_warehouses').select('id,name,branch_id').in('id', [...whIdSet]);
+          const bIds = new Set<string>();
+          for (const w of (whs as Row[] ?? [])) {
+            whInfoMap.set(String(w.id), { name: String(w.name ?? ''), branchId: String(w.branch_id ?? '') });
+            if (w.branch_id) bIds.add(String(w.branch_id));
+          }
+          if (bIds.size > 0) {
+            const { data: brs } = await supabase.from('crm_branches').select('id,name').in('id', [...bIds]);
+            for (const b of (brs as Row[] ?? [])) branchNameMap.set(String(b.id), String(b.name ?? ''));
+          }
+        }
+        res.json((data as Row[]).map(d => {
+          const fromWh = d.warehouse_from_id ? whInfoMap.get(String(d.warehouse_from_id)) : null;
+          const toWh = d.warehouse_to_id ? whInfoMap.get(String(d.warehouse_to_id)) : null;
+          return {
+            ...docOut(d, whStock, whWriteoff),
+            from_branch_name: fromWh ? (branchNameMap.get(fromWh.branchId) ?? null) : null,
+            from_wh_name: fromWh?.name ?? null,
+            to_branch_name: toWh ? (branchNameMap.get(toWh.branchId) ?? null) : null,
+            to_wh_name: toWh?.name ?? null,
+          };
+        }));
+        return;
+      }
       res.json(((data as Row[]) || []).map(d => docOut(d, whStock, whWriteoff)));
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -439,6 +508,52 @@ export function buildSkladRouter(): Router {
       if (error) { res.status(400).json({ error: error.message }); return; }
       await writeAudit('sklad_doc', req.params.id, 'post', session.display_name, branchId);
       res.json({ ok: true, data });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Accept (принять) in-transit transfer ─────────────────────────────────────
+
+  r.post('/kviz/api/sklad/docs/:id/accept', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const sql176 = await checkSql176();
+    if (!sql176) { res.status(503).json({ error: 'Не выполнен SQL-176' }); return; }
+    if (!can(session, 'sklad.transfer', 'edit') && session.role !== 'admin') {
+      res.status(403).json({ error: 'Нет прав на приёмку' }); return;
+    }
+    const branchId = getActiveBranchId(session);
+    try {
+      const { data: doc } = await supabase.from('sklad_docs')
+        .select('kind,status,branch_id,number,created_by_id,warehouse_to_id').eq('id', req.params.id).maybeSingle();
+      if (!doc) { res.status(404).json({ error: 'Документ не найден' }); return; }
+      const d = doc as Row;
+      if (d.kind !== 'transfer') { res.status(400).json({ error: 'Это не перемещение' }); return; }
+      if (d.status !== 'in_transit') { res.status(400).json({ error: 'Документ не в пути' }); return; }
+
+      // Verify recipient warehouse belongs to current branch
+      const { data: whData } = await supabase.from('sklad_warehouses')
+        .select('branch_id').eq('id', d.warehouse_to_id as string).maybeSingle();
+      if (!whData || (whData as Row).branch_id !== branchId) {
+        res.status(403).json({ error: 'Склад-получатель не принадлежит вашему филиалу' }); return;
+      }
+
+      const { data: rpcData, error } = await supabase.rpc('sklad_accept', {
+        p_doc: req.params.id, p_by: session.display_name, p_by_id: session.id ?? null,
+      });
+      if (error) { res.status(400).json({ error: error.message }); return; }
+      await writeAudit('sklad_doc', req.params.id, 'accept', session.display_name, branchId);
+
+      // Notify sender
+      const senderId = d.created_by_id as string | null;
+      if (senderId) {
+        notify([senderId], {
+          kind: 'sklad_transfer_accepted',
+          title: `Перемещение №${String(d.number ?? '').padStart(6, '0')} принято`,
+          entity_type: 'sklad_doc', entity_id: req.params.id,
+        }).catch(() => {/* ignore */});
+      }
+
+      res.json({ ok: true, data: rpcData });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

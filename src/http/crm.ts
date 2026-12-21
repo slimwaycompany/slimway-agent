@@ -21,7 +21,7 @@ import { createTaskForBooking } from '../core/tasks';
 import { invalidateReportSourceCache } from '../lib/reportData';
 import { amountInWords } from '../lib/xlsxTemplate';
 import { renderDoc } from './docs';
-import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
+import { getActiveBranchId, FIRST_BRANCH_ID, checkSql176 } from '../core/branch';
 
 const BRANCH_ID         = FIRST_BRANCH_ID; // legacy — being replaced per-handler; ASTANA-ONLY uses stay
 const GENERIC_CRM_ERROR = 'Ошибка кассы, сообщите администратору';
@@ -1095,13 +1095,62 @@ export function buildCrmRouter(): Router {
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const branchId = getActiveBranchId(session);
     try {
-      let q = supabase.from('crm_plans')
-        .select('*, crm_plan_items(*)')
-        .eq('branch_id', branchId).order('sort').order('name');
-      if (req.query.kind) q = q.eq('kind', req.query.kind as string);
-      const { data, error } = await q;
-      if (error) { res.status(500).json({ error: error.message }); return; }
-      res.json((data || []).map(({ crm_plan_items, ...p }) => ({ ...p, items: crm_plan_items || [] })));
+      const sql176 = await checkSql176();
+      if (sql176) {
+        // Post-SQL-176: return plans from crm_plan_branches for this branch
+        let pbQ = (supabase.from('crm_plan_branches') as any)
+          .select('plan_id,price,is_active,sort,crm_plans(*, crm_plan_items(*))')
+          .eq('branch_id', branchId);
+        // Note: kind filter applied below after fetch
+        const { data: pbData, error: pbErr } = await pbQ;
+        if (pbErr) { res.status(500).json({ error: pbErr.message }); return; }
+        const rows = ((pbData || []) as any[])
+          .filter((pb: any) => {
+            if (!pb.crm_plans) return false;
+            if (req.query.kind && pb.crm_plans.kind !== req.query.kind) return false;
+            return true;
+          })
+          .sort((a: any, b: any) => {
+            const sa = a.sort ?? a.crm_plans?.sort ?? 0;
+            const sb = b.sort ?? b.crm_plans?.sort ?? 0;
+            return sa - sb || (a.crm_plans?.name ?? '').localeCompare(b.crm_plans?.name ?? '');
+          })
+          .map((pb: any) => {
+            const { crm_plan_items, ...plan } = pb.crm_plans;
+            return {
+              ...plan,
+              items: crm_plan_items || [],
+              branch_price: pb.price,
+              branch_active: pb.is_active,
+              branch_sort: pb.sort,
+              // Effective values for this branch
+              price: pb.price ?? plan.price,
+              is_active: pb.is_active,
+            };
+          });
+        // Attach all-branch overrides so the UI can show/edit them
+        const planIds = rows.map((r: any) => String(r.id));
+        let allPbMap = new Map<string, { branch_id: string; is_active: boolean; price: number | null }[]>();
+        if (planIds.length) {
+          const { data: allPb } = await (supabase.from('crm_plan_branches') as any)
+            .select('plan_id,branch_id,is_active,price').in('plan_id', planIds);
+          for (const pb of (allPb ?? []) as any[]) {
+            const key = String(pb.plan_id);
+            if (!allPbMap.has(key)) allPbMap.set(key, []);
+            allPbMap.get(key)!.push({ branch_id: pb.branch_id, is_active: pb.is_active, price: pb.price });
+          }
+        }
+        res.json(rows.map((r: any) => ({ ...r, branches: allPbMap.get(String(r.id)) ?? [] })));
+      } else {
+        // Pre-SQL-176: legacy query by branch_id
+        let q = supabase.from('crm_plans')
+          .select('*, crm_plan_items(*)')
+          .eq('branch_id', branchId).order('sort').order('name');
+        if (req.query.kind) q = q.eq('kind', req.query.kind as string);
+        const { data, error } = await q;
+        if (error) { res.status(500).json({ error: error.message }); return; }
+        res.json((data || []).map(({ crm_plan_items, ...p }) => ({ ...p, items: crm_plan_items || [] })));
+      }
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -1209,6 +1258,12 @@ export function buildCrmRouter(): Router {
           res.status(500).json({ error: `Состав не сохранился: ${itemsErr.message}` }); return;
         }
       }
+      // Post-SQL-176: also create crm_plan_branches row for active branch
+      if (await checkSql176()) {
+        await (supabase.from('crm_plan_branches') as any).insert({
+          plan_id: plan.id, branch_id: branchId, price: null, is_active: true, sort: n0(b.sort),
+        });
+      }
       await writeAudit('plan', plan.id, 'create', session.display_name);
       res.json(plan);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -1243,8 +1298,45 @@ export function buildCrmRouter(): Router {
         upd.time_to   = b.time_to   ? String(b.time_to).slice(0,5)   : null;
       }
 
-      const { data, error } = await supabase.from('crm_plans')
-        .update(upd).eq('id', req.params.id).eq('branch_id', branchId).select().single();
+      // Post-SQL-176: branch-specific overrides go to crm_plan_branches
+      const sql176 = await checkSql176();
+      if (sql176) {
+        const pbUpd: Record<string, unknown> = {};
+        if (b.branch_price !== undefined) pbUpd.price = b.branch_price === '' || b.branch_price === null ? null : n0(b.branch_price);
+        if (b.branch_active !== undefined) pbUpd.is_active = Boolean(b.branch_active);
+        if (b.branch_sort !== undefined) pbUpd.sort = n0(b.branch_sort);
+        // Handle is_active from client (maps to branch_active in SQL-176 mode)
+        if (b.is_active !== undefined && b.branch_active === undefined) pbUpd.is_active = Boolean(b.is_active);
+        if (Object.keys(pbUpd).length) {
+          const existing = await (supabase.from('crm_plan_branches') as any)
+            .select('id').eq('plan_id', req.params.id).eq('branch_id', branchId).maybeSingle();
+          if (existing?.data?.id) {
+            await (supabase.from('crm_plan_branches') as any).update(pbUpd).eq('id', existing.data.id);
+          } else {
+            await (supabase.from('crm_plan_branches') as any).insert({ plan_id: req.params.id, branch_id: branchId, ...pbUpd });
+          }
+        }
+        // Bulk-update all branches from UI edit form
+        if (Array.isArray(b.branches)) {
+          for (const br of b.branches as { branch_id: string; is_active: boolean; price: unknown }[]) {
+            if (!br.branch_id) continue;
+            await (supabase.from('crm_plan_branches') as any).upsert({
+              plan_id: req.params.id,
+              branch_id: br.branch_id,
+              is_active: Boolean(br.is_active),
+              price: br.price === '' || br.price == null ? null : n0(br.price),
+            }, { onConflict: 'plan_id,branch_id' });
+          }
+        }
+        // Remove branch-specific fields from plan update (shared plan fields only)
+        delete upd.is_active; // plan.is_active is now managed via crm_plan_branches
+      }
+
+      // For SQL-176: plan is shared across branches (no branch_id filter on update)
+      const planQ = sql176
+        ? supabase.from('crm_plans').update(upd).eq('id', req.params.id).select().single()
+        : supabase.from('crm_plans').update(upd).eq('id', req.params.id).eq('branch_id', branchId).select().single();
+      const { data, error } = await planQ;
       if (error) { res.status(500).json({ error: error.message }); return; }
 
       if (Array.isArray(b.items)) {
@@ -2797,6 +2889,21 @@ export function buildCrmRouter(): Router {
       const planFreeMap     = new Map((planRes.data || []).map((p: any) => [String(p.id), Boolean(p.is_free_booking)]));
       const productPriceMap = new Map((stockRes.data || []).map((p: any) => [String(p.id), n0(p.retail_price)]));
       const productNameMap  = new Map((stockRes.data || []).map((p: any) => [String(p.id), String(p.name ?? '')]));
+
+      // Post-SQL-176: validate branch-active and apply branch price
+      if (planIds.length && await checkSql176()) {
+        const { data: pbRows } = await (supabase.from('crm_plan_branches') as any)
+          .select('plan_id,price,is_active').eq('branch_id', branchId).in('plan_id', planIds);
+        const pbMap = new Map(((pbRows ?? []) as any[]).map((pb: any) => [String(pb.plan_id), pb]));
+        for (const pid of planIds) {
+          const pb = pbMap.get(pid);
+          if (!pb || !pb.is_active) {
+            planPriceMap.delete(pid); // triggers "Абонемент недоступен для продажи" check below
+          } else if (pb.price !== null && pb.price !== undefined) {
+            planPriceMap.set(pid, n0(pb.price));
+          }
+        }
+      }
 
       // Pre-check 0090 stock before RPC
       if (productIds.length) {

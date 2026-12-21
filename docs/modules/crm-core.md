@@ -62,6 +62,21 @@
 
 ## Сделано
 
+### 21.12.2026 · ТЗ 176 · Город и контакты филиала; общие абонементы по филиалам
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`:**
+- `BranchSection`: поле «Город» заменено на выпадающий список `crm_cities`; отдельный стейт `cityId`; при сохранении `city_id` → `city` из названия; добавлен блок «Контакты» с CRUD (`kind·value·label·is_primary·sort`), вызовы `/kviz/api/branches/:id/contacts`.
+- `BranchesSection`: мастер нового филиала использует `city_id` из выпадающего списка.
+- `PlansSection`: новый тип `BranchOverride`; стейт `allBranches`+`branchOverrides`; при открытии формы инициализируется из `plan.branches`; блок «Филиалы» в форме (чекбокс + перекрытие цены для каждого филиала); `body.branches` включается в PATCH.
+
+**`src/http/crm.ts`:**
+- `GET /kviz/api/crm/plans` (SQL-176 путь): после основной выборки по ветке загружаются все `crm_plan_branches` для полученных plan_id; каждый план обогащается `branches: [{branch_id, is_active, price}]`.
+- `PATCH /kviz/api/crm/plans/:id` (SQL-176 путь): обработка `body.branches` — bulk-upsert в `crm_plan_branches` по `plan_id+branch_id`.
+
+**`src/http/docs.ts`:** переменные `{branch_phone}`, `{branch_whatsapp}`, `{branch_instagram}`, `{branch_contacts}` берутся из `crm_branch_contacts` (основной контакт типа); sampleVars дополнены.
+
+**Требует SQL-176** (crm_branches.city_id, crm_branch_contacts, crm_plan_branches — уже выполнен Сергеем).
+
 ### 19.12.2026 · ТЗ 168 · Единый рендер docs.ts — 14 форм, редактор «Документы», renderDoc()
 
 **`src/http/docs.ts`** (полная переработка): `renderDoc(code, vars)` — загружает HTML-переопределение из `crm_doc_templates`, fallback на `templates/docs/<code>.html`, для sheet-форм (`rko|pko|refund_receipt|refund_buyer`) — fallback `fillXlsxTemplate`+`xlsxToPrintHtml`; `isFullDoc(html)` избегает двойной обёртки. 14 кодов форм с `CODE_META`/`KIND_META`/`GROUP_META`/`FILE_MAP`. Новые эндпоинты: `GET /kviz/api/docs/fields/:code` (переменные формы), `POST /kviz/api/docs/render/:code` (рендер без id документа, для absence_act/explanatory). Аудит в `crm_audit_log`. Гард 503 при отсутствии `crm_doc_templates`.
@@ -492,6 +507,7 @@
 
 ## Следующее
 - **19.12.2026 — список Сергея (43 пункта), записано, ТЗ не собирать до «собирай».** План и ответы: `docs/plan-2026-12-19-tz.md`.
+  - **Ответы Сергея 19.12:** абонементы ОБЩИЕ: одна карточка + галочки филиалов, цена/активность/сроки по филиалу; контакты филиала списком, «основной» в договор и чек (ТЗ 176); печатные формы — Excel-подобный редактор (ТЗ 168.1).
   - п.1 филиал: город — выпадающий список из справочника «Города» (crm_cities), связь id, а не текст crm_branches.city; п.2 несколько телефонов и соцсетей у филиала (2 WhatsApp и т.д.) → ТЗ 176.
   - п.3 промокод: галочка «Без ограничений» — без срока, без лимита на человека и общего лимита, на все позиции (applies_to_all) → ТЗ 175.
   - п.41 абонементы: чек-боксы «в каких филиалах работает» для быстрого добавления во все; потом точечная правка в своём филиале не трогает другие → ТЗ 176. п.25 печатные формы (кроме анкеты и договора) — сломана вёрстка, нужен редактор «как Excel» с размерами/таблицами → ТЗ 168.1.

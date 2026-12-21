@@ -37,7 +37,8 @@ import {
 
 interface DeviceType { code: string; name: string; sort: number; grid_step_minutes?: number }
 interface Device { id: string; branch_id: string; type_code: string; number: string; default_phase: string | null; session_minutes: number | null; status: string; notes: string | null }
-interface Plan { id: string; kind: string; name: string; description: string | null; price: number; is_promo: boolean; is_free_booking: boolean; validity_days: number | null; extra_days: number | null; freeze_days: number | null; guest_visits: number | null; auto_activate_days: number | null; max_deferred_start_days: number | null; is_active: boolean; is_system: boolean; sort: number; items?: PlanItem[]; allowed_weekdays?: number[] | null; time_from?: string | null; time_to?: string | null }
+interface PlanBranch { branch_id: string; is_active: boolean; price: number | null }
+interface Plan { id: string; kind: string; name: string; description: string | null; price: number; is_promo: boolean; is_free_booking: boolean; validity_days: number | null; extra_days: number | null; freeze_days: number | null; guest_visits: number | null; auto_activate_days: number | null; max_deferred_start_days: number | null; is_active: boolean; is_system: boolean; sort: number; items?: PlanItem[]; allowed_weekdays?: number[] | null; time_from?: string | null; time_to?: string | null; branch_price?: number | null; branch_active?: boolean; branches?: PlanBranch[] }
 interface PlanItem { id: string; plan_id: string; device_type_code: string | null; device_type_codes?: string[] | null; phase: string | null; sessions: number; is_unlimited?: boolean; daily_limit?: number | null; sort: number }
 interface Supplier { id: string; name: string; phone: string | null; link: string | null; notes: string | null; is_active: boolean }
 interface Warehouse { id: string; code: string; kind: string; name: string; sort: number }
@@ -305,10 +306,13 @@ function DevicesSection() {
 
 type LocalItem = { device_type_code: string; phase: string; sessions: number; is_cross: boolean; is_unlimited: boolean; daily_limit: number | null };
 
+type BranchOverride = { branch_id: string; is_active: boolean; price: string };
+
 function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
   const [plans, setPlans]     = useState<Plan[]>([]);
   const [types, setTypes]     = useState<DeviceType[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
+  const [allBranches, setAllBranches] = useState<{ id: string; name: string }[]>([]);
   const [editPlan, setEditPlan] = useState<Plan | null | 'new'>(null);
   const [localItems, setLocalItems] = useState<LocalItem[]>([]);
   const [crossSessions, setCrossSessions] = useState(16);
@@ -321,21 +325,29 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
   const [weekdays, setWeekdays] = useState<Set<number>>(new Set([1,2,3,4,5,6,7]));
   const [timeFrom, setTimeFrom] = useState('');
   const [timeTo, setTimeTo]     = useState('');
+  const [branchOverrides, setBranchOverrides] = useState<BranchOverride[]>([]);
 
   const load = useCallback(async () => {
-    const [p, t, d] = await Promise.all([
+    const [p, t, d, br] = await Promise.all([
       fetch(`/kviz/api/crm/plans?kind=${kind}`, { credentials: 'include' }).then(r => r.json()),
       fetch('/kviz/api/crm/device-types', { credentials: 'include' }).then(r => r.json()),
       fetch('/kviz/api/crm/devices', { credentials: 'include' }).then(r => r.json()),
+      fetch('/kviz/api/branches', { credentials: 'include' }).then(r => r.json()).catch(() => []),
     ]);
     setPlans(Array.isArray(p) ? p : []);
     setTypes(Array.isArray(t) ? t : []);
     setDevices(Array.isArray(d) ? d : []);
+    setAllBranches(Array.isArray(br) ? br.filter((b: any) => b.is_active !== false) : []);
   }, [kind]);
   useEffect(() => { load(); }, [load]);
 
   function openEdit(plan: Plan | 'new') {
     setErr('');
+    const initBranchOverrides = (planBranches: PlanBranch[] | undefined) =>
+      allBranches.map(br => {
+        const pb = planBranches?.find(b => b.branch_id === br.id);
+        return { branch_id: br.id, is_active: pb?.is_active ?? false, price: pb?.price != null ? String(pb.price) : '' };
+      });
     if (plan === 'new') {
       setLocalItems([]);
       setCrossSessions(16);
@@ -343,6 +355,7 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
       setWeekdays(new Set([1,2,3,4,5,6,7]));
       setTimeFrom('');
       setTimeTo('');
+      setBranchOverrides(initBranchOverrides(undefined));
     } else {
       const expanded: LocalItem[] = [];
       let cs = 16;
@@ -364,6 +377,7 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
       setWeekdays(plan.allowed_weekdays?.length ? new Set(plan.allowed_weekdays) : new Set([1,2,3,4,5,6,7]));
       setTimeFrom(plan.time_from?.slice(0,5) ?? '');
       setTimeTo(plan.time_to?.slice(0,5) ?? '');
+      setBranchOverrides(initBranchOverrides(plan.branches));
     }
     setEditPlan(plan);
   }
@@ -447,6 +461,13 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
       time_to: timeTo || null,
     };
     if (editPlan !== 'new') body.is_active = fd.get('is_active') === 'on';
+    if (allBranches.length > 1 && branchOverrides.length > 0) {
+      body.branches = branchOverrides.map(o => ({
+        branch_id: o.branch_id,
+        is_active: o.is_active,
+        price: o.price === '' ? null : Number(o.price),
+      }));
+    }
     const url    = editPlan === 'new' ? '/kviz/api/crm/plans' : `/kviz/api/crm/plans/${(editPlan as Plan).id}`;
     const method = editPlan === 'new' ? 'POST' : 'PATCH';
     const { ok, data } = await api(method, url, body);
@@ -640,6 +661,54 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
                 </div>
               )}
             </div>
+
+            {/* Филиалы */}
+            {allBranches.length > 1 && (
+              <div style={{ marginBottom: 12, background: 'var(--surface-2)', padding: 10, borderRadius: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)' }}>
+                    <Tip id="settings.plan.branches">Филиалы</Tip>
+                  </div>
+                  <button type="button" style={{ ...S.addBtn, fontSize: 11, padding: '3px 10px' }}
+                    onClick={() => setBranchOverrides(prev => allBranches.map(br => {
+                      const ex = prev.find(o => o.branch_id === br.id);
+                      return ex ? { ...ex, is_active: true } : { branch_id: br.id, is_active: true, price: '' };
+                    }))}>
+                    Включить во все
+                  </button>
+                </div>
+                {allBranches.map(br => {
+                  const ov = branchOverrides.find(o => o.branch_id === br.id);
+                  return (
+                    <div key={br.id} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6, flexWrap: 'wrap' }}>
+                      <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, flex: 1, minWidth: 140 }}>
+                        <input type="checkbox" checked={ov?.is_active ?? false}
+                          onChange={e => {
+                            const checked = e.target.checked;
+                            setBranchOverrides(prev => {
+                              const has = prev.find(o => o.branch_id === br.id);
+                              if (has) return prev.map(o => o.branch_id === br.id ? { ...o, is_active: checked } : o);
+                              return [...prev, { branch_id: br.id, is_active: checked, price: '' }];
+                            });
+                          }} />
+                        {br.name}
+                      </label>
+                      <input style={{ ...S.inp, width: 120, padding: '5px 8px', fontSize: 12 }}
+                        type="number" min="0" placeholder="общая цена"
+                        value={ov?.price ?? ''}
+                        onChange={e => {
+                          const v = e.target.value;
+                          setBranchOverrides(prev => {
+                            const has = prev.find(o => o.branch_id === br.id);
+                            if (has) return prev.map(o => o.branch_id === br.id ? { ...o, price: v } : o);
+                            return [...prev, { branch_id: br.id, is_active: false, price: v }];
+                          });
+                        }} />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
             {/* Когда действует */}
             <div style={{ marginBottom: 12, background: 'var(--surface-2)', padding: 10, borderRadius: 8 }}>
@@ -6221,15 +6290,16 @@ function SecuritySection() {
 
 // ── BranchesSection ────────────────────────────────────────────────────────────
 
-interface BranchRow { id: string; short_code: string | null; name: string; city: string | null; address: string | null; sort: number; is_active: boolean; timezone: string | null }
+interface BranchRow { id: string; short_code: string | null; name: string; city: string | null; city_id?: string | null; city_name?: string | null; address: string | null; sort: number; is_active: boolean; timezone: string | null }
 
 function BranchesSection() {
   const [branches, setBranches] = useState<BranchRow[]>([]);
   const [loading, setLoading]   = useState(true);
   const [wizardOpen, setWizardOpen] = useState(false);
-  const [wForm, setWForm] = useState({ short_code: '', name: '', city: '', address: '', copy_plans: true, copy_payments: true, copy_settings: true });
+  const [wForm, setWForm] = useState({ short_code: '', name: '', city_id: '', address: '', copy_plans: true, copy_payments: true, copy_settings: true });
   const [wSaving, setWSaving]   = useState(false);
   const [wErr, setWErr]         = useState('');
+  const [cities, setCities]     = useState<{ id: string; name: string }[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -6238,7 +6308,10 @@ function BranchesSection() {
     setBranches(Array.isArray(d) ? d : []);
     setLoading(false);
   }, []);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+    api('GET', '/api/settings/cities').then(({ ok, data }) => { if (ok && Array.isArray(data)) setCities(data); });
+  }, [load]);
 
   async function toggleActive(b: BranchRow) {
     const r = await fetch(`/kviz/api/branches/${b.id}`, {
@@ -6255,10 +6328,12 @@ function BranchesSection() {
     if (!wForm.short_code.trim() || !wForm.name.trim()) { setWErr('Заполните код и название'); return; }
     setWSaving(true); setWErr('');
     const sourceBranches = branches.filter(b => b.is_active);
+    const cityObj = cities.find(c => c.id === wForm.city_id);
     const body = {
       short_code: wForm.short_code.trim().toUpperCase(),
       name: wForm.name.trim(),
-      city: wForm.city.trim() || null,
+      city_id: wForm.city_id || null,
+      city: cityObj?.name ?? null,
       address: wForm.address.trim() || null,
       source_branch_id: sourceBranches[0]?.id ?? null,
       copy_plans: wForm.copy_plans,
@@ -6275,7 +6350,7 @@ function BranchesSection() {
     if (!r.ok) { setWErr((d as { error?: string }).error || 'Ошибка'); return; }
     toast.success('Филиал создан');
     setWizardOpen(false);
-    setWForm({ short_code: '', name: '', city: '', address: '', copy_plans: true, copy_payments: true, copy_settings: true });
+    setWForm({ short_code: '', name: '', city_id: '', address: '', copy_plans: true, copy_payments: true, copy_settings: true });
     await load();
   }
 
@@ -6331,7 +6406,14 @@ function BranchesSection() {
                   <input required style={S.input} value={wForm.name} onChange={e => setWForm(f => ({ ...f, name: e.target.value }))} placeholder="Алматы, ул. Абая 10" />
                 </label>
                 <label style={{ fontSize: 12, color: 'var(--text-2)' }}>Город<br />
-                  <input style={S.input} value={wForm.city} onChange={e => setWForm(f => ({ ...f, city: e.target.value }))} placeholder="Астана" />
+                  {cities.length > 0 ? (
+                    <select style={S.input} value={wForm.city_id} onChange={e => setWForm(f => ({ ...f, city_id: e.target.value }))}>
+                      <option value="">— не выбран —</option>
+                      {cities.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </select>
+                  ) : (
+                    <input style={S.input} value={wForm.city_id} onChange={e => setWForm(f => ({ ...f, city_id: e.target.value }))} placeholder="Астана" />
+                  )}
                 </label>
                 <label style={{ fontSize: 12, color: 'var(--text-2)' }}>Адрес<br />
                   <input style={S.input} value={wForm.address} onChange={e => setWForm(f => ({ ...f, address: e.target.value }))} />
@@ -7122,6 +7204,13 @@ function DocumentsSection() {
   );
 }
 
+const CONTACT_KIND_LABELS: Record<string, string> = {
+  phone: 'Телефон', whatsapp: 'WhatsApp', telegram: 'Telegram',
+  instagram: 'Instagram', tiktok: 'TikTok', site: 'Сайт',
+  '2gis': '2GIS', email: 'Email', other: 'Другое',
+};
+const CONTACT_KINDS = Object.keys(CONTACT_KIND_LABELS);
+
 function BranchSection() {
   const [branch, setBranch]   = useState<Record<string, unknown>>({});
   const [hours, setHours]     = useState<{ weekday: number; is_open: boolean; open_time: string; close_time: string }[]>([]);
@@ -7133,6 +7222,12 @@ function BranchSection() {
   const [exIsOpen, setExIsOpen]       = useState(true);
   const [exNote, setExNote]           = useState('');
   const [exSaving, setExSaving]       = useState(false);
+  const [cities, setCities]           = useState<{ id: string; name: string }[]>([]);
+  const [cityId, setCityId]           = useState('');
+  const [contacts, setContacts]       = useState<{ id: string; kind: string; value: string; label: string | null; is_primary: boolean }[]>([]);
+  const [addContactOpen, setAddContactOpen] = useState(false);
+  const [cForm, setCForm]             = useState({ kind: 'phone', value: '', label: '', is_primary: false });
+  const [cSaving, setCSaving]         = useState(false);
 
   const load = useCallback(async () => {
     const [r1, r2] = await Promise.all([
@@ -7140,7 +7235,16 @@ function BranchSection() {
       fetch('/kviz/api/crm/branch/exceptions', { credentials: 'include' }),
     ]);
     const d = await r1.json();
-    if (d.branch) setBranch(d.branch as Record<string,unknown>);
+    if (d.branch) {
+      setBranch(d.branch as Record<string,unknown>);
+      setCityId(String((d.branch as Record<string,unknown>).city_id ?? ''));
+      // Load contacts for this branch
+      const bid = String((d.branch as Record<string,unknown>).id ?? '');
+      if (bid) {
+        const cr = await fetch(`/kviz/api/branches/${bid}/contacts`, { credentials: 'include' });
+        if (cr.ok) { const cd = await cr.json().catch(() => []); if (Array.isArray(cd)) setContacts(cd); }
+      }
+    }
     const rawHours: Record<string,unknown>[] = Array.isArray(d.hours) ? d.hours : [];
     setHours(Array.from({ length: 7 }, (_, i) => {
       const ex = rawHours.find(h => Number(h.weekday) === i + 1);
@@ -7151,7 +7255,10 @@ function BranchSection() {
     setFormKey(k => k + 1);
     try { const exData = await r2.json(); if (Array.isArray(exData)) setExceptions(exData as { day: string; is_open: boolean; note: string | null }[]); } catch {}
   }, []);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+    api('GET', '/api/settings/cities').then(({ ok, data }) => { if (ok && Array.isArray(data)) setCities(data); });
+  }, [load]);
 
   async function saveException() {
     if (!exDay || exSaving) return;
@@ -7179,8 +7286,16 @@ function BranchSection() {
     const fd = new FormData(e.currentTarget);
     const branchBody: Record<string, unknown> = {};
     // nullable fields
-    for (const k of ['name', 'legal_name', 'bin', 'country', 'city', 'address', 'phone', 'short_code', 'director_name', 'chief_accountant_name', 'work_hours']) {
+    for (const k of ['name', 'legal_name', 'bin', 'country', 'address', 'phone', 'short_code', 'director_name', 'chief_accountant_name', 'work_hours']) {
       branchBody[k] = fd.get(k) || null;
+    }
+    // city: from dropdown (city_id) or text input
+    if (cities.length > 0 && cityId) {
+      branchBody.city_id = cityId;
+      branchBody.city = cities.find(c => c.id === cityId)?.name ?? null;
+    } else {
+      branchBody.city = fd.get('city') as string || null;
+      branchBody.city_id = null;
     }
     // NOT NULL fields — only send if non-empty
     for (const k of ['timezone', 'currency', 'language']) {
@@ -7247,7 +7362,14 @@ function BranchSection() {
             </div>
             <div style={{ flex: 1, minWidth: 140 }}>
               <label style={S.label}>Город</label>
-              <input style={S.inp} name="city" defaultValue={sv('city', 'Астана')} />
+              {cities.length > 0 ? (
+                <select style={S.inp} value={cityId} onChange={e => setCityId(e.target.value)}>
+                  <option value="">— не выбран —</option>
+                  {cities.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              ) : (
+                <input style={S.inp} name="city" defaultValue={sv('city', 'Астана')} />
+              )}
             </div>
           </div>
           <div style={{ marginTop: 8 }}>
@@ -7356,6 +7478,71 @@ function BranchSection() {
                 <span style={{ color: ex.is_open ? 'var(--success,#16a34a)' : 'var(--danger,#ef4444)', minWidth: 68 }}>{ex.is_open ? 'Открыто' : 'Закрыто'}</span>
                 {ex.note && <span style={{ flex: 1, color: 'var(--text-2)' }}>{ex.note}</span>}
                 <button style={{ ...S.iconBtn, marginLeft: 'auto' }} title="Удалить" onClick={() => void deleteException(ex.day)}>✕</button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      {/* Контакты филиала */}
+      <div style={{ marginTop: 28, borderTop: '1px solid var(--border)', paddingTop: 20 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+          <div style={S.subTitle}>Контакты филиала</div>
+          <button style={{ ...S.iconBtn, fontSize: 20, padding: '2px 8px' }} title="Добавить контакт" onClick={() => setAddContactOpen(o => !o)}>+</button>
+        </div>
+        {addContactOpen && (
+          <div style={{ background: 'var(--surface-2,#f8fafc)', borderRadius: 8, padding: '12px 14px', marginBottom: 12, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+            <div>
+              <label style={{ ...S.label, fontSize: 11 }}>Тип</label>
+              <select style={{ ...S.inp, width: 130 }} value={cForm.kind} onChange={e => setCForm(f => ({ ...f, kind: e.target.value }))}>
+                {CONTACT_KINDS.map(k => <option key={k} value={k}>{CONTACT_KIND_LABELS[k]}</option>)}
+              </select>
+            </div>
+            <div>
+              <label style={{ ...S.label, fontSize: 11 }}>Значение *</label>
+              <input style={{ ...S.inp, width: 180 }} value={cForm.value} onChange={e => setCForm(f => ({ ...f, value: e.target.value }))} placeholder={cForm.kind === 'phone' ? '7XXXXXXXXXX' : ''} />
+            </div>
+            <div>
+              <label style={{ ...S.label, fontSize: 11 }}>Подпись</label>
+              <input style={{ ...S.inp, width: 140 }} value={cForm.label} onChange={e => setCForm(f => ({ ...f, label: e.target.value }))} placeholder="Основной / Запись" />
+            </div>
+            <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, flexShrink: 0, paddingBottom: 2 }}>
+              <input type="checkbox" checked={cForm.is_primary} onChange={e => setCForm(f => ({ ...f, is_primary: e.target.checked }))} />
+              Основной
+            </label>
+            <button style={{ ...S.saveBtn, minWidth: 90 }} disabled={cSaving || !cForm.value.trim()} type="button" onClick={async () => {
+              const bid = String(branch.id ?? '');
+              if (!bid) return;
+              setCSaving(true);
+              const r = await fetch(`/kviz/api/branches/${bid}/contacts`, {
+                method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ kind: cForm.kind, value: cForm.value.trim(), label: cForm.label.trim() || null, is_primary: cForm.is_primary }),
+              });
+              setCSaving(false);
+              const d = await r.json().catch(() => ({})) as { error?: string };
+              if (!r.ok) { toast.error(d.error || 'Ошибка'); return; }
+              toast.success('Контакт добавлен');
+              setCForm({ kind: 'phone', value: '', label: '', is_primary: false });
+              setAddContactOpen(false);
+              await load();
+            }}>{cSaving ? '…' : 'Добавить'}</button>
+          </div>
+        )}
+        {contacts.length === 0 ? (
+          <div style={{ color: 'var(--text-3)', fontSize: 13 }}>Контактов не добавлено</div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {contacts.map(c => (
+              <div key={c.id} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '7px 12px', background: 'var(--surface-2,#f8fafc)', borderRadius: 8, fontSize: 13, flexWrap: 'wrap' }}>
+                <span style={{ fontWeight: 700, minWidth: 90, color: 'var(--primary)' }}>{CONTACT_KIND_LABELS[c.kind] ?? c.kind}</span>
+                <span style={{ flex: 1 }}>{c.value}</span>
+                {c.label && <span style={{ color: 'var(--text-2)' }}>{c.label}</span>}
+                {c.is_primary && <span style={{ ...S.badge, background: 'var(--primary-soft)', color: 'var(--primary)' }}>Основной</span>}
+                <button style={{ ...S.iconBtn, marginLeft: 'auto' }} title="Удалить" onClick={async () => {
+                  if (!await showConfirm(`Удалить ${CONTACT_KIND_LABELS[c.kind] ?? c.kind}: ${c.value}?`)) return;
+                  const bid = String(branch.id ?? '');
+                  await fetch(`/kviz/api/branches/${bid}/contacts/${c.id}`, { method: 'DELETE', credentials: 'include' });
+                  await load();
+                }}>✕</button>
               </div>
             ))}
           </div>

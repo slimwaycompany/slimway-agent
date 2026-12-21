@@ -86,6 +86,24 @@
 
 ## Сделано
 
+### 21.12.2026 · ТЗ 176 · Склад: межфилиальное перемещение, статус «В пути», приёмка
+
+**`kviz/client/src/pages/crm/SkladPage.tsx`:**
+- Тип `SkladDoc` расширен полями `from_branch_name/from_wh_name/to_branch_name/to_wh_name`.
+- `in_transit` добавлен в `STATUS_LABEL` («В пути»); `branch_transfer` убран из разделов (старые записи через `KIND_LABEL` по-прежнему отображаются).
+- `Journal` и `DocForm` получают `allWarehouses` (все склады сети); выпадающие списки Откуда/Куда для `transfer` используют `allWarehouses`.
+- В журнале: колонки «Откуда»/«Куда» для перемещений; синяя подсветка `in_transit`; кнопка «Принять» для входящих «В пути».
+- В форме документа: кнопка «Принять перемещение» для `in_transit transfer`; `isReadOnly` при `in_transit`.
+- `SkladPage`: стейт `allWarehouses`, загрузка `/api/sklad/warehouses?all=1`.
+
+**`src/http/sklad.ts`:**
+- `GET /kviz/api/sklad/docs` (kind=transfer, SQL-176): широкий запрос включает входящие перемещения (`OR warehouse_to_id IN (...)` по складам текущего филиала); обогащение `from/to branch_name + wh_name`.
+- `POST /kviz/api/sklad/docs/:id/accept`: guard SQL-176, право `sklad.transfer edit/admin`, validate in_transit+kind=transfer, verify warehouse_to_id.branch_id, rpc `sklad_accept`, notify sender.
+
+**`public/shell-app.js`:** убран пункт «Межфилиальное» из меню Склада.
+
+**Требует SQL-176** (`sklad_docs.status` + `in_transit`, `sklad_post`, `sklad_accept`, `sklad_mark_deleted`).
+
 ### 19.12.2026 · ТЗ 168 · Серверный эндпоинт печати документов склада
 
 **`src/http/sklad.ts`:** новый `GET /kviz/api/sklad/docs/:id/print` — загружает документ с `crm_products(name,unit)`, читает имена складов из `sklad_warehouses`, строит HTML `items_table`; для `transfer` и `writeoff` формирует `vars` и вызывает `renderDoc('transfer'/'writeoff_act', vars)`; ответ `text/html`. Импорт `renderDoc` из `./docs`.
@@ -186,6 +204,7 @@
 
 ## Следующее
 - **19.12.2026 — список Сергея (43 пункта), записано, ТЗ не собирать до «собирай».** План и ответы: `docs/plan-2026-12-19-tz.md`.
+  - **Ответы Сергея 19.12:** межфилиальное перемещение с приёмкой «В пути» → «Принять» (ТЗ 176).
   - п.39 во всех документах Склада: поступление/списание/переоценка — дата, город, филиал, склад; перемещение — город/филиал/склад → город/филиал/склад (закрывает межфилиальное); в списке перемещений колонки «Откуда»/«Куда» для фильтра; уполномоченный видит свои или все по охвату. п.40 убрать пункт «Межфилиальное перемещение» из меню Склада → ТЗ 176.
 - **SQL-156 (Сергей, до деплоя ТЗ 156):** `sklad_warehouses` — добавить `is_deleted bool default false`, `deleted_at timestamptz`, `deleted_by text`; расширить check `kind` добавив `repair|temp|other`; убрать `surplus` из check `sklad_docs.kind`; обновить `crm_checkout` RPC на `kind='sale'` вместо `code='0090'`; конвертировать старые surplus-документы в receipt.
 - **16.12.2026 — Сергей, план ТЗ 154–168, полностью в `docs/plan-2026-12-16-tz.md`.**

@@ -29,7 +29,7 @@ import { buildDocsRouter } from './docs';
 import { getBuildInfo, getStartedAt } from '../core/serverBoots';
 import { buildImportantRouter, invalidateImportantCache } from './important';
 import { almatyNow } from '../core/almatyNow';
-import { getActiveBranchId, getAllowedBranches, FIRST_BRANCH_ID } from '../core/branch';
+import { getActiveBranchId, getAllowedBranches, FIRST_BRANCH_ID, checkSql176 } from '../core/branch';
 import { checkSql167Available, invalidateUserCache } from './auth';
 
 const CLIENT_DIST = path.resolve(process.cwd(), 'kviz', 'client', 'dist');
@@ -836,11 +836,17 @@ function buildRouter(): Router {
     if (session.role !== 'admin' && !can(session, 'settings.branches', 'view')) {
       res.status(403).json({ error: 'Нет доступа' }); return;
     }
-    const { data, error } = await (supabase.from('crm_branches') as any)
-      .select('id, short_code, name, city, address, sort, is_active, timezone')
-      .order('sort');
+    const sql176 = await checkSql176();
+    const sel = sql176
+      ? 'id, short_code, name, city, city_id, address, sort, is_active, timezone, crm_cities!city_id(id,name)'
+      : 'id, short_code, name, city, address, sort, is_active, timezone';
+    const { data, error } = await (supabase.from('crm_branches') as any).select(sel).order('sort');
     if (error) { res.status(500).json({ error: error.message }); return; }
-    res.json(data || []);
+    const rows = (data || []).map((b: any) => {
+      const { crm_cities, ...rest } = b;
+      return { ...rest, city_name: crm_cities?.name ?? b.city ?? null };
+    });
+    res.json(rows);
   });
 
   // PATCH /kviz/api/branches/:id — update is_active, sort, name, city, address
@@ -857,6 +863,11 @@ function buildRouter(): Router {
     if (b.city !== undefined) upd.city = b.city;
     if (b.address !== undefined) upd.address = b.address;
     if (b.sort !== undefined) upd.sort = Number(b.sort);
+    if (b.city_id !== undefined && await checkSql176()) {
+      upd.city_id = b.city_id || null;
+      // If city name provided, keep city text in sync for legacy code
+      if (b.city_name) upd.city = String(b.city_name);
+    }
     if (!Object.keys(upd).length) { res.status(400).json({ error: 'Нет полей для обновления' }); return; }
     const { data, error } = await (supabase.from('crm_branches') as any)
       .update(upd).eq('id', req.params.id).select().single();
@@ -877,6 +888,7 @@ function buildRouter(): Router {
     const city       = b.city ? String(b.city).trim() : null;
     const address    = b.address ? String(b.address).trim() : null;
     const source_branch_id = String(b.source_branch_id ?? FIRST_BRANCH_ID);
+    const city_id    = (b.city_id && await checkSql176()) ? String(b.city_id) : null;
     const copy = {
       plans:    b.copy_plans    !== false,
       payments: b.copy_payments !== false,
@@ -900,8 +912,10 @@ function buildRouter(): Router {
       const timezone = (srcBranch as any)?.timezone ?? 'Asia/Yekaterinburg';
 
       // 2. Create the branch
+      const branchInsert: Record<string, unknown> = { short_code, name, city, address, timezone, is_active: true, sort: 100 };
+      if (city_id) branchInsert.city_id = city_id;
       const { data: branch, error: brErr } = await (supabase.from('crm_branches') as any)
-        .insert({ short_code, name, city, address, timezone, is_active: true, sort: 100 })
+        .insert(branchInsert)
         .select('id').single();
       if (brErr) { res.status(500).json({ error: `Создание филиала: ${brErr.message}` }); return; }
       const branchId: string = (branch as any).id;
@@ -934,23 +948,36 @@ function buildRouter(): Router {
         }
       }
 
-      // 5. Copy plans + plan_items
+      // 5. Add crm_plan_branches rows for all existing shared plans (SQL-176+), or legacy copy
       if (copy.plans) {
-        const { data: srcPlans } = await supabase.from('crm_plans')
-          .select('id,kind,name,description,price,is_promo,is_free_booking,validity_days,extra_days,freeze_days,guest_visits,auto_activate_days,max_deferred_start_days,is_active,sort,allowed_weekdays,time_from,time_to')
-          .eq('branch_id', source_branch_id).eq('is_system', false).eq('is_active', true);
-        for (const sp of ((srcPlans ?? []) as any[])) {
-          const { id: oldId, ...planFields } = sp as any;
-          const { data: np } = await supabase.from('crm_plans').insert({ ...planFields, branch_id: branchId }).select('id').single();
-          if (!np) continue;
-          const newPlanId: string = (np as any).id;
-          created.push(`crm_plans:${newPlanId}`);
-          const { data: srcItems } = await supabase.from('crm_plan_items')
-            .select('device_type_code,device_type_codes,phase,sessions,is_unlimited,daily_limit,sort').eq('plan_id', oldId);
-          if ((srcItems ?? []).length) {
-            await supabase.from('crm_plan_items').insert(
-              (srcItems as any[]).map((it: any) => ({ ...it, plan_id: newPlanId }))
+        const sql176 = await checkSql176();
+        if (sql176) {
+          // Post-SQL-176: plans are shared; just add crm_plan_branches rows for this branch
+          const { data: srcPlans } = await supabase.from('crm_plans')
+            .select('id,price,is_active,sort').eq('branch_id', source_branch_id).eq('is_system', false);
+          if ((srcPlans ?? []).length) {
+            await (supabase.from('crm_plan_branches') as any).insert(
+              (srcPlans as any[]).map((p: any) => ({ plan_id: p.id, branch_id: branchId, price: null, is_active: true, sort: p.sort ?? 0 }))
             );
+          }
+        } else {
+          // Legacy: copy plans + plan_items
+          const { data: srcPlans } = await supabase.from('crm_plans')
+            .select('id,kind,name,description,price,is_promo,is_free_booking,validity_days,extra_days,freeze_days,guest_visits,auto_activate_days,max_deferred_start_days,is_active,sort,allowed_weekdays,time_from,time_to')
+            .eq('branch_id', source_branch_id).eq('is_system', false).eq('is_active', true);
+          for (const sp of ((srcPlans ?? []) as any[])) {
+            const { id: oldId, ...planFields } = sp as any;
+            const { data: np } = await supabase.from('crm_plans').insert({ ...planFields, branch_id: branchId }).select('id').single();
+            if (!np) continue;
+            const newPlanId: string = (np as any).id;
+            created.push(`crm_plans:${newPlanId}`);
+            const { data: srcItems } = await supabase.from('crm_plan_items')
+              .select('device_type_code,device_type_codes,phase,sessions,is_unlimited,daily_limit,sort').eq('plan_id', oldId);
+            if ((srcItems ?? []).length) {
+              await supabase.from('crm_plan_items').insert(
+                (srcItems as any[]).map((it: any) => ({ ...it, plan_id: newPlanId }))
+              );
+            }
           }
         }
       }
@@ -988,6 +1015,111 @@ function buildRouter(): Router {
 
       res.json({ ok: true, branch_id: branchId, created });
     } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Branch contacts CRUD ──────────────────────────────────────────────────────
+
+  const CONTACT_KINDS = new Set(['phone','whatsapp','telegram','instagram','tiktok','site','2gis','email','other']);
+
+  function validateContact(kind: string, value: string): string | null {
+    if (!CONTACT_KINDS.has(kind)) return `Неизвестный тип контакта: ${kind}`;
+    const v = value.trim();
+    if (!v) return 'Значение не может быть пустым';
+    if (kind === 'phone' || kind === 'whatsapp') {
+      if (!/^7\d{10}$/.test(v)) return 'Телефон/WhatsApp: 11 цифр, начинается с 7 (напр. 77001234567)';
+    }
+    return null;
+  }
+
+  router.get('/kviz/api/branches/:id/contacts', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin' && !can(session, 'settings.branches', 'view')) {
+      res.status(403).json({ error: 'Нет доступа' }); return;
+    }
+    if (!await checkSql176()) { res.json([]); return; }
+    const { data, error } = await (supabase.from('crm_branch_contacts') as any)
+      .select('id,kind,value,label,is_primary,sort').eq('branch_id', req.params.id).order('sort').order('id');
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    res.json(data || []);
+  });
+
+  router.post('/kviz/api/branches/:id/contacts', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin' && !can(session, 'settings.branches', 'edit')) {
+      res.status(403).json({ error: 'Нет доступа' }); return;
+    }
+    if (!await checkSql176()) { res.status(503).json({ error: 'Не выполнен SQL-176' }); return; }
+    const b = req.body as Record<string, unknown>;
+    const kind = String(b.kind ?? '');
+    const value = String(b.value ?? '').trim();
+    const err = validateContact(kind, value);
+    if (err) { res.status(400).json({ error: err }); return; }
+    const is_primary = Boolean(b.is_primary);
+    // If setting as primary, unset others of same kind
+    if (is_primary) {
+      await (supabase.from('crm_branch_contacts') as any)
+        .update({ is_primary: false }).eq('branch_id', req.params.id).eq('kind', kind);
+    }
+    const { data: last } = await (supabase.from('crm_branch_contacts') as any)
+      .select('sort').eq('branch_id', req.params.id).order('sort', { ascending: false }).limit(1).maybeSingle();
+    const sort = Number((last as any)?.sort ?? 0) + 10;
+    const { data, error } = await (supabase.from('crm_branch_contacts') as any)
+      .insert({ branch_id: req.params.id, kind, value, label: b.label ? String(b.label).trim() : null, is_primary, sort }).select().single();
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    res.json(data);
+  });
+
+  router.patch('/kviz/api/branches/:id/contacts/:cid', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin' && !can(session, 'settings.branches', 'edit')) {
+      res.status(403).json({ error: 'Нет доступа' }); return;
+    }
+    if (!await checkSql176()) { res.status(503).json({ error: 'Не выполнен SQL-176' }); return; }
+    const b = req.body as Record<string, unknown>;
+    const upd: Record<string, unknown> = {};
+    if (b.value !== undefined) {
+      const kind = b.kind ? String(b.kind) : undefined;
+      if (kind) {
+        const err = validateContact(kind, String(b.value));
+        if (err) { res.status(400).json({ error: err }); return; }
+        upd.value = String(b.value).trim();
+        upd.kind = kind;
+      } else upd.value = String(b.value).trim();
+    }
+    if (b.label !== undefined) upd.label = b.label ? String(b.label).trim() : null;
+    if (b.sort !== undefined) upd.sort = Number(b.sort);
+    if (b.is_primary !== undefined) {
+      upd.is_primary = Boolean(b.is_primary);
+      if (upd.is_primary) {
+        // Load kind if not in body
+        const { data: row } = await (supabase.from('crm_branch_contacts') as any)
+          .select('kind').eq('id', req.params.cid).maybeSingle();
+        const k = (row as any)?.kind ?? upd.kind;
+        if (k) await (supabase.from('crm_branch_contacts') as any)
+          .update({ is_primary: false }).eq('branch_id', req.params.id).eq('kind', k).neq('id', req.params.cid);
+      }
+    }
+    if (!Object.keys(upd).length) { res.status(400).json({ error: 'Нет полей для обновления' }); return; }
+    const { data, error } = await (supabase.from('crm_branch_contacts') as any)
+      .update(upd).eq('id', req.params.cid).eq('branch_id', req.params.id).select().single();
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    res.json(data);
+  });
+
+  router.delete('/kviz/api/branches/:id/contacts/:cid', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin' && !can(session, 'settings.branches', 'edit')) {
+      res.status(403).json({ error: 'Нет доступа' }); return;
+    }
+    if (!await checkSql176()) { res.status(503).json({ error: 'Не выполнен SQL-176' }); return; }
+    const { error } = await (supabase.from('crm_branch_contacts') as any)
+      .delete().eq('id', req.params.cid).eq('branch_id', req.params.id);
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    res.json({ ok: true });
   });
 
   // Public share client page — serves SPA, no auth required

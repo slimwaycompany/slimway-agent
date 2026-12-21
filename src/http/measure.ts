@@ -5,7 +5,7 @@ import { getSession, getSessionWithPerms, requirePerm } from './auth';
 import { tvNotify } from './tv';
 import { addClientNote, paginateGet, rawGet, FITBASE_PAGE_SIZE } from './fitbase';
 import { fetchAll } from './metrics';
-import { FIRST_BRANCH_ID } from '../core/branch';
+import { FIRST_BRANCH_ID, getActiveBranchId, checkSql176 } from '../core/branch';
 
 const CIRC_FIELDS = ['neck','chest','arm_l','arm_r','waist','belly','glutes','thigh_l','thigh_r','shin_l','shin_r'] as const;
 
@@ -443,7 +443,6 @@ export function buildMeasureRouter(): Router {
           .select('id, full_name, phone, fitbase_client_id')
           .or(`full_name.ilike.%${q}%${crmPhoneFilter}`)
           .eq('is_deleted', false)
-          .eq('branch_id', BRANCH_ID_M)
           .limit(10),
       ]);
 
@@ -637,7 +636,7 @@ export function buildMeasureRouter(): Router {
   r.post('/kviz/api/measure/measurements', async (req, res) => {
     const body = req.body as Record<string, unknown>;
     const client_id  = String(body.client_id  || '').trim();
-    const session    = getSession(req);
+    const session    = await getSessionWithPerms(req);
     const consultant = session?.display_name || '';
     const measured_at = String(body.measured_at || '').trim();
 
@@ -653,8 +652,11 @@ export function buildMeasureRouter(): Router {
     const { data: client } = await supabase.from('body_clients').select('id, fitbase_client_id').eq('id', client_id).single();
     if (!client) { res.status(404).json({ error: 'Клиент не найден' }); return; }
 
+    const sql176 = await checkSql176();
+    const branchId = session ? getActiveBranchId(session) : FIRST_BRANCH_ID;
+    const extraFields = sql176 ? { branch_id: branchId } : {};
     const { data: m, error } = await supabase.from('body_measurements')
-      .insert({ client_id, consultant, measured_at, ...val.data })
+      .insert({ client_id, consultant, measured_at, ...val.data, ...extraFields })
       .select('*').single();
     if (error) { res.status(500).json({ error: error.message }); return; }
 

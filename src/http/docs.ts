@@ -3,7 +3,7 @@ import path from 'path';
 import { Router } from 'express';
 import { supabase } from '../db/supabase';
 import { getSession, getSessionWithPerms } from './auth';
-import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
+import { getActiveBranchId, FIRST_BRANCH_ID, checkSql176 } from '../core/branch';
 import { fillXlsxTemplate, xlsxToPrintHtml, amountInWords } from '../lib/xlsxTemplate';
 
 const DOCS_DIR   = path.resolve(process.cwd(), 'templates', 'docs');
@@ -243,6 +243,7 @@ async function buildVars(clientId?: string, saleId?: string, branchId: string = 
     contract_legal_name: '', contract_legal_bin: '',
     branch_address: '', branch_hours: '',
     paid_amount: '', debt_amount: '', pay_mode_label: '', installments_table: '',
+    branch_phone: '', branch_whatsapp: '', branch_instagram: '', branch_contacts: '',
   };
 
   const { data: branchRaw } = await supabase.from('crm_branches')
@@ -253,6 +254,22 @@ async function buildVars(clientId?: string, saleId?: string, branchId: string = 
     v.contract_legal_bin  = htmlEsc(String(b.bin ?? ''));
     v.branch_address      = htmlEsc(`г. ${b.city ?? ''}, ${b.address ?? ''}`);
     v.branch_hours        = htmlEsc(String(b.work_hours ?? ''));
+  }
+  if (await checkSql176()) {
+    const { data: contacts } = await (supabase.from('crm_branch_contacts') as any)
+      .select('kind,value,label').eq('branch_id', branchId).order('sort').order('created_at');
+    if (contacts) {
+      const rows = contacts as Row[];
+      const byKind = (k: string) => rows.filter(c => c.kind === k).map(c => String(c.value ?? '')).filter(Boolean);
+      v.branch_phone     = byKind('phone')[0] ?? '';
+      v.branch_whatsapp  = byKind('whatsapp')[0] ?? '';
+      v.branch_instagram = byKind('instagram')[0] ?? '';
+      v.branch_contacts  = rows.map(c => {
+        const lbl = String(c.label ?? c.kind ?? '');
+        const val = String(c.value ?? '');
+        return lbl ? `${lbl}: ${val}` : val;
+      }).join('; ');
+    }
   }
 
   if (clientId) {
@@ -337,6 +354,8 @@ function sampleVars(branch: Row | null): Record<string,string> {
     contract_legal_bin:  htmlEsc(String(b.bin ?? '260240005545')),
     branch_address:      htmlEsc(`г. ${b.city ?? 'Астана'}, ${b.address ?? 'ул. Байтурсынова, 2'}`),
     branch_hours:        htmlEsc(String(b.work_hours ?? 'ПН-СБ 08:00-22:00, ВС выходной')),
+    branch_phone: '+7 700 000 00 00', branch_whatsapp: '+7 700 000 00 00',
+    branch_instagram: '@slimway', branch_contacts: 'Телефон: +7 700 000 00 00',
     paid_amount: '10 000 ₸', debt_amount: '35 000 ₸', pay_mode_label: 'Предоплата',
     installments_table: '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr><th style="border:1px solid #000;padding:3px 6px">№</th><th style="border:1px solid #000;padding:3px 6px">Дата</th><th style="border:1px solid #000;padding:3px 6px">Сумма</th><th style="border:1px solid #000;padding:3px 6px">Статус</th></tr></thead><tbody><tr><td style="border:1px solid #000;padding:3px 6px;text-align:center">1</td><td style="border:1px solid #000;padding:3px 6px">01.02.2027</td><td style="border:1px solid #000;padding:3px 6px;text-align:right">11 667 ₸</td><td style="border:1px solid #000;padding:3px 6px">Оплачен</td></tr></tbody></table>',
     // Sheet form samples

@@ -1990,7 +1990,6 @@
       { label: 'Перемещение',     path: '/kviz/crm/sklad/transfer',        perm: 'sklad.main' },
       { label: 'Списание',        path: '/kviz/crm/sklad/writeoff',        perm: 'sklad.main' },
       { label: 'Переоценка',      path: '/kviz/crm/sklad/reprice',         perm: 'sklad.main' },
-      { label: 'Межфилиальное',   path: '/kviz/crm/sklad/branch_transfer', perm: 'sklad.main' },
     ];
     var MEASURE_ITEMS = [
       { label: 'Новый замер',     path: '/kviz/measure/new',           perm: 'measure' },

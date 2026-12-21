@@ -1,4 +1,14 @@
 import type { ExtendedSession } from '../http/auth';
+import { supabase } from '../db/supabase';
+
+let _sql176: boolean | null = null;
+/** Returns true once SQL-176 has been run (crm_branch_contacts table exists). */
+export async function checkSql176(): Promise<boolean> {
+  if (_sql176 !== null) return _sql176;
+  const { error } = await (supabase.from('crm_branch_contacts') as any).select('id').limit(1);
+  _sql176 = !(error && String(error.message ?? '').includes('42P01'));
+  return _sql176;
+}
 
 export const FIRST_BRANCH_ID = '00000000-0000-0000-0000-000000000001';
 

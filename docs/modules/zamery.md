@@ -43,6 +43,17 @@
 - **Не сделано в задаче 34**: InBodyDialog full-screen на мобиле; bottom-sheet панель зоны в ClientPage — отложено.
 
 ## Сделано
+
+### 21.12.2026 · ТЗ 176 · Замеры по всей сети филиалов
+
+**`src/http/measure.ts`:** в `GET /measure/clients` (CRM-поиск) убран фильтр `.eq('branch_id', BRANCH_ID_M)` — поиск идёт по всем клиентам CRM. При `POST /measure/new` используется `getSessionWithPerms`; `branch_id` активного сотрудника (`getActiveBranchId`) добавляется в `body_measurements` если SQL-176 уже выполнен (guard `checkSql176()`).
+
+**`src/http/inbody.ts`:** в upsert QR-данных добавляется `branch_id = FIRST_BRANCH_ID` (Астана, т.к. аппарат физически там) при SQL-176 (`checkSql176()` guard).
+
+**Константа `BRANCH_ID_M`** оставлена только для hardware-привязанного кода InBody (комментарий `ASTANA-ONLY`).
+
+**Требует SQL-176** (колонки `branch_id` в `body_measurements` и `inbody_tests`).
+
 ### 17.12.2026 · ТЗ 159 · QR InBody: пол/возраст/рост + карточка CRM; исправлен график InBody
 
 - **`src/core/inbodyQr.ts`** (новый): `parseInBodyMeta(raw)` — серверный парсер поля `IBData=` из QR InBody 270: высота (data[0:4]/10), возраст (data[4:7]), пол (data[8]='M'→male). Возвращает `null` если значения вне диапазона.

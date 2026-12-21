@@ -3,6 +3,7 @@ import { supabase } from '../db/supabase';
 import { getSession } from './auth';
 import { recalcStudioResultForClient } from './measure';
 import { parseInBodyMeta } from '../core/inbodyQr';
+import { FIRST_BRANCH_ID, checkSql176 } from '../core/branch';
 
 supabase.from('inbody_tests').select('id').limit(0)
   .then(({ error }) => error
@@ -168,8 +169,10 @@ export function buildInbodyRouter(): Router {
         },
       };
 
+      const sql176 = await checkSql176();
+      const upsertRow = sql176 ? { ...row, branch_id: FIRST_BRANCH_ID } : row;
       const { data, error } = await supabase.from('inbody_tests')
-        .upsert(row, { onConflict: 'inbody_id,tested_at', ignoreDuplicates: false })
+        .upsert(upsertRow, { onConflict: 'inbody_id,tested_at', ignoreDuplicates: false })
         .select('id, tested_at, bfm, pbf, smm, weight').single();
       if (error) { res.status(500).json({ error: error.message }); return; }
 

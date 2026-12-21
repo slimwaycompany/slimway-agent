@@ -10,24 +10,23 @@ import { repriceActHtml } from '../../lib/print/repriceActHtml';
 
 type Warehouse = { id: string; code: string; kind: string; name: string; sort: number; label: string };
 type Product = { id: string; name: string; barcode: string | null; nomenclature: string | null; unit: string | null; retail_price: number | null; purchase_price: number | null };
-type SkladDoc = { id: string; kind: string; number: string; doc_date: string; status: string; comment: string | null; wh_id?: string; wh_from_id?: string; wh_to_id?: string; supplier_id?: string };
+type SkladDoc = { id: string; kind: string; number: string; doc_date: string; status: string; comment: string | null; wh_id?: string; wh_from_id?: string; wh_to_id?: string; supplier_id?: string; from_branch_name?: string | null; from_wh_name?: string | null; to_branch_name?: string | null; to_wh_name?: string | null };
 type DocLine = { id?: string; product_id: string; product_name?: string; qty: number; price_in?: number | null; price_out?: number | null; price_new?: number | null; unit?: string };
 
 const KIND_LABEL: Record<string, string> = {
   receipt: 'Поступление', transfer: 'Перемещение',
-  writeoff: 'Списание', reprice: 'Переоценка', branch_transfer: 'Межфилиальное',
+  writeoff: 'Списание', reprice: 'Переоценка',
 };
 const KIND_PREFIX: Record<string, string> = {
-  receipt: 'ПС', transfer: 'ПМ', writeoff: 'СП', reprice: 'ПЦ', branch_transfer: 'МФ',
+  receipt: 'ПС', transfer: 'ПМ', writeoff: 'СП', reprice: 'ПЦ',
 };
-const STATUS_LABEL: Record<string, string> = { draft: 'Черновик', posted: 'Проведён', deleted: 'Помечен на удаление' };
+const STATUS_LABEL: Record<string, string> = { draft: 'Черновик', posted: 'Проведён', in_transit: 'В пути', deleted: 'Помечен на удаление' };
 
 const SECTIONS = [
   { key: 'receipt', label: 'Поступление' },
   { key: 'transfer', label: 'Перемещение' },
   { key: 'writeoff', label: 'Списание' },
   { key: 'reprice', label: 'Переоценка' },
-  { key: 'branch_transfer', label: 'Межфилиальное', stub: true },
 ];
 
 function yekMonth(): [string, string] {
@@ -104,8 +103,8 @@ function buildPrintHtml(full: FullDoc, kind: string, warehouses: Warehouse[]): s
   throw new Error('Печать недоступна для этого типа документа');
 }
 
-function Journal({ kind, warehouses, canPost, canDelete, onNew }: {
-  kind: string; warehouses: Warehouse[]; canPost: boolean; canDelete: boolean;
+function Journal({ kind, warehouses, allWarehouses, canPost, canDelete, onNew }: {
+  kind: string; warehouses: Warehouse[]; allWarehouses: Warehouse[]; canPost: boolean; canDelete: boolean;
   onNew: () => void;
 }) {
   const [from, to] = yekMonth();
@@ -157,6 +156,7 @@ function Journal({ kind, warehouses, canPost, canDelete, onNew }: {
         docId={openDoc || undefined}
         kind={kind}
         warehouses={warehouses}
+        allWarehouses={allWarehouses}
         canPost={canPost}
         canDelete={canDelete}
         onClose={() => { setOpenDoc(null); load(); }}
@@ -181,6 +181,7 @@ function Journal({ kind, warehouses, canPost, canDelete, onNew }: {
             <option value="">Все статусы</option>
             <option value="draft">Черновик</option>
             <option value="posted">Проведён</option>
+            {kind === 'transfer' && <option value="in_transit">В пути</option>}
             <option value="deleted">Помечен</option>
           </select>
           <input placeholder="Автор" value={filterAuthor} onChange={e => setFilterAuthor(e.target.value)} style={{ ...inp, width: 120 }} />
@@ -200,36 +201,58 @@ function Journal({ kind, warehouses, canPost, canDelete, onNew }: {
             <tr style={{ background: 'var(--surface)', borderBottom: '1px solid var(--border)' }}>
               <th style={th}>Номер</th>
               <th style={th}>Дата</th>
-              <th style={th}>Склад</th>
+              <th style={th}>{kind === 'transfer' ? 'Откуда' : 'Склад'}</th>
+              {kind === 'transfer' && <th style={th}>Куда</th>}
               <th style={th}>Комментарий</th>
               <th style={th}>Статус</th>
-              {canPrintKind && <th style={th}></th>}
+              <th style={th}></th>
             </tr>
           </thead>
           <tbody>
-            {docs.map(d => (
-              <tr key={d.id} onClick={() => setOpenDoc(d.id)} style={{ cursor: 'pointer', borderBottom: '1px solid var(--border)', opacity: d.status === 'deleted' ? 0.5 : 1 }}>
-                <td style={{ ...td, fontWeight: 600, textDecoration: d.status === 'deleted' ? 'line-through' : 'none' }}>{d.number}</td>
-                <td style={td}>{d.doc_date}</td>
-                <td style={td}>{d.wh_from_id ? `${whLabel(d.wh_from_id)} → ${whLabel(d.wh_to_id)}` : whLabel(d.wh_id)}</td>
-                <td style={td}>{d.comment ?? '—'}</td>
-                <td style={td}>
-                  <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 6px', borderRadius: 4,
-                    background: d.status === 'posted' ? '#D1FAE5' : d.status === 'deleted' ? '#F3F4F6' : '#FEF3C7',
-                    color: d.status === 'posted' ? '#065F46' : d.status === 'deleted' ? '#6B7280' : '#92400E' }}>
-                    {STATUS_LABEL[d.status] ?? d.status}
-                  </span>
-                </td>
-                {canPrintKind && (
+            {docs.map(d => {
+              const statusColor = d.status === 'posted' ? { bg: '#D1FAE5', fg: '#065F46' }
+                : d.status === 'in_transit' ? { bg: '#DBEAFE', fg: '#1E40AF' }
+                : d.status === 'deleted' ? { bg: '#F3F4F6', fg: '#6B7280' }
+                : { bg: '#FEF3C7', fg: '#92400E' };
+              const fromLabel = d.from_branch_name
+                ? `${d.from_branch_name} · ${d.from_wh_name ?? ''}`
+                : (d.wh_from_id ? whLabel(d.wh_from_id) : whLabel(d.wh_id));
+              const toLabel = d.to_branch_name
+                ? `${d.to_branch_name} · ${d.to_wh_name ?? ''}`
+                : (d.wh_to_id ? whLabel(d.wh_to_id) : '—');
+              return (
+                <tr key={d.id} onClick={() => setOpenDoc(d.id)} style={{ cursor: 'pointer', borderBottom: '1px solid var(--border)', opacity: d.status === 'deleted' ? 0.5 : 1 }}>
+                  <td style={{ ...td, fontWeight: 600, textDecoration: d.status === 'deleted' ? 'line-through' : 'none' }}>{d.number}</td>
+                  <td style={td}>{d.doc_date}</td>
+                  <td style={td}>{fromLabel}</td>
+                  {kind === 'transfer' && <td style={td}>{toLabel}</td>}
+                  <td style={td}>{d.comment ?? '—'}</td>
                   <td style={td}>
-                    <button onClick={e => printDoc(d.id, e)}
-                      style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 14, color: 'var(--text-2)', padding: '2px 4px', title: 'Печать' }}>🖨️</button>
+                    <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 6px', borderRadius: 4,
+                      background: statusColor.bg, color: statusColor.fg }}>
+                      {STATUS_LABEL[d.status] ?? d.status}
+                    </span>
                   </td>
-                )}
-              </tr>
-            ))}
+                  <td style={td} onClick={e => e.stopPropagation()}>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      {d.status === 'in_transit' && canPost && (
+                        <button onClick={async () => {
+                          const r = await apiPost(`/api/sklad/docs/${d.id}/accept`, {});
+                          if (r?.error) toast.error(r.error);
+                          else { toast.success('Принято'); load(); }
+                        }} style={{ ...btnPrimary, padding: '2px 8px', fontSize: 12 }}>Принять</button>
+                      )}
+                      {canPrintKind && (
+                        <button onClick={e => printDoc(d.id, e)}
+                          style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 14, color: 'var(--text-2)', padding: '2px 4px' }}>🖨️</button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
             {!docs.length && !loading && (
-              <tr><td colSpan={5} style={{ padding: '24px 0', textAlign: 'center', color: 'var(--text-2)' }}>Документов нет</td></tr>
+              <tr><td colSpan={kind === 'transfer' ? 7 : 6} style={{ padding: '24px 0', textAlign: 'center', color: 'var(--text-2)' }}>Документов нет</td></tr>
             )}
           </tbody>
         </table>
@@ -249,8 +272,8 @@ function Journal({ kind, warehouses, canPost, canDelete, onNew }: {
 
 // ── Document form ─────────────────────────────────────────────────────────────
 
-function DocForm({ docId, kind, warehouses, canPost, canDelete, onClose }: {
-  docId?: string; kind: string; warehouses: Warehouse[]; canPost: boolean; canDelete: boolean;
+function DocForm({ docId, kind, warehouses, allWarehouses, canPost, canDelete, onClose }: {
+  docId?: string; kind: string; warehouses: Warehouse[]; allWarehouses: Warehouse[]; canPost: boolean; canDelete: boolean;
   onClose: () => void;
 }) {
   const { printHtml, iframe: printIframe } = usePrintDoc();
@@ -292,7 +315,7 @@ function DocForm({ docId, kind, warehouses, canPost, canDelete, onClose }: {
     }
   }, [docId]);
 
-  const isReadOnly = doc.status === 'posted' || doc.status === 'deleted';
+  const isReadOnly = doc.status === 'posted' || doc.status === 'deleted' || doc.status === 'in_transit';
 
   async function save(andPost = false, andClose = false) {
     setErr('');
@@ -400,15 +423,15 @@ function DocForm({ docId, kind, warehouses, canPost, canDelete, onClose }: {
         </>)}
         {kind === 'transfer' && (<>
           <label style={fldLabel}>Со склада *
-            <select value={doc.wh_from_id ?? ''} disabled={isReadOnly} onChange={e => setDoc(d => ({ ...d, wh_from_id: e.target.value }))} style={{ ...inp, width: 180 }}>
+            <select value={doc.wh_from_id ?? ''} disabled={isReadOnly} onChange={e => setDoc(d => ({ ...d, wh_from_id: e.target.value }))} style={{ ...inp, width: 220 }}>
               <option value="">— выбрать —</option>
-              {warehouses.map(w => <option key={w.id} value={w.id}>{w.label}</option>)}
+              {(allWarehouses.length ? allWarehouses : warehouses).map(w => <option key={w.id} value={w.id}>{w.label}</option>)}
             </select>
           </label>
           <label style={fldLabel}>На склад *
-            <select value={doc.wh_to_id ?? ''} disabled={isReadOnly} onChange={e => setDoc(d => ({ ...d, wh_to_id: e.target.value }))} style={{ ...inp, width: 180 }}>
+            <select value={doc.wh_to_id ?? ''} disabled={isReadOnly} onChange={e => setDoc(d => ({ ...d, wh_to_id: e.target.value }))} style={{ ...inp, width: 220 }}>
               <option value="">— выбрать —</option>
-              {warehouses.map(w => <option key={w.id} value={w.id}>{w.label}</option>)}
+              {(allWarehouses.length ? allWarehouses : warehouses).map(w => <option key={w.id} value={w.id}>{w.label}</option>)}
             </select>
           </label>
           <label style={{ ...fldLabel, flex: 1, minWidth: 200 }}>Комментарий *
@@ -461,6 +484,17 @@ function DocForm({ docId, kind, warehouses, canPost, canDelete, onClose }: {
       {isReadOnly && doc.status === 'posted' && canDelete && (
         <div style={{ paddingTop: 8, borderTop: '1px solid var(--border)' }}>
           <button onClick={markDelete} disabled={saving} style={{ ...btnSecondary, color: '#DC2626', borderColor: '#DC2626' }}>{saving ? '…' : 'Пометить на удаление'}</button>
+        </div>
+      )}
+      {doc.status === 'in_transit' && kind === 'transfer' && canPost && docId && (
+        <div style={{ paddingTop: 8, borderTop: '1px solid var(--border)' }}>
+          <button onClick={async () => {
+            setSaving(true);
+            const r = await apiPost(`/api/sklad/docs/${docId}/accept`, {});
+            setSaving(false);
+            if (r?.error) setErr(r.error);
+            else { toast.success('Перемещение принято'); onClose(); }
+          }} disabled={saving} style={btnPrimary}>{saving ? '…' : 'Принять перемещение'}</button>
         </div>
       )}
 
@@ -559,12 +593,13 @@ export default function SkladPage() {
   })();
 
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
-  const [open, setOpen] = useState(false);
+  const [allWarehouses, setAllWarehouses] = useState<Warehouse[]>([]);
   const [showDoc, setShowDoc] = useState(false);
 
   useEffect(() => {
     if (!canSkladMain) return;
     apiGet('/api/sklad/warehouses').then(r => { if (Array.isArray(r)) setWarehouses(r); });
+    apiGet('/api/sklad/warehouses?all=1').then(r => { if (Array.isArray(r)) setAllWarehouses(r); });
   }, [canSkladMain]);
 
   // Server checks permissions on every action; here we show/hide buttons optimistically
@@ -583,18 +618,12 @@ export default function SkladPage() {
         {!activeKey && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-2)', fontSize: 14 }}>Выберите раздел</div>
         )}
-        {activeKey === 'branch_transfer' && (
-          <div style={{ padding: 32, textAlign: 'center', color: 'var(--text-2)' }}>
-            <div style={{ fontSize: 48, marginBottom: 12 }}>🚧</div>
-            <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--text)', marginBottom: 6 }}>Межфилиальное перемещение</div>
-            <div style={{ fontSize: 14 }}>Раздел в разработке</div>
-          </div>
-        )}
-        {activeKey && activeKey !== 'branch_transfer' && (
+        {activeKey && (
           showDoc ? (
             <DocForm
               kind={activeKey}
               warehouses={warehouses}
+              allWarehouses={allWarehouses}
               canPost={canPost(activeKey)}
               canDelete={canDelete}
               onClose={() => setShowDoc(false)}
@@ -603,6 +632,7 @@ export default function SkladPage() {
             <Journal
               kind={activeKey}
               warehouses={warehouses}
+              allWarehouses={allWarehouses}
               canPost={canPost(activeKey)}
               canDelete={canDelete}
               onNew={() => setShowDoc(true)}
