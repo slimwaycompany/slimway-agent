@@ -913,16 +913,21 @@ export function mountTasksRoutes(app: Application): void {
     const seeAll = canSeeAll(session);
     const today = almatyNow();
     const todayS = `${today.getUTCFullYear()}-${String(today.getUTCMonth() + 1).padStart(2, '0')}-${String(today.getUTCDate()).padStart(2, '0')}`;
-    const base = supabase.from('staff_cards').select('id', { count: 'exact', head: true })
+    const tbl = () => supabase.from('staff_cards').select('id', { count: 'exact', head: true })
       .eq('branch_id', branchId).eq('is_archived', false).eq('is_done', false).neq('is_template', true);
-    const [assigned, created, watching, all, overdue] = await Promise.all([
-      base.contains('assignee_ids', [session.id]),
-      base.eq('created_by', session.id),
-      base.contains('watcher_ids', [session.id]),
-      seeAll ? base : Promise.resolve({ count: 0 }),
-      base.contains('assignee_ids', [session.id]).lt('due_at', todayS),
+    const [assignedCards, created, watching, all, overdue] = await Promise.all([
+      supabase.from('staff_cards').select('id, assignee_ids')
+        .eq('branch_id', branchId).eq('is_archived', false).eq('is_done', false).neq('is_template', true)
+        .contains('assignee_ids', [session.id]).limit(500),
+      tbl().eq('created_by', session.id),
+      tbl().contains('watcher_ids', [session.id]),
+      seeAll ? tbl() : Promise.resolve({ count: 0 }),
+      tbl().contains('assignee_ids', [session.id]).lt('due_at', todayS),
     ]);
-    res.json({ assigned: assigned.count ?? 0, created: created.count ?? 0, watching: watching.count ?? 0, all: (all as { count: number }).count ?? 0, overdue: overdue.count ?? 0 });
+    const cards = (assignedCards.data || []) as { assignee_ids: string[] }[];
+    const doing   = cards.filter(c => c.assignee_ids?.[0] === session.id).length;
+    const helping = cards.filter(c => c.assignee_ids?.[0] !== session.id).length;
+    res.json({ assigned: cards.length, doing, helping, created: created.count ?? 0, watching: watching.count ?? 0, all: (all as { count: number }).count ?? 0, overdue: overdue.count ?? 0 });
   });
 
   // ── Settings: staff list (for assignee picker) ───────────────────────────────

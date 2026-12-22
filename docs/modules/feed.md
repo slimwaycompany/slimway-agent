@@ -82,6 +82,26 @@ _Нет_
 
 ## Сделано
 
+### 22.12.2026 · task 173 · Лента 20/60/20, «Мой день», событие через «+», объёмные шарики ДР
+
+**`kviz/client/src/pages/crm/FeedPage.tsx`** переписан: грид `minmax(220px,20%) 1fr minmax(240px,20%)`, sticky-колонки с `overflow-y:auto; max-height:100dvh`, кнопка «•••» скрывает/показывает боковины (localStorage `'feed.sides'`). Планшет — 2 колонки + MyDay-полоса сверху; телефон — табы «Мой день» / «Виджеты» / «Лента».
+
+**`kviz/client/src/pages/crm/feed/MyDay.tsx`** (новый): `GET /kviz/api/feed/my-day` — мини-профиль + статус смены, задачи на сегодня (красная точка при просрочке), записи расписания (тренер = я), касания на сегодня из воронки, дни рождения коллег + BirthdayBalloons, быстрые фильтры ленты.
+
+**`src/http/feed.ts`**: `GET /kviz/api/feed/my-day` — 5 параллельных запросов (смена, задачи, записи, касания, ДР); права `schedule.main` и `funnel.leads` определяют, что отдавать.
+
+**`src/http/tasks.ts`**: `GET /kviz/api/tasks/my-counts` теперь возвращает `doing`/`helping` (первый элемент `assignee_ids` — делаю, остальные — помогаю); `created`, `watching`, `overdue` без изменений.
+
+**`kviz/client/src/pages/crm/feed/EventModal.tsx`** (новый): `EventForm` — общая форма события (используется из Widgets «+» и Composer); `EventModal` — обёртка в Modal; `EventDetailModal` — просмотр + удаление (автор или мод).
+
+**`kviz/client/src/pages/crm/feed/Widgets.tsx`**: кнопка «+» открывает `EventModal`, строка события → `EventDetailModal`; `TasksWidget` показывает Делаю/Помогаю/Поручил/Слежу/Просрочено из реальных данных.
+
+**`kviz/client/src/pages/crm/feed/Composer.tsx`**: вкладка «event» рендерит `<EventForm>` вместо повторного кода.
+
+**`kviz/client/src/components/BirthdayBalloons.tsx`** переписан: объёмная форма (кривые Безье), `radialGradient` + `feDropShadow`, анимация ±3° (`@keyframes bsw`), пастельная палитра 8 цветов, `prefers-reduced-motion`.
+
+---
+
 ### 21.12.2026 · task 171 · Клик по автору → профиль
 
 **`kviz/client/src/pages/crm/feed/PostCard.tsx`**: `useNavigate` добавлен; аватар и `author_name` при клике вызывают `navigate('/crm/profile/' + post.author_id)` если `author_id` не null.

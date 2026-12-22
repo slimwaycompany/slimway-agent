@@ -6,7 +6,7 @@
 
 | Модуль | Файл | Чат в claude.ai | Статус | Обновлено | Последнее изменение |
 |---|---|---|---|---|---|
-| Лента, уведомления, идеи | `modules/feed.md` | Агент и овчарка | 🟢 | 21.12.2026 | task 171: PostCard — клик по автору → профиль |
+| Лента, уведомления, идеи | `modules/feed.md` | Агент и овчарка | 🟢 | 22.12.2026 | task 173: лента 20/60/20, MyDay слева, EventModal, объёмные шарики ДР, TasksWidget реальные счётчики |
 | Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 22.12.2026 | task 172: поле поиска в шапке + Ctrl+K, палитра, 7 источников по правам, SW_SETTINGS_SECTIONS, settingsSections.ts |
 | Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 21.12.2026 | task 171: ProfilePage, Avatar, photo_url в staff list, staff.profile_view/admin, StaffDetail кнопка «Профиль» |
 | Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 05.12.2026 | task 126.2: флаги maintenance/pz1 в app_system_flags, loadFlagsFromDb+setInterval 10 с, честные ошибки АЗ5 через Render |

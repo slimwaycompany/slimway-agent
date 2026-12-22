@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { toast } from '../../../lib/toast';
 import { compressImage } from '../../../lib/compressImage';
 import { Tip } from '../../../components/Tip';
+import { EventForm } from './EventModal';
 
 type StaffUser = { id: string; display_name: string };
 type OrgUnit   = { id: string; name: string };
@@ -363,28 +364,9 @@ export function Composer({ onCreated, isMod, canEvent }: Props) {
         </div>
       )}
 
-      {/* Event body */}
+      {/* Event body — shared form, handles its own submit */}
       {tab === 'event' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <input value={evTitle} onChange={e => setEvTitle(e.target.value)} placeholder="Название события *"
-            style={{ width: '100%', padding: '9px 12px', borderRadius: 'var(--r-sm)', border: '1px solid var(--border)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 14, fontFamily: 'inherit', boxSizing: 'border-box' }} />
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-            <div>
-              <label style={{ fontSize: 11, color: 'var(--text-2)', fontWeight: 600, display: 'block', marginBottom: 3 }}>Начало</label>
-              <input type="datetime-local" value={evStartsAt} onChange={e => setEvStartsAt(e.target.value)}
-                style={{ width: '100%', padding: '7px 10px', borderRadius: 'var(--r-sm)', border: '1px solid var(--border)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 13, fontFamily: 'inherit', boxSizing: 'border-box' }} />
-            </div>
-            <div>
-              <label style={{ fontSize: 11, color: 'var(--text-2)', fontWeight: 600, display: 'block', marginBottom: 3 }}>Конец</label>
-              <input type="datetime-local" value={evEndsAt} onChange={e => setEvEndsAt(e.target.value)}
-                style={{ width: '100%', padding: '7px 10px', borderRadius: 'var(--r-sm)', border: '1px solid var(--border)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 13, fontFamily: 'inherit', boxSizing: 'border-box' }} />
-            </div>
-          </div>
-          <input value={evPlace} onChange={e => setEvPlace(e.target.value)} placeholder="Место"
-            style={{ width: '100%', padding: '7px 10px', borderRadius: 'var(--r-sm)', border: '1px solid var(--border)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 13, fontFamily: 'inherit', boxSizing: 'border-box' }} />
-          <textarea value={evDesc} onChange={e => setEvDesc(e.target.value)} placeholder="Описание (необязательно)"
-            rows={2} style={{ width: '100%', padding: '7px 10px', borderRadius: 'var(--r-sm)', border: '1px solid var(--border)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 13, fontFamily: 'inherit', resize: 'vertical', boxSizing: 'border-box' }} />
-        </div>
+        <EventForm onCreated={() => { reset(); onCreated(); }} onClose={reset} />
       )}
 
       {/* File attachments (for post/important/thanks) */}
@@ -421,8 +403,8 @@ export function Composer({ onCreated, isMod, canEvent }: Props) {
         </div>
       )}
 
-      {/* Footer: audience + actions */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
+      {/* Footer: audience + actions (hidden when EventForm handles its own submit) */}
+      {tab !== 'event' && <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
         <div style={{ flex: 1 }}>
           <Tip id="feed.composer.audience">
             <AudiencePicker value={audience} onChange={setAudience} staff={staff} units={units} />
@@ -436,7 +418,7 @@ export function Composer({ onCreated, isMod, canEvent }: Props) {
           style={{ padding: '7px 18px', background: 'var(--primary)', color: 'var(--on-primary)', border: 'none', borderRadius: 'var(--r-sm)', cursor: 'pointer', fontSize: 14, fontWeight: 700, fontFamily: 'inherit', opacity: sending || tab === 'task' ? 0.6 : 1 }}>
           {sending ? '…' : 'Опубликовать'}
         </button>
-      </div>
+      </div>}
 
       <style>{`
         @media (max-width: 640px) {
