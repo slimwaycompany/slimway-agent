@@ -63,13 +63,9 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%}
-body{font-family:'Manrope',system-ui,sans-serif;background:var(--c-bg);color:var(--c-text);font-size:14px;overflow-x:hidden}
+body{font-family:'Manrope',system-ui,sans-serif;background:transparent;color:var(--c-text);font-size:14px;overflow-x:hidden}
 a{color:inherit}
-.blob{position:fixed;border-radius:50%;filter:blur(80px);opacity:.25;pointer-events:none;z-index:0}
-.blob-1{width:600px;height:600px;background:var(--brand);top:-200px;right:-150px}
-.blob-2{width:500px;height:500px;background:var(--accent);bottom:-150px;left:-100px}
-[data-theme="dark"] .blob{opacity:.15}
-.glass{background:var(--glass);backdrop-filter:blur(18px) saturate(140%);-webkit-backdrop-filter:blur(18px) saturate(140%);border:1px solid var(--c-border);border-radius:var(--radius-panel);box-shadow:var(--shadow);position:relative;z-index:1}
+.glass{background:var(--card-glass);border:1px solid var(--card-edge);border-radius:var(--radius-panel);box-shadow:var(--shadow);position:relative;z-index:1}
 .btn{padding:10px 18px;border:none;border-radius:10px;cursor:pointer;font-size:14px;font-weight:600;font-family:inherit;transition:opacity .15s,transform .1s}
 .btn:active{transform:scale(.97)}
 .btn-primary{background:linear-gradient(135deg,var(--brand),var(--accent));color:var(--on-primary);width:100%}
@@ -204,9 +200,6 @@ a{color:inherit}
 </style>
 </head>
 <body>
-<div class="blob blob-1"></div>
-<div class="blob blob-2"></div>
-
 <div id="app">
   <div id="tab-watch">
   <div class="page">

@@ -108,11 +108,11 @@ export default function MetricsPage() {
   const funnelTotal = data?.funnel.leads ?? 0;
 
   return (
-    <div style={{ minHeight: '100vh', fontFamily: 'Inter,system-ui,sans-serif', background: 'var(--surface-2)', padding: '24px 16px' }}>
+    <div style={{ minHeight: '100%', fontFamily: 'var(--font)', background: 'var(--surface)', padding: '24px 16px' }}>
       <div style={{ maxWidth: 1200, margin: '0 auto' }}>
         {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap', gap: 10 }}>
-          <div style={{ fontWeight: 800, fontSize: 22, color: '#1a1a2e' }}>Метрики</div>
+          <div style={{ fontWeight: 800, fontSize: 22, color: 'var(--text)' }}>Метрики</div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             {syncMsg && <span style={{ fontSize: 12, color: 'var(--text-2)' }}>{syncMsg}</span>}
             <button onClick={doSync} disabled={syncing}

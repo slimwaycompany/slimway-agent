@@ -351,7 +351,7 @@ export default function TasksPage() {
 
   return (
     <LabelsCtx.Provider value={{ labels }}>
-      <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: 'var(--bg)' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
         {/* Header */}
         <PageHeader title="Задачи" actions={
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>

@@ -190,6 +190,24 @@
 
 ## Сделано
 <!-- новые записи сверху -->
+### 22.12.2026 · task 185 Stage 3 · PageFrame/Card, open-вкладки прозрачные, цвета на токенах
+
+**`kviz/client/src/components/ui/PageFrame.tsx`** (новый): `<PageFrame tone="solid|open">` — solid добавляет `--surface` фон; open — прозрачный (шелл-градиент виден сквозь iframe).
+
+**`kviz/client/src/components/ui/Card.tsx`** (новый): `<Card>` — `--card-glass` фон, `--card-edge` рамка, `var(--r-card)` скругление.
+
+**Open-вкладки** — удалён `background: 'var(--bg)'` из корневых div: FeedPage, BpPage, TasksPage, IdeasPage. ManagerPage: удалён `background: 'var(--surface-2)'`.
+
+**BpPage/BpBoard** — колонки досок: `background: 'var(--bar)'`; заголовок колонки: `color: 'var(--on-app)'`.
+
+**`src/http/window.ts`** — удалены blob-элементы и CSS; `body { background: transparent }`; `.glass` → `--card-glass` без backdrop-filter (iframe не видит фон родителя).
+
+**`MeasureLayout.tsx`** — `#f7f8fc` → `var(--bg)`, `#fff` → `var(--surface)`, `#02BDB6` → `var(--primary)`, `#1a1a2e` → `var(--text)`.
+
+**`MetricsPage.tsx`** — `Inter,system-ui` → `var(--font)`, `minHeight: 100vh` → `100%`, `--surface-2` → `--surface`, `#1a1a2e` → `var(--text)`.
+
+**`SchedulePage.tsx`** — убраны fallback-значения из всех `var(--surface,#fff)`, `var(--primary,#02BDB6)`, `var(--accent,#263CD9)`, `var(--border,#e2e8f0)`, `var(--bg,#f8fafc)`, `var(--danger,#ef4444)`, `var(--success,#22c55e)`, `var(--text,...)`, `var(--text-2,...)`; статус-бейджи «Основной»/«На паузе»/«Нет оплаты»/кнопки «Пришёл»/«Не пришёл»/«SMS» → токены.
+
 ### 22.12.2026 · task 185 Stage 2 · Оболочка — стиль на токенах, убраны rgba(2,189,182,...)
 
 **`src/http/shell.ts`:** login/choice переведены на `--card-glass`; `#win-bar`, `#shell-footer`, шапка — на `--bar` с blur; drawer — на `--surface` (без стекла); search field, toast, sp-palette — на токены; idle-screen — `var(--primary-soft)`/`--bg`/`--accent-soft`; `mark` в поиске — `--primary-soft`. Все `rgba(2,189,182,...)` заменены на `--primary-soft`/`--row-hover`/`--border`.

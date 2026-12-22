@@ -15,9 +15,9 @@ export function MeasureLayout({ children }: Props) {
 
   if (isLanding) {
     return (
-      <div style={{ minHeight: '100vh', background: '#f7f8fc', display: 'flex', flexDirection: 'column' }}>
-        <div style={{ background: '#fff', borderBottom: '1px solid var(--border)', padding: '0 24px', height: 56, display: 'flex', alignItems: 'center' }}>
-          <span style={{ fontWeight: 700, fontSize: 17, color: '#1a1a2e' }}>📏 Замеры</span>
+      <div style={{ minHeight: '100%', background: 'var(--bg)', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ background: 'var(--surface)', borderBottom: '1px solid var(--border)', padding: '0 24px', height: 56, display: 'flex', alignItems: 'center' }}>
+          <span style={{ fontWeight: 700, fontSize: 17, color: 'var(--text)' }}>📏 Замеры</span>
         </div>
         <div className="measure-home">
           <button className="measure-card" onClick={() => setSearchParams({ section: 'measure' })}>
@@ -45,13 +45,13 @@ export function MeasureLayout({ children }: Props) {
   };
 
   return (
-    <div style={{ minHeight: '100vh', background: '#f7f8fc' }}>
-      <div style={{ background: '#fff', borderBottom: '1px solid var(--border)', padding: '0 16px', position: 'sticky', top: 0, zIndex: 50 }}>
+    <div style={{ minHeight: '100%', background: 'var(--bg)' }}>
+      <div style={{ background: 'var(--surface)', borderBottom: '1px solid var(--border)', padding: '0 16px', position: 'sticky', top: 0, zIndex: 50 }}>
         <div style={{ maxWidth: 560, margin: '0 auto', display: 'flex', alignItems: 'center', gap: 8, height: 48 }}>
-          <button onClick={handleBack} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 14, color: '#02BDB6', padding: '4px 0', fontFamily: 'inherit', fontWeight: 600 }}>
+          <button onClick={handleBack} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 14, color: 'var(--primary)', padding: '4px 0', fontFamily: 'inherit', fontWeight: 600 }}>
             ← Назад
           </button>
-          <span style={{ fontWeight: 700, fontSize: 16, color: '#1a1a2e' }}>
+          <span style={{ fontWeight: 700, fontSize: 16, color: 'var(--text)' }}>
             {(section === 'inbody' || pathname === '/measure/inbody') ? '⚡ InBody' : '📏 Замеры'}
           </span>
         </div>

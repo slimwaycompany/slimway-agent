@@ -251,7 +251,7 @@ export default function IdeasPage() {
   for (const idea of ideas) statusCounts[idea.status] = (statusCounts[idea.status] || 0) + 1;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--bg)', color: 'var(--text)' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', fontFamily: "'Manrope',system-ui,sans-serif", color: 'var(--text)' }}>
       <div style={{ flex: 1, overflowY: 'auto', padding: '16px' }}>
         <div style={{ maxWidth: 680, margin: '0 auto' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>

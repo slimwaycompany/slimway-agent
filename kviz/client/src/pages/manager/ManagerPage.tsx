@@ -727,7 +727,7 @@ function LeadTasksSection() {
 }
 
 const s: Record<string, React.CSSProperties> = {
-  root:          { height: '100vh', overflow: 'auto', background: 'var(--surface-2)', fontFamily: "'Manrope',system-ui,sans-serif" },
+  root:          { height: '100vh', overflow: 'auto', fontFamily: "'Manrope',system-ui,sans-serif" },
   center:        { display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', color: 'var(--text-2)', fontFamily: 'system-ui,sans-serif' },
   header:        { padding: '14px 16px 10px', background: 'var(--surface)', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', position: 'sticky', top: 0, zIndex: 10 },
   dateLabel:     { fontSize: 15, fontWeight: 700, color: 'var(--text)' },

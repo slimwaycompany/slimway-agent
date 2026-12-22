@@ -78,13 +78,13 @@ function DroppableCol({ stage, color, label, cards, canDrag, onCardClick, isOver
   const { setNodeRef } = useDroppable({ id: stage });
   return (
     <div ref={setNodeRef} style={{
-      flex: '0 0 240px', background: isOver ? 'var(--primary-soft)' : 'var(--bg)',
+      flex: '0 0 240px', background: isOver ? 'var(--primary-soft)' : 'var(--bar)',
       borderRadius: 12, padding: '0 0 16px', display: 'flex', flexDirection: 'column',
       border: isOver ? '2px dashed var(--primary)' : '2px solid transparent', transition: 'background .15s, border .15s',
     }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 12px 10px', position: 'sticky', top: 0, background: 'inherit', zIndex: 1 }}>
         <div style={{ width: 10, height: 10, borderRadius: '50%', background: color, flexShrink: 0 }} />
-        <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--text)' }}>{label}</span>
+        <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--on-app)' }}>{label}</span>
         <span style={{ marginLeft: 'auto', background: 'var(--border)', borderRadius: 999, padding: '1px 7px', fontSize: 12, color: 'var(--text-2)', fontWeight: 600 }}>{cards.length}</span>
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '0 10px', flex: 1, minHeight: 60 }}>
@@ -268,7 +268,7 @@ export default function BpBoard({ cfg }: { cfg: BpProcessConfig }) {
   const openCardObj = openCardId ? (cards.find(c => String(c.id) === openCardId) ?? null) : null;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: 'var(--bg)', fontFamily: "'Manrope',system-ui,sans-serif" }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', fontFamily: "'Manrope',system-ui,sans-serif" }}>
       {/* Toolbar */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 16px', borderBottom: showFilters ? 'none' : '1px solid var(--border)', flexWrap: 'wrap' }}>
         <span style={{ fontWeight: 700, fontSize: 15, color: 'var(--text)' }}>{cfg.label}</span>

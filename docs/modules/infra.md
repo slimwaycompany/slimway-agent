@@ -39,6 +39,10 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 22.12.2026 · task 185 Stage 3 · window.ts — прозрачный фон, удалены blob-элементы, .glass → card-glass
+
+**`src/http/window.ts`:** `body { background: transparent }`; удалены `.blob`, `.blob-1`, `.blob-2` CSS и HTML `<div class="blob ...">`. `.glass` → `background: var(--card-glass); border: 1px solid var(--card-edge)` без backdrop-filter.
+
 ### 22.12.2026 · task 185 Stage 2 · Оболочка — стиль на токенах
 
 **`src/http/shell.ts`:** login/choice — `--card-glass`; `#win-bar`, footer, шапка — `--bar` с blur; drawer — `--surface`; idle-screen, search, toast, palette, mark — на токенах; все `rgba(2,189,182,...)` убраны.

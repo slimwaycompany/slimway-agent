@@ -139,7 +139,7 @@ function LabelTooltip({ emoji, name, description, appear_text, disappear_text, p
                 {isAuto !== undefined && (
                   <span style={{
                     display: 'inline-block', fontSize: 11, padding: '1px 6px', borderRadius: 10,
-                    background: isAuto ? 'var(--accent-muted, #e0e7ff)' : 'var(--surface-2)',
+                    background: isAuto ? 'var(--accent-soft)' : 'var(--surface-2)',
                     color: isAuto ? 'var(--accent, #263CD9)' : 'var(--text-2)',
                     marginTop: 2,
                   }}>{isAuto ? 'Автоматическая' : 'Ручная'}</span>
@@ -694,7 +694,7 @@ function BookingFormPanel({
     {/* NEED_MAIN_CONFIRM modal */}
     {mainConfirm && (
       <div style={SS.overlay} onClick={() => setMainConfirm(null)}>
-        <div style={{ background: 'var(--surface,#fff)', borderRadius: 12, padding: 20, maxWidth: 440, width: '100%', boxShadow: '0 20px 60px rgba(0,0,0,.2)' }} onClick={e => e.stopPropagation()}>
+        <div style={{ background: 'var(--surface)', borderRadius: 12, padding: 20, maxWidth: 440, width: '100%', boxShadow: '0 20px 60px rgba(0,0,0,.2)' }} onClick={e => e.stopPropagation()}>
           <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 10 }}>Сменить основной абонемент?</div>
           <div style={{ fontSize: 13, marginBottom: 6 }}>
             Текущий основной: <strong>{mainConfirm.main.name}</strong>
@@ -775,33 +775,33 @@ function NoShowOutcome({ bookingId, clientName, startsAt, onClose, onDone }: {
       display: 'flex', alignItems: isMobile ? 'flex-end' : 'center', justifyContent: 'center',
       padding: isMobile ? 0 : 16 }} onClick={onClose}>
       <div onClick={e => e.stopPropagation()} style={{
-        background: 'var(--surface,#fff)', borderRadius: isMobile ? '16px 16px 0 0' : 12,
+        background: 'var(--surface)', borderRadius: isMobile ? '16px 16px 0 0' : 12,
         padding: 20, width: '100%', maxWidth: 420, boxShadow: '0 20px 60px rgba(0,0,0,.2)',
         fontFamily: "'Manrope',system-ui,sans-serif",
         ...(isMobile ? { maxHeight: '90dvh', overflowY: 'auto' as const } : {}),
       }}>
         <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 4 }}>Не пришёл</div>
-        <div style={{ fontSize: 12, color: 'var(--text-2,#64748b)', marginBottom: 14 }}>{clientName} · {timeStr}</div>
+        <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 14 }}>{clientName} · {timeStr}</div>
 
         {/* Неявка */}
         <Tip id="schedule.noshow">
           <button disabled={!!busy} onClick={doNoShow} style={{
-            width: '100%', padding: '9px 12px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 8,
-            background: 'var(--surface,#fff)', fontSize: 13, cursor: 'pointer', textAlign: 'left' as const, marginBottom: 8,
+            width: '100%', padding: '9px 12px', border: '1px solid var(--border)', borderRadius: 8,
+            background: 'var(--surface)', fontSize: 13, cursor: 'pointer', textAlign: 'left' as const, marginBottom: 8,
           }}>
             <strong>Неявка</strong> — отметить «не пришёл», сессия не списывается
           </button>
         </Tip>
 
         {/* Перенести */}
-        <div style={{ border: '1px solid var(--border,#e2e8f0)', borderRadius: 8, padding: '10px 12px', marginBottom: 12 }}>
+        <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '10px 12px', marginBottom: 12 }}>
           <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8 }}>Перенести на другое время</div>
           <div style={{ display: 'flex', gap: 8, marginBottom: 8, flexWrap: 'wrap' as const }}>
             <div>
               <label style={SS.lbl}>Дата</label>
               <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' as const }}>
-                <button onClick={() => setMoveDate(todayISO())} style={{ ...SS.smallBtn, ...(moveDate === todayISO() ? { background: 'var(--primary,#02BDB6)', color: '#fff', borderColor: 'var(--primary,#02BDB6)' } : {}) }}>Сегодня</button>
-                <button onClick={() => setMoveDate(tomorrowISO())} style={{ ...SS.smallBtn, ...(moveDate === tomorrowISO() ? { background: 'var(--primary,#02BDB6)', color: '#fff', borderColor: 'var(--primary,#02BDB6)' } : {}) }}>Завтра</button>
+                <button onClick={() => setMoveDate(todayISO())} style={{ ...SS.smallBtn, ...(moveDate === todayISO() ? { background: 'var(--primary)', color: '#fff', borderColor: 'var(--primary)' } : {}) }}>Сегодня</button>
+                <button onClick={() => setMoveDate(tomorrowISO())} style={{ ...SS.smallBtn, ...(moveDate === tomorrowISO() ? { background: 'var(--primary)', color: '#fff', borderColor: 'var(--primary)' } : {}) }}>Завтра</button>
                 <input type="date" value={moveDate} onChange={e => setMoveDate(e.target.value)} style={{ ...SS.inp, margin: 0, width: 130, fontSize: 12 }} />
               </div>
             </div>
@@ -812,7 +812,7 @@ function NoShowOutcome({ bookingId, clientName, startsAt, onClose, onDone }: {
           </div>
           {!isFutureDate ? (
             <button disabled={!moveDate || !moveTime || !!busy} onClick={doMove}
-              style={{ padding: '6px 14px', border: 'none', borderRadius: 7, background: 'var(--primary,#02BDB6)', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer', opacity: (!moveDate || !moveTime) ? 0.5 : 1 }}>
+              style={{ padding: '6px 14px', border: 'none', borderRadius: 7, background: 'var(--primary)', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer', opacity: (!moveDate || !moveTime) ? 0.5 : 1 }}>
               {busy === 'move' ? '...' : 'Перенести'}
             </button>
           ) : (
@@ -831,7 +831,7 @@ function NoShowOutcome({ bookingId, clientName, startsAt, onClose, onDone }: {
                 </div>
               )}
               <button disabled={!moveDate || !moveTime || !reason || (reason === 'Другое' && !comment.trim()) || !!busy} onClick={doMoveTask}
-                style={{ padding: '6px 14px', border: 'none', borderRadius: 7, background: 'var(--accent,#263CD9)', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer', opacity: (!reason) ? 0.5 : 1 }}>
+                style={{ padding: '6px 14px', border: 'none', borderRadius: 7, background: 'var(--accent)', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer', opacity: (!reason) ? 0.5 : 1 }}>
                 {busy === 'moveTask' ? '...' : 'Перенести + задача менеджеру'}
               </button>
             </div>
@@ -1005,7 +1005,7 @@ function BookingDetailModal({
   return (
     <div style={SS.overlay} onClick={onClose}>
       <div style={{
-        background: 'var(--surface,#fff)', borderRadius: isMobile ? '16px 16px 0 0' : 12,
+        background: 'var(--surface)', borderRadius: isMobile ? '16px 16px 0 0' : 12,
         padding: 20, width: '100%', maxWidth: 560, maxHeight: isMobile ? '92dvh' : '90vh',
         overflowY: 'auto', boxShadow: '0 20px 60px rgba(0,0,0,.2)',
         boxSizing: 'border-box' as const, fontSize: 15,
@@ -1017,7 +1017,7 @@ function BookingDetailModal({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 6 }}>
             <button style={{ background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', padding: 0, fontFamily: 'inherit' }}
               onClick={onClientPopup}>
-              <div style={{ fontSize: 22, fontWeight: 600, color: 'var(--text,#1a202c)', lineHeight: 1.2 }}>{booking.client?.full_name ?? '—'}</div>
+              <div style={{ fontSize: 22, fontWeight: 600, color: 'var(--text)', lineHeight: 1.2 }}>{booking.client?.full_name ?? '—'}</div>
             </button>
             <button style={SS.iconBtn} onClick={onClose}>✕</button>
           </div>
@@ -1072,12 +1072,12 @@ function BookingDetailModal({
 
         {/* Block 3: Package */}
         {hasPlan ? (
-          <div style={{ marginBottom: 14, padding: '10px 12px', borderRadius: 8, background: 'var(--bg,#f8fafc)', border: '1px solid var(--border,#e2e8f0)' }}>
+          <div style={{ marginBottom: 14, padding: '10px 12px', borderRadius: 8, background: 'var(--bg)', border: '1px solid var(--border)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 4, gap: 8 }}>
               <div style={{ fontWeight: 600, fontSize: 14 }}>{planName ?? '—'}</div>
               <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
-                {isMainPlan && <span style={{ padding: '1px 7px', borderRadius: 20, fontSize: 11, fontWeight: 700, background: '#d1fae5', color: '#065f46' }}>Основной</span>}
-                {isPausedByMain && <span style={{ padding: '1px 7px', borderRadius: 20, fontSize: 11, fontWeight: 700, background: '#fef3c7', color: '#92400e' }}>На паузе</span>}
+                {isMainPlan && <span style={{ padding: '1px 7px', borderRadius: 20, fontSize: 11, fontWeight: 700, background: 'var(--success-soft)', color: 'var(--success)' }}>Основной</span>}
+                {isPausedByMain && <span style={{ padding: '1px 7px', borderRadius: 20, fontSize: 11, fontWeight: 700, background: 'var(--warning-soft)', color: 'var(--warning)' }}>На паузе</span>}
               </div>
             </div>
             {sessNo !== null && sessTotal !== null && sessTotal > 0 && (
@@ -1085,17 +1085,17 @@ function BookingDetailModal({
             )}
             {sessLeft !== null && sessTotal !== null && sessTotal > 0 && (
               <div style={{ marginBottom: 6 }}>
-                <div style={{ fontSize: 13, color: sessLeft <= 3 ? 'var(--danger,#ef4444)' : 'var(--text-2)', marginBottom: 3 }}>
+                <div style={{ fontSize: 13, color: sessLeft <= 3 ? 'var(--danger)' : 'var(--text-2)', marginBottom: 3 }}>
                   Осталось {sessLeft} из {sessTotal}
                   {sessLeft <= 3 && ' — мало'}
                 </div>
                 <div style={{ height: 4, background: 'var(--border)', borderRadius: 2, overflow: 'hidden' }}>
-                  <div style={{ height: '100%', background: sessLeft <= 3 ? 'var(--danger,#ef4444)' : 'var(--primary,#02BDB6)', width: `${Math.round((sessLeft / sessTotal) * 100)}%` }} />
+                  <div style={{ height: '100%', background: sessLeft <= 3 ? 'var(--danger)' : 'var(--primary)', width: `${Math.round((sessLeft / sessTotal) * 100)}%` }} />
                 </div>
               </div>
             )}
             {planValidUntil && (
-              <div style={{ fontSize: 13, color: daysLeft !== null && daysLeft <= 7 ? 'var(--danger,#ef4444)' : 'var(--text-2)' }}>
+              <div style={{ fontSize: 13, color: daysLeft !== null && daysLeft <= 7 ? 'var(--danger)' : 'var(--text-2)' }}>
                 до {fmtDate(planValidUntil)}{daysLeft !== null && ` (${daysLeft >= 0 ? `через ${daysLeft} дн.` : `просрочен на ${-daysLeft} дн.`})`}
               </div>
             )}
@@ -1104,11 +1104,11 @@ function BookingDetailModal({
             )}
           </div>
         ) : (
-          <div style={{ marginBottom: 14, padding: '8px 12px', borderRadius: 8, background: '#fef2f2', border: '1px solid #fca5a5', fontSize: 13, color: 'var(--danger,#ef4444)', fontWeight: 600 }}>Нет оплаты</div>
+          <div style={{ marginBottom: 14, padding: '8px 12px', borderRadius: 8, background: 'var(--danger-soft)', border: '1px solid var(--danger)', fontSize: 13, color: 'var(--danger)', fontWeight: 600 }}>Нет оплаты</div>
         )}
 
         {/* Block 4: Progress */}
-        <div style={{ marginBottom: 14, padding: '10px 12px', borderRadius: 8, background: 'var(--bg,#f8fafc)', border: '1px solid var(--border,#e2e8f0)' }}>
+        <div style={{ marginBottom: 14, padding: '10px 12px', borderRadius: 8, background: 'var(--bg)', border: '1px solid var(--border)' }}>
           {!ib && !ms ? (
             <div style={{ fontSize: 13, color: 'var(--text-3)' }}>Замеров нет</div>
           ) : (
@@ -1118,13 +1118,13 @@ function BookingDetailModal({
                   <span style={{ fontWeight: 600 }}>InBody</span>
                   {` ${fmtDate(ib.last.tested_at)}: ${ib.last.weight ?? '—'} кг`}
                   {ib.first && ib.last.weight != null && ib.first.weight != null && (
-                    <span style={{ color: (ib.last.weight - ib.first.weight) <= 0 ? '#22c55e' : '#ef4444', fontWeight: 600 }}>
+                    <span style={{ color: (ib.last.weight - ib.first.weight) <= 0 ? 'var(--success)' : 'var(--danger)', fontWeight: 600 }}>
                       {` ${(ib.last.weight - ib.first.weight) <= 0 ? '↓' : '↑'}${Math.abs(ib.last.weight - ib.first.weight).toFixed(1)}`}
                     </span>
                   )}
                   {ib.last.pbf != null && `, жир ${ib.last.pbf}%`}
                   {ibDaysUntil !== null && (
-                    <div style={{ fontSize: 12, color: ibDaysUntil < 0 ? 'var(--danger,#ef4444)' : 'var(--text-3)' }}>
+                    <div style={{ fontSize: 12, color: ibDaysUntil < 0 ? 'var(--danger)' : 'var(--text-3)' }}>
                       {ibDaysUntil >= 0 ? `Следующий через ${ibDaysUntil} дн.` : `Просрочено на ${-ibDaysUntil} дн.`}
                     </div>
                   )}
@@ -1135,12 +1135,12 @@ function BookingDetailModal({
                   <span style={{ fontWeight: 600 }}>Замер</span>
                   {` ${fmtDate(ms.last.measured_at)}: Σ${ms.last.total_cm ?? '—'} см`}
                   {ms.first && ms.last.total_cm != null && ms.first.total_cm != null && (
-                    <span style={{ color: (ms.last.total_cm - ms.first.total_cm) <= 0 ? '#22c55e' : '#ef4444', fontWeight: 600 }}>
+                    <span style={{ color: (ms.last.total_cm - ms.first.total_cm) <= 0 ? 'var(--success)' : 'var(--danger)', fontWeight: 600 }}>
                       {` ${(ms.last.total_cm - ms.first.total_cm) <= 0 ? '↓' : '↑'}${Math.abs(ms.last.total_cm - ms.first.total_cm)}`}
                     </span>
                   )}
                   {bodyDaysUntil !== null && (
-                    <div style={{ fontSize: 12, color: bodyDaysUntil < 0 ? 'var(--danger,#ef4444)' : 'var(--text-3)' }}>
+                    <div style={{ fontSize: 12, color: bodyDaysUntil < 0 ? 'var(--danger)' : 'var(--text-3)' }}>
                       {bodyDaysUntil >= 0 ? `Следующий через ${bodyDaysUntil} дн.` : `Просрочено на ${-bodyDaysUntil} дн.`}
                     </div>
                   )}
@@ -1180,10 +1180,10 @@ function BookingDetailModal({
         {canAttend && !isCancelled && (
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
             {!isAttended && (
-              <Tip id="schedule.status.attended"><button style={{ ...SS.smallBtn, background: 'var(--success,#22c55e)', color: '#fff' }} disabled={!!busy} onClick={() => setStatus('attended')}>Пришёл</button></Tip>
+              <Tip id="schedule.status.attended"><button style={{ ...SS.smallBtn, background: 'var(--success)', color: '#fff' }} disabled={!!busy} onClick={() => setStatus('attended')}>Пришёл</button></Tip>
             )}
             {!isAttended && (
-              <Tip id="schedule.noshow"><button style={{ ...SS.smallBtn, background: 'var(--danger,#ef4444)', color: '#fff' }} disabled={!!busy || !isStarted} title={!isStarted ? 'Доступно после начала сеанса' : ''} onClick={() => setShowNoShowOutcome(true)}>Не пришёл</button></Tip>
+              <Tip id="schedule.noshow"><button style={{ ...SS.smallBtn, background: 'var(--danger)', color: '#fff' }} disabled={!!busy || !isStarted} title={!isStarted ? 'Доступно после начала сеанса' : ''} onClick={() => setShowNoShowOutcome(true)}>Не пришёл</button></Tip>
             )}
             {isAttended && (
               <Tip id="schedule.status.booked_return"><button style={SS.smallBtn} disabled={!!busy} onClick={() => setStatus('booked')}>Вернуть в «Записан»</button></Tip>
@@ -1195,7 +1195,7 @@ function BookingDetailModal({
               <div style={{ position: 'relative', display: 'inline-block' }}>
                 <button style={{ ...SS.smallBtn }} onClick={e => { e.stopPropagation(); setShowCancel(v => !v); setShowTrainer(false); setShowTagPicker(false); }}>⋯</button>
                 {showCancel && (
-                  <div style={{ position: 'absolute', right: 0, top: '110%', background: 'var(--surface,#fff)', border: '1px solid var(--border)', borderRadius: 8, padding: 8, minWidth: 200, zIndex: 50, boxShadow: '0 4px 16px rgba(0,0,0,.12)' }}
+                  <div style={{ position: 'absolute', right: 0, top: '110%', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: 8, minWidth: 200, zIndex: 50, boxShadow: '0 4px 16px rgba(0,0,0,.12)' }}
                     onClick={e => e.stopPropagation()}>
                     <div style={{ marginBottom: 8 }}>
                       <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Тренер</div>
@@ -1220,7 +1220,7 @@ function BookingDetailModal({
                       <button style={{ ...SS.smallBtn, marginTop: 4 }} onClick={async () => { await saveTagsForBooking([...selTagIds]); setShowCancel(false); }}>Сохранить метки</button>
                     </div>
                     <div>
-                      <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, color: 'var(--danger,#ef4444)' }}>
+                      <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, color: 'var(--danger)' }}>
                         {canCancelEarly ? 'Отменить запись' : 'Отмена (поздняя)'}
                       </div>
                       <input style={SS.inp} placeholder="Причина (обязательно)" value={cancelReason} onChange={e => setCancelReason(e.target.value)} />
@@ -1230,7 +1230,7 @@ function BookingDetailModal({
                           {' '}Ранняя отмена (сеанс не сгорит)
                         </label>
                       )}
-                      <button style={{ ...SS.smallBtn, background: 'var(--danger,#ef4444)', color: '#fff', marginTop: 6 }}
+                      <button style={{ ...SS.smallBtn, background: 'var(--danger)', color: '#fff', marginTop: 6 }}
                         disabled={busy === 'cancel'} onClick={doCancel}>
                         {busy === 'cancel' ? '…' : 'Подтвердить отмену'}
                       </button>
@@ -1245,7 +1245,7 @@ function BookingDetailModal({
 
         {/* Move panel — smart: today/tomorrow → /move, future + task right → /move-with-task */}
         {showMove && canBook && !isCancelled && !isAttended && (
-          <div style={{ marginBottom: 10, padding: '10px 12px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 8 }}>
+          <div style={{ marginBottom: 10, padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 8 }}>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 8 }}>
               <div>
                 <label style={SS.lbl}>Дата</label>
@@ -1272,12 +1272,12 @@ function BookingDetailModal({
                     <input value={moveComment} onChange={e => setMoveComment(e.target.value)} style={{ ...SS.inp, margin: 0 }} placeholder="Укажите причину" />
                   </div>
                 )}
-                <button style={{ ...SS.smallBtn, background: 'var(--accent,#263CD9)', color: '#fff' }} disabled={busy === 'moveTask' || !moveReason} onClick={doMoveWithTask}>
+                <button style={{ ...SS.smallBtn, background: 'var(--accent)', color: '#fff' }} disabled={busy === 'moveTask' || !moveReason} onClick={doMoveWithTask}>
                   {busy === 'moveTask' ? '…' : 'Перенести + задача'}
                 </button>
               </div>
             ) : (
-              <button style={{ ...SS.smallBtn, background: 'var(--primary,#02BDB6)', color: '#fff' }} disabled={busy === 'move'} onClick={doMove}>
+              <button style={{ ...SS.smallBtn, background: 'var(--primary)', color: '#fff' }} disabled={busy === 'move'} onClick={doMove}>
                 {busy === 'move' ? '…' : 'Перенести'}
               </button>
             )}
@@ -1285,12 +1285,12 @@ function BookingDetailModal({
         )}
 
         {/* Bottom navigation links */}
-        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 8, paddingTop: 12, borderTop: '1px solid var(--border,#e2e8f0)', fontSize: 13 }}>
-          <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent,#263CD9)', padding: 0, fontSize: 13, fontFamily: 'inherit' }}
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 8, paddingTop: 12, borderTop: '1px solid var(--border)', fontSize: 13 }}>
+          <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent)', padding: 0, fontSize: 13, fontFamily: 'inherit' }}
             onClick={onClientPopup}>Карточка клиента</button>
-          <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent,#263CD9)', padding: 0, fontSize: 13, fontFamily: 'inherit' }}
+          <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent)', padding: 0, fontSize: 13, fontFamily: 'inherit' }}
             onClick={() => { onClose(); onOpenDietReport(booking.client_id); }}>Отчёт диетолога</button>
-          <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent,#263CD9)', padding: 0, fontSize: 13, fontFamily: 'inherit' }}
+          <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent)', padding: 0, fontSize: 13, fontFamily: 'inherit' }}
             onClick={() => { onClose(); onOpenClientLead(booking.client_id); }}>Заявка в воронке</button>
         </div>
       </div>
@@ -1415,7 +1415,7 @@ function NotesPanel({ date, panelRef, onCountChange }: {
                   <textarea style={{ ...SS.noteTextarea, marginBottom: 4 }} value={editText}
                     rows={3} onChange={e => setEditText(e.target.value)} />
                   <div style={{ display: 'flex', gap: 4 }}>
-                    <button style={{ ...SS.smallBtn, background: 'var(--primary,#02BDB6)', color: '#fff' }}
+                    <button style={{ ...SS.smallBtn, background: 'var(--primary)', color: '#fff' }}
                       onClick={() => saveEdit(n.id)} disabled={saving}>Сохранить</button>
                     <button style={SS.smallBtn} onClick={() => setEditId(null)}>Отмена</button>
                   </div>
@@ -1427,13 +1427,13 @@ function NotesPanel({ date, panelRef, onCountChange }: {
           );
         })}
       </div>
-      <div style={{ padding: '8px 12px', borderTop: '1px solid var(--border,#e2e8f0)' }}>
+      <div style={{ padding: '8px 12px', borderTop: '1px solid var(--border)' }}>
         <textarea style={{ ...SS.noteTextarea, marginBottom: 4 }} value={text} placeholder="Написать заметку…" rows={2}
           onChange={e => setText(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }} />
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span style={{ fontSize: 10, color: text.length > 950 ? 'var(--error,#ef4444)' : 'var(--text-3,#94a3b8)' }}>{text.length}/1000</span>
-          <button style={{ ...SS.smallBtn, background: 'var(--primary,#02BDB6)', color: '#fff', minHeight: 40, padding: '0 16px' }}
+          <button style={{ ...SS.smallBtn, background: 'var(--primary)', color: '#fff', minHeight: 40, padding: '0 16px' }}
             onClick={() => void send()} disabled={saving || !text.trim()}>Отправить</button>
         </div>
       </div>
@@ -1774,21 +1774,21 @@ export default function SchedulePage() {
             </button>
           )}
           {nearbyOpen && nearbyBkgs.length > 0 && (
-            <div style={{ position: 'absolute', top: '100%', left: 0, zIndex: 100, background: 'var(--surface,#fff)', border: '1px solid var(--border,#e2e8f0)', borderRadius: 8, boxShadow: '0 4px 16px rgba(0,0,0,.12)', minWidth: 280, maxHeight: 320, overflowY: 'auto', marginTop: 4 }}>
-              <div style={{ padding: '5px 12px', fontSize: 11, color: 'var(--text-3,#94a3b8)', fontWeight: 700, borderBottom: '1px solid var(--border,#e2e8f0)', textTransform: 'uppercase' }}>Ближайшие записи</div>
+            <div style={{ position: 'absolute', top: '100%', left: 0, zIndex: 100, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, boxShadow: '0 4px 16px rgba(0,0,0,.12)', minWidth: 280, maxHeight: 320, overflowY: 'auto', marginTop: 4 }}>
+              <div style={{ padding: '5px 12px', fontSize: 11, color: 'var(--text-3,#94a3b8)', fontWeight: 700, borderBottom: '1px solid var(--border)', textTransform: 'uppercase' }}>Ближайшие записи</div>
               {nearbyBkgs.map(b => (
                 <div key={b.id}
-                  style={{ padding: '8px 12px', cursor: 'pointer', borderBottom: '1px solid var(--border,#e2e8f0)', fontSize: 13 }}
+                  style={{ padding: '8px 12px', cursor: 'pointer', borderBottom: '1px solid var(--border)', fontSize: 13 }}
                   onMouseDown={() => { setDate(b.booking_date); setNearbyOpen(false); setSearchQ(b.client?.full_name ?? searchQ); }}>
                   <div style={{ fontWeight: 600 }}>{b.client?.full_name}</div>
-                  <div style={{ color: 'var(--text-2,#64748b)', fontSize: 12 }}>{b.booking_date} · {b.device_type_code}</div>
+                  <div style={{ color: 'var(--text-2)', fontSize: 12 }}>{b.booking_date} · {b.device_type_code}</div>
                 </div>
               ))}
             </div>
           )}
         </div>
         {matchedBids !== null && matchedList.length > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--text-2,#64748b)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--text-2)' }}>
             <span>{Math.min(searchIdx + 1, matchedList.length)} из {matchedList.length}</span>
             <button style={SS.navBtn} title="Предыдущее" onClick={() => goMatch(-1)}>↑</button>
             <button style={SS.navBtn} title="Следующее" onClick={() => goMatch(1)}>↓</button>
@@ -1802,10 +1802,10 @@ export default function SchedulePage() {
             Метки{labelFilter.size > 0 ? ` (${labelFilter.size})` : ' ▾'}
           </button>
           {labelMenuOpen && (
-            <div style={{ position: 'absolute', top: '100%', right: 0, zIndex: 100, background: 'var(--surface,#fff)', border: '1px solid var(--border,#e2e8f0)', borderRadius: 8, boxShadow: '0 4px 16px rgba(0,0,0,.12)', minWidth: 220, maxHeight: 400, overflowY: 'auto', marginTop: 4, padding: 8 }}
+            <div style={{ position: 'absolute', top: '100%', right: 0, zIndex: 100, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, boxShadow: '0 4px 16px rgba(0,0,0,.12)', minWidth: 220, maxHeight: 400, overflowY: 'auto', marginTop: 4, padding: 8 }}
               onClick={e => e.stopPropagation()}>
               {/* Show-plan toggle */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '2px 4px 6px', marginBottom: 4, borderBottom: '1px solid var(--border,#e2e8f0)', fontSize: 13 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '2px 4px 6px', marginBottom: 4, borderBottom: '1px solid var(--border)', fontSize: 13 }}>
                 <span>Показывать пакет</span>
                 <input type="checkbox" checked={uiPrefs.show_plan !== false}
                   onChange={e => void saveUiPref({ show_plan: e.target.checked })}
@@ -1879,13 +1879,13 @@ export default function SchedulePage() {
 
       {/* Special day note (open but with note) */}
       {dayData && dayData.is_open !== false && dayData.special_day?.note && (
-        <div style={{ padding: '5px 16px', background: 'var(--warning-soft,#fef9c3)', borderBottom: '1px solid var(--warning,#fbbf24)', fontSize: 13, color: 'var(--text,#1a202c)', flexShrink: 0 }}>
+        <div style={{ padding: '5px 16px', background: 'var(--warning-soft,#fef9c3)', borderBottom: '1px solid var(--warning,#fbbf24)', fontSize: 13, color: 'var(--text)', flexShrink: 0 }}>
           {dayData.special_day.note}
         </div>
       )}
       {/* Closed day */}
       {dayData && dayData.is_open === false && (
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 15, color: 'var(--text-2,#64748b)' }}>
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 15, color: 'var(--text-2)' }}>
           <span>Филиал в этот день не работает</span>
           {dayData.special_day?.note && <span style={{ fontSize: 13, color: 'var(--text-3,#94a3b8)' }}>{dayData.special_day.note}</span>}
         </div>
@@ -1893,7 +1893,7 @@ export default function SchedulePage() {
 
       {/* No devices in the active branch (wrong / archived branch selected) */}
       {dayData && dayData.is_open !== false && dayData.blocks.length === 0 && (
-        <div style={{ padding: '10px 16px', background: 'var(--warning-soft,#fef9c3)', borderBottom: '1px solid var(--warning,#fbbf24)', fontSize: 13, color: 'var(--text,#1a202c)', flexShrink: 0 }}>
+        <div style={{ padding: '10px 16px', background: 'var(--warning-soft,#fef9c3)', borderBottom: '1px solid var(--warning,#fbbf24)', fontSize: 13, color: 'var(--text)', flexShrink: 0 }}>
           В филиале «{dayData.branch ? [dayData.branch.short_code, dayData.branch.name].filter(Boolean).join(' ') || dayData.branch.id : '—'}» нет аппаратов{dayData.branch && !dayData.branch.is_active ? ' (филиал в архиве или удалён)' : ''}. Проверьте филиал в профиле (кружок справа вверху) или аппараты в Настройках.
         </div>
       )}
@@ -1993,7 +1993,7 @@ export default function SchedulePage() {
                         </div>
                       )}
                     </div>
-                    <button style={{ ...SS.hdrBtn, background: '#ef4444', color: '#fff', fontWeight: 700 }} title="Список клиентов" onClick={e => { e.stopPropagation(); setSmsBlock(block.type_code); }}>SMS</button>
+                    <button style={{ ...SS.hdrBtn, background: 'var(--danger)', color: '#fff', fontWeight: 700 }} title="Список клиентов" onClick={e => { e.stopPropagation(); setSmsBlock(block.type_code); }}>SMS</button>
                   </div>
                 </div>
 
@@ -2002,17 +2002,17 @@ export default function SchedulePage() {
                   <div style={{ display: 'flex', ...(isDynamic ? {} : { minWidth: blockMinW }), position: 'relative' }}>
 
                     {/* Time column */}
-                    <div style={{ width: TIME_W, flexShrink: 0, position: 'sticky', left: 0, zIndex: 3, background: 'var(--surface,#fff)' }}>
+                    <div style={{ width: TIME_W, flexShrink: 0, position: 'sticky', left: 0, zIndex: 3, background: 'var(--surface)' }}>
                       {/* Column header */}
-                      <div style={{ ...SS.cellHdr, background: 'var(--surface-2,#f8fafc)', borderRight: '1px solid var(--border,#e2e8f0)', borderBottom: '1px solid var(--border,#e2e8f0)' }}>Время</div>
+                      <div style={{ ...SS.cellHdr, background: 'var(--surface-2,#f8fafc)', borderRight: '1px solid var(--border)', borderBottom: '1px solid var(--border)' }}>Время</div>
                       {/* Slot rows (includes extra time marks for non-grid bookings) */}
                       {allMarks.map((s, i) => (
-                        <div key={s} style={{ height: getMarkH(i), display: 'flex', alignItems: 'flex-start', justifyContent: 'flex-start', paddingTop: 2, paddingLeft: 4, boxSizing: 'border-box', borderBottom: slotSet.has(s) ? '1px solid var(--border,#e2e8f0)' : '1px dashed var(--border,#e2e8f0)', borderRight: '1px solid var(--border,#e2e8f0)', fontSize: 10, color: slotSet.has(s) ? 'var(--text-2,#64748b)' : 'var(--text-3,#94a3b8)', fontWeight: 600, background: 'var(--surface,#fff)' }}>
+                        <div key={s} style={{ height: getMarkH(i), display: 'flex', alignItems: 'flex-start', justifyContent: 'flex-start', paddingTop: 2, paddingLeft: 4, boxSizing: 'border-box', borderBottom: slotSet.has(s) ? '1px solid var(--border)' : '1px dashed var(--border)', borderRight: '1px solid var(--border)', fontSize: 10, color: slotSet.has(s) ? 'var(--text-2)' : 'var(--text-3,#94a3b8)', fontWeight: 600, background: 'var(--surface)' }}>
                           {s}
                         </div>
                       ))}
                       {/* Closing time label */}
-                      <div style={{ height: HDR_H, display: 'flex', alignItems: 'center', justifyContent: 'flex-start', paddingLeft: 4, boxSizing: 'border-box', borderTop: '2px solid var(--border,#e2e8f0)', borderRight: '1px solid var(--border,#e2e8f0)', fontSize: 10, color: 'var(--text-2,#64748b)', fontWeight: 700, background: 'var(--surface,#fff)' }}>
+                      <div style={{ height: HDR_H, display: 'flex', alignItems: 'center', justifyContent: 'flex-start', paddingLeft: 4, boxSizing: 'border-box', borderTop: '2px solid var(--border)', borderRight: '1px solid var(--border)', fontSize: 10, color: 'var(--text-2)', fontWeight: 700, background: 'var(--surface)' }}>
                         {dayData.day_end}
                       </div>
                     </div>
@@ -2026,9 +2026,9 @@ export default function SchedulePage() {
                       const isRepair = !isVirt && dev.status !== 'working';
                       const devBookings = bkgs.filter(b => b.device_id === dev.id);
                       const colBg = isVirt
-                        ? 'repeating-linear-gradient(45deg, var(--surface,#fff) 0px, var(--surface,#fff) 6px, var(--surface-muted,#f1f5f9) 6px, var(--surface-muted,#f1f5f9) 12px)'
-                        : isRepair ? 'var(--surface-muted,#f1f5f9)' : 'var(--surface,#fff)';
-                      const cellBorder = isVirt ? '1px dashed var(--border,#e2e8f0)' : '1px solid var(--border,#e2e8f0)';
+                        ? 'repeating-linear-gradient(45deg, var(--surface) 0px, var(--surface) 6px, var(--surface-muted,#f1f5f9) 6px, var(--surface-muted,#f1f5f9) 12px)'
+                        : isRepair ? 'var(--surface-muted,#f1f5f9)' : 'var(--surface)';
+                      const cellBorder = isVirt ? '1px dashed var(--border)' : '1px solid var(--border)';
 
                       return (
                         <div key={dev.id} style={{
@@ -2043,7 +2043,7 @@ export default function SchedulePage() {
                             background: (isRepair || isVirt) ? 'var(--surface-muted,#f1f5f9)' : 'var(--surface-2,#f8fafc)',
                             color: isRepair ? 'var(--text-3)' : 'var(--text)',
                             borderRight: cellBorder,
-                            borderBottom: '1px solid var(--border,#e2e8f0)',
+                            borderBottom: '1px solid var(--border)',
                             flexDirection: 'column', gap: 1,
                           }}>
                             {isVirt
@@ -2060,7 +2060,7 @@ export default function SchedulePage() {
                           {/* Slot click rows (includes extra time marks for non-grid bookings) */}
                           {allMarks.map((s, i) => (
                             <div key={s}
-                              style={{ height: getMarkH(i), background: colBg, borderBottom: slotSet.has(s) ? cellBorder : `1px dashed ${isVirt ? 'var(--border,#e2e8f0)' : 'var(--border,#e2e8f0)'}`, borderRight: cellBorder, boxSizing: 'border-box', cursor: (!isRepair && canBook && !isPast) ? 'pointer' : 'default' }}
+                              style={{ height: getMarkH(i), background: colBg, borderBottom: slotSet.has(s) ? cellBorder : `1px dashed ${isVirt ? 'var(--border)' : 'var(--border)'}`, borderRight: cellBorder, boxSizing: 'border-box', cursor: (!isRepair && canBook && !isPast) ? 'pointer' : 'default' }}
                               onClick={() => {
                                 if (!isRepair && canBook && !isPast) {
                                   setFormCtx({ type_code: block.type_code, slot: s, device_id: dev.id, isVirtualDevice: isVirt, freeTime: !slotSet.has(s) ? true : undefined });
@@ -2070,7 +2070,7 @@ export default function SchedulePage() {
                           ))}
 
                           {/* Closing line */}
-                          <div style={{ height: HDR_H, background: 'var(--surface-2,#f8fafc)', borderTop: '2px solid var(--border,#e2e8f0)', borderRight: cellBorder, boxSizing: 'border-box' }} />
+                          <div style={{ height: HDR_H, background: 'var(--surface-2,#f8fafc)', borderTop: '2px solid var(--border)', borderRight: cellBorder, boxSizing: 'border-box' }} />
 
                           {/* Booking overlay — absolute, starts right after column header */}
                           <div style={{ position: 'absolute', top: HDR_H, left: 0, right: 0, height: bodyH, pointerEvents: 'none', zIndex: 2 }}>
@@ -2086,7 +2086,7 @@ export default function SchedulePage() {
                                     <div
                                       data-bid={b.id}
                                       style={{ position: 'absolute', top, left: 3, right: 3, height, zIndex: 1, pointerEvents: 'auto', cursor: 'pointer',
-                                        ...(matchedBids !== null ? { opacity: matchedBids.has(b.id) ? 1 : 0.2, outline: matchedBids.has(b.id) ? '2px solid var(--primary,#02BDB6)' : 'none', borderRadius: 4 } : {}),
+                                        ...(matchedBids !== null ? { opacity: matchedBids.has(b.id) ? 1 : 0.2, outline: matchedBids.has(b.id) ? '2px solid var(--primary)' : 'none', borderRadius: 4 } : {}),
                                       }}
                                       title="ЛКМ — открыть, ПКМ — меню"
                                       onClick={e => { e.stopPropagation(); setDetail(b); }}
@@ -2095,11 +2095,11 @@ export default function SchedulePage() {
                                     </div>
                                   </ContextMenu.Trigger>
                                   <ContextMenu.Portal>
-                                    <ContextMenu.Content style={{ background: 'var(--surface,#fff)', border: '1px solid var(--border,#e2e8f0)', borderRadius: 8, padding: 4, minWidth: 200, boxShadow: '0 4px 16px rgba(0,0,0,.12)', zIndex: 2000, fontFamily: "'Manrope',system-ui,sans-serif", fontSize: 13, color: 'var(--text,#1a202c)' }}>
+                                    <ContextMenu.Content style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: 4, minWidth: 200, boxShadow: '0 4px 16px rgba(0,0,0,.12)', zIndex: 2000, fontFamily: "'Manrope',system-ui,sans-serif", fontSize: 13, color: 'var(--text)' }}>
                                       <ContextMenu.Item style={SS.cmItem} onSelect={() => setClientPopupId(b.client_id)}>Карточка клиента</ContextMenu.Item>
                                       <ContextMenu.Item style={SS.cmItem} onSelect={() => openDietReport(b.client_id)}>Отчёт диетолога</ContextMenu.Item>
                                       <ContextMenu.Item style={SS.cmItem} onSelect={() => openClientLead(b.client_id)}>Заявка в воронке</ContextMenu.Item>
-                                      <ContextMenu.Separator style={{ height: 1, background: 'var(--border,#e2e8f0)', margin: '4px 0' }} />
+                                      <ContextMenu.Separator style={{ height: 1, background: 'var(--border)', margin: '4px 0' }} />
                                       <ContextMenu.Item style={SS.cmItem} onSelect={() => setDetail(b)}>Открыть запись</ContextMenu.Item>
                                     </ContextMenu.Content>
                                   </ContextMenu.Portal>
@@ -2110,7 +2110,7 @@ export default function SchedulePage() {
 
                           {/* Now line */}
                           {nowTop !== null && nowTop >= 0 && nowTop <= bodyH && (
-                            <div style={{ position: 'absolute', left: 0, right: 0, top: HDR_H + nowTop, height: 2, background: 'var(--primary,#02BDB6)', zIndex: 10, pointerEvents: 'none' }} />
+                            <div style={{ position: 'absolute', left: 0, right: 0, top: HDR_H + nowTop, height: 2, background: 'var(--primary)', zIndex: 10, pointerEvents: 'none' }} />
                           )}
                         </div>
                       );
@@ -2164,7 +2164,7 @@ export default function SchedulePage() {
       {/* Create lead modal */}
       {leadModalClientId && (
         <div style={SS.overlay} onClick={() => setLeadModalClientId(null)}>
-          <div onClick={e => e.stopPropagation()} style={{ background: 'var(--surface,#fff)', borderRadius: 12, padding: 24, minWidth: 300, maxWidth: 400, fontFamily: "'Manrope',system-ui,sans-serif" }}>
+          <div onClick={e => e.stopPropagation()} style={{ background: 'var(--surface)', borderRadius: 12, padding: 24, minWidth: 300, maxWidth: 400, fontFamily: "'Manrope',system-ui,sans-serif" }}>
             <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 16 }}>У клиента нет карточки</div>
             {leadModalFunnels.length > 0 && (
               <div style={{ marginBottom: 12 }}>
@@ -2177,7 +2177,7 @@ export default function SchedulePage() {
             )}
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
               <button style={{ ...SS.smallBtn }} onClick={() => setLeadModalClientId(null)}>Отмена</button>
-              <button style={{ ...SS.smallBtn, background: 'var(--primary,#02BDB6)', color: '#fff' }} disabled={leadModalBusy} onClick={async () => {
+              <button style={{ ...SS.smallBtn, background: 'var(--primary)', color: '#fff' }} disabled={leadModalBusy} onClick={async () => {
                 setLeadModalBusy(true);
                 const { ok, data } = await apiJ('POST', '/kviz/api/crm/leads', { client_id: leadModalClientId, funnel_id: leadModalSelFunnel });
                 setLeadModalBusy(false);
@@ -2194,7 +2194,7 @@ export default function SchedulePage() {
       {/* Assign dietitian modal */}
       {dietModalClientId && (
         <div style={SS.overlay} onClick={() => setDietModalClientId(null)}>
-          <div onClick={e => e.stopPropagation()} style={{ background: 'var(--surface,#fff)', borderRadius: 12, padding: 24, minWidth: 300, maxWidth: 400, fontFamily: "'Manrope',system-ui,sans-serif" }}>
+          <div onClick={e => e.stopPropagation()} style={{ background: 'var(--surface)', borderRadius: 12, padding: 24, minWidth: 300, maxWidth: 400, fontFamily: "'Manrope',system-ui,sans-serif" }}>
             <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 16 }}>Диетолог не назначен</div>
             {dietModalUsers.length > 0 ? (
               <div style={{ marginBottom: 12 }}>
@@ -2208,7 +2208,7 @@ export default function SchedulePage() {
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
               <button style={{ ...SS.smallBtn }} onClick={() => setDietModalClientId(null)}>Отмена</button>
               {dietModalSelUser && (
-                <button style={{ ...SS.smallBtn, background: 'var(--primary,#02BDB6)', color: '#fff' }} disabled={dietModalBusy} onClick={async () => {
+                <button style={{ ...SS.smallBtn, background: 'var(--primary)', color: '#fff' }} disabled={dietModalBusy} onClick={async () => {
                   setDietModalBusy(true);
                   const { ok, data } = await apiJ('PATCH', `/kviz/api/crm/clients/${dietModalClientId}`, { dietitian_user_id: dietModalSelUser });
                   setDietModalBusy(false);
@@ -2227,7 +2227,7 @@ export default function SchedulePage() {
       {noshowMinimized && overdueBookings.length > 0 && (
         <div onClick={() => setNoshowMinimized(false)} style={{
           position: 'fixed', bottom: 20, right: 20, zIndex: 310,
-          background: 'var(--primary,#02BDB6)', color: '#fff',
+          background: 'var(--primary)', color: '#fff',
           borderRadius: 24, padding: '8px 16px', fontSize: 13, fontWeight: 700,
           cursor: 'pointer', boxShadow: '0 4px 16px rgba(0,0,0,.2)', display: 'flex', gap: 6, alignItems: 'center',
         }}>
@@ -2240,7 +2240,7 @@ export default function SchedulePage() {
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.4)', zIndex: 300, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '48px 16px 16px', overflowY: 'auto' }}>
           <div onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: 500, fontFamily: "'Manrope',system-ui,sans-serif" }}>
             {/* header */}
-            <div style={{ background: 'var(--surface,#fff)', borderRadius: '12px 12px 0 0', padding: '14px 16px 12px', borderBottom: '1px solid var(--border,#e2e8f0)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ background: 'var(--surface)', borderRadius: '12px 12px 0 0', padding: '14px 16px 12px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <span style={{ fontWeight: 800, fontSize: 15 }}>⏰ Записи без статуса ({overdueBookings.length})</span>
               <div style={{ display: 'flex', gap: 6 }}>
                 {canMinimizeNoshow && (
@@ -2256,25 +2256,25 @@ export default function SchedulePage() {
               const sessInfo = bk.session_no != null && bk.sessions_total != null ? ` · сеанс ${bk.session_no}/${bk.sessions_total}` : '';
               const busy = noshowBusy[bk.group_id];
               return (
-                <div key={bk.id} style={{ background: 'var(--surface,#fff)', borderTop: i > 0 ? '1px solid var(--border,#e2e8f0)' : undefined, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' as const }}>
+                <div key={bk.id} style={{ background: 'var(--surface)', borderTop: i > 0 ? '1px solid var(--border)' : undefined, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' as const }}>
                   <div style={{ flex: 1, minWidth: 160 }}>
                     <div style={{ fontWeight: 700, fontSize: 14 }}>{name}</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-2,#64748b)' }}>{timeStr} · {bk.device_type_code}{sessInfo}</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-2)' }}>{timeStr} · {bk.device_type_code}{sessInfo}</div>
                   </div>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <button disabled={!!busy} onClick={() => noshowSetStatus(bk, 'attended')}
-                      style={{ padding: '5px 12px', border: 'none', borderRadius: 7, background: busy === 'attended' ? '#ccc' : '#22c55e', color: '#fff', fontSize: 12, fontWeight: 700, cursor: busy ? 'default' : 'pointer' }}>
+                      style={{ padding: '5px 12px', border: 'none', borderRadius: 7, background: busy === 'attended' ? 'var(--border)' : 'var(--success)', color: '#fff', fontSize: 12, fontWeight: 700, cursor: busy ? 'default' : 'pointer' }}>
                       {busy === 'attended' ? '...' : 'Пришёл'}
                     </button>
                     <button disabled={!!busy} onClick={() => setNoshowOutcomeBooking(bk)}
-                      style={{ padding: '5px 12px', border: 'none', borderRadius: 7, background: busy === 'no_show' ? '#ccc' : '#ef4444', color: '#fff', fontSize: 12, fontWeight: 700, cursor: busy ? 'default' : 'pointer' }}>
+                      style={{ padding: '5px 12px', border: 'none', borderRadius: 7, background: busy === 'no_show' ? 'var(--border)' : 'var(--danger)', color: '#fff', fontSize: 12, fontWeight: 700, cursor: busy ? 'default' : 'pointer' }}>
                       {busy === 'no_show' ? '...' : 'Не пришёл'}
                     </button>
                   </div>
                 </div>
               );
             })}
-            <div style={{ background: 'var(--surface,#fff)', borderRadius: '0 0 12px 12px', borderTop: '1px solid var(--border,#e2e8f0)', padding: '8px 16px', fontSize: 11, color: 'var(--text-3,#94a3b8)', textAlign: 'right' as const }}>
+            <div style={{ background: 'var(--surface)', borderRadius: '0 0 12px 12px', borderTop: '1px solid var(--border)', padding: '8px 16px', fontSize: 11, color: 'var(--text-3,#94a3b8)', textAlign: 'right' as const }}>
               Обновляется каждую минуту
             </div>
           </div>
@@ -2298,43 +2298,43 @@ export default function SchedulePage() {
 // ── Styles ────────────────────────────────────────────────────────────────────
 
 const SS: Record<string, React.CSSProperties> = {
-  page:    { height: '100dvh' as unknown as React.CSSProperties['height'], display: 'flex', flexDirection: 'column', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--bg,#f8fafc)', overflow: 'hidden' },
-  dateNav: { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--surface,#fff)', borderBottom: '1px solid var(--border,#e2e8f0)', flexShrink: 0, flexWrap: 'wrap' },
-  navBtn:  { padding: '5px 12px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 6, background: 'var(--surface,#fff)', color: 'var(--text,#1a202c)', cursor: 'pointer', fontSize: 13 },
-  navBtnActive: { background: 'var(--primary,#02BDB6)', color: '#fff', borderColor: 'var(--primary,#02BDB6)' },
-  dateInput: { border: '1px solid var(--border,#e2e8f0)', borderRadius: 6, padding: '4px 8px', fontSize: 13, background: 'var(--surface,#fff)', color: 'var(--text,#1a202c)' },
-  dateLabel: { fontSize: 14, fontWeight: 600, color: 'var(--text,#1a202c)' },
+  page:    { height: '100dvh' as unknown as React.CSSProperties['height'], display: 'flex', flexDirection: 'column', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--bg)', overflow: 'hidden' },
+  dateNav: { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--surface)', borderBottom: '1px solid var(--border)', flexShrink: 0, flexWrap: 'wrap' },
+  navBtn:  { padding: '5px 12px', border: '1px solid var(--border)', borderRadius: 6, background: 'var(--surface)', color: 'var(--text)', cursor: 'pointer', fontSize: 13 },
+  navBtnActive: { background: 'var(--primary)', color: '#fff', borderColor: 'var(--primary)' },
+  dateInput: { border: '1px solid var(--border)', borderRadius: 6, padding: '4px 8px', fontSize: 13, background: 'var(--surface)', color: 'var(--text)' },
+  dateLabel: { fontSize: 14, fontWeight: 600, color: 'var(--text)' },
   blocksWrap: { flex: 1, display: 'flex', flexDirection: 'column' as const, gap: 8, padding: '0 12px 12px', overflowX: 'auto', overflowY: 'auto' },
   blocksRow: { display: 'flex', gap: 8, alignItems: 'flex-start', flexShrink: 0, minWidth: 'max-content' },
-  block:   { border: '1px solid var(--border,#e2e8f0)', borderRadius: 10, background: 'var(--surface,#fff)', display: 'flex', flexDirection: 'column' },
-  blockHdr: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 10px', height: BLK_H, borderBottom: '1px solid var(--border,#e2e8f0)', background: 'var(--surface-2,#f8fafc)', position: 'sticky', top: 0, zIndex: 4, borderRadius: '10px 10px 0 0', boxSizing: 'border-box', flexShrink: 0 },
-  blockTitle: { fontWeight: 800, fontSize: 12, color: 'var(--text,#1a202c)', letterSpacing: 0.5 },
-  hdrBtn:  { padding: '0 6px', height: 24, border: '1px solid var(--border,#e2e8f0)', borderRadius: 5, background: 'var(--surface,#fff)', cursor: 'pointer', fontSize: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 2 },
-  popover: { position: 'absolute', right: 0, top: '100%', zIndex: 20, background: 'var(--surface,#fff)', border: '1px solid var(--border,#e2e8f0)', borderRadius: 8, padding: 10, minWidth: 220, boxShadow: '0 4px 16px rgba(0,0,0,.1)' },
+  block:   { border: '1px solid var(--border)', borderRadius: 10, background: 'var(--surface)', display: 'flex', flexDirection: 'column' },
+  blockHdr: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 10px', height: BLK_H, borderBottom: '1px solid var(--border)', background: 'var(--surface-2,#f8fafc)', position: 'sticky', top: 0, zIndex: 4, borderRadius: '10px 10px 0 0', boxSizing: 'border-box', flexShrink: 0 },
+  blockTitle: { fontWeight: 800, fontSize: 12, color: 'var(--text)', letterSpacing: 0.5 },
+  hdrBtn:  { padding: '0 6px', height: 24, border: '1px solid var(--border)', borderRadius: 5, background: 'var(--surface)', cursor: 'pointer', fontSize: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 2 },
+  popover: { position: 'absolute', right: 0, top: '100%', zIndex: 20, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: 10, minWidth: 220, boxShadow: '0 4px 16px rgba(0,0,0,.1)' },
   checkLabel: { display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, cursor: 'pointer', marginBottom: 6 },
   cellHdr: { height: HDR_H, background: 'var(--surface-2,#f8fafc)', fontWeight: 700, fontSize: 10, position: 'sticky', top: BLK_H, zIndex: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' },
   loading: { padding: 40, textAlign: 'center', color: 'var(--text-3,#94a3b8)', fontSize: 14 },
   // Form panel
   panelOverlay: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,.35)', zIndex: 100, display: 'flex', justifyContent: 'flex-end' },
-  panel:   { width: 360, maxWidth: '100vw', background: 'var(--surface,#fff)', height: '100%', overflowY: 'auto', padding: 16, boxSizing: 'border-box', borderLeft: '1px solid var(--border,#e2e8f0)' },
-  inp:     { width: '100%', padding: '7px 10px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 6, fontSize: 14, background: 'var(--surface,#fff)', color: 'var(--text,#1a202c)', boxSizing: 'border-box', marginBottom: 6 },
-  lbl:     { display: 'block', fontSize: 12, color: 'var(--text-2,#64748b)', marginBottom: 2, fontWeight: 600 },
-  dropdown: { border: '1px solid var(--border,#e2e8f0)', borderRadius: 6, background: 'var(--surface,#fff)', boxShadow: '0 4px 12px rgba(0,0,0,.08)', maxHeight: 200, overflowY: 'auto', marginBottom: 6 },
-  dropItem: { padding: '8px 10px', cursor: 'pointer', fontSize: 13, borderBottom: '1px solid var(--border,#e2e8f0)' },
+  panel:   { width: 360, maxWidth: '100vw', background: 'var(--surface)', height: '100%', overflowY: 'auto', padding: 16, boxSizing: 'border-box', borderLeft: '1px solid var(--border)' },
+  inp:     { width: '100%', padding: '7px 10px', border: '1px solid var(--border)', borderRadius: 6, fontSize: 14, background: 'var(--surface)', color: 'var(--text)', boxSizing: 'border-box', marginBottom: 6 },
+  lbl:     { display: 'block', fontSize: 12, color: 'var(--text-2)', marginBottom: 2, fontWeight: 600 },
+  dropdown: { border: '1px solid var(--border)', borderRadius: 6, background: 'var(--surface)', boxShadow: '0 4px 12px rgba(0,0,0,.08)', maxHeight: 200, overflowY: 'auto', marginBottom: 6 },
+  dropItem: { padding: '8px 10px', cursor: 'pointer', fontSize: 13, borderBottom: '1px solid var(--border)' },
   warn:    { fontSize: 12, color: 'var(--warning,#f59e0b)', background: 'var(--warning-soft,#fef3c7)', padding: '6px 10px', borderRadius: 6, marginBottom: 6 },
-  tabBtn:  { padding: '5px 12px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 6, background: 'var(--surface,#fff)', cursor: 'pointer', fontSize: 12 },
-  tabBtnActive: { background: 'var(--primary,#02BDB6)', color: '#fff', borderColor: 'var(--primary,#02BDB6)' },
-  submitBtn: { width: '100%', padding: '10px', background: 'var(--primary,#02BDB6)', color: '#fff', border: 'none', borderRadius: 8, fontSize: 14, fontWeight: 700, cursor: 'pointer', marginTop: 8 },
-  smallBtn: { padding: '4px 10px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 5, background: 'var(--surface,#fff)', cursor: 'pointer', fontSize: 12 },
-  iconBtn: { padding: '4px 8px', border: 'none', background: 'transparent', cursor: 'pointer', fontSize: 16, color: 'var(--text-2,#64748b)' },
+  tabBtn:  { padding: '5px 12px', border: '1px solid var(--border)', borderRadius: 6, background: 'var(--surface)', cursor: 'pointer', fontSize: 12 },
+  tabBtnActive: { background: 'var(--primary)', color: '#fff', borderColor: 'var(--primary)' },
+  submitBtn: { width: '100%', padding: '10px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 8, fontSize: 14, fontWeight: 700, cursor: 'pointer', marginTop: 8 },
+  smallBtn: { padding: '4px 10px', border: '1px solid var(--border)', borderRadius: 5, background: 'var(--surface)', cursor: 'pointer', fontSize: 12 },
+  iconBtn: { padding: '4px 8px', border: 'none', background: 'transparent', cursor: 'pointer', fontSize: 16, color: 'var(--text-2)' },
   // Modal
   overlay: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,.4)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 },
-  modal:   { background: 'var(--surface,#fff)', borderRadius: 12, padding: 20, width: '100%', maxWidth: 480, boxShadow: '0 20px 60px rgba(0,0,0,.2)', boxSizing: 'border-box' },
+  modal:   { background: 'var(--surface)', borderRadius: 12, padding: 20, width: '100%', maxWidth: 480, boxShadow: '0 20px 60px rgba(0,0,0,.2)', boxSizing: 'border-box' },
   // Notes
-  notesBlock: { border: '1px solid var(--border,#e2e8f0)', borderRadius: 10, background: 'var(--surface,#fff)', flexShrink: 0, minWidth: 'calc(100vw - 24px)' },
-  notesHdr:   { padding: '8px 12px', borderBottom: '1px solid var(--border,#e2e8f0)', fontWeight: 700, fontSize: 13, background: 'var(--surface-2,#f8fafc)', borderRadius: '10px 10px 0 0' },
+  notesBlock: { border: '1px solid var(--border)', borderRadius: 10, background: 'var(--surface)', flexShrink: 0, minWidth: 'calc(100vw - 24px)' },
+  notesHdr:   { padding: '8px 12px', borderBottom: '1px solid var(--border)', fontWeight: 700, fontSize: 13, background: 'var(--surface-2,#f8fafc)', borderRadius: '10px 10px 0 0' },
   notesList:  { padding: '8px 12px', maxHeight: 320, overflowY: 'auto' as const },
   noteMsg:    { borderRadius: 8, padding: '8px 10px', marginBottom: 8 },
-  noteTextarea: { width: '100%', border: '1px solid var(--border,#e2e8f0)', borderRadius: 6, padding: '7px 10px', fontSize: 14, fontFamily: 'inherit', resize: 'vertical' as const, boxSizing: 'border-box' as const, minHeight: 54, background: 'var(--surface,#fff)', color: 'var(--text,#1a202c)' },
+  noteTextarea: { width: '100%', border: '1px solid var(--border)', borderRadius: 6, padding: '7px 10px', fontSize: 14, fontFamily: 'inherit', resize: 'vertical' as const, boxSizing: 'border-box' as const, minHeight: 54, background: 'var(--surface)', color: 'var(--text)' },
   cmItem: { padding: '7px 12px', borderRadius: 5, cursor: 'pointer', outline: 'none', userSelect: 'none' as const },
 };

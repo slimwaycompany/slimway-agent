@@ -308,13 +308,13 @@ function DroppableRqCol({ colId, label, color, rqs, canDrag, onRqClick, isOver }
   const { setNodeRef } = useDroppable({ id: colId });
   return (
     <div ref={setNodeRef} style={{
-      flex: '0 0 220px', background: isOver ? 'var(--primary-soft)' : 'var(--bg)',
+      flex: '0 0 220px', background: isOver ? 'var(--primary-soft)' : 'var(--bar)',
       borderRadius: 12, padding: '0 0 16px', display: 'flex', flexDirection: 'column',
       border: isOver ? '2px dashed var(--primary)' : '2px solid transparent', transition: 'background .15s, border .15s',
     }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 12px 10px', position: 'sticky', top: 0, background: 'inherit', zIndex: 1 }}>
         <div style={{ width: 10, height: 10, borderRadius: '50%', background: color, flexShrink: 0 }} />
-        <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--text)' }}>{label}</span>
+        <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--on-app)' }}>{label}</span>
         <span style={{ marginLeft: 'auto', background: 'var(--border)', borderRadius: 999, padding: '1px 7px', fontSize: 12, color: 'var(--text-2)', fontWeight: 600 }}>{rqs.length}</span>
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '0 10px', flex: 1, minHeight: 60 }}>
@@ -531,7 +531,7 @@ export default function BpPage() {
   const activeCfg = active && active.key !== 'refunds' ? BP_PROCESS_MAP.get(active.key as BpProcess) : null;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--bg)', color: 'var(--text)' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', fontFamily: "'Manrope',system-ui,sans-serif", color: 'var(--text)' }}>
       {/* Content */}
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
         {active?.key === 'refunds' && <ErrorBoundary name="bp-refunds"><RefundsKanban /></ErrorBoundary>}
