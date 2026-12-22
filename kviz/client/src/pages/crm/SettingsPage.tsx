@@ -328,6 +328,7 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
   const [weekdays, setWeekdays] = useState<Set<number>>(new Set([1,2,3,4,5,6,7]));
   const [timeFrom, setTimeFrom] = useState('');
   const [timeTo, setTimeTo]     = useState('');
+  const [applyToSold, setApplyToSold] = useState(false);
   const [branchOverrides, setBranchOverrides] = useState<BranchOverride[]>([]);
 
   const load = useCallback(async () => {
@@ -380,6 +381,7 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
       setWeekdays(plan.allowed_weekdays?.length ? new Set(plan.allowed_weekdays) : new Set([1,2,3,4,5,6,7]));
       setTimeFrom(plan.time_from?.slice(0,5) ?? '');
       setTimeTo(plan.time_to?.slice(0,5) ?? '');
+      setApplyToSold(false);
       setBranchOverrides(initBranchOverrides(plan.branches));
     }
     setEditPlan(plan);
@@ -462,6 +464,7 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
       allowed_weekdays: weekdays.size < 7 ? [...weekdays].sort((a,b)=>a-b) : null,
       time_from: timeFrom || null,
       time_to: timeTo || null,
+      ...(editPlan !== 'new' && applyToSold ? { apply_to_sold: true } : {}),
     };
     if (editPlan !== 'new') body.is_active = fd.get('is_active') === 'on';
     if (allBranches.length > 1 && branchOverrides.length > 0) {
@@ -750,6 +753,14 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
                 <span style={{ fontSize: 12, color: 'var(--text-2)' }}>до</span>
                 <input type="time" step={600} style={{ ...S.inp, width: 110 }} value={timeTo} onChange={e => setTimeTo(e.target.value)} />
               </div>
+              {editPlan !== 'new' && (
+                <Tip id="settings.plans.apply_to_sold">
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 13, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={applyToSold} onChange={e => setApplyToSold(e.target.checked)} />
+                    Применить к проданным абонементам
+                  </label>
+                </Tip>
+              )}
             </div>
 
             <div style={S.mBtns}>

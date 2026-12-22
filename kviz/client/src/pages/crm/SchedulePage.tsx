@@ -7,7 +7,7 @@ import { PermContext, usePerm } from '../../lib/permContext';
 import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
 import { itemLabel } from '../../utils/planItemLabel';
-import { planMatchesSlot } from '../../lib/planRestriction';
+import { planMatchesSlot, formatPlanRestriction } from '../../lib/planRestriction';
 import { ClientPopup } from './ClientsPage';
 import { useCachedApi } from '../../lib/useCachedApi';
 import { useLive } from '../../lib/live';
@@ -49,6 +49,10 @@ interface BookingData {
   tags: ClientTagData[];
   booking_tag_ids: string[];
   is_main_plan?: boolean;
+  plan_paused_by_main?: boolean;
+  plan_allowed_weekdays?: number[] | null;
+  plan_time_from?: string | null;
+  plan_time_to?: string | null;
 }
 interface NearbyBooking {
   id: string; booking_date: string; starts_at: string;
@@ -395,6 +399,7 @@ function BookingFormPanel({
   const [withFin, setWithFin]     = useState(true);
   const [suggestions, setSuggestions] = useState<{ date: string; time: string }[]>([]);
   const [saving, setSaving]       = useState(false);
+  const [mainConfirm, setMainConfirm] = useState<null | { main: { id: string; name: string; sessions_left: number | null; valid_until: string | null; future_bookings: number }; chosen: { id: string; name: string } }>(null);
   const qRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const block = dayData.blocks.find(b => b.type_code === ctx.type_code)!;
@@ -492,7 +497,9 @@ function BookingFormPanel({
     const { ok, data } = await apiJ('POST', '/kviz/api/crm/schedule/bookings', payload);
     setSaving(false);
     if (ok) { toast.success('Запись создана'); onDone(); }
-    else {
+    else if (!ok && (data as { code?: string }).code === 'NEED_MAIN_CONFIRM') {
+      setMainConfirm(data as typeof mainConfirm);
+    } else {
       const errMsg = (data as { error: string }).error;
       if (ctx.isVirtualDevice && errMsg?.includes('NO_FINISHING_SLOT')) {
         toast.error('Все реальные аппараты завершающей заняты — поставьте галочку "Без завершающей" и запишите завершающую отдельно (можно на доп. колонку)');
@@ -506,7 +513,27 @@ function BookingFormPanel({
     }
   }
 
+  async function submitWithMakeMain() {
+    if (!selClient || !slot) return;
+    setMainConfirm(null);
+    setSaving(true);
+    const payload: Record<string, unknown> = {
+      client_id: selClient.id, kind: mode, device_type_code: deviceTypeCode,
+      date, time: slot, with_finishing: withFin, note: note || null, trainer: trainer || null, make_main: true,
+    };
+    if (device) payload.device_id = device;
+    if (matchItem) payload.client_plan_item_id = matchItem.id;
+    if (finDeviceTypeCode) payload.finishing_device_type_code = finDeviceTypeCode;
+    if (mode === 'plan') payload.client_plan_id = planId;
+    else payload.plan_id = serviceId;
+    const { ok, data } = await apiJ('POST', '/kviz/api/crm/schedule/bookings', payload);
+    setSaving(false);
+    if (ok) { toast.success('Запись создана'); onDone(); }
+    else toast.error((data as { error: string }).error);
+  }
+
   return (
+  <>
     <div style={SS.panelOverlay} onClick={onClose}>
       <div className="sched-panel" style={SS.panel} onClick={e => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
@@ -560,8 +587,8 @@ function BookingFormPanel({
                     const reason = planMatchesSlot(p, date, slot);
                     const isSel  = planId === p.id;
                     return (
-                      <div key={p.id} onClick={() => setPlanId(p.id)}
-                        style={{ padding: '6px 10px', cursor: 'pointer', borderBottom: '1px solid var(--border)',
+                      <div key={p.id} onClick={() => { if (!reason) setPlanId(p.id); }}
+                        style={{ padding: '6px 10px', cursor: reason ? 'not-allowed' : 'pointer', borderBottom: '1px solid var(--border)',
                           background: isSel ? 'var(--primary-soft)' : 'transparent',
                           opacity: reason ? 0.5 : 1 }}>
                         <div style={{ fontSize: 13, fontWeight: isSel ? 600 : 400 }}>
@@ -663,6 +690,29 @@ function BookingFormPanel({
         </button>
       </div>
     </div>
+
+    {/* NEED_MAIN_CONFIRM modal */}
+    {mainConfirm && (
+      <div style={SS.overlay} onClick={() => setMainConfirm(null)}>
+        <div style={{ background: 'var(--surface,#fff)', borderRadius: 12, padding: 20, maxWidth: 440, width: '100%', boxShadow: '0 20px 60px rgba(0,0,0,.2)' }} onClick={e => e.stopPropagation()}>
+          <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 10 }}>Сменить основной абонемент?</div>
+          <div style={{ fontSize: 13, marginBottom: 6 }}>
+            Текущий основной: <strong>{mainConfirm.main.name}</strong>
+            {mainConfirm.main.sessions_left !== null && ` · ${mainConfirm.main.sessions_left} сеансов`}
+            {mainConfirm.main.valid_until && ` · до ${fmtDate(mainConfirm.main.valid_until)}`}
+            {mainConfirm.main.future_bookings > 0 && ` · ${mainConfirm.main.future_bookings} буд. записей`}
+          </div>
+          <div style={{ fontSize: 13, marginBottom: 14, color: 'var(--text-2)' }}>
+            Запись по: <strong>{mainConfirm.chosen.name}</strong>. Сделать его основным?
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button style={{ ...SS.submitBtn, flex: 1 }} onClick={submitWithMakeMain}>Сменить и записать</button>
+            <button style={{ ...SS.smallBtn }} onClick={async () => { setMainConfirm(null); if (!selClient || !slot) return; setSaving(true); const p2: Record<string,unknown> = { client_id: selClient.id, kind: mode, device_type_code: deviceTypeCode, date, time: slot, with_finishing: withFin, note: note || null, trainer: trainer || null, make_main: false }; if (device) p2.device_id = device; if (matchItem) p2.client_plan_item_id = matchItem.id; if (mode === 'plan') p2.client_plan_id = planId; else p2.plan_id = serviceId; const { ok, data: d2 } = await apiJ('POST', '/kviz/api/crm/schedule/bookings', p2); setSaving(false); if (ok) { toast.success('Запись создана'); onDone(); } else toast.error((d2 as {error:string}).error); }}>Записать без смены</button>
+          </div>
+        </div>
+      </div>
+    )}
+  </>
   );
 }
 
@@ -928,9 +978,19 @@ function BookingDetailModal({
   };
   const statusBg = statusColors[booking.status] ?? '#94a3b8';
 
-  // Plan block
-  const planInfo = det?.plan ?? (booking.plan_name ? { name: booking.plan_name, sessions_left: booking.sessions_left, sessions_total: booking.sessions_total, valid_until: null, source: 'manual' } : null);
-  const daysLeft = planInfo?.valid_until ? daysUntil(planInfo.valid_until) : null;
+  // Plan block — use booking row data (populated from schedule/day)
+  const hasPlan = !!booking.client_plan_id;
+  const planName = booking.plan_name ?? null;
+  const sessLeft = booking.sessions_left;
+  const sessTotal = booking.sessions_total;
+  const sessNo = booking.session_no;
+  const planValidUntil = booking.valid_until ?? booking.extra_until ?? null;
+  const daysLeft = planValidUntil ? daysUntil(planValidUntil) : null;
+  const isMainPlan = !!booking.is_main_plan;
+  const isPausedByMain = !!booking.plan_paused_by_main;
+  const planRestriction = booking.plan_allowed_weekdays || booking.plan_time_from
+    ? formatPlanRestriction({ allowed_weekdays: booking.plan_allowed_weekdays ?? null, time_from: booking.plan_time_from ?? null, time_to: booking.plan_time_to ?? null })
+    : null;
 
   // Progress block
   const ib = det?.inbody;
@@ -1011,21 +1071,36 @@ function BookingDetailModal({
         </div>
 
         {/* Block 3: Package */}
-        {planInfo ? (
+        {hasPlan ? (
           <div style={{ marginBottom: 14, padding: '10px 12px', borderRadius: 8, background: 'var(--bg,#f8fafc)', border: '1px solid var(--border,#e2e8f0)' }}>
-            <div style={{ fontWeight: 600, marginBottom: 4 }}>{planInfo.name}</div>
-            {planInfo.sessions_left !== null && planInfo.sessions_total !== null && planInfo.sessions_total > 0 && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 4, gap: 8 }}>
+              <div style={{ fontWeight: 600, fontSize: 14 }}>{planName ?? '—'}</div>
+              <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                {isMainPlan && <span style={{ padding: '1px 7px', borderRadius: 20, fontSize: 11, fontWeight: 700, background: '#d1fae5', color: '#065f46' }}>Основной</span>}
+                {isPausedByMain && <span style={{ padding: '1px 7px', borderRadius: 20, fontSize: 11, fontWeight: 700, background: '#fef3c7', color: '#92400e' }}>На паузе</span>}
+              </div>
+            </div>
+            {sessNo !== null && sessTotal !== null && sessTotal > 0 && (
+              <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 4 }}>Сеанс {sessNo} из {sessTotal}</div>
+            )}
+            {sessLeft !== null && sessTotal !== null && sessTotal > 0 && (
               <div style={{ marginBottom: 6 }}>
-                <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 3 }}>Осталось {planInfo.sessions_left} из {planInfo.sessions_total}</div>
+                <div style={{ fontSize: 13, color: sessLeft <= 3 ? 'var(--danger,#ef4444)' : 'var(--text-2)', marginBottom: 3 }}>
+                  Осталось {sessLeft} из {sessTotal}
+                  {sessLeft <= 3 && ' — мало'}
+                </div>
                 <div style={{ height: 4, background: 'var(--border)', borderRadius: 2, overflow: 'hidden' }}>
-                  <div style={{ height: '100%', background: 'var(--primary,#02BDB6)', width: `${Math.round((planInfo.sessions_left / planInfo.sessions_total) * 100)}%` }} />
+                  <div style={{ height: '100%', background: sessLeft <= 3 ? 'var(--danger,#ef4444)' : 'var(--primary,#02BDB6)', width: `${Math.round((sessLeft / sessTotal) * 100)}%` }} />
                 </div>
               </div>
             )}
-            {planInfo.valid_until && (
-              <div style={{ fontSize: 13, color: daysLeft !== null && daysLeft <= 10 ? 'var(--danger,#ef4444)' : 'var(--text-2)' }}>
-                до {fmtDate(planInfo.valid_until)}{daysLeft !== null && ` (${daysLeft >= 0 ? `через ${daysLeft} дн.` : `просрочен на ${-daysLeft} дн.`})`}
+            {planValidUntil && (
+              <div style={{ fontSize: 13, color: daysLeft !== null && daysLeft <= 7 ? 'var(--danger,#ef4444)' : 'var(--text-2)' }}>
+                до {fmtDate(planValidUntil)}{daysLeft !== null && ` (${daysLeft >= 0 ? `через ${daysLeft} дн.` : `просрочен на ${-daysLeft} дн.`})`}
               </div>
+            )}
+            {planRestriction && (
+              <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 4 }}>{planRestriction}</div>
             )}
           </div>
         ) : (
@@ -1568,31 +1643,50 @@ export default function SchedulePage() {
       .sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime()) ?? [];
   }, [matchedBids, dayData]);
 
+  const dateRef = useRef(date);
+  const abortRef = useRef<AbortController | null>(null);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  dateRef.current = date;
+
   const loadDay = useCallback(async (d: string, quiet = false) => {
     const cacheKey = `cca:${userNameRef.current}:schedule:${d}`;
     if (!quiet) {
       setLoading(true);
       try { const s = localStorage.getItem(cacheKey); if (s) setDayData(JSON.parse(s) as DayData); } catch {}
     }
-    const { ok, data } = await apiJ('GET', `/kviz/api/crm/schedule/day?date=${d}`);
-    if (!quiet) setLoading(false);
-    if (ok) {
-      if (!quiet) setDayData(data as DayData);
-      try { localStorage.setItem(cacheKey, JSON.stringify(data)); } catch {}
-    } else if (!quiet) {
-      toast.error((data as { error: string }).error || 'Не удалось загрузить расписание');
+    if (abortRef.current && !quiet) abortRef.current.abort();
+    const ctrl = new AbortController();
+    if (!quiet) abortRef.current = ctrl;
+    try {
+      const r = await fetch(`/kviz/api/crm/schedule/day?date=${d}`, { credentials: 'include', signal: ctrl.signal });
+      const data = await r.json().catch(() => ({}));
+      if (!quiet) setLoading(false);
+      if (r.ok) {
+        if (!quiet && d === dateRef.current) setDayData(data as DayData);
+        try { localStorage.setItem(cacheKey, JSON.stringify(data)); } catch {}
+      } else if (!quiet) {
+        toast.error((data as { error: string }).error || 'Не удалось загрузить расписание');
+      }
+    } catch (e: unknown) {
+      if (!quiet) setLoading(false);
+      if (e instanceof Error && e.name !== 'AbortError') {
+        if (!quiet) toast.error('Не удалось загрузить расписание');
+      }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    loadDay(date);
-    setNotesCount(0);
-    // Prefetch neighbors into cache
-    const prev = new Date(new Date(date).getTime() - 86400_000).toISOString().slice(0, 10);
-    const next = new Date(new Date(date).getTime() + 86400_000).toISOString().slice(0, 10);
-    loadDay(prev, true);
-    loadDay(next, true);
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      loadDay(date);
+      setNotesCount(0);
+      const prev = new Date(new Date(date).getTime() - 86400_000).toISOString().slice(0, 10);
+      const next = new Date(new Date(date).getTime() + 86400_000).toISOString().slice(0, 10);
+      loadDay(prev, true);
+      loadDay(next, true);
+    }, 200);
+    return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
   }, [date, loadDay]);
 
   useLive(['schedule'], (e) => {
@@ -1608,6 +1702,10 @@ export default function SchedulePage() {
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape') { setSearchQ(''); setNearbyOpen(false); setLabelMenuOpen(false); }
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.target || (e.target as HTMLElement).tagName === 'BODY') {
+        if (e.key === 'ArrowLeft')  setDate(d => new Date(new Date(d).getTime() - 86400_000).toISOString().slice(0, 10));
+        if (e.key === 'ArrowRight') setDate(d => new Date(new Date(d).getTime() + 86400_000).toISOString().slice(0, 10));
+      }
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -1646,14 +1744,17 @@ export default function SchedulePage() {
 
   const today = todayISO();
   const isPast = date < today;
+  const prevDateStr = new Date(new Date(date).getTime() - 86400_000).toISOString().slice(0, 10);
+  const nextDateStr = new Date(new Date(date).getTime() + 86400_000).toISOString().slice(0, 10);
+  function fmtNavDate(d: string) { const [,m,dd] = d.split('-'); return `${dd}.${m}`; }
 
   return (
     <div style={SS.page} onClick={() => { if (cfgOpen) setCfgOpen(null); if (labelMenuOpen) setLabelMenuOpen(false); }}>
       {/* Date navigation */}
       <div style={SS.dateNav}>
-        <button style={SS.navBtn} onClick={() => setDate(d => { const n = new Date(d); n.setDate(n.getDate()-1); return n.toISOString().slice(0,10); })}>← Вчера</button>
+        <Tip id="schedule.nav.arrow"><button style={SS.navBtn} onClick={() => setDate(prevDateStr)}>← {fmtNavDate(prevDateStr)}</button></Tip>
         <button style={{ ...SS.navBtn, ...(date === today ? SS.navBtnActive : {}) }} onClick={() => setDate(today)}>Сегодня</button>
-        <button style={SS.navBtn} onClick={() => setDate(d => { const n = new Date(d); n.setDate(n.getDate()+1); return n.toISOString().slice(0,10); })}>Завтра →</button>
+        <button style={SS.navBtn} onClick={() => setDate(nextDateStr)}>{fmtNavDate(nextDateStr)} →</button>
         <input type="date" value={date} onChange={e => setDate(e.target.value)} style={SS.dateInput} />
         <span style={SS.dateLabel}>{(() => { const s = fmtWeekday(date); return s.charAt(0).toUpperCase() + s.slice(1); })()}</span>
         {loading && <span style={{ fontSize: 12, color: 'var(--text-3)', marginLeft: 8 }}>загрузка…</span>}

@@ -23,6 +23,7 @@ import { amountInWords } from '../lib/xlsxTemplate';
 import { renderDoc } from './docs';
 import { getActiveBranchId, FIRST_BRANCH_ID, checkSql176 } from '../core/branch';
 import { idempotent } from '../core/idempotency';
+import { setMainPlan, refreshMainPlan, refreshAllMainPlans } from '../core/mainPlan';
 
 const BRANCH_ID         = FIRST_BRANCH_ID; // legacy — being replaced per-handler; ASTANA-ONLY uses stay
 const GENERIC_CRM_ERROR = 'Ошибка кассы, сообщите администратору';
@@ -116,6 +117,33 @@ function iinToDob(iin: string): string | null {
 }
 async function writeAudit(entity_type: string, entity_id: string, action: string, actor: string) {
   try { await supabase.from('crm_audit_log').insert({ entity_type, entity_id, action, actor, details: {} }); } catch {}
+}
+
+async function checkPlanTime(clientPlanId: string | null, date: string, time: string): Promise<{ code: string; error: string } | null> {
+  if (!clientPlanId || !date || !time) return null;
+  const startsAt = `${date}T${time.slice(0, 5)}:00+05:00`;
+  const { data: cp, error: cpErr } = await supabase.from('crm_client_plans')
+    .select('name,allowed_weekdays,time_from,time_to,crm_plans!plan_id(name)')
+    .eq('id', clientPlanId).maybeSingle();
+  if (cpErr) throw cpErr;
+  const { data: code, error: rpcErr } = await supabase.rpc('crm_plan_time_error', { p_plan_id: clientPlanId, p_starts_at: startsAt, p_phase: 'active' });
+  if (rpcErr) throw rpcErr;
+  if (!code) return null;
+  const cpR = cp as Record<string, unknown> | null;
+  const planName = (cpR?.name as string) || ((cpR?.crm_plans as Record<string, unknown> | null)?.name as string) || 'Абонемент';
+  const days = cpR?.allowed_weekdays as number[] | null;
+  const tf = cpR?.time_from ? String(cpR.time_from).slice(0, 5) : null;
+  const tt = cpR?.time_to ? String(cpR.time_to).slice(0, 5) : null;
+  const DS = ['', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
+  const dow = new Date(date + 'T12:00:00').getDay();
+  const wd = dow === 0 ? 7 : dow;
+  const [, mm, dd] = date.split('-');
+  const datePart = `${DS[wd]} ${dd}.${mm}`;
+  const restriction = [
+    days?.length && days.length < 7 ? days.map(d => DS[d]).join(', ') : null,
+    tf && tt ? `${tf}–${tt}` : null,
+  ].filter(Boolean).join(', ');
+  return { code: String(code), error: `Абонемент «${planName}» действует ${restriction || 'без ограничений'}. На ${datePart}, ${time.slice(0, 5)} записать нельзя` };
 }
 
 export type CreateCrmClientResult =
@@ -328,70 +356,12 @@ async function computeProfileComplete(fields: Record<string, unknown>): Promise<
 
 export async function runCrmLifecycle(): Promise<Record<string, number>> {
   const today = todayUtc5();
-  let activated = 0, expired = 0, paused = 0, unpaused = 0;
+  let activated = 0, expired = 0;
 
-  // Build main-plan index from crm_clients
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const clientsWithMain: any[] = [];
-  for (let from = 0; ; from += 1000) {
-    const { data } = await supabase.from('crm_clients')
-      .select('id, main_client_plan_id')
-      .not('main_client_plan_id', 'is', null)
-      .eq('is_deleted', false)
-      .range(from, from + 999);
-    clientsWithMain.push(...(data ?? []));
-    if ((data ?? []).length < 1000) break;
-  }
-  const mainPlanIds  = new Set(clientsWithMain.map(c => c.main_client_plan_id as string));
-  // client_id → main_plan_id
-  const clientMainMap = new Map<string, string>(clientsWithMain.map(c => [c.id as string, c.main_client_plan_id as string]));
+  // Step 1: shift all paused-by-main plan deadlines by +1 day for today
+  await supabase.rpc('crm_plans_shift_paused', { p_client_id: null });
 
-  // Check which main plans are still running (not expired/returned)
-  const activeMainIds = new Set<string>();
-  if (mainPlanIds.size > 0) {
-    const { data: mainPlans } = await supabase.from('crm_client_plans')
-      .select('id, status')
-      .in('id', [...mainPlanIds])
-      .in('status', ['active', 'frozen', 'not_activated']);
-    (mainPlans ?? []).forEach((p: any) => activeMainIds.add(p.id as string));
-  }
-
-  // Pause active secondary plans while main is running
-  for (const [clientId, mainPlanId] of clientMainMap) {
-    if (!activeMainIds.has(mainPlanId)) continue;
-    const { data: secondary } = await supabase.from('crm_client_plans')
-      .select('id')
-      .eq('client_id', clientId)
-      .neq('id', mainPlanId)
-      .eq('status', 'active')
-      .eq('paused_by_main', false);
-    for (const sp of secondary ?? []) {
-      await supabase.from('crm_client_plans')
-        .update({ paused_by_main: true, paused_at: new Date().toISOString() })
-        .eq('id', sp.id);
-      await writeAudit('client_plan', sp.id as string, 'paused_by_main', 'system');
-      paused++;
-    }
-  }
-
-  // Daily shift: extend valid_until / extra_until by +1 day for all paused_by_main plans not yet shifted today
-  const { data: toShift } = await supabase.from('crm_client_plans')
-    .select('id, valid_until, extra_until')
-    .eq('paused_by_main', true)
-    .eq('status', 'active')
-    .or(`pause_shifted_on.is.null,pause_shifted_on.lt.${today}`);
-  for (const sp of toShift ?? []) {
-    const newValid = sp.valid_until ? addDays(sp.valid_until as string, 1) : null;
-    const newExtra = sp.extra_until ? addDays(sp.extra_until as string, 1) : null;
-    await supabase.from('crm_client_plans').update({
-      pause_shifted_on: today,
-      ...(newValid ? { valid_until: newValid } : {}),
-      ...(newExtra ? { extra_until: newExtra } : {}),
-    }).eq('id', sp.id);
-  }
-
-  // Activate: not_activated where planned_start_date <= today OR auto_activate_on <= today
-  // Skip if client has a different active main plan (secondary waits its turn)
+  // Step 2: activate not_activated plans whose start date has arrived
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const toActivateAll: any[] = [];
   for (let from = 0; ; from += 1000) {
@@ -405,18 +375,12 @@ export async function runCrmLifecycle(): Promise<Record<string, number>> {
   }
 
   for (const cp of toActivateAll || []) {
-    const clientMainId = clientMainMap.get(cp.client_id as string);
-    if (clientMainId && clientMainId !== cp.id && activeMainIds.has(clientMainId)) continue;
     const startDate = cp.planned_start_date || today;
     const { data: plan } = await supabase.from('crm_plans')
       .select('validity_days, extra_days').eq('id', cp.plan_id).single();
     if (!plan) continue;
-    const validUntil = plan.validity_days
-      ? addDays(startDate, plan.validity_days - 1)
-      : null;
-    const extraUntil = validUntil && plan.extra_days
-      ? addDays(validUntil, plan.extra_days)
-      : null;
+    const validUntil = plan.validity_days ? addDays(startDate, plan.validity_days - 1) : null;
+    const extraUntil = validUntil && plan.extra_days ? addDays(validUntil, plan.extra_days) : null;
     const { error } = await supabase.from('crm_client_plans').update({
       status: 'active', activated_at: startDate,
       valid_until: validUntil, extra_until: extraUntil,
@@ -427,12 +391,12 @@ export async function runCrmLifecycle(): Promise<Record<string, number>> {
     }
   }
 
-  // Expire: active where today > coalesce(extra_until, valid_until); skip paused_by_main=true
+  // Step 3: expire active plans (skip paused_by_main=true — their deadline is shifted daily)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const toExpireAll: any[] = [];
   for (let from = 0; ; from += 1000) {
     const { data } = await supabase.from('crm_client_plans')
-      .select('id, valid_until, extra_until, client_id')
+      .select('id, valid_until, extra_until')
       .eq('status', 'active')
       .eq('paused_by_main', false)
       .range(from, from + 999);
@@ -442,21 +406,18 @@ export async function runCrmLifecycle(): Promise<Record<string, number>> {
 
   for (const cp of toExpireAll || []) {
     const deadline = cp.extra_until || cp.valid_until;
-    if (!deadline) continue;
-    if (today > deadline) {
-      const { error } = await supabase.from('crm_client_plans').update({ status: 'expired' }).eq('id', cp.id);
-      if (!error) {
-        await writeAudit('client_plan', cp.id, 'expired', 'system');
-        expired++;
-        // If this was a main plan → unpause secondary plans, elect new main
-        if (mainPlanIds.has(cp.id as string)) {
-          unpaused += await unpauseByMain(cp.client_id as string, cp.id as string);
-        }
-      }
+    if (!deadline || today <= deadline) continue;
+    const { error } = await supabase.from('crm_client_plans').update({ status: 'expired' }).eq('id', cp.id);
+    if (!error) {
+      await writeAudit('client_plan', cp.id, 'expired', 'system');
+      expired++;
     }
   }
 
-  // Auto-unfreeze clients whose freeze_until has passed
+  // Step 4: refresh all main plans via DB function (handles pause/unpause/next-main election)
+  const unpaused = await refreshAllMainPlans();
+
+  // Step 5: auto-unfreeze clients whose freeze_until has passed
   let unfrozen = 0;
   const { data: toUnfreeze } = await supabase.from('crm_clients')
     .select('id').not('freeze_until', 'is', null).lte('freeze_until', today).eq('is_deleted', false);
@@ -470,75 +431,21 @@ export async function runCrmLifecycle(): Promise<Record<string, number>> {
     await supabase.from('crm_clients').update({ freeze_until: null }).eq('id', clientId);
     // Restore lead position
     const { data: frozenLead } = await supabase.from('crm_leads').select('id,frozen_prev_funnel_id,frozen_prev_stage_id').eq('client_id', clientId).eq('is_archived', false).order('updated_at', { ascending: false }).limit(1).maybeSingle();
-    const fl = frozenLead as Record<string,unknown> | null;
+    const fl = frozenLead as Record<string, unknown> | null;
     if (fl?.frozen_prev_stage_id) {
       await supabase.from('crm_leads').update({ funnel_id: fl.frozen_prev_funnel_id, stage_id: fl.frozen_prev_stage_id, frozen_prev_funnel_id: null, frozen_prev_stage_id: null }).eq('id', fl.id);
     } else if (fl?.frozen_prev_funnel_id) {
       const { data: firstStage } = await supabase.from('crm_funnel_stages').select('id').eq('funnel_id', fl.frozen_prev_funnel_id as string).order('sort', { ascending: true }).limit(1).maybeSingle();
-      await supabase.from('crm_leads').update({ funnel_id: fl.frozen_prev_funnel_id, stage_id: (firstStage as Record<string,unknown> | null)?.id ?? null, frozen_prev_funnel_id: null, frozen_prev_stage_id: null }).eq('id', fl.id);
+      await supabase.from('crm_leads').update({ funnel_id: fl.frozen_prev_funnel_id, stage_id: (firstStage as Record<string, unknown> | null)?.id ?? null, frozen_prev_funnel_id: null, frozen_prev_stage_id: null }).eq('id', fl.id);
     }
     // Remove freeze tag
     const { data: fzTag } = await supabase.from('crm_client_tags').select('id').eq('branch_id', FIRST_BRANCH_ID /* ASTANA-ONLY */).ilike('name', '%заморозк%').eq('is_active', true).eq('is_archived', false).limit(1).maybeSingle();
-    if (fzTag) await supabase.from('crm_client_tag_links').delete().eq('client_id', clientId).eq('tag_id', (fzTag as Record<string,unknown>).id);
+    if (fzTag) await supabase.from('crm_client_tag_links').delete().eq('client_id', clientId).eq('tag_id', (fzTag as Record<string, unknown>).id);
     await writeAudit('client', clientId, 'unfreeze_auto', 'system');
     unfrozen++;
   }
 
-  return { activated, expired, paused, unpaused, unfrozen };
-}
-
-async function unpauseByMain(clientId: string, expiredMainId: string): Promise<number> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: paused } = await supabase.from('crm_client_plans')
-    .select('id, paused_at, paused_days_total, pause_shifted_on, valid_until, extra_until')
-    .eq('client_id', clientId)
-    .eq('paused_by_main', true)
-    .in('status', ['active']);
-  if (!paused?.length) return 0;
-
-  const now = Date.now();
-  const comments: string[] = [];
-  for (const pp of paused as any[]) {
-    let days = 0;
-    let newValid = null, newExtra = null;
-    if (!pp.pause_shifted_on) {
-      // Legacy: daily shifting was not used — calculate days from paused_at
-      const pausedAt = pp.paused_at ? new Date(pp.paused_at as string).getTime() : now;
-      days = Math.max(0, Math.round((now - pausedAt) / 86400000));
-      newValid = pp.valid_until ? addDays(pp.valid_until as string, days) : null;
-      newExtra = pp.extra_until ? addDays(pp.extra_until as string, days) : null;
-    }
-    await supabase.from('crm_client_plans').update({
-      paused_by_main: false, paused_at: null, pause_shifted_on: null,
-      paused_days_total: ((pp.paused_days_total as number) ?? 0) + days,
-      ...(newValid ? { valid_until: newValid } : {}),
-      ...(newExtra ? { extra_until: newExtra } : {}),
-    }).eq('id', pp.id);
-    await writeAudit('client_plan', pp.id as string, 'unpaused_by_main', 'system');
-    comments.push(`абонемент …${(pp.id as string).slice(-6)} ${days > 0 ? `продлён на ${days} дн.` : 'возобновлён'}`);
-  }
-
-  // Elect next main plan (earliest by created_at)
-  const { data: nextPlans } = await supabase.from('crm_client_plans')
-    .select('id')
-    .eq('client_id', clientId)
-    .neq('id', expiredMainId)
-    .in('status', ['active', 'not_activated'])
-    .order('created_at', { ascending: true })
-    .limit(1);
-  await supabase.from('crm_clients')
-    .update({ main_client_plan_id: nextPlans?.[0]?.id ?? null })
-    .eq('id', clientId);
-
-  if (comments.length) {
-    await supabase.from('crm_client_comments').insert({
-      client_id: clientId, kind: 'system',
-      text: `Основной абонемент закончился — ${comments.join('; ')}`,
-      author: 'system',
-    });
-  }
-  await writeAudit('client', clientId, 'main_plan_ended', 'system');
-  return paused.length;
+  return { activated, expired, unpaused, unfrozen };
 }
 
 function addDays(dateStr: string, days: number): string {
@@ -1363,7 +1270,18 @@ export function buildCrmRouter(): Router {
           if (ie) { res.status(500).json({ error: `Состав: ${ie.message}` }); return; }
         }
       }
-      await writeAudit('plan', req.params.id, 'update', session.display_name);
+      // apply_to_sold: propagate days/hours restrictions to already-sold plans
+      if (b.apply_to_sold && b.allowed_weekdays !== undefined) {
+        const soldUpd: Record<string, unknown> = {
+          allowed_weekdays: upd.allowed_weekdays ?? null,
+          time_from: upd.time_from ?? null,
+          time_to: upd.time_to ?? null,
+        };
+        await supabase.from('crm_client_plans').update(soldUpd)
+          .eq('plan_id', req.params.id).eq('source', 'crm')
+          .in('status', ['active', 'not_activated', 'frozen']);
+      }
+      await writeAudit('plan', req.params.id, `update${b.apply_to_sold ? '+sold' : ''}`, session.display_name);
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -3038,7 +2956,10 @@ export function buildCrmRouter(): Router {
         }
       }
 
-      if (payload.client_id) runAutomation({ clientIds: [payload.client_id as string] }).catch(console.error);
+      if (payload.client_id) {
+        runAutomation({ clientIds: [payload.client_id as string] }).catch(console.error);
+        refreshMainPlan(payload.client_id as string, session.display_name).catch(() => {});
+      }
       res.json(result);
     } catch (e) {
       console.error('[checkout] unexpected:', e);
@@ -3178,7 +3099,10 @@ export function buildCrmRouter(): Router {
       if (b.sale_id) {
         supabase.from('crm_sales').select('client_id').eq('id', b.sale_id).maybeSingle().then(r => {
           const cid = (r.data as Record<string,unknown> | null)?.client_id as string | null;
-          if (cid) runAutomation({ clientIds: [cid] }).catch(console.error);
+          if (cid) {
+            runAutomation({ clientIds: [cid] }).catch(console.error);
+            refreshMainPlan(cid, session.display_name).catch(() => {});
+          }
         }, () => {});
       }
       res.json(result);
@@ -3209,11 +3133,19 @@ export function buildCrmRouter(): Router {
         .select('id,plan_id,source,name,status,planned_start_date,auto_activate_on,valid_until,extra_until,activated_at,purchased_at,freeze_days_used,sessions_total,sessions_left,needs_split,allowed_weekdays,time_from,time_to,price,sale_id,sold_by,paused_by_main,crm_client_plan_items(*)')
         .eq('client_id', req.params.id).order('purchased_at', { ascending: false });
 
+      // Need the client's main_client_plan_id to avoid activating secondary when main is alive
+      const { data: clientRow } = await supabase.from('crm_clients').select('main_client_plan_id').eq('id', req.params.id).maybeSingle();
+      const mainPlanId = (clientRow as Record<string, unknown> | null)?.main_client_plan_id as string | null;
+
       for (const cp of cps || []) {
         if (cp.status === 'not_activated') {
           const shouldActivate = (cp.planned_start_date && cp.planned_start_date <= today)
             || (cp.auto_activate_on && cp.auto_activate_on <= today);
-          if (shouldActivate && cp.plan_id) { // only auto-activate CRM plans with a valid plan_id
+          if (shouldActivate && cp.plan_id) {
+            // Skip activation if there's a live main plan that isn't this plan
+            const mainIsActive = mainPlanId && mainPlanId !== cp.id
+              && (cps || []).some(c => c.id === mainPlanId && (c.status === 'active' || c.status === 'not_activated'));
+            if (mainIsActive) continue;
             const startDate = cp.planned_start_date || today;
             const { data: plan } = await supabase.from('crm_plans')
               .select('validity_days,extra_days').eq('id', cp.plan_id).single();
@@ -3228,7 +3160,8 @@ export function buildCrmRouter(): Router {
           }
         } else if (cp.status === 'active') {
           const deadline = cp.extra_until || cp.valid_until;
-          if (deadline && today > deadline) {
+          // Don't expire plans paused by main — their deadline is extended daily
+          if (!cp.paused_by_main && deadline && today > deadline) {
             await supabase.from('crm_client_plans').update({ status: 'expired' }).eq('id', cp.id);
             cp.status = 'expired';
           }
@@ -3633,6 +3566,7 @@ export function buildCrmRouter(): Router {
         const { data: fzTag } = await supabase.from('crm_client_tags').select('id').eq('branch_id', branchId).ilike('name', '%заморозк%').eq('is_active', true).limit(1).maybeSingle();
         if (fzTag) await supabase.from('crm_client_tag_links').upsert({ client_id: cpFull.client_id, tag_id: (fzTag as Record<string,unknown>).id }, { onConflict: 'client_id,tag_id' });
         runAutomation({ clientIds: [cpFull.client_id] }).catch(console.error);
+        refreshMainPlan(cpFull.client_id, session.display_name).catch(() => {});
       }
       await writeAudit('client_plan', req.params.id, `freeze:${days}d`, session.display_name);
       res.json({ ok: true });
@@ -3670,6 +3604,7 @@ export function buildCrmRouter(): Router {
         const { data: fzTag } = await supabase.from('crm_client_tags').select('id').eq('branch_id', branchId).ilike('name', '%заморозк%').eq('is_active', true).limit(1).maybeSingle();
         if (fzTag) await supabase.from('crm_client_tag_links').delete().eq('client_id', cp.client_id).eq('tag_id', (fzTag as Record<string,unknown>).id);
         runAutomation({ clientIds: [cp.client_id] }).catch(console.error);
+        refreshMainPlan(cp.client_id, session.display_name).catch(() => {});
       }
       await writeAudit('client_plan', req.params.id, 'unfreeze', session.display_name);
       res.json({ ok: true });
@@ -4501,7 +4436,7 @@ export function buildCrmRouter(): Router {
         bookingIds.length ? supabase.from('crm_booking_label_links').select('booking_id,label_id,crm_booking_labels(id,name,color,sort,short_name)').in('booking_id', bookingIds) : Promise.resolve({ data: [] }),
         clientIdsForDay.length ? supabase.from('crm_client_tag_links').select('client_id,tag_id').in('client_id', clientIdsForDay) : Promise.resolve({ data: [] }),
         bookingIds.length ? supabase.from('crm_booking_tag_links').select('booking_id,tag_id').in('booking_id', bookingIds) : Promise.resolve({ data: [] }),
-        clientPlanIdsForDay.length ? supabase.from('crm_client_plans').select('id,name,valid_until,extra_until').in('id', clientPlanIdsForDay) : Promise.resolve({ data: [] }),
+        clientPlanIdsForDay.length ? supabase.from('crm_client_plans').select('id,name,valid_until,extra_until,allowed_weekdays,time_from,time_to,paused_by_main').in('id', clientPlanIdsForDay) : Promise.resolve({ data: [] }),
         planItemIdsForDay.length ? supabase.from('crm_bookings').select('client_plan_item_id,starts_at').in('client_plan_item_id', planItemIdsForDay).eq('status', 'attended') : Promise.resolve({ data: [] }),
         supabase.from('crm_settings').select('value').eq('branch_id', branchId).eq('key', 'labels.progress').maybeSingle(),
       ]);
@@ -4638,6 +4573,10 @@ export function buildCrmRouter(): Router {
           tags,
           booking_tag_ids: bookingTags.map(t => t.id),
           is_main_plan: !!b.client_plan_id && clientMainPlanMap.get(b.client_id as string) === b.client_plan_id,
+          plan_paused_by_main: (cp?.paused_by_main as boolean) ?? false,
+          plan_allowed_weekdays: (cp?.allowed_weekdays as number[] | null) ?? null,
+          plan_time_from: (cp?.time_from as string | null) ?? null,
+          plan_time_to: (cp?.time_to as string | null) ?? null,
         };
       });
 
@@ -4716,11 +4655,8 @@ export function buildCrmRouter(): Router {
   // ── Main plan ─────────────────────────────────────────────────────────────────
 
   r.patch('/kviz/api/crm/clients/:id/main-plan', async (req, res) => {
-    const session = await getSessionWithPerms(req);
-    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (!canDo(session, 'clients.main_plan', 'edit') && !can(session, 'clients.plans', 'edit')) {
-      res.status(403).json({ error: 'Нет доступа: make_main — clients.plans' }); return;
-    }
+    if (!requireAuth(req, res)) return;
+    const session = getSession(req)!;
     try {
       const b = req.body as Record<string, unknown>;
       const planId = b.plan_id ? String(b.plan_id) : null;
@@ -4728,21 +4664,17 @@ export function buildCrmRouter(): Router {
         const { data: cp } = await supabase.from('crm_client_plans').select('id,client_id').eq('id', planId).eq('client_id', req.params.id).single();
         if (!cp) { res.status(404).json({ error: 'Абонемент не найден' }); return; }
       }
-      const { error } = await supabase.from('crm_clients').update({ main_client_plan_id: planId }).eq('id', req.params.id);
-      if (error) { res.status(500).json({ error: error.message }); return; }
-      // Immediately pause other active plans by main
-      if (planId) {
-        const { data: others } = await supabase.from('crm_client_plans')
-          .select('id').eq('client_id', req.params.id).neq('id', planId)
-          .eq('status', 'active').eq('paused_by_main', false);
-        for (const sp of others ?? []) {
-          await supabase.from('crm_client_plans').update({ paused_by_main: true, paused_at: new Date().toISOString() }).eq('id', sp.id);
-          await writeAudit('client_plan', sp.id as string, 'paused_by_main', session.display_name);
-        }
-      }
-      await writeAudit('crm_client', req.params.id, planId ? `main_plan:${planId}` : 'main_plan:clear', session.display_name);
-      res.json({ ok: true });
-    } catch (e) { res.status(500).json({ error: String(e) }); }
+      const result = await setMainPlan(req.params.id, planId, session.display_name);
+      emitLive({ topic: 'schedule' });
+      emitLive({ topic: 'clients', id: req.params.id });
+      res.json({ ok: true, ...result });
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.includes('CLIENT_NOT_FOUND')) { res.status(404).json({ error: 'Клиент не найден' }); return; }
+      if (msg.includes('PLAN_NOT_FOUND')) { res.status(404).json({ error: 'Абонемент не найден' }); return; }
+      if (msg.includes('PLAN_INACTIVE')) { res.status(409).json({ error: 'Абонемент неактивен' }); return; }
+      res.status(500).json({ error: msg });
+    }
   });
 
   // ── Client-level freeze / unfreeze ───────────────────────────────────────────
@@ -5242,7 +5174,43 @@ export function buildCrmRouter(): Router {
           return;
         }
       }
+      // Check plan time restrictions (no bypass for any role)
+      if (b.client_plan_id && b.date && b.time && b.kind === 'plan') {
+        const ptErr = await checkPlanTime(String(b.client_plan_id), String(b.date), String(b.time));
+        if (ptErr) { res.status(409).json({ error: ptErr.error, code: ptErr.code }); return; }
+      }
+
+      // Check if main plan switch is needed before booking
+      const clientId = b.client_id ? String(b.client_id) : null;
+      if (clientId && b.client_plan_id && b.kind === 'plan' && b.make_main === undefined) {
+        const { data: clientRow } = await supabase.from('crm_clients').select('main_client_plan_id').eq('id', clientId).maybeSingle();
+        const existingMainId = (clientRow as Record<string, unknown> | null)?.main_client_plan_id as string | null;
+        if (existingMainId && existingMainId !== String(b.client_plan_id)) {
+          const { data: mainPlan } = await supabase.from('crm_client_plans')
+            .select('id,name,sessions_left,valid_until').eq('id', existingMainId)
+            .in('status', ['active', 'not_activated', 'frozen']).maybeSingle();
+          if (mainPlan) {
+            const mp = mainPlan as Record<string, unknown>;
+            const todayStr = todayUtc5();
+            const { count: futureCount } = await supabase.from('crm_bookings')
+              .select('id', { count: 'exact', head: true })
+              .eq('client_plan_id', existingMainId).gte('booking_date', todayStr)
+              .not('status', 'in', '("cancelled","late_cancel")');
+            const { data: chosenPlan } = await supabase.from('crm_client_plans')
+              .select('name').eq('id', String(b.client_plan_id)).maybeSingle();
+            const chosenName = (chosenPlan as Record<string, unknown> | null)?.name as string ?? '?';
+            res.status(409).json({
+              code: 'NEED_MAIN_CONFIRM',
+              main: { id: mp.id, name: mp.name, sessions_left: mp.sessions_left, valid_until: mp.valid_until, future_bookings: futureCount ?? 0 },
+              chosen: { id: String(b.client_plan_id), name: chosenName },
+            });
+            return;
+          }
+        }
+      }
+
       const payload = { ...b, created_by: session.display_name };
+      delete (payload as Record<string, unknown>).make_main;
       const { data, error } = await supabase.rpc('crm_booking_create', { p: payload });
       if (error) {
         const msg = translateScheduleRpcError(error.message);
@@ -5251,6 +5219,18 @@ export function buildCrmRouter(): Router {
         return;
       }
       await writeAudit('booking', (data as Record<string,unknown>)?.group_id as string, 'create', session.display_name);
+
+      // Set main plan: if no main exists or make_main=true was sent
+      if (clientId && b.client_plan_id && b.kind === 'plan') {
+        const { data: clientRow2 } = await supabase.from('crm_clients').select('main_client_plan_id').eq('id', clientId).maybeSingle();
+        const hasMain = !!(clientRow2 as Record<string, unknown> | null)?.main_client_plan_id;
+        if (!hasMain || b.make_main) {
+          setMainPlan(clientId, String(b.client_plan_id), session.display_name).then(() => {
+            (data as Record<string, unknown>).main_set = true;
+          }).catch(me => console.warn('[bookings] setMainPlan:', me));
+        }
+      }
+
       emitLive({ topic: 'schedule', date: String(b.date ?? '') });
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -5288,6 +5268,7 @@ export function buildCrmRouter(): Router {
         const rows = (r.data || []) as Record<string,unknown>[];
         const cids = [...new Set(rows.map(row => row.client_id as string).filter(Boolean))];
         if (cids.length && ['attended','no_show'].includes(b.status as string)) runAutomation({ clientIds: cids }).catch(console.error);
+        for (const cid of cids) refreshMainPlan(cid, session.display_name).catch(() => {});
         const dates = [...new Set(rows.map(row => String(row.starts_at ?? '').slice(0, 10)).filter(d => d.length === 10))];
         for (const date of dates) emitLive({ topic: 'schedule', date });
       }, () => {});
@@ -5320,8 +5301,11 @@ export function buildCrmRouter(): Router {
       if (error) { res.status(409).json({ error: translateScheduleRpcError(error.message) }); return; }
       const cancelledIds = (data as Record<string,unknown> | null)?.booking_ids as string[] | undefined;
       await writeAudit('booking', req.params.id, `cancel${isEarlyCancel ? ':early' : ''}`, session.display_name);
-      supabase.from('crm_bookings').select('id, starts_at').in('id', (cancelledIds ?? [req.params.id])).then(r => {
-        const dates = [...new Set(((r.data || []) as Record<string,unknown>[]).map(row => String(row.starts_at ?? '').slice(0, 10)).filter(d => d.length === 10))];
+      supabase.from('crm_bookings').select('id, client_id, starts_at').in('id', (cancelledIds ?? [req.params.id])).then(r => {
+        const rows = (r.data || []) as Record<string,unknown>[];
+        const cids = [...new Set(rows.map(row => row.client_id as string).filter(Boolean))];
+        for (const cid of cids) refreshMainPlan(cid, session.display_name).catch(() => {});
+        const dates = [...new Set(rows.map(row => String(row.starts_at ?? '').slice(0, 10)).filter(d => d.length === 10))];
         for (const date of dates) emitLive({ topic: 'schedule', date });
       }, () => {});
       res.json(data);
@@ -5448,7 +5432,7 @@ export function buildCrmRouter(): Router {
       let clientIdForEffect: string | null = null;
       if (b.date || b.time) {
         const destDate = String(b.date ?? '');
-        const { data: origBk } = await supabase.from('crm_bookings').select('starts_at, client_id, phone, crm_clients!client_id(full_name)').eq('id', req.params.id).single();
+        const { data: origBk } = await supabase.from('crm_bookings').select('starts_at, client_id, phone, client_plan_id, crm_clients!client_id(full_name)').eq('id', req.params.id).single();
         clientIdForEffect = (origBk as Record<string,unknown> | null)?.client_id as string | null;
         origDate = origBk ? String((origBk as Record<string,unknown>).starts_at).slice(0, 10) : todayUTC5;
         const isTodayOrTomorrow = (d: string) => d === todayUTC5 || d === tomorrowUTC5;
@@ -5458,26 +5442,17 @@ export function buildCrmRouter(): Router {
           res.status(403).json({ error: 'На другой день переносит управляющий. Нажмите «Перенести и поставить задачу»' });
           return;
         }
+        const moveCpId = (origBk as Record<string,unknown> | null)?.client_plan_id as string | null;
+        const origTime = String((origBk as Record<string,unknown> | null)?.starts_at ?? '').slice(11, 16);
+        const moveDate = b.date ? String(b.date) : origDate;
+        const moveTime = b.time ? String(b.time) : origTime;
+        if (moveCpId && moveDate && moveTime) {
+          const ptErr = await checkPlanTime(moveCpId, moveDate, moveTime);
+          if (ptErr) { res.status(409).json({ error: ptErr.error, code: ptErr.code }); return; }
+        }
       }
       const { data, error } = await supabase.rpc('crm_booking_move', { p: { booking_id: req.params.id, date: b.date, time: b.time, device_id: b.device_id ?? null } });
       if (error) {
-        if (error.message.includes('PLAN_WRONG_DAY') || error.message.includes('PLAN_WRONG_TIME')) {
-          const { data: bk } = await supabase.from('crm_bookings').select('client_plan_id').eq('id', req.params.id).single();
-          const cpId = (bk as Record<string,unknown>)?.client_plan_id as string | null;
-          if (cpId) {
-            const { data: cp } = await supabase.from('crm_client_plans').select('allowed_weekdays,time_from,time_to').eq('id', cpId).single();
-            const days = (cp as Record<string,unknown> | null)?.allowed_weekdays as number[] | null;
-            const tf   = (cp as Record<string,unknown> | null)?.time_from as string | null;
-            const tt   = (cp as Record<string,unknown> | null)?.time_to   as string | null;
-            const DS   = ['','пн','вт','ср','чт','пт','сб','вс'];
-            if (error.message.includes('PLAN_WRONG_DAY') && days?.length) {
-              res.status(409).json({ error: 'Абонемент действует только: ' + [...days].sort((a,b)=>a-b).map(d=>DS[d]).join(', ') }); return;
-            }
-            if (error.message.includes('PLAN_WRONG_TIME') && tf && tt) {
-              res.status(409).json({ error: `Абонемент действует только с ${tf.slice(0,5)} до ${tt.slice(0,5)}` }); return;
-            }
-          }
-        }
         res.status(409).json({ error: translateScheduleRpcError(error.message) }); return;
       }
       await writeAudit('booking', req.params.id, 'move', session.display_name);
@@ -5540,12 +5515,17 @@ export function buildCrmRouter(): Router {
       const fmt = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Yekaterinburg' });
       const origDate = fmt.format(new Date());
       const { data: origBk } = await supabase.from('crm_bookings')
-        .select('starts_at, client_id, phone, crm_clients!client_id(full_name)').eq('id', req.params.id).single();
+        .select('starts_at, client_id, phone, client_plan_id, crm_clients!client_id(full_name)').eq('id', req.params.id).single();
       const origBkR = origBk as Record<string,unknown> | null;
       const origDateActual = origBkR ? String(origBkR.starts_at).slice(0, 10) : origDate;
       const clientId = origBkR?.client_id as string | null;
       const phone    = origBkR?.phone as string | null;
       const clientName = (origBkR?.crm_clients as Record<string,unknown> | null)?.full_name as string | null;
+      const mwtCpId = origBkR?.client_plan_id as string | null;
+      if (mwtCpId) {
+        const ptErr = await checkPlanTime(mwtCpId, String(b.date), String(b.time));
+        if (ptErr) { res.status(409).json({ error: ptErr.error, code: ptErr.code }); return; }
+      }
       const { data, error } = await supabase.rpc('crm_booking_move', { p: { booking_id: req.params.id, date: b.date, time: b.time, device_id: b.device_id ?? null } });
       if (error) { res.status(409).json({ error: translateScheduleRpcError(error.message) }); return; }
       const reason = b.reason ? String(b.reason) : null;

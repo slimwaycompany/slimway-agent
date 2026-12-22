@@ -22,9 +22,9 @@
 | Отчёты | `modules/reports.md` | Отчёты | 🟢 | 21.12.2026 | ТЗ 175: computeOpening для cash — counted_cash из crm_cash_shifts (вместо ручного остатка); строка «Расхождение со сменой» в ответе ведомости |
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 17.11.2026 | task 64: живой фон (blob-анимация), тени/стекло/покачивание, переходы слайдов, точки, прогресс, блик, вспышка, эффекты в редакторе |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
-| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 22.12.2026 | ТЗ 168.1: редактор таблиц sheet_json, WYSIWYG HTML-редактор, починка xlsxToPrintHtml, sheetJsonToPrintHtml |
+| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 22.12.2026 | task 180: apply_to_sold — применить дни/часы абонемента к уже проданным |
 | CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 21.12.2026 | ТЗ 175: Сейф (crm_safe_movements), Инкассация/Из сейфа, филиал в РКО/ПКО, промокод без ограничений, атомарное «Провести»; ждёт SQL-175 |
-| CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 22.12.2026 | task 179: applyRescheduleEffects — next_touch_at + задача канбана с booking_id-дедупликацией |
+| CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 22.12.2026 | task 180: checkPlanTime без обхода, основной абонемент через DB-RPC, NEED_MAIN_CONFIRM, AbortController+debounce loadDay, стрелки ← → |
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 22.12.2026 | task 179: поиск по фамилии, мультислово, explicit FK crm_client_plans!client_id |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |
 | Агрегатор мессенджеров | `modules/aggregator.md` | Агрегатор мессенджеров | 🟡 | 30.11.2026 | task 118.2: отправка 404 (fix route), channel_id из чата, реалтайм SSE, инкрементальные сообщения, кнопка «Повторить»; ждёт SQL+env |

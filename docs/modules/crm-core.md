@@ -62,6 +62,10 @@
 
 ## Сделано
 
+### 22.12.2026 · task 180 · Настройки абонементов: «Применить к проданным»
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx` `PlansSection`:** добавлен state `applyToSold` (bool); чекбокс «Применить к проданным абонементам» появляется только при редактировании (не создании) плана, рядом с настройками дней/часов; при сохранении PATCH к `/kviz/api/crm/plans/:id` добавляет `apply_to_sold: true`. Сервер (`src/http/crm.ts`) при `apply_to_sold=true` обновляет `allowed_weekdays/time_from/time_to` во всех `crm_client_plans` с `source='crm'` и `status IN (active, not_activated, frozen)`.
+
 ### 22.12.2026 · ТЗ 168.1 · Печатные формы: починка вёрстки, редактор таблиц (sheet_json), WYSIWYG для HTML-форм
 
 **`src/lib/xlsxTemplate.ts`** (полная переработка):

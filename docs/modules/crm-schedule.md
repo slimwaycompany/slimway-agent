@@ -25,6 +25,36 @@
 
 ## Сделано
 
+### 22.12.2026 · task 180 · Железные дни/часы, основной абонемент и пауза, быстрое листание
+
+**`src/core/mainPlan.ts`** (новый): три экспортируемые функции-обёртки вокруг RPC БД — `setMainPlan`, `refreshMainPlan`, `refreshAllMainPlans`; пишут аудит-лог и системный комментарий клиенту через `planNameMap`.
+
+**`src/http/crm.ts`:**
+- `checkPlanTime(planId, date, time)` — вызывает RPC `crm_plan_time_error`; возвращает `{code, error}` с читаемым текстом (день недели, время) или `null` если ОК.
+- `runCrmLifecycle` переписан: `crm_plans_shift_paused(null)` сдвигает дедлайны пауз +1 день; активация/экспирация петли без логики main-plan; Step 4 = `refreshAllMainPlans()`; старый `unpauseByMain` удалён.
+- GET `/clients/:id/plans`: не активирует secondary при живом main; не истекает `paused_by_main=true`.
+- PATCH `/clients/:id/main-plan`: переписан — использует `setMainPlan`, обрабатывает коды ошибок БД.
+- GET `/schedule/day`: `clientPlanMap` выбирает `allowed_weekdays,time_from,time_to,paused_by_main`; booking-объекты содержат `plan_paused_by_main`, `plan_allowed_weekdays`, `plan_time_from`, `plan_time_to`.
+- POST `/schedule/bookings`: `checkPlanTime` перед RPC; проверка `NEED_MAIN_CONFIRM` когда другой main-план жив; после успеха — `setMainPlan` если нет main или `make_main=true`; `make_main: false` → создать запись без смены main.
+- POST `/bookings/:id/move` и `/move-with-task`: `checkPlanTime` перед RPC; удалён старый ветвяющий блок `PLAN_WRONG_DAY/PLAN_WRONG_TIME`.
+- POST `/bookings/:id/status` и `/cancel`: `refreshMainPlan` в фоне для затронутых клиентов.
+- POST `/checkout` и `/refund`: `refreshMainPlan` в фоне.
+- POST `/client-plans/:id/freeze` и `/unfreeze`: `refreshMainPlan` в фоне.
+- PATCH `/crm/plans/:id`: `apply_to_sold: true` → bulk-update `crm_client_plans` (source=crm, active/not_activated/frozen) полями `allowed_weekdays/time_from/time_to`.
+
+**`kviz/client/src/pages/crm/SchedulePage.tsx`:**
+- `BookingData` interface: добавлены `plan_paused_by_main`, `plan_allowed_weekdays`, `plan_time_from`, `plan_time_to`.
+- Импорт `formatPlanRestriction` из `planRestriction.ts`.
+- `BookingDetailModal` блок «Абонемент»: бейдж «Основной»/«На паузе», сеанс N из M, остаток ≤3 → красный с «мало», срок ≤7 дн → красный, `formatPlanRestriction` снизу.
+- `BookingFormPanel`: нельзя кликнуть на план с ограничением (`not-allowed` cursor); `mainConfirm` state; при 409 `NEED_MAIN_CONFIRM` — модал «Сменить основной?» с кнопками «Сменить и записать» / «Записать без смены».
+- `loadDay`: AbortController отменяет предыдущий запрос; 200 мс дебаунс (useEffect + setTimeout); stale-guard `d === dateRef.current`.
+- Навигация: кнопки «← дата» / «дата →» с реальными датами вида дд.мм; клавиши ArrowLeft/ArrowRight (когда фокус на BODY).
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`:**
+- `PlansSection`: чекбокс «Применить к проданным» при редактировании (не создании) плана; `applyToSold` state; отправляется в PATCH как `apply_to_sold: true`.
+
+**`kviz/client/src/tips/tips.ts`:** 6 новых ключей: `schedule.main_plan.set`, `schedule.main_plan.clear`, `schedule.plan.paused`, `schedule.plan.out_of_time`, `settings.plans.apply_to_sold`, `schedule.nav.arrow`.
+
 ### 22.12.2026 · task 179 · Полный applyRescheduleEffects: касание + задача при переносе
 
 **`src/http/crm.ts`:** `applyRescheduleEffects(bookingId, session)` — находит лида клиента, ставит `next_touch_at = сегодня` (UTC+5), создаёт/обновляет задачу менеджеру типа `reschedule` в канбане с `booking_id` для дедупликации (upsert через `booking_id`-поиск). Вызывается из `/move` и `/move-with-task`.
