@@ -169,10 +169,26 @@ export default function App() {
         const dest = (e.data.path as string) ?? '';
         const stripped = dest.startsWith('/kviz') ? dest.slice(5) : dest;
         if (stripped) navigate(stripped);
+      } else if (e.data.type === 'sw-nav') {
+        // Settings navigate to section from search palette
+        const sec = (e.data.section as string) ?? '';
+        if (sec) {
+          try { sessionStorage.setItem('crm-settings-section', sec); } catch {}
+          navigate('/settings');
+        }
+      }
+    }
+    function onKey(e: KeyboardEvent) {
+      const isK = e.key === 'k' || e.key === 'к';
+      const mod = /Mac/.test(navigator.platform || '') ? e.metaKey : e.ctrlKey;
+      if (mod && isK && !e.shiftKey) {
+        e.preventDefault();
+        window.parent?.postMessage({ type: 'sw-search-open' }, '*');
       }
     }
     window.addEventListener('message', onMsg);
-    return () => window.removeEventListener('message', onMsg);
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('message', onMsg); window.removeEventListener('keydown', onKey); };
   }, [navigate]);
 
   return (

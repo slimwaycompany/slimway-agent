@@ -2716,4 +2716,277 @@
       .catch(function() {});
   }());
 
+  // ── Search palette ────────────────────────────────────────────────────────────
+  (function () {
+    var backdrop = $('sp-backdrop');
+    var box      = $('sp-box');
+    var input    = $('sp-input');
+    var results  = $('sp-results');
+    var closeBtn = $('sp-close');
+    var srchField = $('srch-field');
+    var srchMob   = $('srch-mob-btn');
+    if (!backdrop || !box || !input) return;
+
+    var IS_MAC = /Mac/.test(navigator.platform || '');
+    // Update placeholder with correct shortcut
+    if (srchField) srchField.placeholder = 'Поиск  ' + (IS_MAC ? '⌘K' : 'Ctrl+K');
+
+    var activeType = '';     // current chip filter
+    var debounceTimer = null;
+    var currentAbort = null; // AbortController
+    var focusedIdx = -1;     // keyboard navigation index
+
+    // ── Type icons SVG (inline, 13×13) ───────────────────────────────────────
+    var TYPE_ICONS = {
+      clients: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
+      leads:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+      docs:    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
+      tasks:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
+      staff:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>',
+      settings:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93l-1.41 1.41M4.93 4.93l1.41 1.41M19.07 19.07l-1.41-1.41M4.93 19.07l1.41-1.41M22 12h-2M4 12H2M12 2v2M12 20v2"/></svg>',
+      kb:      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>',
+    };
+
+    // ── Recent items (localStorage) ──────────────────────────────────────────
+    var RECENT_KEY = 'sw.search.recent';
+    function loadRecent() {
+      try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch { return []; }
+    }
+    function saveRecent(item) {
+      var list = loadRecent().filter(function(x) { return !(x.id === item.id && x.kind === item.kind); });
+      list.unshift({ id: item.id, kind: item.kind, title: item.title, type: item.type });
+      list = list.slice(0, 8);
+      try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch {}
+    }
+
+    // ── Highlight query in text (safe) ───────────────────────────────────────
+    function hlText(text, q) {
+      if (!q) return escHtml(text);
+      var idx = text.toLowerCase().indexOf(q.toLowerCase());
+      if (idx < 0) return escHtml(text);
+      return escHtml(text.slice(0, idx))
+        + '<mark>' + escHtml(text.slice(idx, idx + q.length)) + '</mark>'
+        + escHtml(text.slice(idx + q.length));
+    }
+
+    // ── Settings sections search (client-side) ───────────────────────────────
+    var SECTIONS = window.SW_SETTINGS_SECTIONS || [];
+    var SETTINGS_SYNONYMS = [
+      ['профиль','profile'],['выйти','profile'],['inbody','service'],['пароль','staff'],
+      ['логин','staff'],['easychat','scriptolog'],['скрипт','scriptolog'],['звонки','pbx'],
+      ['телефония','pbx'],['тема','appearance'],['тёмная','appearance'],['темная','appearance'],
+      ['fitbase','fb-users'],['смены','control-schedule'],['занятия','classes'],
+      ['расписание','classes'],['филиал','branch'],['метки','client-tags'],['ярлыки','client-tags'],
+      ['автоматизация','automation'],['правила','automation'],['сейф','vault'],
+      ['безопасность','security'],['структура','org'],['документы','docs'],
+      ['договор','docs'],['анкета','docs'],['звуки','sounds'],['сводка','summary'],
+    ];
+    function searchSettings(q) {
+      var ql = q.toLowerCase();
+      var matched = SECTIONS.filter(function(s) {
+        if (s.label.toLowerCase().indexOf(ql) >= 0) return true;
+        return SETTINGS_SYNONYMS.some(function(pair) { return pair[1] === s.id && pair[0].indexOf(ql) >= 0; });
+      }).slice(0, 6);
+      return matched.map(function(s) { return { id: s.id, title: s.label, subtitle: s.groupLabel, open: { kind: 'settings', id: s.id } }; });
+    }
+
+    // ── Render results ───────────────────────────────────────────────────────
+    var currentItems = []; // flat list for keyboard nav
+
+    function renderGroups(groups, q, partial) {
+      if (!groups.length) {
+        results.innerHTML = '<div id="sp-status">Ничего не найдено</div>';
+        currentItems = [];
+        focusedIdx = -1;
+        return;
+      }
+      var html = '';
+      var items = [];
+      for (var gi = 0; gi < groups.length; gi++) {
+        var g = groups[gi];
+        html += '<div class="sp-group-hd">' + escHtml(g.label) + '</div>';
+        for (var ii = 0; ii < g.items.length; ii++) {
+          var item = g.items[ii];
+          var idx = items.length;
+          items.push({ open: item.open, title: item.title });
+          var icon = TYPE_ICONS[g.type] || TYPE_ICONS.docs;
+          html += '<div class="sp-row" data-idx="' + idx + '">'
+            + '<div class="sp-icon">' + icon + '</div>'
+            + '<div class="sp-body">'
+            + '<div class="sp-title">' + hlText(item.title, q) + '</div>'
+            + (item.subtitle ? '<div class="sp-sub">' + escHtml(item.subtitle) + '</div>' : '')
+            + '</div></div>';
+        }
+      }
+      if (partial) html += '<div id="sp-partial">Показаны не все результаты (сервер не успел)</div>';
+      results.innerHTML = html;
+      currentItems = items;
+      focusedIdx = -1;
+
+      // Attach click handlers
+      var rows = results.querySelectorAll('.sp-row');
+      for (var ri = 0; ri < rows.length; ri++) {
+        (function(row, i) {
+          row.addEventListener('click', function() { openItem(currentItems[i]); });
+        })(rows[ri], parseInt(rows[ri].getAttribute('data-idx'), 10));
+      }
+    }
+
+    function renderRecent() {
+      var recent = loadRecent();
+      if (!recent.length) { results.innerHTML = '<div id="sp-status">Начните вводить запрос</div>'; currentItems = []; return; }
+      var groups = [{ type: 'clients', label: 'Недавние', items: recent.map(function(r) { return { id: r.id, title: r.title, open: { kind: r.kind, id: r.id } }; }) }];
+      renderGroups(groups, '', false);
+    }
+
+    function renderSearching() {
+      results.innerHTML = '<div id="sp-status">Ищу…</div>';
+    }
+
+    // ── Open result ──────────────────────────────────────────────────────────
+    function openItem(item) {
+      if (!item) return;
+      saveRecent({ id: item.open.id, kind: item.open.kind, title: item.title, type: item.open.kind });
+      closeSearch();
+      var kind = item.open.kind, id = item.open.id;
+      if (kind === 'client')       { showTab('clients'); setTimeout(function() { postToFrame('clients', { type: 'open-client', id: id }); }, 150); }
+      else if (kind === 'lead')    { showTab('funnel');  setTimeout(function() { postToFrame('funnel',  { type: 'open-lead', id: id }); }, 150); }
+      else if (kind === 'task')    { showTab('tasks');   setTimeout(function() { postToFrame('tasks',   { type: 'open-card', id: id }); }, 150); }
+      else if (kind === 'staff')   { window.swNavigate && window.swNavigate('/kviz/settings/staff/' + id); }
+      else if (kind === 'settings'){ showTab('settings'); setTimeout(function() { postToFrame('settings', { type: 'sw-nav', section: id }); }, 150); }
+      else if (kind === 'kb')      { openKb && openKb(id); }
+      else if (kind === 'sale')    { postToFrame('cashier', { type: 'win:sale', id: id }); }
+      else if (kind === 'finance_doc') { postToFrame('cashier', { type: 'win:finance_doc', id: id }); }
+      else if (kind === 'sklad_doc')   { postToFrame('sklad',   { type: 'win:sklad_doc', id: id }); }
+      else if (kind === 'refund')      { postToFrame('bp',      { type: 'win:refund', id: id }); }
+    }
+
+    function postToFrame(tabName, msg) {
+      var pane = $(tabName + '-pane');
+      if (!pane) return;
+      var fr = pane.querySelector('iframe');
+      if (fr && fr.contentWindow) fr.contentWindow.postMessage(msg, origin);
+    }
+
+    // ── Keyboard navigation ──────────────────────────────────────────────────
+    function moveFocus(dir) {
+      var rows = results.querySelectorAll('.sp-row');
+      if (!rows.length) return;
+      rows[focusedIdx < 0 ? 0 : focusedIdx]?.classList.remove('focused');
+      focusedIdx = Math.max(0, Math.min(rows.length - 1, focusedIdx + dir));
+      rows[focusedIdx].classList.add('focused');
+      rows[focusedIdx].scrollIntoView({ block: 'nearest' });
+    }
+
+    // ── Fetch and show ───────────────────────────────────────────────────────
+    function doSearch(q) {
+      if (currentAbort) { try { currentAbort.abort(); } catch {} }
+      if (!q || q.length < 2) { renderRecent(); return; }
+
+      renderSearching();
+      currentAbort = new AbortController();
+
+      // Client-side settings search runs immediately
+      var settingsItems = (activeType === '' || activeType === 'settings') ? searchSettings(q) : [];
+
+      var url = '/kviz/api/search?q=' + encodeURIComponent(q) + (activeType && activeType !== 'settings' ? '&types=' + activeType : '');
+      var abortRef = currentAbort;
+      fetch(url, { credentials: 'include', signal: currentAbort.signal })
+        .then(function(r) { return r.ok ? r.json() : { groups: [], partial: false }; })
+        .then(function(d) {
+          if (abortRef.signal.aborted) return;
+          var groups = d.groups || [];
+          if (settingsItems.length && (activeType === '' || activeType === 'settings')) {
+            groups = groups.concat([{ type: 'settings', label: 'Настройки', items: settingsItems }]);
+          }
+          renderGroups(groups, q, d.partial);
+        })
+        .catch(function(e) { if (e && e.name === 'AbortError') return; results.innerHTML = '<div id="sp-status">Ошибка поиска</div>'; });
+    }
+
+    // ── Open / close ─────────────────────────────────────────────────────────
+    function openSearch(prefill) {
+      backdrop.classList.add('open'); box.classList.add('open');
+      if (prefill) { input.value = prefill; }
+      input.focus();
+      input.select();
+      if (input.value.trim().length >= 2) doSearch(input.value.trim());
+      else renderRecent();
+    }
+
+    function closeSearch() {
+      backdrop.classList.remove('open'); box.classList.remove('open');
+      if (currentAbort) { try { currentAbort.abort(); } catch {} currentAbort = null; }
+    }
+
+    // ── Event handlers ───────────────────────────────────────────────────────
+    input.addEventListener('input', function() {
+      var q = input.value.trim();
+      if (srchField) srchField.value = q;
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(function() { doSearch(q); }, 250);
+    });
+
+    input.addEventListener('keydown', function(e) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); moveFocus(1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); moveFocus(-1); }
+      else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (focusedIdx >= 0 && currentItems[focusedIdx]) openItem(currentItems[focusedIdx]);
+        else if (currentItems[0]) openItem(currentItems[0]);
+      }
+      else if (e.key === 'Escape') closeSearch();
+    });
+
+    if (closeBtn) closeBtn.addEventListener('click', closeSearch);
+    backdrop.addEventListener('click', closeSearch);
+
+    // Chips filter
+    var chips = document.querySelectorAll('.sp-chip');
+    for (var ci = 0; ci < chips.length; ci++) {
+      (function(chip) {
+        chip.addEventListener('click', function() {
+          chips.forEach(function(c) { c.classList.remove('active'); });
+          chip.classList.add('active');
+          activeType = chip.getAttribute('data-type') || '';
+          var q = input.value.trim();
+          if (q.length >= 2) doSearch(q);
+        });
+      })(chips[ci]);
+    }
+
+    // Header field opens palette
+    if (srchField) {
+      srchField.addEventListener('focus', function() { openSearch(srchField.value); });
+      srchField.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') { openSearch(srchField.value); }
+      });
+    }
+    if (srchMob) srchMob.addEventListener('click', function() { openSearch(''); });
+
+    // Ctrl+K / ⌘K — open from shell
+    document.addEventListener('keydown', function(e) {
+      var isK = e.key === 'k' || e.key === 'к'; // latin + cyrillic
+      var mod = IS_MAC ? e.metaKey : e.ctrlKey;
+      if (mod && isK && !e.shiftKey) {
+        e.preventDefault();
+        if (box.classList.contains('open')) closeSearch();
+        else openSearch('');
+      }
+    });
+
+    // sw-search-open from iframes
+    window.addEventListener('message', function(e) {
+      if (e.data && e.data.type === 'sw-search-open') openSearch('');
+    });
+
+    // Also listen from iframes for Ctrl+K
+    window.addEventListener('message', function(e) {
+      if (e.data && e.data.type === 'sw-ctrlk') {
+        if (box.classList.contains('open')) closeSearch();
+        else openSearch('');
+      }
+    });
+  }());
+
 })();

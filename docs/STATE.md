@@ -7,7 +7,7 @@
 | Модуль | Файл | Чат в claude.ai | Статус | Обновлено | Последнее изменение |
 |---|---|---|---|---|---|
 | Лента, уведомления, идеи | `modules/feed.md` | Агент и овчарка | 🟢 | 21.12.2026 | task 171: PostCard — клик по автору → профиль |
-| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 21.12.2026 | task 171: аватар в шапке (photo_path), presence модуль, buildProfileRouter, «Мой профиль» → sw-navigate |
+| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 22.12.2026 | task 172: поле поиска в шапке + Ctrl+K, палитра, 7 источников по правам, SW_SETTINGS_SECTIONS, settingsSections.ts |
 | Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 21.12.2026 | task 171: ProfilePage, Avatar, photo_url в staff list, staff.profile_view/admin, StaffDetail кнопка «Профиль» |
 | Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 05.12.2026 | task 126.2: флаги maintenance/pz1 в app_system_flags, loadFlagsFromDb+setInterval 10 с, честные ошибки АЗ5 через Render |
 | Задачи (канбан) | `modules/tasks.md` | Спроектировать канбан и базу знаний | 🟢 | 18.12.2026 | task 165.3: хотфикс путей API (/tasks → /api/tasks), parseJson, loadError+retry, prefs 500, favicon |

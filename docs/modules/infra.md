@@ -39,6 +39,25 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 22.12.2026 · task 172 · Глобальный поиск — шапка + Ctrl+K
+
+**`src/http/search.ts`** (новый) — `GET /kviz/api/search?q=&types=`; нормализация (ё→е, пробелы), экранирование `% _ , ( )` перед PostgREST; phone-поиск по последним 10 цифрам; 7 источников параллельно (клиенты/заявки/сотрудники/БЗ/документы по номеру/задачи); таймаут 2500 мс → `partial:true`; scope/права на каждом источнике; limit 6 (одиночный тип — 30); лог источников >500 мс.
+
+**`src/http/kviz.ts`** — `app.use(buildSearchRouter())`.
+
+**`src/http/shell.ts`** — поле `#srch-field` (desktop, между `.tabs` и `#kb-btn`); иконка `#srch-mob-btn` (mobile ≤1024); CSS палитры (`#sp-box`, `#sp-backdrop`, `.sp-chip`, `.sp-row`, `.sp-title mark` и т.д.); HTML палитры `#sp-box` с чипами; инъекция `window.SW_SETTINGS_SECTIONS` (отфильтрованный по правам список разделов).
+
+**`public/shell-app.js`** — IIFE поиска: открытие/закрытие, Ctrl+K / ⌘K, `sw-search-open` из iframe, debounce 250 мс + AbortController, клиентский поиск по `SW_SETTINGS_SECTIONS`, рендер групп с `<mark>`, keyboard nav ↑↓Enter, recent (localStorage), openItem через существующие механизмы.
+
+**`kviz/client/src/lib/settingsSections.ts`** (новый) — `SETTINGS_SECTIONS` и `SETTINGS_SYNONYMS` без Lucide-иконок; используется SettingsPage + shell.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`** — импортирует `SETTINGS_SYNONYMS`, слушатель `sw-nav` для перехода на раздел из поиска.
+
+**`kviz/client/src/App.tsx`** — keydown-listener Ctrl+K (постит `sw-search-open` в родителя), обработка `sw-nav` (установить `sessionStorage` + navigate('/settings')).
+
+**`kviz/client/src/tips/tips.ts`** — 7 новых tip-id: `search.field`, `search.chip.*`.
+
+---
 ### 21.12.2026 · task 171 · Профиль сотрудника и связь с «Командой»
 
 **`src/core/presence.ts`** (новый) — `track(userId, ±1)`, `online(userId)`, `onlineIds()`, `canConnect(userId <5)`. **`src/http/kviz.ts`** — `sseCounts` → `presence.track/canConnect`; `mountKvizRoutes` += `buildProfileRouter()`. **`src/http/shell.ts`** — `photo_path` в select app_users, `getShellPhotoUrl()` из profile.ts, `uaBtnInner` (img или initial) в `<!--INITIAL-->`. **`public/shell-app.js`** — «Мой профиль»: `sw-nav → sw-navigate`, находит активный iframe, иначе шлёт в settings-iframe.

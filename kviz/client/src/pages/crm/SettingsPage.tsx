@@ -13,6 +13,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { parseLookinBodyCSV } from '../../utils/parseLookinBodyCSV';
 import { GroupedNav } from '../../components/ui/GroupedNav';
 import type { GroupedNavGroup } from '../../components/ui/GroupedNav';
+import { SETTINGS_SYNONYMS } from '../../lib/settingsSections';
 import StaffPage from './StaffPage';
 import OrgStructurePage from './OrgStructurePage';
 import FreeSlide from '../../components/tv/FreeSlide';
@@ -6598,30 +6599,7 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
   ]},
 ];
 
-const SYNONYMS: [string, string][] = [
-  ['профиль',     'profile'],      ['выйти',     'profile'],
-  ['inbody',      'service'],      ['пароль',    'staff'],
-  ['логин',       'staff'],        ['easychat',  'scriptolog'],
-  ['скрипт',      'scriptolog'],   ['звонки',    'pbx'],
-  ['телефония',   'pbx'],          ['onlinepbx', 'pbx'],
-  ['тема',        'appearance'],   ['тёмная',    'appearance'],
-  ['темная',      'appearance'],   ['fitbase',   'fb-users'],
-  ['смены',       'control-schedule'],
-  ['занятия',     'classes'],      ['расписание','classes'],
-  ['филиал',      'branch'],       ['реквизиты', 'branch'],
-  ['метки',       'client-tags'],  ['ярлыки',    'client-tags'],
-  ['теги клиентов', 'client-tags'],
-  ['автоматизация', 'automation'], ['правила', 'automation'],
-  ['сейф',          'vault'],      ['экстренный', 'vault'],
-  ['безопасность',  'security'],   ['2fa',        'security'],
-  ['totp',          'security'],   ['аутентификация', 'security'],
-  ['структура',     'org'],        ['узлы',       'org'],
-  ['отделы',        'org'],        ['дерево',     'org'],
-  ['документы',     'docs'],       ['договор',    'docs'],
-  ['анкета',        'docs'],       ['шаблоны',    'docs'],
-  ['звуки',         'sounds'],     ['уведомления','sounds'],
-  ['сводка',        'summary'],    ['погода',     'summary'],
-];
+const SYNONYMS = SETTINGS_SYNONYMS;
 
 // All sections flat (for label lookup)
 const ALL_SECTIONS = NAV_GROUPS_DEF.flatMap(g => g.sections);
@@ -7568,6 +7546,18 @@ export default function SettingsPage() {
     try { return (sessionStorage.getItem('crm-settings-section') as Section) || 'appearance'; } catch { return 'appearance'; }
   });
   const [mobileContent, setMobileContent] = useState(false);
+
+  useEffect(() => {
+    function onMsg(e: MessageEvent) {
+      if (e.data?.type === 'sw-nav' && e.data.section) {
+        const sec = e.data.section as Section;
+        setSection(sec); setMobileContent(true);
+        try { sessionStorage.setItem('crm-settings-section', sec); } catch {}
+      }
+    }
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, []);
 
   // Reset if current section is no longer accessible
   useEffect(() => {

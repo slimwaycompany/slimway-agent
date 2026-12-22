@@ -511,6 +511,69 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
 .sum-w-icon{font-size:30px;line-height:1}
 .sum-w-temp{font-size:20px;font-weight:700;color:var(--text)}
 .sum-w-desc{font-size:13px;color:var(--text-2);margin-top:2px}
+
+/* Search field + palette */
+.srch-rel{position:relative;display:flex;align-items:center;flex-shrink:0;margin:0 4px}
+#srch-field{height:32px;width:220px;padding:0 10px 0 32px;border:1.5px solid var(--border);
+  border-radius:8px;background:rgba(255,255,255,.75);font-size:13px;
+  font-family:inherit;color:var(--text);outline:none;transition:border-color .15s,width .2s;
+  caret-color:var(--brand)}
+#srch-field:focus{border-color:var(--brand);width:280px}
+html[data-theme="dark"] #srch-field{background:rgba(255,255,255,.08)}
+#srch-lupe{position:absolute;left:7px;top:50%;transform:translateY(-50%);
+  pointer-events:none;color:var(--text-2);display:flex}
+#srch-lupe svg{width:14px;height:14px}
+#srch-mob-btn{display:none;width:34px;height:34px;border-radius:8px;background:none;border:none;
+  cursor:pointer;align-items:center;justify-content:center;color:var(--text-2);flex-shrink:0;
+  transition:background .15s,color .15s}
+#srch-mob-btn:hover{background:rgba(2,189,182,.1);color:var(--text)}
+#srch-mob-btn svg{width:20px;height:20px}
+@media(max-width:1024px){
+  .srch-rel{display:none!important}
+  #srch-mob-btn{display:flex!important}
+}
+/* Search palette */
+#sp-backdrop{position:fixed;inset:0;z-index:var(--z-modal,9000);background:rgba(26,32,44,.4);
+  backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);display:none}
+#sp-backdrop.open{display:block}
+#sp-box{position:fixed;top:12vh;left:50%;transform:translateX(-50%);z-index:calc(var(--z-modal,9000) + 1);
+  width:min(640px,90vw);max-height:72vh;background:var(--glass);backdrop-filter:blur(20px) saturate(140%);
+  -webkit-backdrop-filter:blur(20px) saturate(140%);border:1px solid var(--glass-border);
+  border-radius:16px;box-shadow:0 8px 40px rgba(2,49,100,.22);display:none;flex-direction:column;overflow:hidden}
+#sp-box.open{display:flex}
+#sp-head{padding:10px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;flex-shrink:0}
+#sp-input{flex:1;height:36px;padding:0 12px;border:1.5px solid var(--border);border-radius:8px;
+  background:var(--input-bg,rgba(255,255,255,.8));font-size:14px;font-family:inherit;
+  color:var(--text);outline:none;caret-color:var(--brand)}
+#sp-input:focus{border-color:var(--brand)}
+#sp-close{width:28px;height:28px;border-radius:7px;border:none;background:none;cursor:pointer;
+  font-size:18px;color:var(--text-2);font-family:inherit;line-height:28px;text-align:center;flex-shrink:0}
+#sp-chips{padding:5px 12px;display:flex;gap:5px;overflow-x:auto;scrollbar-width:none;flex-shrink:0;border-bottom:1px solid var(--border)}
+#sp-chips::-webkit-scrollbar{display:none}
+.sp-chip{height:24px;padding:0 10px;border-radius:12px;border:1.5px solid var(--border);
+  background:none;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;
+  color:var(--text-2);white-space:nowrap;flex-shrink:0;transition:border-color .12s,background .12s,color .12s}
+.sp-chip.active{border-color:var(--brand);background:rgba(2,189,182,.1);color:var(--brand)}
+#sp-results{flex:1;overflow-y:auto;padding:2px 0}
+.sp-group-hd{font-size:11px;font-weight:700;color:var(--text-2);letter-spacing:.05em;
+  padding:8px 14px 2px;text-transform:uppercase;user-select:none}
+.sp-row{display:flex;align-items:center;gap:9px;padding:7px 14px;cursor:pointer;transition:background .1s}
+.sp-row:hover,.sp-row.focused{background:rgba(2,189,182,.09)}
+.sp-icon{width:26px;height:26px;border-radius:6px;background:var(--surface);border:1px solid var(--border);
+  display:flex;align-items:center;justify-content:center;flex-shrink:0;color:var(--text-2)}
+.sp-icon svg{width:13px;height:13px}
+.sp-body{flex:1;min-width:0}
+.sp-title{font-size:13px;font-weight:600;color:var(--text);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sp-title mark{background:rgba(2,189,182,.25);color:var(--brand);border-radius:2px;padding:0 1px;font-style:normal}
+.sp-sub{font-size:12px;color:var(--text-2);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#sp-status{padding:14px;font-size:13px;color:var(--text-2);text-align:center}
+#sp-partial{padding:3px 14px 8px;font-size:12px;color:var(--text-3);text-align:center}
+@media(max-width:640px){
+  #sp-box{top:0;left:0;right:0;transform:none;width:100%;max-height:100dvh;
+    border-radius:0;border-left:none;border-right:none}
+  .sp-row{padding:10px 14px}
+  .sp-title{font-size:14px}
+}
 </style>
 </head>
 <body>
@@ -540,6 +603,11 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
       <!--METRICS_TAB_BTN-->
       <!--SETTINGS_TAB_BTN-->
     </div>
+    <div class="srch-rel" id="srch-wrap">
+      <span id="srch-lupe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
+      <input type="search" id="srch-field" placeholder="Поиск  Ctrl+K" autocomplete="off" spellcheck="false" aria-label="Поиск">
+    </div>
+    <button id="srch-mob-btn" class="hdr-icon-btn" aria-label="Поиск"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></button>
     <button id="kb-btn" class="hdr-icon-btn" aria-label="База знаний" title="База знаний"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></button>
     <!--IDEAS_BTN-->
     <!--SUMMARY_BTN-->
@@ -719,6 +787,27 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
   </div>
 </div>
 
+<!-- Search palette -->
+<div id="sp-backdrop"></div>
+<div id="sp-box" role="dialog" aria-label="Поиск">
+  <div id="sp-head">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" style="flex-shrink:0;color:var(--text-2)"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+    <input id="sp-input" type="search" placeholder="Поиск…" autocomplete="off" spellcheck="false">
+    <button id="sp-close" aria-label="Закрыть">✕</button>
+  </div>
+  <div id="sp-chips">
+    <button class="sp-chip active" data-type="">Все</button>
+    <button class="sp-chip" data-type="clients">Клиенты</button>
+    <button class="sp-chip" data-type="leads">Заявки</button>
+    <button class="sp-chip" data-type="docs">Документы</button>
+    <button class="sp-chip" data-type="tasks">Задачи</button>
+    <button class="sp-chip" data-type="staff">Сотрудники</button>
+    <button class="sp-chip" data-type="settings">Настройки</button>
+    <button class="sp-chip" data-type="kb">База знаний</button>
+  </div>
+  <div id="sp-results"></div>
+</div>
+
 <!-- База знаний -->
 <div id="kb-overlay" style="display:none;position:fixed;inset:0;z-index:500;background:rgba(26,32,44,0.45);backdrop-filter:blur(2px)"></div>
 <div id="kb-popup" style="display:none;position:fixed;inset:0;z-index:501;display:none;flex-direction:column;background:var(--bg);font-family:'Manrope',system-ui,sans-serif">
@@ -895,7 +984,63 @@ export function mountShellRoutes(app: Application): void {
     const activeBranch = userBranches.find(b => b.active) ?? userBranches[0] ?? null;
     const swBranch = JSON.stringify({ active: activeBranch, branches: userBranches });
 
-    const permsScript    = `<script>window.SW_PERMS=${swPerms};window.SW_ACCESS=${swAccess};window.SW_USER_ID=${JSON.stringify(session.id)};window.SW_TABS_COLLAPSED=${tabsCollapsed};window.SW_TIPS_ENABLED=${tipsEnabled};window.SW_HAS_IMPORTANT=${hasImportant};window.SW_HAS_SUMMARY=${hasSummary};window.SW_BRANCH=${swBranch};</script>`;
+    // Settings sections visible to this user (filtered by permKey)
+    const ALL_SETTINGS_SECTIONS = [
+      { id: 'profile',    label: 'Профиль',          group: 'mine',     groupLabel: 'Моё' },
+      { id: 'appearance', label: 'Оформление',        group: 'mine',     groupLabel: 'Моё' },
+      { id: 'sounds',     label: 'Звуки',             group: 'mine',     groupLabel: 'Моё' },
+      { id: 'summary',    label: 'Сводка',            group: 'mine',     groupLabel: 'Моё' },
+      { id: 'security',   label: 'Безопасность',      group: 'mine',     groupLabel: 'Моё' },
+      { id: 'vault',      label: 'Сейф',              group: 'mine',     groupLabel: 'Моё',    permKey: 'settings.vault' },
+      { id: 'branch',     label: 'Филиал',            group: 'studio',   groupLabel: 'Студия', permKey: 'settings.branch' },
+      { id: 'branches',   label: 'Филиалы (сеть)',    group: 'studio',   groupLabel: 'Студия', permKey: 'settings.branches' },
+      { id: 'cities',     label: 'Города',            group: 'studio',   groupLabel: 'Студия', permKey: 'settings.cities' },
+      { id: 'devices',    label: 'Аппараты',          group: 'studio',   groupLabel: 'Студия', permKey: 'settings.devices' },
+      { id: 'classes',    label: 'Занятия и расписание', group: 'studio', groupLabel: 'Студия', permKey: 'settings.classes' },
+      { id: 'tv',         label: 'ТВ-экран',          group: 'studio',   groupLabel: 'Студия', permKey: 'settings.tv' },
+      { id: 'docs',       label: 'Документы',         group: 'studio',   groupLabel: 'Студия', permKey: 'settings.docs' },
+      { id: 'abonements', label: 'Абонементы',        group: 'sell',     groupLabel: 'Что продаём', permKey: 'settings.abonements' },
+      { id: 'services',   label: 'Услуги',            group: 'sell',     groupLabel: 'Что продаём', permKey: 'settings.services' },
+      { id: 'promos',     label: 'Промокоды',         group: 'sell',     groupLabel: 'Что продаём', permKey: 'settings.promos' },
+      { id: 'products',   label: 'Товары',            group: 'sell',     groupLabel: 'Что продаём', permKey: 'settings.products' },
+      { id: 'expense-items', label: 'Статьи РКО и ПКО', group: 'sell',  groupLabel: 'Что продаём', permKey: 'settings.expense_items' },
+      { id: 'suppliers',  label: 'Поставщики',        group: 'sell',     groupLabel: 'Что продаём', permKey: 'settings.suppliers' },
+      { id: 'warehouses', label: 'Склады',            group: 'sell',     groupLabel: 'Что продаём', permKey: 'settings.sklad_warehouses' },
+      { id: 'payments',   label: 'Виды оплаты',       group: 'money',    groupLabel: 'Деньги', permKey: 'settings.payments' },
+      { id: 'finance',    label: 'Финансы',           group: 'money',    groupLabel: 'Деньги', permKey: 'settings.finance' },
+      { id: 'kassa-passwords', label: 'Пароли кассы', group: 'money',    groupLabel: 'Деньги', permKey: 'settings.kassa_passwords' },
+      { id: 'funnels',    label: 'Воронки CRM',       group: 'leads',    groupLabel: 'Заявки', permKey: 'settings.funnels' },
+      { id: 'sources',    label: 'Рекламные источники', group: 'leads',  groupLabel: 'Заявки', permKey: 'settings.sources' },
+      { id: 'lost-reasons', label: 'Причины отказа',  group: 'leads',    groupLabel: 'Заявки', permKey: 'settings.lost_reasons' },
+      { id: 'lead-tags',  label: 'Теги заявок',       group: 'leads',    groupLabel: 'Заявки', permKey: 'settings.lead_tags' },
+      { id: 'client-tags', label: 'Метки',            group: 'leads',    groupLabel: 'Заявки', permKey: 'settings.client_tags' },
+      { id: 'task-types', label: 'Типы задач',        group: 'leads',    groupLabel: 'Заявки', permKey: 'settings.task_types' },
+      { id: 'tasks',      label: 'Задачи (Канбан)',   group: 'leads',    groupLabel: 'Заявки', permKey: 'settings.tasks' },
+      { id: 'lead-rules', label: 'Задачи по заявкам', group: 'leads',   groupLabel: 'Заявки', permKey: 'settings.funnels' },
+      { id: 'scriptolog', label: 'Скриптолог',        group: 'leads',    groupLabel: 'Заявки', permKey: 'settings.scriptolog' },
+      { id: 'automation', label: 'Правила воронок',   group: 'automate', groupLabel: 'Автоматизация', permKey: 'settings.automation' },
+      { id: 'important',  label: 'Важное по отделам', group: 'automate', groupLabel: 'Автоматизация', permKey: 'settings.important' },
+      { id: 'staff',      label: 'Сотрудники',        group: 'team',     groupLabel: 'Команда', permKey: 'settings.staff' },
+      { id: 'org',        label: 'Структура компании', group: 'team',    groupLabel: 'Команда', permKey: 'settings.org' },
+      { id: 'control-schedule', label: 'График смен', group: 'team',     groupLabel: 'Команда', permKey: 'settings.control_schedule' },
+      { id: 'control',    label: 'Контроль менеджеров', group: 'team',   groupLabel: 'Команда', permKey: 'settings.control' },
+      { id: 'control-lines', label: 'Линейки ролей',  group: 'team',     groupLabel: 'Команда', permKey: 'settings.control' },
+      { id: 'control-devices', label: 'Дов. компьютеры', group: 'team',  groupLabel: 'Команда', permKey: 'settings.control_devices' },
+      { id: 'fb-users',   label: 'Сопоставление FB',  group: 'data',     groupLabel: 'Связи и данные', permKey: 'settings.fb_users' },
+      { id: 'fb-sync',    label: 'Синк с Fitbase',    group: 'data',     groupLabel: 'Связи и данные', permKey: 'settings.fb_sync' },
+      { id: 'pbx',        label: 'АТС',               group: 'data',     groupLabel: 'Связи и данные', permKey: 'settings.pbx' },
+      { id: 'service',    label: 'Данные InBody',      group: 'data',     groupLabel: 'Связи и данные', permKey: 'settings.service' },
+      { id: 'aggregator', label: 'Агрегатор WhatsApp', group: 'data',    groupLabel: 'Связи и данные', permKey: 'settings.aggregator' },
+      { id: 'bp-tools',   label: 'Инструменты БП',    group: 'data',     groupLabel: 'Связи и данные', permKey: 'settings.fb_sync' },
+    ] as { id: string; label: string; group: string; groupLabel: string; permKey?: string }[];
+    const visibleSections = ALL_SETTINGS_SECTIONS.filter(s => {
+      if (!s.permKey) return true;
+      if (isAdmin) return true;
+      return !!(session.perms?.[s.permKey]);
+    }).map(s => ({ id: s.id, label: s.label, group: s.group, groupLabel: s.groupLabel }));
+    const swSections = JSON.stringify(visibleSections);
+
+    const permsScript    = `<script>window.SW_PERMS=${swPerms};window.SW_ACCESS=${swAccess};window.SW_USER_ID=${JSON.stringify(session.id)};window.SW_TABS_COLLAPSED=${tabsCollapsed};window.SW_TIPS_ENABLED=${tipsEnabled};window.SW_HAS_IMPORTANT=${hasImportant};window.SW_HAS_SUMMARY=${hasSummary};window.SW_BRANCH=${swBranch};window.SW_SETTINGS_SECTIONS=${swSections};</script>`;
     const hasFeed  = isAdmin || can(session, 'feed.main', 'view');
     const hasIdeas = isAdmin || can(session, 'ideas.main', 'view');
     const hasCash  = isAdmin || canDo(session, 'kassa.window', 'view');
