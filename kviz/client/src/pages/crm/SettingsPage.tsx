@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useRef, useCallback, useContext, useMemo } from 'react';
+﻿import { useState, useEffect, useRef, useCallback, useContext, useMemo, Suspense, lazy } from 'react';
 import { FunnelsSettings } from './FunnelsSettings';
 import AutomationSettings from './settings/AutomationSettings';
 import FbSyncSettings from './settings/FbSyncSettings';
@@ -26,6 +26,8 @@ import { migrateFreeLayoutToV2, TEMPLATE_KIND_LABELS, defaultSlideTemplates, def
 import { compressForUpload } from '../../lib/tvImage';
 import { useBreakpoint } from '../../lib/useBreakpoint';
 import { Tip } from '../../components/Tip';
+import type { SheetModel } from '../../lib/sheetModel';
+const SheetEditorLazy = lazy(() => import('./SheetEditor'));
 import type { LucideIcon } from 'lucide-react';
 import {
   Palette, Cpu, CalendarDays, Monitor, Ticket, Sparkles, Tag, Package, Truck,
@@ -7134,19 +7136,174 @@ function CitiesSection() {
 // ── DocumentsSection ──────────────────────────────────────────────────────────
 
 interface DocTpl { code: string; name: string; kind: string; group: string; version?: number; updated_by?: string | null; updated_at?: string | null }
-interface DocVersion { version: number; html: string; created_by: string | null; created_at: string | null }
+interface DocVersion { version: number; html: string | null; sheet_json?: unknown; created_by: string | null; created_at: string | null }
+
+// ── WYSIWYG HTML editor ──────────────────────────────────────────────────────
+function HtmlEditor({ html, onChange, fields }: { html: string; onChange: (h: string) => void; fields: { key: string; label: string }[] }) {
+  const [tab, setTab] = useState<'visual' | 'code'>('visual');
+  const editorRef = useRef<HTMLDivElement>(null);
+  const lastTabRef = useRef<'visual' | 'code'>('visual');
+
+  // Load HTML into visual editor, replacing {{var}} with chips
+  function htmlToEditor(raw: string): string {
+    return raw.replace(/\{\{(\w+)\}\}/g,
+      (_, k) => `<span class="doc-chip" contenteditable="false" data-key="${k}" style="background:#ede9fe;color:#7c3aed;border-radius:4px;padding:0 4px;font-size:11px;font-family:monospace;white-space:nowrap;cursor:default">{{${k}}}</span>`);
+  }
+
+  // Serialize visual editor back to raw HTML with {{var}}
+  function editorToHtml(): string {
+    if (!editorRef.current) return html;
+    let content = editorRef.current.innerHTML;
+    // Replace chip spans back with {{key}}
+    content = content.replace(/<span[^>]*class="doc-chip"[^>]*data-key="(\w+)"[^>]*>[^<]*<\/span>/g, (_, k) => `{{${k}}}`);
+    return content;
+  }
+
+  // Switch tab: sync content first
+  function switchTab(next: 'visual' | 'code') {
+    if (lastTabRef.current === 'visual' && editorRef.current) {
+      onChange(editorToHtml());
+    }
+    lastTabRef.current = next;
+    setTab(next);
+  }
+
+  useEffect(() => {
+    if (tab === 'visual' && editorRef.current) {
+      editorRef.current.innerHTML = htmlToEditor(html);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
+
+  // Initial load
+  useEffect(() => {
+    if (editorRef.current && tab === 'visual') {
+      editorRef.current.innerHTML = htmlToEditor(html);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function exec(cmd: string, val?: string) {
+    document.execCommand(cmd, false, val);
+    editorRef.current?.focus();
+  }
+
+  function insertVar(key: string) {
+    if (tab === 'code') {
+      onChange(html + `{{${key}}}`);
+      return;
+    }
+    const chip = `<span class="doc-chip" contenteditable="false" data-key="${key}" style="background:#ede9fe;color:#7c3aed;border-radius:4px;padding:0 4px;font-size:11px;font-family:monospace;white-space:nowrap;cursor:default">{{${key}}}</span>`;
+    document.execCommand('insertHTML', false, chip);
+    editorRef.current?.focus();
+  }
+
+  function insertTableRow() {
+    const sel = window.getSelection();
+    const td = (sel?.anchorNode instanceof Element ? sel.anchorNode : sel?.anchorNode?.parentElement)?.closest('td, th') as HTMLElement | null;
+    const tr = td?.closest('tr');
+    if (!tr) return;
+    const newRow = tr.cloneNode(true) as HTMLTableRowElement;
+    newRow.querySelectorAll('td,th').forEach(cell => { (cell as HTMLElement).innerHTML = ' '; });
+    tr.after(newRow);
+    onChange(editorToHtml());
+  }
+
+  function deleteTableRow() {
+    const sel = window.getSelection();
+    const td = (sel?.anchorNode instanceof Element ? sel.anchorNode : sel?.anchorNode?.parentElement)?.closest('td, th') as HTMLElement | null;
+    const tr = td?.closest('tr');
+    if (!tr) return;
+    tr.remove();
+    onChange(editorToHtml());
+  }
+
+  const btnS = (active?: boolean): React.CSSProperties => ({
+    padding: '2px 7px', background: active ? 'var(--primary)' : 'var(--surface-2)',
+    color: active ? '#fff' : 'var(--text)', border: '1px solid var(--border)', borderRadius: 4,
+    cursor: 'pointer', fontSize: 12, lineHeight: '20px',
+  });
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      {/* Tab switch */}
+      <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+        <button style={btnS(tab === 'visual')} onClick={() => switchTab('visual')}>Визуальный</button>
+        <button style={btnS(tab === 'code')} onClick={() => switchTab('code')}>Код</button>
+      </div>
+
+      {tab === 'visual' && (
+        <>
+          {/* Toolbar */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3, padding: '4px 6px', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8 }}>
+            <button style={btnS()} title="Жирный" onMouseDown={e => { e.preventDefault(); exec('bold'); }}><b>Ж</b></button>
+            <button style={btnS()} title="Курсив" onMouseDown={e => { e.preventDefault(); exec('italic'); }}><i>К</i></button>
+            <button style={btnS()} title="Подчёркнутый" onMouseDown={e => { e.preventDefault(); exec('underline'); }}><u>Ч</u></button>
+            <span style={{ width: 1, height: 20, background: 'var(--border)', margin: '0 2px', flexShrink: 0 }} />
+            <select onChange={e => { e.preventDefault(); exec('fontSize', e.target.value); }} defaultValue="" style={{ padding: '1px 4px', fontSize: 12, border: '1px solid var(--border)', borderRadius: 4, background: 'var(--surface-2)' }} title="Размер">
+              <option value="" disabled>Размер</option>
+              {[1,2,3,4,5,6,7].map(s => <option key={s} value={String(s)}>{[8,10,12,14,18,24,36][s-1]}pt</option>)}
+            </select>
+            <span style={{ width: 1, height: 20, background: 'var(--border)', margin: '0 2px', flexShrink: 0 }} />
+            <button style={btnS()} title="Влево" onMouseDown={e => { e.preventDefault(); exec('justifyLeft'); }}>≡←</button>
+            <button style={btnS()} title="По центру" onMouseDown={e => { e.preventDefault(); exec('justifyCenter'); }}>≡↔</button>
+            <button style={btnS()} title="Вправо" onMouseDown={e => { e.preventDefault(); exec('justifyRight'); }}>≡→</button>
+            <span style={{ width: 1, height: 20, background: 'var(--border)', margin: '0 2px', flexShrink: 0 }} />
+            <button style={btnS()} title="Маркер" onMouseDown={e => { e.preventDefault(); exec('insertUnorderedList'); }}>•—</button>
+            <button style={btnS()} title="Нумерация" onMouseDown={e => { e.preventDefault(); exec('insertOrderedList'); }}>1.</button>
+            <span style={{ width: 1, height: 20, background: 'var(--border)', margin: '0 2px', flexShrink: 0 }} />
+            <button style={btnS()} title="Добавить строку таблицы" onMouseDown={e => { e.preventDefault(); insertTableRow(); }}>+▤</button>
+            <button style={btnS()} title="Удалить строку таблицы" onMouseDown={e => { e.preventDefault(); deleteTableRow(); }}>−▤</button>
+          </div>
+          {/* Editor area */}
+          <div
+            ref={editorRef}
+            contentEditable
+            suppressContentEditableWarning
+            onBlur={() => onChange(editorToHtml())}
+            style={{ minHeight: 440, padding: '12px 20px', border: '1px solid var(--border)', borderRadius: 8, background: '#fff', color: '#000', fontFamily: 'Arial, sans-serif', fontSize: 12, lineHeight: 1.5, overflowY: 'auto', maxHeight: 540 }}
+          />
+        </>
+      )}
+
+      {tab === 'code' && (
+        <textarea
+          value={html}
+          onChange={e => onChange(e.target.value)}
+          style={{ minHeight: 480, fontFamily: 'monospace', fontSize: 12, padding: 8, border: '1px solid var(--border)', borderRadius: 8, resize: 'vertical', background: 'var(--surface)', color: 'var(--text)', lineHeight: 1.5 }}
+        />
+      )}
+
+      {/* Variables */}
+      {fields.length > 0 && (
+        <div>
+          <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 4 }}>Переменные — кликните, чтобы вставить</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+            {fields.map(f => (
+              <button key={f.key} onClick={() => insertVar(f.key)} title={`{{${f.key}}}`}
+                style={{ fontSize: 11, padding: '2px 8px', background: 'var(--accent-soft, #ede9fe)', color: 'var(--accent)', border: '1px solid var(--accent, #7c3aed)44', borderRadius: 20, cursor: 'pointer' }}>
+                {f.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function DocumentsSection() {
   const [templates, setTemplates]   = useState<DocTpl[]>([]);
   const [selCode, setSelCode]       = useState<string | null>(null);
   const [html, setHtml]             = useState('');
+  const [sheetModel, setSheetModel] = useState<SheetModel | null>(null);
   const [preview, setPreview]       = useState('');
   const [loading, setLoading]       = useState(false);
   const [saving, setSaving]         = useState(false);
+  const [importing, setImporting]   = useState(false);
   const [versions, setVersions]     = useState<DocVersion[] | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [formFields, setFormFields] = useState<{ key: string; label: string }[]>([]);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const previewIframeRef = useRef<HTMLIFrameElement>(null);
   const previewDebounce = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bp = useBreakpoint();
@@ -7158,19 +7315,47 @@ function DocumentsSection() {
   }, []);
 
   async function loadTemplate(code: string) {
-    setLoading(true); setSelCode(code); setVersions(null); setShowHistory(false); setFormFields([]);
+    setLoading(true); setSelCode(code); setVersions(null); setShowHistory(false); setFormFields([]); setSheetModel(null);
     try {
       const [tplRes, fieldsRes] = await Promise.all([
         fetch(`/kviz/api/docs/templates/${code}`, { credentials: 'include' }),
         fetch(`/kviz/api/docs/fields/${code}`, { credentials: 'include' }),
       ]);
-      if (tplRes.ok) { const d = await tplRes.json() as { html: string }; setHtml(d.html ?? ''); }
+      if (tplRes.ok) {
+        const d = await tplRes.json() as { html: string; sheet_json?: SheetModel | null; kind?: string };
+        if (d.kind === 'sheet') {
+          if (d.sheet_json) {
+            setSheetModel(d.sheet_json);
+          } else {
+            // Auto-import from xlsx on first open
+            await importFromXlsx(code, false);
+          }
+        } else {
+          setHtml(d.html ?? '');
+        }
+      }
       if (fieldsRes.ok) { const f = await fieldsRes.json() as { key: string; label: string }[]; if (Array.isArray(f)) setFormFields(f); }
     } finally { setLoading(false); }
   }
 
+  async function importFromXlsx(code: string, withConfirm: boolean) {
+    if (withConfirm) {
+      const confirmed = await showConfirm({ title: 'Загрузить из исходного бланка?', message: 'Текущие правки будут заменены исходником xlsx.' });
+      if (!confirmed) return;
+    }
+    setImporting(true);
+    try {
+      const r = await fetch(`/kviz/api/docs/templates/${code}/import-xlsx`, { method: 'POST', credentials: 'include' });
+      if (!r.ok) { const d = await r.json().catch(() => ({})) as { error?: string }; toast.error(d.error || 'Ошибка импорта'); return; }
+      const d = await r.json() as { model: SheetModel };
+      setSheetModel(d.model);
+    } finally { setImporting(false); }
+  }
+
+  // Live preview for HTML forms
   useEffect(() => {
-    if (!selCode) return;
+    const selTplKind = templates.find(t => t.code === selCode)?.kind ?? 'html';
+    if (!selCode || selTplKind !== 'html') return;
     if (previewDebounce.current) clearTimeout(previewDebounce.current);
     previewDebounce.current = setTimeout(async () => {
       const r = await fetch(`/kviz/api/docs/sample/${selCode}`, {
@@ -7178,9 +7363,23 @@ function DocumentsSection() {
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ html }),
       });
       if (r.ok) setPreview(await r.text());
-    }, 300);
+    }, 400);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [html, selCode]);
+
+  // Preview for sheet forms (triggered manually via button, or on model change with debounce)
+  useEffect(() => {
+    if (!selCode || !sheetModel) return;
+    if (previewDebounce.current) clearTimeout(previewDebounce.current);
+    previewDebounce.current = setTimeout(async () => {
+      const r = await fetch(`/kviz/api/docs/sample/${selCode}`, {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sheet_json: sheetModel }),
+      });
+      if (r.ok) setPreview(await r.text());
+    }, 600);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sheetModel, selCode]);
 
   useEffect(() => {
     const f = previewIframeRef.current;
@@ -7190,17 +7389,32 @@ function DocumentsSection() {
 
   async function save() {
     if (!selCode) return;
-    setSaving(true);
-    try {
-      const r = await fetch(`/kviz/api/docs/templates/${selCode}`, {
-        method: 'PUT', credentials: 'include',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ html }),
-      });
-      if (!r.ok) { const d = await r.json().catch(() => ({})) as { error?: string }; toast.error(d.error || 'Ошибка сохранения'); return; }
-      toast.success('Шаблон сохранён');
-      const updated = await fetch('/kviz/api/docs/templates', { credentials: 'include' }).then(res => res.ok ? res.json() : null) as DocTpl[] | null;
-      if (Array.isArray(updated)) setTemplates(updated);
-    } finally { setSaving(false); }
+    const kind = templates.find(t => t.code === selCode)?.kind ?? 'html';
+    if (kind === 'sheet') {
+      if (!sheetModel) { toast.error('Форма пустая'); return; }
+      setSaving(true);
+      try {
+        const r = await fetch(`/kviz/api/docs/templates/${selCode}`, {
+          method: 'PUT', credentials: 'include',
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sheet_json: sheetModel }),
+        });
+        if (!r.ok) { const d = await r.json().catch(() => ({})) as { error?: string }; toast.error(d.error || 'Ошибка сохранения'); return; }
+        toast.success('Шаблон сохранён');
+      } finally { setSaving(false); }
+    } else {
+      if (!html.trim()) { toast.error('Форма пустая'); return; }
+      setSaving(true);
+      try {
+        const r = await fetch(`/kviz/api/docs/templates/${selCode}`, {
+          method: 'PUT', credentials: 'include',
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ html }),
+        });
+        if (!r.ok) { const d = await r.json().catch(() => ({})) as { error?: string }; toast.error(d.error || 'Ошибка сохранения'); return; }
+        toast.success('Шаблон сохранён');
+      } finally { setSaving(false); }
+    }
+    const updated = await fetch('/kviz/api/docs/templates', { credentials: 'include' }).then(res => res.ok ? res.json() : null) as DocTpl[] | null;
+    if (Array.isArray(updated)) setTemplates(updated);
   }
 
   async function loadHistory() {
@@ -7222,7 +7436,7 @@ function DocumentsSection() {
 
   async function resetToSource() {
     if (!selCode) return;
-    const confirmed = await showConfirm({ title: 'Сбросить к исходнику?', message: 'Шаблон будет заменён исходником из templates/docs.' });
+    const confirmed = await showConfirm({ title: 'Сбросить к исходнику?', message: 'Шаблон будет заменён исходником.' });
     if (!confirmed) return;
     const r = await fetch(`/kviz/api/docs/templates/${selCode}/reset`, { method: 'POST', credentials: 'include' });
     if (!r.ok) { toast.error('Ошибка сброса'); return; }
@@ -7238,23 +7452,14 @@ function DocumentsSection() {
       .catch(() => toast.error('Ошибка предпросмотра'));
   }
 
-  function insertVar(key: string) {
-    const ta = textareaRef.current;
-    if (!ta) return;
-    const start = ta.selectionStart ?? html.length;
-    const end   = ta.selectionEnd   ?? html.length;
-    const insert = `{{${key}}}`;
-    setHtml(html.slice(0, start) + insert + html.slice(end));
-    setTimeout(() => { ta.focus(); ta.setSelectionRange(start + insert.length, start + insert.length); }, 0);
-  }
-
   const selTpl = templates.find(t => t.code === selCode);
+  const isSheet = selTpl?.kind === 'sheet';
 
   if (!selCode) {
     const groups = Array.from(new Map(templates.map(t => [t.group, true])).keys());
     return (
       <div>
-        <div style={{ fontSize: 20, fontWeight: 700, marginBottom: 16 }}>Документы</div>
+        <Tip id="settings.docs.list"><div style={{ fontSize: 20, fontWeight: 700, marginBottom: 16 }}>Документы</div></Tip>
         {groups.map(g => (
           <div key={g} style={{ marginBottom: 20 }}>
             <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 }}>{g}</div>
@@ -7265,7 +7470,9 @@ function DocumentsSection() {
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <span style={{ fontWeight: 600 }}>{t.name}</span>
-                      <span style={{ fontSize: 11, padding: '1px 7px', borderRadius: 10, background: t.kind === 'sheet' ? 'var(--accent-soft, #ede9fe)' : 'var(--success-soft, #dcfce7)', color: t.kind === 'sheet' ? 'var(--accent)' : 'var(--success)' }}>{t.kind === 'sheet' ? 'Таблица' : 'Текст'}</span>
+                      <Tip id="settings.docs.kind_badge">
+                        <span style={{ fontSize: 11, padding: '1px 7px', borderRadius: 10, background: t.kind === 'sheet' ? 'var(--accent-soft, #ede9fe)' : 'var(--success-soft, #dcfce7)', color: t.kind === 'sheet' ? 'var(--accent)' : 'var(--success)' }}>{t.kind === 'sheet' ? 'Таблица' : 'Текст'}</span>
+                      </Tip>
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>
                       Версия {t.version ?? 1}{t.updated_by ? ` · ${t.updated_by}` : ''}{t.updated_at ? ` · ${new Date(t.updated_at).toLocaleDateString('ru')}` : ''}
@@ -7283,20 +7490,48 @@ function DocumentsSection() {
 
   if (loading) return <div style={{ padding: 20, color: 'var(--text-3)' }}>Загрузка…</div>;
 
+  // Mobile: show preview only + "Edit on desktop" message for sheet forms
+  if (isMobile && isSheet) {
+    return (
+      <div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+          <button onClick={() => setSelCode(null)} style={{ background: 'none', border: 'none', color: 'var(--primary)', cursor: 'pointer', fontSize: 13, padding: 0 }}>← Документы</button>
+          <span style={{ color: 'var(--text-3)' }}>/</span>
+          <span style={{ fontWeight: 600 }}>{selTpl?.name}</span>
+        </div>
+        <div style={{ padding: 16, background: 'var(--surface)', borderRadius: 10, border: '1px solid var(--border)', color: 'var(--text-2)', fontSize: 13, marginBottom: 12 }}>
+          Редактирование табличных форм — с компьютера. Предпросмотр доступен.
+        </div>
+        <button style={{ padding: '6px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 13, marginBottom: 12 }} onClick={printSample}>Пробная печать</button>
+        <iframe ref={previewIframeRef} style={{ width: '100%', minHeight: 400, border: '1px solid var(--border)', borderRadius: 8, background: '#fff' }} title="doc-preview" />
+      </div>
+    );
+  }
+
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
         <button onClick={() => setSelCode(null)} style={{ background: 'none', border: 'none', color: 'var(--primary)', cursor: 'pointer', fontSize: 13, padding: 0 }}>← Документы</button>
         <span style={{ color: 'var(--text-3)' }}>/</span>
         <span style={{ fontWeight: 600 }}>{selTpl?.name}</span>
+        <span style={{ fontSize: 11, padding: '1px 7px', borderRadius: 10, background: isSheet ? 'var(--accent-soft, #ede9fe)' : 'var(--success-soft, #dcfce7)', color: isSheet ? 'var(--accent)' : 'var(--success)' }}>{isSheet ? 'Таблица' : 'Текст'}</span>
         <span style={{ fontSize: 12, color: 'var(--text-3)', marginLeft: 'auto' }}>Версия {selTpl?.version ?? '—'}</span>
       </div>
 
       <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-        {!isMobile && <button style={{ padding: '6px 14px', background: 'var(--primary)', color: 'var(--on-primary, #fff)', border: 'none', borderRadius: 8, fontWeight: 600, cursor: 'pointer', fontSize: 13 }} onClick={save} disabled={saving}>{saving ? 'Сохраняю…' : 'Сохранить'}</button>}
-        <button style={{ padding: '6px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 13 }} onClick={printSample}>Печать пробная</button>
-        {!isMobile && <button style={{ padding: '6px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 13 }} onClick={loadHistory}>История</button>}
-        {!isMobile && <button style={{ padding: '6px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 13 }} onClick={resetToSource}>Сбросить к исходнику</button>}
+        <Tip id="settings.docs.editor">
+          <button style={{ padding: '6px 14px', background: 'var(--primary)', color: 'var(--on-primary, #fff)', border: 'none', borderRadius: 8, fontWeight: 600, cursor: 'pointer', fontSize: 13 }} onClick={save} disabled={saving}>{saving ? 'Сохраняю…' : 'Сохранить'}</button>
+        </Tip>
+        <button style={{ padding: '6px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 13 }} onClick={printSample}>Пробная печать</button>
+        <Tip id="settings.docs.history">
+          <button style={{ padding: '6px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 13 }} onClick={loadHistory}>История</button>
+        </Tip>
+        <button style={{ padding: '6px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 13 }} onClick={resetToSource}>Сбросить</button>
+        {isSheet && (
+          <button style={{ padding: '6px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 13 }} onClick={() => importFromXlsx(selCode!, true)} disabled={importing}>
+            {importing ? 'Импорт…' : 'Загрузить из xlsx'}
+          </button>
+        )}
       </div>
 
       {showHistory && versions && (
@@ -7315,37 +7550,38 @@ function DocumentsSection() {
         </div>
       )}
 
-      <div style={{ display: isMobile ? 'block' : 'flex', gap: 16, minHeight: isMobile ? undefined : 500 }}>
-        {!isMobile && (
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-            <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 4 }}>HTML-код</div>
-            <textarea
-              ref={textareaRef}
-              value={html}
-              onChange={e => setHtml(e.target.value)}
-              style={{ flex: 1, minHeight: 440, fontFamily: 'monospace', fontSize: 12, padding: 8, border: '1px solid var(--border)', borderRadius: 8, resize: 'vertical', background: 'var(--surface)', color: 'var(--text)', lineHeight: 1.5 }}
-            />
-            {formFields.length > 0 && (
-              <div style={{ marginTop: 8 }}>
-                <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 4 }}>Переменные</div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                  {formFields.map(dv => (
-                    <button key={dv.key} onClick={() => insertVar(dv.key)}
-                      title={`{{${dv.key}}}`}
-                      style={{ fontSize: 11, padding: '2px 8px', background: 'var(--accent-soft, #ede9fe)', color: 'var(--accent)', border: '1px solid var(--accent)33', borderRadius: 20, cursor: 'pointer' }}>
-                      {dv.label}
-                    </button>
-                  ))}
-                </div>
+      <div style={{ display: 'flex', gap: 16, minHeight: 500, minWidth: 0 }}>
+        {/* Editor (left) */}
+        <div style={{ flex: isSheet ? 2 : 1, display: 'flex', flexDirection: 'column', minWidth: 0, overflowX: 'auto' }}>
+          {isSheet ? (
+            importing ? (
+              <div style={{ padding: 20, color: 'var(--text-3)' }}>Импорт xlsx…</div>
+            ) : sheetModel ? (
+              <Suspense fallback={<div style={{ padding: 20, color: 'var(--text-3)' }}>Загрузка редактора…</div>}>
+                <SheetEditorLazy
+                  model={sheetModel}
+                  onChange={setSheetModel}
+                  fields={formFields}
+                />
+              </Suspense>
+            ) : (
+              <div style={{ padding: 20, color: 'var(--text-3)' }}>
+                Шаблон не найден. <button style={{ color: 'var(--primary)', background: 'none', border: 'none', cursor: 'pointer' }} onClick={() => importFromXlsx(selCode!, false)}>Загрузить из xlsx</button>
               </div>
-            )}
-          </div>
-        )}
+            )
+          ) : (
+            <HtmlEditor html={html} onChange={setHtml} fields={formFields} />
+          )}
+        </div>
+
+        {/* Preview (right) */}
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-          <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 4 }}>Превью (тестовые данные)</div>
+          <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 4 }}>
+            <Tip id="settings.docs.preview">Превью (тестовые данные)</Tip>
+          </div>
           <iframe
             ref={previewIframeRef}
-            style={{ flex: 1, minHeight: isMobile ? 400 : 440, border: '1px solid var(--border)', borderRadius: 8, background: '#fff' }}
+            style={{ flex: 1, minHeight: 500, border: '1px solid var(--border)', borderRadius: 8, background: '#fff' }}
             title="doc-preview"
           />
         </div>

@@ -57,6 +57,23 @@ function fillText(text: string, values: Values): string {
   });
 }
 
+/** Safely extract string value from ExcelJS cell (handles richText, formulas, dates). */
+function cellText(cell: ExcelJS.Cell): string {
+  const cv = cell.value;
+  if (cv === null || cv === undefined) return '';
+  if (typeof cv === 'string' || typeof cv === 'number' || typeof cv === 'boolean') return String(cv);
+  if (cv instanceof Date) {
+    return `${String(cv.getUTCDate()).padStart(2,'0')}.${String(cv.getUTCMonth()+1).padStart(2,'0')}.${cv.getUTCFullYear()}`;
+  }
+  const o = cv as unknown as Record<string, unknown>;
+  if (Array.isArray(o.richText)) {
+    return (o.richText as Array<{ text?: string }>).map(r => r.text ?? '').join('');
+  }
+  if ('result' in o) return o.result !== undefined && o.result !== null ? String(o.result) : '';
+  if ('text' in o) return String(o.text ?? '');
+  return String(cv);
+}
+
 /** Fill {placeholders} in every cell of the workbook, return xlsx Buffer. */
 export async function fillXlsxTemplate(templatePath: string, values: Values): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
@@ -120,10 +137,10 @@ export async function xlsxToPrintHtml(buffer: Buffer): Promise<string> {
     }
   } catch { /* merges unavailable */ }
 
-  // Column widths (ExcelJS uses characters ~7px each)
+  // Column widths — Excel formula: width × 7 + 5 px at 96 dpi
   const colWidths: number[] = [];
   ws.columns.forEach((col, i) => {
-    colWidths[i + 1] = Math.round((Number(col.width ?? 8)) * 7);
+    colWidths[i + 1] = Math.round((Number(col.width ?? 8)) * 7 + 5);
   });
 
   // Determine used range
@@ -144,7 +161,7 @@ export async function xlsxToPrintHtml(buffer: Buffer): Promise<string> {
 
       const merge = mergeMap.get(key);
       const cell = wsRow.getCell(c);
-      const val = String(cell.value ?? '');
+      const val = cellText(cell);
 
       // Style extraction
       const font = cell.font ?? {};
@@ -213,7 +230,7 @@ export async function xlsxToPrintHtml(buffer: Buffer): Promise<string> {
 <style>
   @page { size: A4 ${orientation}; margin: ${marginTop}cm ${marginRight}cm ${marginBottom}cm ${marginLeft}cm; }
   * { font-family: Arial, sans-serif; }
-  body { margin: 0; padding: 0; }
+  body { margin: 0; padding: 0; background: #fff; color: #000; }
   .wrap { zoom: ${scale.toFixed(4)}; transform-origin: top left; }
   table { border-collapse: collapse; table-layout: fixed; }
 </style>
@@ -222,4 +239,190 @@ export async function xlsxToPrintHtml(buffer: Buffer): Promise<string> {
 <table>${colGroup}${rows.join('')}</table>
 </div>
 </body></html>`;
+}
+
+// ── SheetModel — JSON model for the sheet editor ──────────────────────────────
+
+export interface SheetCell {
+  v?: string;        // cell text value (may contain {placeholder})
+  b?: 1;             // bold
+  it?: 1;            // italic
+  u?: 1;             // underline
+  sz?: number;       // font size in pt
+  fc?: string;       // font color (#rrggbb)
+  bg?: string;       // background color (#rrggbb)
+  ha?: 'left' | 'center' | 'right';
+  va?: 'top' | 'middle' | 'bottom';
+  wrap?: 1;
+  bt?: string;       // border-top style (thin/medium/thick/dashed)
+  br?: string;       // border-right
+  bb?: string;       // border-bottom
+  bl?: string;       // border-left
+  btc?: string;      // border-top color
+  brc?: string;
+  bbc?: string;
+  blc?: string;
+}
+
+export interface SheetMerge {
+  r: number;  // 0-based row of top-left corner
+  c: number;  // 0-based col of top-left corner
+  rs: number; // rowspan (≥2)
+  cs: number; // colspan (≥2)
+}
+
+export interface SheetPageSetup {
+  orientation?: 'portrait' | 'landscape';
+  ml?: number;  // margin-left cm
+  mr?: number;
+  mt?: number;
+  mb?: number;
+}
+
+export interface SheetModel {
+  rows: number;
+  cols: number;
+  colWidths: number[];   // pixels, length = cols
+  rowHeights: number[];  // pixels, length = rows
+  // cells[r][c]: undefined/null = empty; SheetCell = formatted content
+  // coverage is determined from merges list, not from null values
+  cells: (SheetCell | null | undefined)[][];
+  merges: SheetMerge[];
+  pageSetup?: SheetPageSetup;
+  defaultFont?: string;
+  defaultFontSize?: number;
+}
+
+/** Convert first sheet of xlsx buffer to SheetModel (for the sheet editor). */
+export async function xlsxToSheetJson(buffer: Buffer): Promise<SheetModel> {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer as unknown as ArrayBuffer);
+  const ws = wb.worksheets[0];
+  if (!ws || !ws.dimensions) {
+    return { rows: 10, cols: 5, colWidths: Array(5).fill(56) as number[], rowHeights: Array(10).fill(20) as number[], cells: [], merges: [] };
+  }
+
+  const dim = ws.dimensions;
+  const rows = dim.bottom - dim.top + 1;
+  const cols = dim.right - dim.left + 1;
+
+  // Merges
+  const merges: SheetMerge[] = [];
+  const coveredAbs = new Set<string>(); // absolute (1-based) keys
+  try {
+    const rawMerges: { top: number; left: number; bottom: number; right: number }[] =
+      Object.values((ws as unknown as Record<string, unknown>)._merges ?? {});
+    for (const m of rawMerges) {
+      const r0 = m.top - dim.top;
+      const c0 = m.left - dim.left;
+      const rs = m.bottom - m.top + 1;
+      const cs = m.right - m.left + 1;
+      if (rs > 1 || cs > 1) {
+        merges.push({ r: r0, c: c0, rs, cs });
+      }
+      for (let rr = m.top; rr <= m.bottom; rr++) {
+        for (let cc = m.left; cc <= m.right; cc++) {
+          if (rr === m.top && cc === m.left) continue;
+          coveredAbs.add(`${rr},${cc}`);
+        }
+      }
+    }
+  } catch { /* merges unavailable */ }
+
+  // Column widths
+  const colWidths = Array.from({ length: cols }, (_, i) => {
+    const col = ws.getColumn(dim.left + i);
+    return Math.round((Number(col.width ?? 8)) * 7 + 5);
+  });
+
+  // Row heights and cells
+  const rowHeights: number[] = [];
+  const cells: (SheetCell | null | undefined)[][] = [];
+
+  for (let r = 0; r < rows; r++) {
+    const wsRow = ws.getRow(r + dim.top);
+    rowHeights[r] = Math.round((Number(wsRow.height ?? 15)) * 1.33);
+    cells[r] = [];
+    for (let c = 0; c < cols; c++) {
+      const absR = r + dim.top;
+      const absC = c + dim.left;
+      if (coveredAbs.has(`${absR},${absC}`)) {
+        cells[r][c] = undefined; // covered — excluded from cells, tracked via merges
+        continue;
+      }
+
+      const cell = wsRow.getCell(absC);
+      const v = cellText(cell);
+      const font = cell.font ?? {};
+      const align = cell.alignment ?? {};
+      const fill = cell.fill as ExcelJS.FillPattern | undefined;
+      const border = cell.border ?? {};
+
+      // Skip fully empty cells
+      const hasStyle = font.bold || font.italic || (font as Record<string,unknown>).underline
+        || font.size || font.color?.argb
+        || align.horizontal || align.vertical || align.wrapText
+        || fill?.fgColor?.argb
+        || border.top?.style || border.right?.style || border.bottom?.style || border.left?.style;
+      if (!v && !hasStyle) {
+        cells[r][c] = undefined;
+        continue;
+      }
+
+      const sc: SheetCell = {};
+      if (v) sc.v = v;
+      if (font.bold) sc.b = 1;
+      if (font.italic) sc.it = 1;
+      if ((font as Record<string,unknown>).underline) sc.u = 1;
+      if (font.size) sc.sz = font.size;
+      if (font.color?.argb) {
+        const fc = String(font.color.argb).slice(-6);
+        if (fc !== '000000') sc.fc = `#${fc}`;
+      }
+      if (align.horizontal === 'center' || align.horizontal === 'right') sc.ha = align.horizontal;
+      if (align.vertical === 'middle' || align.vertical === 'bottom') sc.va = align.vertical;
+      if (align.wrapText) sc.wrap = 1;
+      if (fill?.type === 'pattern' && fill.fgColor?.argb) {
+        const argb = String(fill.fgColor.argb);
+        if (argb.length === 8 && argb !== '00000000' && argb.toLowerCase() !== 'ffffffff') {
+          sc.bg = `#${argb.slice(2)}`;
+        }
+      }
+
+      function bsBorder(b: Partial<ExcelJS.Border> | undefined): string | undefined {
+        return b?.style as string | undefined;
+      }
+      function bcBorder(b: Partial<ExcelJS.Border> | undefined): string | undefined {
+        if (!b?.color?.argb) return undefined;
+        const s = String(b.color.argb).slice(-6);
+        return s !== '000000' ? `#${s}` : undefined;
+      }
+      if (border.top?.style) { sc.bt = bsBorder(border.top); const bc = bcBorder(border.top); if (bc) sc.btc = bc; }
+      if (border.right?.style) { sc.br = bsBorder(border.right); const bc = bcBorder(border.right); if (bc) sc.brc = bc; }
+      if (border.bottom?.style) { sc.bb = bsBorder(border.bottom); const bc = bcBorder(border.bottom); if (bc) sc.bbc = bc; }
+      if (border.left?.style) { sc.bl = bsBorder(border.left); const bc = bcBorder(border.left); if (bc) sc.blc = bc; }
+
+      cells[r][c] = sc;
+    }
+  }
+
+  // Page setup
+  const ps = ws.pageSetup ?? {};
+  const orientation: 'portrait' | 'landscape' = ps.orientation === 'landscape' ? 'landscape' : 'portrait';
+  const ml = Number(ps.margins?.left ?? 0.7) * 2.54;
+  const mr = Number(ps.margins?.right ?? 0.7) * 2.54;
+  const mt = Number(ps.margins?.top ?? 0.75) * 2.54;
+  const mb = Number(ps.margins?.bottom ?? 0.75) * 2.54;
+
+  // Default font from workbook
+  const defFont = wb.model?.creator ? undefined : undefined; // ExcelJS doesn't expose defaultFont easily
+  const defaultFontName = 'Arial';
+  const defaultFontSize = 10;
+
+  return {
+    rows, cols, colWidths, rowHeights, cells, merges,
+    pageSetup: { orientation, ml, mr, mt, mb },
+    defaultFont: defaultFontName,
+    defaultFontSize,
+  };
 }
