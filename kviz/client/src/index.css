@@ -22,6 +22,10 @@
 /* Prevent horizontal page scroll */
 html { overflow-x: hidden; }
 
+/* Transparent when loaded inside shell iframe so the shell's gradient shows through */
+html.embed, html.embed body, html.embed #root { background: transparent; }
+html.embed body { min-height: 100%; height: 100%; }
+
 body {
   font-family: var(--font);
   background: var(--bg);

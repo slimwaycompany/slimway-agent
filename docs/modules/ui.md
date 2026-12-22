@@ -190,6 +190,20 @@
 
 ## Сделано
 <!-- новые записи сверху -->
+### 22.12.2026 · task 185 Stage 1 · Правая панель (rail): токены, структура, Bell/Imp/Sum → rail
+
+**`public/ui/tokens.css`** — новые токены: `--app-bg` (градиент фона), `--app-bg-flat`, `--on-app`, `--bar` (полупрозрачный фон шапки/панелей), `--bar-hover`, `--card-glass`, `--card-edge`, `--soft`, `--pin`, `--on-pin`, `--badge`, `--online`, `--r-card`; `--z-rail:180`, `--z-rail-panel:185`; тёмная тема: `--bg:#101a2a`, `--surface:#141f30` и новые темновые значения; `--brand:#02BDB6` теперь жёстко задан (отвязан от `--primary`).
+
+**`kviz/client/index.html`** — `classList.add('embed')` при загрузке в iframe.
+
+**`kviz/client/src/index.css`** — `html.embed, html.embed body { background: transparent }`.
+
+**`src/http/kviz.ts`** — `GET /kviz/api/presence/people` → список онлайн-сотрудников с аватарами (для `#rail-people-list`).
+
+**`src/http/shell.ts`** — HTML оболочки переработан: `<div id="app-bg">` вместо blob-анимации; `<div id="main-row">` оборачивает `#panes` + `<section id="rail-panel">` (6 `.rp-section`: important/summary/bell/kb/ideas/people) + `<aside id="rail">` (5 кнопок + сепаратор + `#rail-online`); удалены отдельные `#imp-panel`, `#sum-modal`; добавлена кнопка `#hdr-theme-btn` (быстрая смена темы в шапке); CSS классы `drawer-extra-only` (≤1023px), `rp-bell-head`, `rp-close-btn`; `metaColor` обновлён; `window.SW_HAS_IDEAS` добавлен в `permsScript`.
+
+**`public/shell-app.js`** — Rail IIFE: `window.openRailPanel(id)` / `window.closeRailPanel()`; `window._onRailOpen` — карта колбэков по секции (lazy-load); Bell/Important/Summary/KB IIFE переключены на Rail вместо самостоятельных модалок; `DRAWER_EXTRAS` обновлён (4 пункта через `openRailPanel`); `loadRailPeople()` — стрип онлайн-сотрудников + полный список в панели; `hdr-theme-btn` обработчик добавлен.
+
 ### 22.12.2026 · task 179 · openEntity, профиль-оверлей, sw-ready, фото-аватар в оболочке
 
 **`public/shell-app.js`:** `openEntity(kind, id)` маппит kind→вкладку, держит очередь `_swOpenQueues[tabId]` до получения `{type:'sw-ready'}` от iframe; профиль-оверлей (`#profile-overlay`) с iframe `/kviz/crm/profile/<id>`; `sw-photo-update` обновляет кнопку `#ua-btn` (`img` или инициал из `data-initial`). Анимация `#idle-screen` исправлена (градиент + blur-слой).

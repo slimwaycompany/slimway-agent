@@ -102,13 +102,6 @@
     setBadge('badge-choice-chats',   chatsNew);
     setBadge('badge-choice-bp',      bpNewCount);
     setBadge('badge-choice-tasks',   tasksBadgeCount);
-    // Dynamic side badges by target tab
-    setSideBadge('agent',   agentNew);
-    setSideBadge('manager', managerNew);
-    setSideBadge('chats',   chatsNew);
-    setSideBadge('bp',      bpNew);
-    setSideBadge('tasks',   tasksNew);
-    setSideBadge('kviz',    kvizDraftCount);
     updateDrawerBadges();
   }
 
@@ -202,13 +195,7 @@
     f.src = src; f.setAttribute('allow', 'camera; clipboard-write');
     var pane = $(paneId);
     if (!pane) return;
-    // Insert before right side-btn if present
-    var last = pane.lastElementChild;
-    if (last && last.classList.contains('side-btn') && !last.classList.contains('left')) {
-      pane.insertBefore(f, last);
-    } else {
-      pane.appendChild(f);
-    }
+    pane.appendChild(f);
   }
 
   function scrollTabIntoView(name) {
@@ -892,7 +879,143 @@
     clients: 'Клиенты', funnel: 'Воронка', chats: 'Чаты', cashier: 'Касса', tasks: 'Задачи',
     bp: 'Бизнес-процессы', sklad: 'Склад', kviz: 'Квалификация', measure: 'Замеры', reports: 'Отчёты', settings: 'Настройки',
   };
-  buildSideBtns();
+  // ── Rail IIFE ───────────────────────────────────────────────────────────────
+  (function () {
+    var railPanel = $('rail-panel');
+    if (!railPanel) return;
+    var rpTitle = $('rp-title');
+    var rpClose = $('rp-close');
+    var currentId = null;
+    var SECTION_TITLES = {
+      'rp-important': 'Важное', 'rp-summary': 'Сводка', 'rp-bell': 'Уведомления',
+      'rp-kb': 'База знаний', 'rp-ideas': 'Идеи', 'rp-people': 'Онлайн сейчас',
+    };
+    var SECTION_BTNS = {
+      'rp-important': 'rail-btn-important', 'rp-summary': 'rail-btn-summary',
+      'rp-bell': 'bell-btn', 'rp-kb': 'rail-btn-kb',
+      'rp-ideas': 'rail-btn-ideas', 'rp-people': null,
+    };
+
+    function setExpanded(id, val) {
+      for (var sid in SECTION_BTNS) {
+        var btnId = SECTION_BTNS[sid];
+        if (btnId) { var b = $(btnId); if (b) b.setAttribute('aria-expanded', (sid === id && val) ? 'true' : 'false'); }
+      }
+    }
+
+    function closeRail() {
+      railPanel.classList.remove('open');
+      var secs = railPanel.querySelectorAll('.rp-section');
+      for (var i = 0; i < secs.length; i++) secs[i].classList.remove('rp-active');
+      setExpanded(null, false);
+      currentId = null;
+    }
+
+    window.openRailPanel = function (id) {
+      if (currentId === id) { closeRail(); return; }
+      var secs = railPanel.querySelectorAll('.rp-section');
+      for (var i = 0; i < secs.length; i++) secs[i].classList.remove('rp-active');
+      var target = $(id);
+      if (target) target.classList.add('rp-active');
+      if (rpTitle) rpTitle.textContent = SECTION_TITLES[id] || '';
+      setExpanded(id, true);
+      railPanel.classList.add('open');
+      currentId = id;
+      if (window._onRailOpen && window._onRailOpen[id]) window._onRailOpen[id]();
+    };
+    window.closeRailPanel = closeRail;
+
+    if (rpClose) rpClose.addEventListener('click', closeRail);
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && currentId) closeRail(); });
+
+    for (var secId in SECTION_BTNS) {
+      (function (id) {
+        var btnId = SECTION_BTNS[id];
+        if (!btnId) return;
+        var btn = $(btnId);
+        if (!btn) return;
+        btn.addEventListener('click', function (e) { e.stopPropagation(); window.openRailPanel(id); });
+      })(secId);
+    }
+
+    // Show conditional buttons
+    if (window.SW_HAS_IMPORTANT) { var ib = $('rail-btn-important'); if (ib) ib.style.display = ''; }
+    if (window.SW_HAS_SUMMARY)   { var sb = $('rail-btn-summary');   if (sb) sb.style.display = ''; }
+    if (window.SW_HAS_IDEAS)     { var idb = $('rail-btn-ideas');    if (idb) idb.style.display = ''; }
+
+    // Online people avatars
+    window._onRailOpen = window._onRailOpen || {};
+    function loadRailPeople(full) {
+      fetch('/kviz/api/presence/people', { credentials: 'include' })
+        .then(function (r) { return r.ok ? r.json() : []; })
+        .then(function (people) {
+          // Rail strip avatars
+          var strip = $('rail-people-list');
+          if (strip) {
+            strip.innerHTML = '';
+            var MAX = 5;
+            var shown = people.slice(0, MAX);
+            shown.forEach(function (p) {
+              var av = document.createElement('div');
+              av.className = 'rail-av';
+              av.title = p.name + (p.position ? ' · ' + p.position : '');
+              if (p.photo_url) { av.style.backgroundImage = 'url(' + p.photo_url + ')'; av.style.backgroundSize = 'cover'; }
+              else av.textContent = (p.name || '?')[0].toUpperCase();
+              av.addEventListener('click', function () { window.openRailPanel('rp-people'); });
+              strip.appendChild(av);
+            });
+            if (people.length > MAX) {
+              var more = document.createElement('div');
+              more.className = 'rail-av rail-av-more';
+              more.textContent = '+' + (people.length - MAX);
+              more.addEventListener('click', function () { window.openRailPanel('rp-people'); });
+              strip.appendChild(more);
+            }
+            var label = $('rail-online-label');
+            if (label) label.textContent = people.length ? 'ОНЛАЙН' : '';
+          }
+          // Panel section full list
+          if (full) {
+            var plist = $('rp-people-list');
+            if (!plist) return;
+            plist.innerHTML = '';
+            if (!people.length) {
+              plist.innerHTML = '<div style="padding:16px;text-align:center;color:var(--text-2);font-size:13px">Никого нет онлайн</div>';
+              return;
+            }
+            people.forEach(function (p) {
+              var row = document.createElement('div');
+              row.style.cssText = 'display:flex;align-items:center;gap:10px;padding:8px 4px;border-bottom:1px solid var(--border)';
+              var av = document.createElement('div');
+              av.className = 'rail-av';
+              av.style.cssText = 'width:40px;height:40px;font-size:16px;flex-shrink:0';
+              if (p.photo_url) { av.style.backgroundImage = 'url(' + p.photo_url + ')'; av.style.backgroundSize = 'cover'; }
+              else av.textContent = (p.name || '?')[0].toUpperCase();
+              var info = document.createElement('div');
+              info.style.flex = '1';
+              var nm = document.createElement('div');
+              nm.style.cssText = 'font-size:13px;font-weight:600;color:var(--text)';
+              nm.textContent = p.name;
+              info.appendChild(nm);
+              if (p.position || p.branch) {
+                var sub = document.createElement('div');
+                sub.style.cssText = 'font-size:11px;color:var(--text-2)';
+                sub.textContent = [p.position, p.branch].filter(Boolean).join(' · ');
+                info.appendChild(sub);
+              }
+              row.appendChild(av); row.appendChild(info);
+              plist.appendChild(row);
+            });
+          }
+        })
+        .catch(function () {});
+    }
+
+    loadRailPeople(false);
+    setInterval(function () { loadRailPeople(false); }, 60000);
+    window._onRailOpen['rp-people'] = function () { loadRailPeople(true); };
+  }());
+
   var _S = 'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"';
   var TAB_ICON = {
     feed:    '<svg ' + _S + '><path d="M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8 9h8"/><path d="M8 13h8"/><path d="M8 17h4"/></svg>',
@@ -946,17 +1069,19 @@
       (function(tabName){ item.onclick = function(){ showTab(tabName); closeDrawer(); }; })(n);
       drawerItems.appendChild(item);
     }
-    // On mobile, add KB / Ideas / Summary shortcuts (hidden on desktop via CSS)
+    // On tablet/mobile (≤1023px, rail hidden), add panel shortcuts in drawer
     var DRAWER_EXTRAS = [
-      { id: 'drawer-kb-extra', label: 'База знаний', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>', action: function(){ if(kbBtn) kbBtn.click(); closeDrawer(); } },
-      { id: 'drawer-ideas-extra', label: 'Идеи', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>', action: function(){ var b=$('ideas-btn'); if(b) b.click(); closeDrawer(); } },
-      { id: 'drawer-sum-extra', label: 'Итоги дня', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>', action: function(){ var b=$('sum-btn'); if(b) b.click(); closeDrawer(); } },
+      { id: 'drawer-imp-extra', label: 'Важное', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-important'); closeDrawer(); }, show: !!window.SW_HAS_IMPORTANT },
+      { id: 'drawer-bell-extra', label: 'Уведомления', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-bell'); closeDrawer(); }, show: true },
+      { id: 'drawer-kb-extra', label: 'База знаний', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-kb'); closeDrawer(); }, show: true },
+      { id: 'drawer-sum-extra', label: 'Итоги дня', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-summary'); closeDrawer(); }, show: !!window.SW_HAS_SUMMARY },
     ];
     var sep = document.createElement('div');
     sep.className = 'drawer-sep drawer-extra-only';
     drawerItems.appendChild(sep);
     for (var ei = 0; ei < DRAWER_EXTRAS.length; ei++) {
       (function(ex) {
+        if (ex.show === false) return;
         var exItem = document.createElement('button');
         exItem.className = 'drawer-item drawer-extra-only'; exItem.id = ex.id;
         exItem.innerHTML = '<span class="di-icon">' + ex.icon + '</span><span>' + ex.label + '</span>';
@@ -1093,6 +1218,15 @@
     }(allThemeBtns[ti]));
   }
 
+  // Header theme toggle button (quick light/dark switch)
+  var hdrThemeBtn = $('hdr-theme-btn');
+  if (hdrThemeBtn) {
+    hdrThemeBtn.addEventListener('click', function () {
+      var cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+      applyTheme(cur === 'dark' ? 'light' : 'dark');
+    });
+  }
+
   // Broadcast initial theme to iframes when they load
   var allFrames = document.querySelectorAll('iframe.frame');
   for (var fi = 0; fi < allFrames.length; fi++) {
@@ -1163,7 +1297,7 @@
   } catch (e) {}
 
   // ── База знаний ─────────────────────────────────────────────────────────────
-  var kbBtn       = $('kb-btn');
+  var kbBtn       = $('rail-btn-kb');
   var kbOverlay   = $('kb-overlay');
   var kbPopup     = $('kb-popup');
   var kbClose     = $('kb-close');
@@ -1207,13 +1341,13 @@
     if (kbOverlay) kbOverlay.style.display = 'none';
     if (kbPopup)   kbPopup.style.display   = 'none';
   }
-  if (kbBtn && kbPopup) {
-    kbBtn.onclick = function () {
-      kbOverlay.style.display = 'block';
-      kbPopup.style.display   = 'flex';
-      if (!kbPopup.dataset.loaded) loadKbSections();
-    };
-  }
+  // Rail IIFE handles rail-btn-kb click; _onRailOpen fires then opens full KB popup
+  window._onRailOpen = window._onRailOpen || {};
+  window._onRailOpen['rp-kb'] = function () {
+    if (window.closeRailPanel) window.closeRailPanel();
+    if (kbOverlay) kbOverlay.style.display = 'block';
+    if (kbPopup)   { kbPopup.style.display = 'flex'; if (!kbPopup.dataset.loaded) loadKbSections(); }
+  };
   if (kbClose) kbClose.onclick = kbClose_;
   if (kbOverlay) kbOverlay.onclick = kbClose_;
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && kbPopup && kbPopup.style.display === 'flex') kbClose_(); });
@@ -1927,29 +2061,10 @@
       .catch(function () { if (bellList) bellList.innerHTML = '<div style="padding:16px;color:var(--red);font-size:13px">Ошибка загрузки</div>'; });
   }
 
-  var bellOpen = false;
-  function openBellPanel() {
-    if (!bellPanel) return;
-    bellPanel.style.display = 'block';
-    bellOpen = true;
-    loadBellNotifications();
-  }
-  function closeBellPanel() {
-    if (!bellPanel) return;
-    bellPanel.style.display = 'none';
-    bellOpen = false;
-  }
-
-  if (bellBtn && bellPanel) {
-    bellBtn.addEventListener('click', function (e) {
-      e.stopPropagation();
-      if (bellOpen) closeBellPanel();
-      else openBellPanel();
-    });
-    bellPanel.addEventListener('click', function (e) { e.stopPropagation(); });
-    document.addEventListener('click', function () { if (bellOpen) closeBellPanel(); });
-    window.addEventListener('blur', function () { if (bellOpen) closeBellPanel(); });
-  }
+  function openBellPanel() { window.openRailPanel && window.openRailPanel('rp-bell'); }
+  function closeBellPanel() { window.closeRailPanel && window.closeRailPanel(); }
+  window._onRailOpen = window._onRailOpen || {};
+  window._onRailOpen['rp-bell'] = loadBellNotifications;
 
   if (bellReadAll) {
     bellReadAll.addEventListener('click', function () {
@@ -2519,11 +2634,8 @@
   // ── Important FAB + panel ─────────────────────────────────────────────────────
   (function () {
     if (!window.SW_HAS_IMPORTANT) return;
-    var fab      = $('imp-fab');
-    var backdrop = $('imp-backdrop');
-    var panel    = $('imp-panel');
-    var closeBtn = $('imp-close');
-    var list     = $('imp-list');
+    var fab  = $('imp-fab');
+    var list = $('imp-list');
     if (!fab) return;
     fab.style.display = 'inline-flex';
 
@@ -2615,7 +2727,8 @@
           if (!d) return;
           impData = d;
           setFabBadge(d.counts ? d.counts.total : 0);
-          if (panel && panel.classList.contains('open')) renderList(d);
+          var rpImp = $('rp-important');
+          if (rpImp && rpImp.classList.contains('rp-active')) renderList(d);
         })
         .catch(function() { impLoading = false; });
     }
@@ -2623,37 +2736,31 @@
     window._impLoad = loadImportant;
 
     function openPanel() {
-      if (!panel || !backdrop) return;
-      panel.classList.add('open'); backdrop.classList.add('open');
+      window.openRailPanel && window.openRailPanel('rp-important');
+    }
+    function closePanel() {
+      window.closeRailPanel && window.closeRailPanel();
+      if (impInterval) { clearInterval(impInterval); impInterval = null; }
+    }
+
+    window._onRailOpen = window._onRailOpen || {};
+    window._onRailOpen['rp-important'] = function () {
       if (impData) renderList(impData);
       else { if (list) list.innerHTML = '<div class="imp-empty">Загрузка…</div>'; loadImportant(); }
       if (impInterval) clearInterval(impInterval);
       impInterval = setInterval(loadImportant, 60000);
-    }
-
-    function closePanel() {
-      if (!panel || !backdrop) return;
-      panel.classList.remove('open'); backdrop.classList.remove('open');
-      if (impInterval) { clearInterval(impInterval); impInterval = null; }
-    }
+    };
 
     fab.addEventListener('click', function(e) { e.stopPropagation(); openPanel(); });
-    if (closeBtn) closeBtn.addEventListener('click', closePanel);
-    if (backdrop) backdrop.addEventListener('click', closePanel);
-    document.addEventListener('keydown', function(e) { if (e.key === 'Escape') closePanel(); });
 
     loadImportant();
   }());
 
-  // ── Summary modal ─────────────────────────────────────────────────────────────
+  // ── Summary panel ─────────────────────────────────────────────────────────────
   (function () {
     if (!window.SW_HAS_SUMMARY) return;
-    var sumBtn      = $('sum-btn');
-    var sumBackdrop = $('sum-backdrop');
-    var sumModal    = $('sum-modal');
-    var sumClose    = $('sum-close');
-    var sumBody     = $('sum-body');
-    if (!sumModal) return;
+    var sumBody = $('sum-body');
+    if (!sumBody) return;
 
     var BLOCK_LABEL = {
       my_bookings: 'Расписание', my_tasks: 'Мои задачи', my_sales_shift: 'Мои продажи',
@@ -2748,24 +2855,20 @@
     }
 
     function openSummary() {
-      if (!sumModal || !sumBackdrop) return;
-      sumBackdrop.classList.add('open'); sumModal.classList.add('open');
+      window.openRailPanel && window.openRailPanel('rp-summary');
+    }
+    function closeSummary() {
+      window.closeRailPanel && window.closeRailPanel();
+    }
+
+    window._onRailOpen = window._onRailOpen || {};
+    window._onRailOpen['rp-summary'] = function () {
       if (window.ui && window.ui.playSound) window.ui.playSound('summary_open');
       fetch('/kviz/api/summary', { credentials: 'include' })
         .then(function(r) { return r.ok ? r.json() : null; })
         .then(function(d) { if (d) renderSummary(d); })
         .catch(function() {});
-    }
-
-    function closeSummary() {
-      if (!sumModal || !sumBackdrop) return;
-      sumModal.classList.remove('open'); sumBackdrop.classList.remove('open');
-    }
-
-    if (sumBtn) sumBtn.addEventListener('click', function(e) { e.stopPropagation(); openSummary(); });
-    if (sumClose) sumClose.addEventListener('click', closeSummary);
-    if (sumBackdrop) sumBackdrop.addEventListener('click', closeSummary);
-    document.addEventListener('keydown', function(e) { if (e.key === 'Escape') closeSummary(); });
+    };
 
     // Auto-open once per day
     fetch('/kviz/api/me/prefs/summary', { credentials: 'include' })

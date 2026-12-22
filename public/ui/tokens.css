@@ -10,12 +10,12 @@
   --glass-blur: 16px;
   --glass-border: rgba(255,255,255,0.4);
   --border: #e5e8ec;
-  --text: #0f172a;
-  --text-2: #475569;
-  --text-3: #94a3b8;
-  --primary: #02BDB6;
-  --primary-hover: #01a8a2;
-  --primary-soft: #e0faf9;
+  --text: #0f1f33;
+  --text-2: #46566b;
+  --text-3: #64748b;
+  --primary: #087078;
+  --primary-hover: #065c63;
+  --primary-soft: rgba(12,110,130,.09);
   --on-primary: #fff;
   --accent: #263CD9;
   --accent-soft: #eef0fd;
@@ -30,8 +30,24 @@
   --status-ok-text: #166534;   /* green-800 — readable on pastel stage bg */
   --status-bad-text: #991b1b;  /* red-800 — readable on pastel stage bg */
 
-  /* Charts */
-  --chart-1: var(--primary);
+  /* App background (shell only, not inner pages) */
+  --app-bg: radial-gradient(60% 70% at 8% 0%,#19a3a6 0,transparent 70%),radial-gradient(60% 80% at 100% 100%,#2a4fc4 0,transparent 70%),#14699b;
+  --app-bg-flat: #14699b;
+  --on-app: #ffffff;
+  --bar: rgba(6,34,62,.42);
+  --bar-hover: rgba(255,255,255,.2);
+  --card-glass: rgba(255,255,255,.93);
+  --card-edge: rgba(255,255,255,.28);
+  --soft: rgba(12,110,130,.09);
+  --pin: #fff3c9;
+  --on-pin: #4a3700;
+  --badge: #c8261d;
+  --online: #35d06f;
+  --r-card: 14px;
+
+  /* Charts — brand stays #02BDB6 so charts don't change color */
+  --brand: #02BDB6;
+  --chart-1: var(--brand);
   --chart-2: var(--accent);
   --chart-3: #f59e0b;
   --chart-4: #16a34a;
@@ -85,8 +101,8 @@
   --overlay: rgba(0,0,0,0.4);
   --input-bg: #ffffff;
   --input-border: #d1d5db;
-  --focus-ring: rgba(2,189,182,0.4);
-  --row-hover: rgba(2,189,182,0.06);
+  --focus-ring: rgba(8,112,120,0.4);
+  --row-hover: rgba(8,112,120,0.06);
   --row-alt: #f7f8fa;
   --glass-strong: rgba(255,255,255,0.88);
 
@@ -97,7 +113,6 @@
   --stop: var(--danger);
   --radius: var(--r-md);
   --shadow: var(--sh-2);
-  --brand: var(--primary);
   --red: var(--danger);
   --orange: var(--warning);
   --green: var(--success);
@@ -113,6 +128,8 @@
   /* Z-index layers */
   --z-tooltip: 10000;
   --z-modal: 9000;
+  --z-rail: 180;
+  --z-rail-panel: 185;
 
   /* Shadows */
   --shadow-sm: 0 1px 3px rgba(2,49,100,.06), 0 1px 1px rgba(2,49,100,.04);
@@ -132,17 +149,17 @@
 /* Dark theme */
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0b0f14;
-  --surface: #151a21;
-  --surface-2: #1c222b;
-  --glass: rgba(21,26,33,.72);
+  --bg: #101a2a;
+  --surface: #141f30;
+  --surface-2: #1a273a;
+  --glass: rgba(20,31,48,.72);
   --glass-border: rgba(255,255,255,0.08);
-  --border: #2a313b;
-  --text: #e6e9ee;
-  --text-2: #a7b0bd;
+  --border: rgba(255,255,255,.11);
+  --text: #e8eef6;
+  --text-2: #a9b7c9;
   --text-3: #6b7480;
   --primary: #19cfc8;
-  --primary-soft: rgba(2,189,182,.16);
+  --primary-soft: rgba(70,210,205,.13);
   --on-primary: #04211f;
   --accent: #6b7bff;
   --accent-soft: rgba(38,60,217,.2);
@@ -158,16 +175,26 @@
   --status-bad-text: #f87171;  /* red-400 for dark bg */
   --sh-1: 0 1px 4px rgba(0,0,0,.24);
   --sh-2: 0 4px 24px rgba(0,0,0,.4);
-  --surface-3: #232b35;
+  --surface-3: #223149;
   --overlay: rgba(0,0,0,0.6);
-  --input-bg: #1c222b;
+  --input-bg: #1a273a;
   --input-border: #363e4a;
   --focus-ring: rgba(25,207,200,0.4);
   --row-hover: rgba(255,255,255,0.04);
   --row-alt: rgba(255,255,255,0.02);
-  --glass-strong: rgba(21,26,33,0.88);
+  --glass-strong: rgba(20,31,48,0.88);
   --shadow-sm: 0 1px 3px rgba(0,0,0,.18), 0 1px 1px rgba(0,0,0,.14);
   --border-strong: rgba(255,255,255,.12);
+
+  /* App background — dark */
+  --app-bg: radial-gradient(60% 70% at 8% 0%,#0c4f58 0,transparent 70%),radial-gradient(60% 80% at 100% 100%,#1b2c74 0,transparent 70%),#0a1a2e;
+  --app-bg-flat: #0a1a2e;
+  --bar: rgba(5,12,24,.55);
+  --card-glass: rgba(17,27,42,.84);
+  --card-edge: rgba(255,255,255,.13);
+  --soft: rgba(70,210,205,.13);
+  --pin: #3b3112;
+  --on-pin: #ffe9a6;
 
   /* Plan battery stage colors — dark theme */
   --stage-1-bg: #2D1F4E; --stage-1-sat: #A78BFA;

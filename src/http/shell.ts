@@ -164,36 +164,39 @@ const SHELL_HTML = `<!DOCTYPE html>
 <script src="/ui/sounds.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
-html,body{height:100%;overflow:hidden;font-family:'Manrope',system-ui,sans-serif;background:var(--bg);color:var(--text)}
-.blob{position:fixed;border-radius:50%;filter:blur(80px);opacity:.18;pointer-events:none;z-index:0}
-.b1{width:600px;height:600px;background:var(--brand);top:-200px;right:-150px}
-.b2{width:500px;height:500px;background:var(--accent);bottom:-150px;left:-100px}
+html,body{height:100%;overflow:hidden;font-family:'Manrope',system-ui,sans-serif;color:var(--text)}
+html.embed,html.embed body{background:transparent!important}
+#app-bg{position:fixed;inset:0;z-index:0;background:var(--app-bg)}
 
 /* Work area */
 #work-area{display:flex;flex-direction:column;height:100vh;height:100dvh;position:relative;z-index:1}
-#top-bar{height:48px;flex-shrink:0;display:none;align-items:center;justify-content:space-between;
-  padding:0 8px;background:var(--glass);backdrop-filter:blur(18px) saturate(140%);
-  -webkit-backdrop-filter:blur(18px) saturate(140%);border-bottom:1px solid var(--border-strong);
-  box-shadow:var(--shadow-sm);gap:6px;position:relative;z-index:10}
+#top-bar{height:56px;flex-shrink:0;display:none;align-items:center;justify-content:space-between;
+  padding:0 8px;background:var(--bar);backdrop-filter:blur(18px) saturate(140%);
+  -webkit-backdrop-filter:blur(18px) saturate(140%);border-bottom:1px solid rgba(255,255,255,.12);
+  box-shadow:var(--shadow-sm);gap:6px;position:relative;z-index:10;color:var(--on-app)}
 .tabs{display:flex;gap:2px;flex:1;min-width:0;overflow-x:auto;-webkit-overflow-scrolling:touch;
   scrollbar-width:none;-ms-overflow-style:none;padding-bottom:1px}
 .tabs::-webkit-scrollbar{display:none}
 .tab-btn{background:none;border:none;cursor:pointer;padding:7px 12px;border-radius:8px;
-  font-size:13px;font-weight:600;font-family:inherit;color:var(--text-2);
+  font-size:13px;font-weight:600;font-family:inherit;color:rgba(255,255,255,.75);
   display:inline-flex;align-items:center;gap:5px;transition:background .15s,color .15s;
   flex-shrink:0;min-height:36px;white-space:nowrap}
-.tab-btn:hover{background:rgba(2,189,182,0.1);color:var(--text)}
-.tab-btn.active{background:rgba(2,189,182,0.13);color:var(--brand)}
+.tab-btn:hover{background:var(--bar-hover);color:var(--on-app)}
+.tab-btn.active{background:rgba(255,255,255,.22);color:var(--on-app);font-weight:700}
 .tab-btn svg{width:16px;height:16px;flex-shrink:0}
 .tbadge{min-width:18px;height:18px;border-radius:9px;background:var(--red);color:#fff;
   font-size:11px;font-weight:700;display:none;align-items:center;justify-content:center;
   padding:0 4px;font-family:inherit}
 /* Uniform header icon buttons (34×34, hover via CSS) */
 .hdr-icon-btn{width:34px;height:34px;border-radius:8px;background:none;border:none;cursor:pointer;
-  display:flex;align-items:center;justify-content:center;color:var(--text-2);flex-shrink:0;
-  transition:background .15s,color .15s;position:relative}
-.hdr-icon-btn:hover{background:rgba(2,189,182,0.1);color:var(--text)}
+  display:flex;align-items:center;justify-content:center;color:var(--on-app);flex-shrink:0;
+  transition:background .15s,color .15s;position:relative;opacity:.85}
+.hdr-icon-btn:hover{background:var(--bar-hover);opacity:1}
 .hdr-icon-btn svg{width:20px;height:20px}
+#hdr-theme-btn .ti-dark{display:none}
+[data-theme="dark"] #hdr-theme-btn .ti-light{display:none}
+[data-theme="dark"] #hdr-theme-btn .ti-dark{display:block}
+.rp-bell-head{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border);flex-shrink:0}
 
 /* User avatar button (all breakpoints) */
 .ua-wrap{position:relative;flex-shrink:0;display:block;z-index:50}
@@ -210,25 +213,57 @@ html,body{height:100%;overflow:hidden;font-family:'Manrope',system-ui,sans-serif
   padding:9px 12px;font-size:14px;cursor:pointer;color:var(--danger);font-weight:600;font-family:inherit}
 
 
+/* Layout row: panes + rail-panel + rail */
+#main-row{flex:1;display:flex;overflow:hidden;position:relative}
+
 /* Panes */
-#panes{flex:1;overflow:hidden;position:relative}
+#panes{flex:1;overflow:hidden;position:relative;min-width:0}
 .pane{position:absolute;inset:0;display:flex;flex-direction:row}
 .pane.hidden{display:none}
 iframe.frame{flex:1;border:none;min-width:0;height:100%;display:block}
 
-/* Side buttons */
-.side-btn{width:40px;flex-shrink:0;display:flex;flex-direction:column;
-  align-items:center;justify-content:center;
-  background:rgba(255,255,255,0.32);backdrop-filter:blur(8px);
-  border:none;border-left:1px solid var(--glass-border);
-  cursor:pointer;font-family:inherit;transition:background .15s;position:relative}
-.side-btn.left{border-left:none;border-right:1px solid var(--glass-border)}
-.side-btn:hover{background:rgba(2,189,182,0.12)}
-.side-text{writing-mode:vertical-rl;transform:rotate(180deg);
-  font-size:11px;font-weight:600;color:var(--text-2);letter-spacing:.05em;white-space:nowrap}
-.sbadge{position:absolute;top:8px;min-width:18px;height:18px;border-radius:9px;
-  background:var(--red);color:#fff;font-size:11px;font-weight:700;
-  display:none;align-items:center;justify-content:center;padding:0 4px}
+/* Rail (right 60px strip) */
+#rail{width:60px;flex-shrink:0;display:flex;flex-direction:column;align-items:center;
+  padding:8px 0;gap:4px;background:var(--bar);backdrop-filter:blur(18px) saturate(140%);
+  -webkit-backdrop-filter:blur(18px) saturate(140%);
+  border-left:1px solid rgba(255,255,255,.1);z-index:var(--z-rail)}
+@media(max-width:1023px){#rail{display:none!important}}
+.rail-btn{width:48px;height:48px;border-radius:12px;background:none;border:none;cursor:pointer;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--on-app);
+  position:relative;transition:background .15s;flex-shrink:0}
+.rail-btn:hover{background:var(--bar-hover)}
+.rail-btn[aria-expanded="true"]{background:var(--bar-hover)}
+.rail-btn svg{width:22px;height:22px;stroke-width:1.75}
+.rail-badge{position:absolute;top:4px;right:4px;min-width:18px;height:18px;border-radius:9px;
+  background:var(--badge);color:#fff;font-size:10px;font-weight:700;
+  display:none;align-items:center;justify-content:center;padding:0 3px;border:1.5px solid transparent}
+.rail-sep{width:32px;height:1px;background:rgba(255,255,255,.18);margin:4px 0;flex-shrink:0}
+#rail-online{display:flex;flex-direction:column;align-items:center;gap:4px;flex:1;overflow:hidden;padding:2px 0}
+.rail-av{width:34px;height:34px;border-radius:50%;background:var(--surface-2);
+  display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;
+  color:var(--text);cursor:pointer;flex-shrink:0;overflow:hidden;position:relative}
+.rail-av::after{content:'';position:absolute;bottom:1px;right:1px;width:9px;height:9px;
+  border-radius:50%;background:var(--online);border:2px solid transparent}
+.rail-av-more{background:rgba(255,255,255,.18);color:var(--on-app);font-size:11px}
+.rail-online-label{font-size:9px;font-weight:700;color:rgba(255,255,255,.55);letter-spacing:.05em;
+  text-transform:uppercase;padding-bottom:8px;flex-shrink:0}
+
+/* Rail panel (slides in from right, overlaps panes) */
+#rail-panel{position:absolute;top:0;bottom:0;right:60px;width:400px;z-index:var(--z-rail-panel);
+  display:flex;flex-direction:column;background:var(--surface);
+  border-left:1px solid var(--border);box-shadow:-4px 0 32px rgba(4,16,34,.22);
+  transform:translateX(calc(100% + 60px));transition:transform var(--dur) var(--ease);overflow:hidden}
+#rail-panel.open{transform:translateX(0)}
+@media(prefers-reduced-motion:reduce){#rail-panel{transition:none}}
+#rp-head{display:flex;align-items:center;gap:8px;padding:14px 16px;
+  border-bottom:1px solid var(--border);flex-shrink:0}
+#rp-title{font-size:15px;font-weight:700;color:var(--text);flex:1}
+.rp-close-btn{width:30px;height:30px;border-radius:8px;background:none;border:none;
+  cursor:pointer;font-size:18px;color:var(--text-2);display:flex;align-items:center;
+  justify-content:center;font-family:inherit;transition:background .12s}
+.rp-close-btn:hover{background:var(--surface-2)}
+.rp-section{flex:1;display:none;flex-direction:column;overflow:hidden;min-height:0}
+.rp-section.rp-active{display:flex}
 
 /* Choice screen overlay */
 #choice-screen{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;
@@ -266,10 +301,6 @@ iframe.frame{flex:1;border:none;min-width:0;height:100%;display:block}
   box-shadow:var(--shadow);white-space:nowrap}
 #shell-toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 
-/* Side buttons hidden on mobile+tablet, visible on desktop */
-@media(max-width:1023px){
-  .side-btn{display:none!important}
-}
 /* Hamburger button */
 #ham-btn{display:none;position:relative;width:40px;height:40px;border-radius:10px;
   background:none;border:none;cursor:pointer;font-size:22px;line-height:1;
@@ -314,7 +345,7 @@ iframe.frame{flex:1;border:none;min-width:0;height:100%;display:block}
   display:none;align-items:center;justify-content:center;padding:0 4px;flex-shrink:0}
 .drawer-sep{height:1px;background:rgba(2,189,182,0.12);margin:4px 18px}
 .drawer-extra-only{display:none!important}
-@media(max-width:640px){.drawer-extra-only{display:flex!important}}
+@media(max-width:1023px){.drawer-extra-only{display:flex!important}}
 .drawer-foot{padding:12px 18px;border-top:1px solid rgba(2,189,182,0.15)}
 .drawer-exit-btn{width:100%;padding:10px;background:var(--danger-soft);border:1px solid var(--danger);
   border-radius:8px;font-size:14px;font-weight:600;color:var(--danger);
@@ -324,9 +355,6 @@ iframe.frame{flex:1;border:none;min-width:0;height:100%;display:block}
   #ham-btn{display:flex}
   .tabs{display:none!important}
   #tab-label{display:block}
-}
-@media(max-width:640px){
-  #kb-btn,#ideas-btn,#sum-btn{display:none!important}
 }
 
 /* Choice screen: 2-column tiles + greeting on mobile */
@@ -363,8 +391,8 @@ iframe.frame{flex:1;border:none;min-width:0;height:100%;display:block}
   background:none;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;color:var(--text-2);
   transition:border-color var(--dur-fast),background var(--dur-fast)}
 .ua-theme-btn.active{border-color:var(--primary);background:var(--primary-soft);color:var(--primary)}
-/* Minimal dark shell background */
-html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:var(--text)}
+/* Minimal dark shell text color */
+html[data-theme="dark"],html[data-theme="dark"] body{color:var(--text)}
 
 /* Open Windows bar */
 #win-bar{height:30px;flex-shrink:0;display:none;align-items:center;gap:4px;
@@ -433,31 +461,16 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
   padding:5px 9px;border-radius:7px;font-size:12px;max-width:240px;
   line-height:1.4;pointer-events:none;white-space:pre-wrap}
 
-/* Important FAB + panel */
+/* Important FAB (mobile only — hidden on desktop by rail button) */
 #imp-fab{position:fixed;bottom:24px;right:24px;z-index:150;width:48px;height:48px;border-radius:50%;
   background:linear-gradient(135deg,var(--brand),var(--accent));border:none;cursor:pointer;
   box-shadow:0 4px 16px rgba(2,49,100,.22);display:none;align-items:center;justify-content:center;
   color:var(--on-primary);transition:transform .15s,box-shadow .15s}
 #imp-fab:hover{transform:scale(1.08);box-shadow:0 6px 22px rgba(2,49,100,.32)}
+@media(min-width:1024px){#imp-fab{display:none!important}}
 #imp-fab-badge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;border-radius:10px;
-  background:var(--red);color:#fff;font-size:11px;font-weight:700;display:none;
+  background:var(--badge);color:#fff;font-size:11px;font-weight:700;display:none;
   align-items:center;justify-content:center;padding:0 4px;border:2px solid var(--bg);font-family:inherit}
-#imp-backdrop{position:fixed;inset:0;z-index:148;background:rgba(26,32,44,.35);
-  backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);
-  opacity:0;visibility:hidden;transition:opacity .2s,visibility .2s}
-#imp-backdrop.open{opacity:1;visibility:visible}
-#imp-panel{position:fixed;top:0;right:0;bottom:0;width:380px;z-index:149;
-  background:var(--surface);border-left:1px solid var(--border);
-  box-shadow:-4px 0 24px rgba(2,49,100,.13);display:flex;flex-direction:column;
-  transform:translateX(102%);transition:transform .24s cubic-bezier(.2,.8,.2,1);overflow:hidden}
-#imp-panel.open{transform:translateX(0)}
-@media(prefers-reduced-motion:reduce){#imp-backdrop,#imp-panel{transition:none}}
-.imp-head{display:flex;align-items:center;gap:8px;padding:14px 16px;
-  border-bottom:1px solid var(--border);flex-shrink:0}
-.imp-head-title{font-size:15px;font-weight:700;color:var(--text);flex:1}
-.imp-close{width:30px;height:30px;border-radius:8px;background:none;border:none;
-  cursor:pointer;font-size:18px;color:var(--text-2);display:flex;align-items:center;justify-content:center;
-  font-family:inherit}
 .imp-chips{display:flex;gap:6px;padding:10px 12px;overflow-x:auto;
   scrollbar-width:none;flex-shrink:0;border-bottom:1px solid var(--border)}
 .imp-chips::-webkit-scrollbar{display:none}
@@ -491,24 +504,6 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
   #imp-panel.open{transform:translateY(0)}
 }
 
-/* Summary modal */
-#sum-backdrop{position:fixed;inset:0;z-index:160;background:rgba(26,32,44,.4);
-  backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);display:none}
-#sum-backdrop.open{display:block}
-#sum-modal{position:fixed;top:50%;left:50%;
-  transform:translate(-50%,-50%) scale(.96);z-index:161;
-  width:min(360px,calc(100vw - 24px));
-  background:var(--glass);backdrop-filter:blur(20px) saturate(140%);
-  -webkit-backdrop-filter:blur(20px) saturate(140%);
-  border:1px solid var(--glass-border);border-radius:20px;
-  box-shadow:0 8px 32px rgba(2,49,100,.18);display:none;flex-direction:column;
-  overflow:hidden;opacity:0;transition:opacity .2s,transform .2s}
-#sum-modal.open{display:flex;opacity:1;transform:translate(-50%,-50%) scale(1)}
-.sum-head{display:flex;align-items:center;justify-content:space-between;
-  padding:14px 18px;border-bottom:1px solid var(--glass-border)}
-.sum-title{font-size:16px;font-weight:700;color:var(--text)}
-.sum-close{width:30px;height:30px;border-radius:8px;background:none;border:none;
-  cursor:pointer;font-size:18px;color:var(--text-2);font-family:inherit}
 .sum-body{padding:18px;display:flex;flex-direction:column;gap:14px}
 .sum-greeting{font-size:20px;font-weight:700;color:var(--text)}
 .sum-weather{display:flex;align-items:center;gap:12px;padding:12px 14px;
@@ -582,8 +577,7 @@ html[data-theme="dark"] #srch-field{background:rgba(255,255,255,.08)}
 </style>
 </head>
 <body>
-<div class="blob b1"></div>
-<div class="blob b2"></div>
+<div id="app-bg"></div>
 
 <div id="work-area">
   <div id="top-bar">
@@ -613,16 +607,7 @@ html[data-theme="dark"] #srch-field{background:rgba(255,255,255,.08)}
       <input type="search" id="srch-field" placeholder="Поиск  Ctrl+K" autocomplete="off" spellcheck="false" aria-label="Поиск">
     </div>
     <button id="srch-mob-btn" class="hdr-icon-btn" aria-label="Поиск"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></button>
-    <button id="kb-btn" class="hdr-icon-btn" aria-label="База знаний" title="База знаний"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></button>
-    <!--IDEAS_BTN-->
-    <!--SUMMARY_BTN-->
-    <div id="bell-wrap" class="ua-wrap">
-      <button id="bell-btn" class="hdr-icon-btn" aria-label="Уведомления" title="Уведомления" style="position:relative">${ICONS.bell}<span id="bell-badge" style="display:none;position:absolute;top:-3px;right:-3px;min-width:16px;height:16px;border-radius:8px;background:var(--red);color:#fff;font-size:10px;font-weight:700;align-items:center;justify-content:center;padding:0 3px">0</span></button>
-      <div id="bell-panel" style="display:none;position:absolute;right:0;top:calc(100% + 6px);width:min(360px,calc(100vw - 16px));background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:0 6px 24px rgba(2,49,100,.14);z-index:300;overflow:hidden">
-        <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border)"><span style="font-size:14px;font-weight:700;color:var(--text)">Уведомления</span><div style="display:flex;gap:8px"><button id="bell-read-all" style="background:none;border:none;font-size:12px;color:var(--brand);cursor:pointer;font-family:inherit;font-weight:600">Прочитать все</button><button id="bell-clear-all" style="background:none;border:none;font-size:12px;color:var(--text-2);cursor:pointer;font-family:inherit">Очистить</button><button id="bell-history-btn" style="background:none;border:none;font-size:12px;color:var(--text-2);cursor:pointer;font-family:inherit">История</button></div></div>
-        <div id="bell-list" style="max-height:420px;overflow-y:auto;padding:4px 0"></div>
-      </div>
-    </div>
+    <button id="hdr-theme-btn" class="hdr-icon-btn" aria-label="Переключить тему"><svg class="ti-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></svg><svg class="ti-dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></button>
     <div class="ua-wrap" id="ua-wrap">
       <button class="ua-btn" id="ua-btn" aria-label="Меню пользователя" data-initial="<!--UA_INITIAL-->"><!--INITIAL--></button>
       <div class="ua-menu" id="ua-menu">
@@ -638,26 +623,73 @@ html[data-theme="dark"] #srch-field{background:rgba(255,255,255,.08)}
     </div>
   </div>
   <div id="win-bar"></div>
-  <div id="panes">
-    <!--FEED_PANE-->
-    <div class="pane hidden" id="manager-pane"></div>
-    <div class="pane" id="agent-pane">
-      <iframe class="frame" id="agent-iframe" src="/window" allow="clipboard-write"></iframe>
+  <div id="main-row">
+    <div id="panes">
+      <!--FEED_PANE-->
+      <div class="pane hidden" id="manager-pane"></div>
+      <div class="pane" id="agent-pane">
+        <iframe class="frame" id="agent-iframe" src="/window" allow="clipboard-write"></iframe>
+      </div>
+      <div class="pane hidden" id="schedule-pane"></div>
+      <div class="pane hidden" id="clients-pane"></div>
+      <div class="pane hidden" id="funnel-pane"></div>
+      <!--CHATS_PANE-->
+      <!--CASHIER_PANE-->
+      <!--TASKS_PANE-->
+      <!--BP_PANE-->
+      <!--SKLAD_PANE-->
+      <!--KVIZ_PANE-->
+      <div class="pane hidden" id="measure-pane"></div>
+      <!--REPORTS_PANE-->
+      <!--METRICS_PANE-->
+      <!--SETTINGS_PANE-->
+      <!--IDEAS_PANE-->
     </div>
-    <div class="pane hidden" id="schedule-pane"></div>
-    <div class="pane hidden" id="clients-pane"></div>
-    <div class="pane hidden" id="funnel-pane"></div>
-    <!--CHATS_PANE-->
-    <!--CASHIER_PANE-->
-    <!--TASKS_PANE-->
-    <!--BP_PANE-->
-    <!--SKLAD_PANE-->
-    <!--KVIZ_PANE-->
-    <div class="pane hidden" id="measure-pane"></div>
-    <!--REPORTS_PANE-->
-    <!--METRICS_PANE-->
-    <!--SETTINGS_PANE-->
-    <!--IDEAS_PANE-->
+    <section id="rail-panel">
+      <div id="rp-head">
+        <span id="rp-title"></span>
+        <button class="rp-close-btn" id="rp-close" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="rp-section" id="rp-important">
+        <div class="imp-chips" id="imp-chips"></div>
+        <div id="imp-list" class="imp-list"></div>
+      </div>
+      <div class="rp-section" id="rp-summary">
+        <div class="sum-body" id="sum-body"></div>
+      </div>
+      <div class="rp-section" id="rp-bell">
+        <div class="rp-bell-head">
+          <span style="font-size:14px;font-weight:700;color:var(--text)">Уведомления</span>
+          <div style="display:flex;gap:8px">
+            <button id="bell-read-all" style="background:none;border:none;font-size:12px;color:var(--brand);cursor:pointer;font-family:inherit;font-weight:600">Прочитать все</button>
+            <button id="bell-clear-all" style="background:none;border:none;font-size:12px;color:var(--text-2);cursor:pointer;font-family:inherit">Очистить</button>
+            <button id="bell-history-btn" style="background:none;border:none;font-size:12px;color:var(--text-2);cursor:pointer;font-family:inherit">История</button>
+          </div>
+        </div>
+        <div id="bell-list" style="flex:1;overflow-y:auto;padding:4px 0"></div>
+      </div>
+      <div class="rp-section" id="rp-kb">
+        <div id="rp-kb-body" style="flex:1;overflow-y:auto;padding:4px 0"></div>
+      </div>
+      <div class="rp-section" id="rp-ideas">
+        <div id="rp-ideas-frame" style="flex:1;overflow:hidden"></div>
+      </div>
+      <div class="rp-section" id="rp-people">
+        <div id="rp-people-list" style="flex:1;overflow-y:auto;padding:8px"></div>
+      </div>
+    </section>
+    <aside id="rail">
+      <button class="rail-btn" id="rail-btn-important" aria-label="Важное" style="display:none">${ICONS.important}<span class="rail-badge" id="rail-badge-important" style="display:none"></span></button>
+      <button class="rail-btn" id="rail-btn-summary" aria-label="Сводка" style="display:none">${ICONS.summary}</button>
+      <button class="rail-btn" id="bell-btn" aria-label="Уведомления">${ICONS.bell}<span class="rail-badge" id="bell-badge" style="display:none">0</span></button>
+      <button class="rail-btn" id="rail-btn-kb" aria-label="База знаний"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></button>
+      <button class="rail-btn" id="rail-btn-ideas" aria-label="Идеи" style="display:none">${ICONS.ideas}<span class="rail-badge" id="rail-badge-ideas" style="display:none"></span></button>
+      <div class="rail-sep"></div>
+      <div id="rail-online">
+        <div id="rail-people-list"></div>
+        <div class="rail-online-label" id="rail-online-label"></div>
+      </div>
+    </aside>
   </div>
   <div id="shell-footer">
     <span id="sf-version"></span>
@@ -748,25 +780,6 @@ html[data-theme="dark"] #srch-field{background:rgba(255,255,255,.08)}
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="22" height="22"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
   <span id="imp-fab-badge"></span>
 </button>
-<div id="imp-backdrop"></div>
-<div id="imp-panel" role="dialog" aria-label="Важное">
-  <div class="imp-head">
-    <span class="imp-head-title">Важное</span>
-    <button class="imp-close" id="imp-close" aria-label="Закрыть">✕</button>
-  </div>
-  <div class="imp-chips" id="imp-chips"></div>
-  <div id="imp-list" class="imp-list"></div>
-</div>
-
-<!-- Summary modal -->
-<div id="sum-backdrop"></div>
-<div id="sum-modal" role="dialog" aria-label="Сводка">
-  <div class="sum-head">
-    <span class="sum-title">Сводка</span>
-    <button class="sum-close" id="sum-close" aria-label="Закрыть">✕</button>
-  </div>
-  <div class="sum-body" id="sum-body"></div>
-</div>
 
 <!-- Bell history modal -->
 <div id="bell-hist-backdrop" style="display:none;position:fixed;inset:0;z-index:350;background:rgba(26,32,44,.4);backdrop-filter:blur(2px)"></div>
@@ -917,7 +930,7 @@ export function mountShellRoutes(app: Application): void {
     const deptCodes = session.departments || [];
     const uaMenuName = `<div style="font-weight:700">${displayFio}</div><div style="font-size:11px;color:var(--text-2);margin-top:2px">${escapeHtml(roleLabel)}</div>${deptCodes.length > 0 ? `<div style="font-size:11px;color:var(--text-3);margin-top:2px">${escapeHtml(deptCodes.join(', ').toUpperCase())}</div>` : ''}`;
     const themeAttr  = userTheme === 'dark' ? ' data-theme="dark"' : '';
-    const metaColor  = userTheme === 'dark' ? '#0b0f14' : '#02BDB6';
+    const metaColor  = userTheme === 'dark' ? '#0a1a2e' : '#14699b';
     const initial    = escapeHtml((session.display_name || '?')[0].toUpperCase());
     const photoPath  = (themeRow as any)?.photo_path as string | null | undefined;
     const photoUrl   = photoPath ? await getShellPhotoUrl(session.id, photoPath) : null;
@@ -1045,9 +1058,9 @@ export function mountShellRoutes(app: Application): void {
     }).map(s => ({ id: s.id, label: s.label, group: s.group, groupLabel: s.groupLabel }));
     const swSections = JSON.stringify(visibleSections);
 
-    const permsScript    = `<script>window.SW_PERMS=${swPerms};window.SW_ACCESS=${swAccess};window.SW_USER_ID=${JSON.stringify(session.id)};window.SW_TABS_COLLAPSED=${tabsCollapsed};window.SW_TIPS_ENABLED=${tipsEnabled};window.SW_HAS_IMPORTANT=${hasImportant};window.SW_HAS_SUMMARY=${hasSummary};window.SW_BRANCH=${swBranch};window.SW_SETTINGS_SECTIONS=${swSections};</script>`;
     const hasFeed  = isAdmin || can(session, 'feed.main', 'view');
     const hasIdeas = isAdmin || can(session, 'ideas.main', 'view');
+    const permsScript    = `<script>window.SW_PERMS=${swPerms};window.SW_ACCESS=${swAccess};window.SW_USER_ID=${JSON.stringify(session.id)};window.SW_TABS_COLLAPSED=${tabsCollapsed};window.SW_TIPS_ENABLED=${tipsEnabled};window.SW_HAS_IMPORTANT=${hasImportant};window.SW_HAS_SUMMARY=${hasSummary};window.SW_HAS_IDEAS=${hasIdeas};window.SW_BRANCH=${swBranch};window.SW_SETTINGS_SECTIONS=${swSections};</script>`;
     const hasCash  = isAdmin || canDo(session, 'kassa.window', 'view');
 
     const feedTabBtn    = hasFeed ? `<button class="tab-btn" id="tab-btn-feed">${ICONS.feed}<span class="tab-label"> Лента</span></button>` : '';

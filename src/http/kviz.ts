@@ -609,6 +609,42 @@ function buildRouter(): Router {
     next();
   });
 
+  // Online people for right rail
+  router.get('/kviz/api/presence/people', async (req: Request, res: Response) => {
+    const session = getSession(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const ids = presence.onlineIds().filter(id => id !== session.id);
+    if (!ids.length) { res.json([]); return; }
+    const { data: users } = await supabase.from('app_users')
+      .select('id, display_name, photo_path, position_id, branch_id')
+      .in('id', ids).eq('is_active', true);
+    if (!users?.length) { res.json([]); return; }
+    // Collect position and branch names
+    const posIds = [...new Set(users.map((u: any) => u.position_id).filter(Boolean))];
+    const branchIds = [...new Set(users.map((u: any) => u.branch_id).filter(Boolean))];
+    const [{ data: positions }, { data: branches }] = await Promise.all([
+      posIds.length ? supabase.from('app_positions').select('id,name').in('id', posIds) : Promise.resolve({ data: [] }),
+      branchIds.length ? supabase.from('crm_branches').select('id,short_code').in('id', branchIds) : Promise.resolve({ data: [] }),
+    ]);
+    const posMap: Record<string, string> = {};
+    for (const p of (positions || [])) posMap[(p as any).id] = (p as any).name;
+    const brMap: Record<string, string> = {};
+    for (const b of (branches || [])) brMap[(b as any).id] = (b as any).short_code || '';
+    const { getPhotoUrl } = await import('./profile') as typeof import('./profile');
+    const myBranch = (users.find((u: any) => u.id === session.id) as any)?.branch_id;
+    const result = await Promise.all(users.map(async (u: any) => ({
+      id: u.id,
+      name: (u.display_name as string) || '',
+      position: posMap[u.position_id as string] || null,
+      branch: brMap[u.branch_id as string] || null,
+      photo_url: u.photo_path ? await getPhotoUrl(u.photo_path as string) : null,
+      _own: u.branch_id === (session as any).branch_id,
+    })));
+    // Own branch first
+    result.sort((a, b) => (b._own ? 1 : 0) - (a._own ? 1 : 0));
+    res.json(result.map(({ _own: _, ...r }) => r));
+  });
+
   // SSE realtime stream
   router.get('/kviz/api/live', (req: Request, res: Response) => {
     const session = getSession(req);

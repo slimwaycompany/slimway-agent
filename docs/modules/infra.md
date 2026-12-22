@@ -39,6 +39,12 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 22.12.2026 · task 185 Stage 1 · Правая панель (rail) — структура оболочки
+
+**`src/http/shell.ts`** — `#main-row` = flex-row (panes + rail-panel + rail); `<aside id="rail">` 60px; `<section id="rail-panel">` 400px абсолютно; удалены отдельные `#imp-backdrop`/`#sum-backdrop`; новый `#hdr-theme-btn`; `GET /kviz/api/presence/people` добавлен в kviz.ts.
+
+**`public/shell-app.js`** — Rail IIFE + bell/important/summary/KB мигрированы на `window.openRailPanel`.
+
 ### 22.12.2026 · task 179 · Починить сломанное: оболочка, поиск, виджеты, подсказки
 
 **`public/shell-app.js`:** `openEntity(kind, id)` — маппинг kind→вкладка, очередь `_swOpenQueues` до `sw-ready` от iframe; обработчик `sw-photo-update` обновляет кнопку `#ua-btn` (img или инициал из `data-initial`). Режим ожидания `#idle-screen` — исправлена вёрстка: анимированный градиент, слой blur на неактивных фреймах.
