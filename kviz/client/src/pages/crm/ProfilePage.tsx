@@ -132,6 +132,7 @@ export default function ProfilePage() {
     if (!res.ok) { const e = await res.json(); throw new Error(e.error || 'Ошибка'); }
     const { photo_url } = await res.json();
     setProfile(p => p ? { ...p, photo_url } : p);
+    try { window.parent.postMessage({ type: 'sw-photo-update', photo_url }, '*'); } catch {}
     toast.success('Фото обновлено');
   }
 
@@ -139,6 +140,7 @@ export default function ProfilePage() {
     const res = await fetch('/kviz/api/profile/me/photo', { method: 'DELETE' });
     if (!res.ok) { const e = await res.json(); throw new Error(e.error || 'Ошибка'); }
     setProfile(p => p ? { ...p, photo_url: null } : p);
+    try { window.parent.postMessage({ type: 'sw-photo-update', photo_url: null }, '*'); } catch {}
     toast.success('Фото удалено');
   }
 

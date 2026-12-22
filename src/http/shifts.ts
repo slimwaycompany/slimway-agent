@@ -334,6 +334,7 @@ export function buildShiftsRouter(): Router {
           status:     'open',
           replacing:  b.replacing || null,
           comment:    b.comment   || null,
+          branch_id:  getActiveBranchId(session as unknown as import('../http/auth').ExtendedSession),
           ...(photoPath ? { photo_in_path: photoPath, role, position_id: positionId, device_id: deviceId, late_minutes: lateMinutes, ip: req.ip ?? null } : {}),
           sheet_synced_start: false,
           sheet_synced_end:   false,
@@ -484,10 +485,9 @@ export function buildShiftsRouter(): Router {
           });
         }
         await supabase.from('crm_audit_log').insert({
-          table_name: 'staff_shifts', record_id: shiftId,
-          action: 'update', user_id: session.id,
-          user_name: session.display_name, branch_id: branchId,
-          diff: { changed: changeDesc },
+          entity_type: 'staff_shifts', entity_id: shiftId,
+          action: 'update', actor: session.display_name,
+          details: { changed: changeDesc },
         });
       } catch { /* non-fatal */ }
 

@@ -372,7 +372,7 @@ export function buildBpRouter(): Router {
 
       supabase.from('crm_audit_log').insert({
         entity_type: 'bp_card', entity_id: String((card as Row).id),
-        action: 'create', by_name: session.display_name, data: insert,
+        action: 'create', actor: session.display_name, details: insert,
       });
 
       // Notify approvers
@@ -693,7 +693,7 @@ export function buildBpRouter(): Router {
 
       supabase.from('crm_audit_log').insert({
         entity_type: 'bp_card', entity_id: req.params.id,
-        action: `move_${fromStage}_${toStage}`, by_name: session.display_name,
+        action: `move_${fromStage}_${toStage}`, actor: session.display_name,
       });
 
       // Notify author/subject of stage change

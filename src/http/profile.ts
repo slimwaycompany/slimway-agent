@@ -187,7 +187,7 @@ export function buildProfileRouter() {
     }
     await supabase.from('crm_audit_log').insert({
       entity_type: 'app_user_profile', entity_id: session.id, action: 'update',
-      by_name: session.display_name, data: { fields: Object.keys(update), contacts: contacts !== undefined },
+      actor: session.display_name, details: { fields: Object.keys(update), contacts: contacts !== undefined },
     });
     res.json({ ok: true });
   });
@@ -221,7 +221,7 @@ export function buildProfileRouter() {
     if (error) { res.status(500).json({ error: error.message }); return; }
     await supabase.from('crm_audit_log').insert({
       entity_type: 'app_user_profile', entity_id: targetId, action: 'admin_update',
-      by_name: session.display_name, data: update,
+      actor: session.display_name, details: update,
     });
     res.json({ ok: true });
   });
@@ -236,21 +236,29 @@ export function buildProfileRouter() {
       res.status(400).json({ error: 'Допустимые форматы: JPEG, PNG, WebP' }); return;
     }
     const { data: oldUser } = await supabase.from('app_users').select('photo_path').eq('id', session.id).maybeSingle();
-    if (oldUser?.photo_path) {
-      await supabase.storage.from('staff-feed').remove([oldUser.photo_path as string]);
-      urlCache.delete(oldUser.photo_path as string);
+    const oldPath = (oldUser as Record<string,unknown> | null)?.photo_path as string | null;
+    const ext = mimetype === 'image/png' ? 'png' : mimetype === 'image/webp' ? 'webp' : 'jpg';
+    const path = `avatars/${session.id}/${Date.now()}.${ext}`;
+    const { error: uploadErr } = await supabase.storage.from('staff-feed').upload(path, buffer, { contentType: mimetype, upsert: false });
+    if (uploadErr) {
+      const msg = uploadErr.message;
+      const friendly = /bucket/i.test(msg) ? 'Хранилище фото не настроено — обратитесь к администратору'
+        : /size|too large/i.test(msg) ? 'Файл слишком большой (максимум 10 МБ)'
+        : `Не удалось загрузить фото: ${msg}`;
+      res.status(500).json({ error: friendly }); return;
     }
-    const path = `avatars/${session.id}/${Date.now()}.jpg`;
-    const { error: uploadErr } = await supabase.storage.from('staff-feed').upload(path, buffer, { contentType: 'image/jpeg', upsert: false });
-    if (uploadErr) { res.status(500).json({ error: uploadErr.message }); return; }
     const { error } = await supabase.from('app_users').update({ photo_path: path }).eq('id', session.id);
     if (error) { res.status(500).json({ error: error.message }); return; }
+    if (oldPath) {
+      await supabase.storage.from('staff-feed').remove([oldPath]);
+      urlCache.delete(oldPath);
+    }
     // Invalidate shell photo cache when user changes own photo
     shellPhotoCache.delete(session.id);
     const url = await getPhotoUrl(path);
     await supabase.from('crm_audit_log').insert({
       entity_type: 'app_user_profile', entity_id: session.id, action: 'photo_upload',
-      by_name: session.display_name, data: { path },
+      actor: session.display_name, details: { path },
     });
     res.json({ ok: true, photo_url: url });
   });
@@ -268,7 +276,7 @@ export function buildProfileRouter() {
     shellPhotoCache.delete(session.id);
     await supabase.from('crm_audit_log').insert({
       entity_type: 'app_user_profile', entity_id: session.id, action: 'photo_delete',
-      by_name: session.display_name, data: {},
+      actor: session.display_name, details: {},
     });
     res.json({ ok: true });
   });

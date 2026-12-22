@@ -456,7 +456,7 @@ export function buildFinRouter(): Router {
         updated_by: sess.display_name, updated_at: new Date().toISOString(),
       }).select().single();
       if (error) { console.error('[fin/staff post]', error.message); res.status(500).json({ error: 'Ошибка создания' }); return; }
-      await supabase.from('crm_audit_log').insert({ table_name: 'fin_staff', record_id: data.id, action: 'create', changed_by: sess.display_name, changed_at: new Date().toISOString(), new_values: data });
+      await supabase.from('crm_audit_log').insert({ entity_type: 'fin_staff', entity_id: String(data.id), action: 'create', actor: sess.display_name, details: data });
       invalidateStaffCache();
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -478,7 +478,7 @@ export function buildFinRouter(): Router {
       if (b.note       !== undefined) payload.note       = b.note ? String(b.note).trim() || null : null;
       const { data, error } = await supabase.from('fin_staff').update(payload).eq('id', req.params.id).eq('branch_id', BRANCH).select().single();
       if (error) { console.error('[fin/staff put]', error.message); res.status(500).json({ error: 'Ошибка сохранения' }); return; }
-      await supabase.from('crm_audit_log').insert({ table_name: 'fin_staff', record_id: req.params.id, action: 'update', changed_by: sess.display_name, changed_at: new Date().toISOString(), new_values: payload });
+      await supabase.from('crm_audit_log').insert({ entity_type: 'fin_staff', entity_id: req.params.id, action: 'update', actor: sess.display_name, details: payload });
       invalidateStaffCache();
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -494,7 +494,7 @@ export function buildFinRouter(): Router {
       if (req.query.force === '1') {
         const { error } = await supabase.from('fin_staff').delete().eq('id', req.params.id);
         if (error) { res.status(500).json({ error: 'Ошибка удаления' }); return; }
-        await supabase.from('crm_audit_log').insert({ table_name: 'fin_staff', record_id: req.params.id, action: 'delete', changed_by: sess.display_name, changed_at: new Date().toISOString() });
+        await supabase.from('crm_audit_log').insert({ entity_type: 'fin_staff', entity_id: req.params.id, action: 'delete', actor: sess.display_name });
         invalidateStaffCache();
         res.json({ ok: true });
       } else {

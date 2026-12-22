@@ -79,24 +79,34 @@ function weatherCodeToIcon(code: number): { icon: string; description: string } 
 
 async function fetchWeather(): Promise<{ icon: string; temp: number; description: string } | null> {
   const now = Date.now();
-  if (_weatherCache && now - _weatherCache.ts < 30 * 60_000) return _weatherCache.data;
+  if (_weatherCache) {
+    const ttl = _weatherCache.data ? 30 * 60_000 : 2 * 60_000;
+    if (now - _weatherCache.ts < ttl) return _weatherCache.data;
+  }
   try {
     const { data: branch } = await supabase.from('crm_branches')
       .select('lat, lon').eq('id', '00000000-0000-0000-0000-000000000001').maybeSingle();
     const lat = (branch as Record<string, unknown> | null)?.lat as number | null;
     const lon = (branch as Record<string, unknown> | null)?.lon as number | null;
-    if (!lat || !lon) { _weatherCache = { ts: now, data: null }; return null; }
+    if (!lat || !lon) {
+      console.warn('[weather] нет координат филиала');
+      _weatherCache = { ts: now, data: null }; return null;
+    }
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weathercode&timezone=Asia%2FYekaterinburg`;
     const _fetch = (globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<{ ok: boolean; json(): Promise<unknown> }>);
     const resp = await _fetch(url, { signal: AbortSignal.timeout(5000) });
-    if (!resp.ok) { _weatherCache = { ts: now, data: null }; return null; }
+    if (!resp.ok) {
+      console.warn('[weather] сервис вернул', resp.ok);
+      _weatherCache = { ts: now, data: null }; return null;
+    }
     const json = await resp.json() as Record<string, unknown>;
     const current = json.current as Record<string, unknown>;
     const temp = Math.round(current.temperature_2m as number);
     const { icon, description } = weatherCodeToIcon(current.weathercode as number);
     _weatherCache = { ts: now, data: { icon, temp, description } };
     return _weatherCache.data;
-  } catch {
+  } catch (e) {
+    console.warn('[weather] ошибка запроса:', e);
     _weatherCache = { ts: now, data: null };
     return null;
   }
@@ -493,7 +503,7 @@ function buildRouter(): Router {
         }
         else if (code === 'birthdays' && can(session, 'crm.clients')) {
           const { data } = await supabase.from('app_users')
-            .select('id, display_name').eq('is_active', true).is('fired_at', null);
+            .select('id, display_name, birth_date').eq('is_active', true).is('fired_at', null);
           const items = ((data || []) as Record<string, unknown>[])
             .filter(u => u.birth_date && String(u.birth_date).slice(5) === mmdd);
           blocks[code] = { items: items.map(u => ({ id: u.id, name: u.display_name })) };
@@ -501,7 +511,7 @@ function buildRouter(): Router {
         else if (code === 'plans_ending' && can(session, 'crm.clients')) {
           const in7 = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
           const { data } = await supabase.from('crm_client_plans')
-            .select('id, client_id, valid_until, sessions_left, crm_clients(full_name)')
+            .select('id, client_id, valid_until, sessions_left, crm_clients!client_id(full_name)')
             .eq('branch_id', branchId).eq('status', 'active')
             .gte('valid_until', todayStr).lte('valid_until', in7)
             .order('valid_until').limit(10);
@@ -559,8 +569,8 @@ function buildRouter(): Router {
     }
     const branchId = getActiveBranchId(session);
     const [{ data: depts }, { data: setting }] = await Promise.all([
-      supabase.from('app_org_units').select('id, name').eq('branch_id', branchId).eq('kind', 'department').eq('is_archived', false).order('name'),
-      supabase.from('crm_settings').select('value').eq('branch_id', branchId).eq('key', 'important.kinds_by_department').maybeSingle(),
+      supabase.from('app_org_units').select('id, name').eq('kind', 'department').eq('is_archived', false).order('name'),
+      supabase.from('crm_settings').select('value').eq('branch_id', FIRST_BRANCH_ID).eq('key', 'important.kinds_by_department').maybeSingle(),
     ]);
     const config = (setting?.value as Record<string, string[]>) ?? {};
     res.json({ departments: depts || [], config });
@@ -572,7 +582,6 @@ function buildRouter(): Router {
     if (session.role !== 'admin' && !can(session, 'settings.important', 'edit')) {
       res.status(403).json({ error: 'Нет прав' }); return;
     }
-    const branchId = getActiveBranchId(session);
     const body = req.body as Record<string, unknown>;
     if (!body.config || typeof body.config !== 'object') {
       res.status(400).json({ error: 'config обязателен' }); return;
@@ -583,7 +592,7 @@ function buildRouter(): Router {
       if (Array.isArray(v)) config[k] = (v as unknown[]).filter(x => typeof x === 'string' && VALID_KINDS.includes(x as string)) as string[];
     }
     const { error } = await supabase.from('crm_settings')
-      .upsert({ branch_id: branchId, key: 'important.kinds_by_department', value: config }, { onConflict: 'branch_id,key' });
+      .upsert({ branch_id: FIRST_BRANCH_ID, key: 'important.kinds_by_department', value: config }, { onConflict: 'branch_id,key' });
     if (error) { console.error('settings/important/kinds', error); res.status(500).json({ error: 'Ошибка сохранения' }); return; }
     invalidateImportantCache();
     res.json({ ok: true });

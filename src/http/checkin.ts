@@ -349,6 +349,7 @@ export function buildCheckinRouter(): Router {
               user_id: s.id, user_name: s.display_name, shift_date: today,
               started_at: now, status: 'open', role, device_id: String(device.id),
               photo_in_path: photoPath, late_minutes: lateMinutes, ip,
+              branch_id: branchId,
               sheet_synced_start: false, sheet_synced_end: false,
             })
             .select('id').single();

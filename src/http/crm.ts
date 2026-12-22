@@ -17,7 +17,7 @@ import { cacheGet, cacheSet, cacheInvalidate, cacheInvalidatePrefix } from '../l
 import { notify } from '../lib/notify';
 import { skladStockMap } from './sklad';
 import { createZReportCard } from './bp';
-import { createTaskForBooking } from '../core/tasks';
+import { createCard } from '../core/tasks';
 import { invalidateReportSourceCache } from '../lib/reportData';
 import { amountInWords } from '../lib/xlsxTemplate';
 import { renderDoc } from './docs';
@@ -2493,7 +2493,7 @@ export function buildCrmRouter(): Router {
       }
       const { error } = await supabase.from('crm_clients').update(upd).eq('id', req.params.id);
       if (error) { console.error('[anketa] update:', error); res.status(500).json({ error: 'Не удалось сохранить' }); return; }
-      await supabase.from('crm_audit_log').insert({ table_name: 'crm_clients', record_id: req.params.id, action: 'anketa_sign', changed_by: session!.display_name, diff: { signed_at: signedAt } });
+      await supabase.from('crm_audit_log').insert({ entity_type: 'crm_client', entity_id: req.params.id, action: 'anketa_sign', actor: session!.display_name, details: { signed_at: signedAt } });
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -2506,7 +2506,7 @@ export function buildCrmRouter(): Router {
         anketa_signed_at: null, anketa_signed_by: null, anketa_scan_path: null, updated_at: new Date().toISOString(),
       }).eq('id', req.params.id);
       if (error) { console.error('[anketa] clear:', error); res.status(500).json({ error: 'Не удалось снять отметку' }); return; }
-      await supabase.from('crm_audit_log').insert({ table_name: 'crm_clients', record_id: req.params.id, action: 'anketa_unsign', changed_by: session!.display_name, diff: {} });
+      await supabase.from('crm_audit_log').insert({ entity_type: 'crm_client', entity_id: req.params.id, action: 'anketa_unsign', actor: session!.display_name });
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -4175,7 +4175,7 @@ export function buildCrmRouter(): Router {
       }
       const actor = session!.display_name;
       await supabase.from('crm_settings').upsert({ branch_id: branchId, key: 'labels.progress', value: body }, { onConflict: 'branch_id,key' });
-      await supabase.from('crm_audit_log').insert({ branch_id: branchId, table_name: 'crm_settings', record_id: 'labels.progress', action: 'update', actor, new_values: body });
+      await supabase.from('crm_audit_log').insert({ entity_type: 'crm_settings', entity_id: 'labels.progress', action: 'update', actor, details: body });
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -4208,7 +4208,7 @@ export function buildCrmRouter(): Router {
       }
       const actor = session!.display_name;
       await supabase.from('crm_settings').upsert({ branch_id: branchId, key: 'schedule.name_colors', value: b }, { onConflict: 'branch_id,key' });
-      await supabase.from('crm_audit_log').insert({ branch_id: branchId, table_name: 'crm_settings', record_id: 'schedule.name_colors', action: 'update', actor, new_values: b });
+      await supabase.from('crm_audit_log').insert({ entity_type: 'crm_settings', entity_id: 'schedule.name_colors', action: 'update', actor, details: b });
       cacheInvalidate('name-colors');
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -5328,18 +5328,128 @@ export function buildCrmRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
+  interface RescheduleEffectsResult {
+    touch: 'set' | 'no_lead' | 'error';
+    task: 'created' | 'updated' | 'none' | 'error';
+  }
+
+  async function applyRescheduleEffects(opts: {
+    bookingId: string;
+    clientId: string | null;
+    phone?: string | null;
+    origDate: string;
+    newDate: string;
+    newTime?: string | null;
+    clientName?: string | null;
+    withTask: boolean;
+    reason?: string | null;
+    comment?: string | null;
+    session: NonNullable<Awaited<ReturnType<typeof getSessionWithPerms>>>;
+    branchId: string;
+    leadId?: string | null;
+  }): Promise<RescheduleEffectsResult> {
+    const { bookingId, clientId, phone, origDate, newDate, newTime, clientName, withTask, reason, comment, session, branchId, leadId: passedLeadId } = opts;
+    const dateChanged = newDate !== origDate;
+
+    // ── Touch ──────────────────────────────────────────────────────────────────
+    let touch: RescheduleEffectsResult['touch'] = 'no_lead';
+    let foundLeadId: string | null = passedLeadId ?? null;
+    if (dateChanged && !foundLeadId) {
+      try {
+        const { data: failStages } = await supabase.from('crm_funnel_stages').select('id').eq('kind', 'fail');
+        const failIds = ((failStages ?? []) as { id: string }[]).map(s => s.id);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const baseQ = (): any => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          let q: any = supabase.from('crm_leads').select('id').eq('is_archived', false);
+          if (failIds.length) q = q.not('stage_id', 'in', `(${failIds.map((id: string) => `"${id}"`).join(',')})`);
+          return q.order('fb_created_at', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).limit(1);
+        };
+        if (clientId) {
+          const { data: l1 } = await baseQ().eq('client_id', clientId).eq('branch_id', branchId).maybeSingle();
+          foundLeadId = (l1 as { id: string } | null)?.id ?? null;
+          if (!foundLeadId) {
+            const { data: l2 } = await baseQ().eq('client_id', clientId).maybeSingle();
+            foundLeadId = (l2 as { id: string } | null)?.id ?? null;
+          }
+        }
+        if (!foundLeadId && phone) {
+          const digits = phone.replace(/\D/g, '').slice(-10);
+          if (digits.length >= 10) {
+            const { data: l3 } = await baseQ().ilike('phone', `%${digits}`).is('client_id', null).eq('branch_id', branchId).maybeSingle();
+            foundLeadId = (l3 as { id: string } | null)?.id ?? null;
+            if (!foundLeadId) {
+              const { data: l4 } = await baseQ().ilike('phone', `%${digits}`).is('client_id', null).maybeSingle();
+              foundLeadId = (l4 as { id: string } | null)?.id ?? null;
+            }
+          }
+        }
+        if (foundLeadId) {
+          const { error: upErr } = await supabase.from('crm_leads').update({ next_touch_at: newDate }).eq('id', foundLeadId);
+          if (upErr) { console.error('[applyRescheduleEffects] touch update', upErr.message); touch = 'error'; }
+          else { emitLive({ topic: 'funnel' }); touch = 'set'; }
+        }
+      } catch (e) { console.error('[applyRescheduleEffects] touch', e); touch = 'error'; }
+    } else if (!dateChanged) { touch = 'no_lead'; }
+
+    // ── Task ───────────────────────────────────────────────────────────────────
+    let task: RescheduleEffectsResult['task'] = 'none';
+    const fmt = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Yekaterinburg' });
+    const todayUTC5 = fmt.format(new Date());
+    const tomorrowUTC5 = fmt.format(new Date(Date.now() + 86400_000));
+    const needTask = withTask || (dateChanged && newDate !== todayUTC5 && newDate !== tomorrowUTC5);
+    if (needTask) {
+      try {
+        const name = clientName ?? 'Клиент';
+        const timePart = newTime ? newTime.slice(0, 5) : '10:00';
+        const dStr = newDate.slice(8, 10) + '.' + newDate.slice(5, 7);
+        const title = `Перенос: ${name}, ${dStr} ${timePart}`;
+        const descParts = [reason, comment].filter(Boolean);
+        const description = descParts.length ? descParts.join(': ') : null;
+        const dueAt = `${newDate}T10:00:00+05:00`;
+
+        // Find existing open task for this booking
+        const { data: existingTask } = await supabase.from('staff_cards')
+          .select('id')
+          .eq('booking_id', bookingId).eq('source', 'booking_move')
+          .eq('is_done', false).eq('is_archived', false)
+          .limit(1).maybeSingle() as { data: { id: string } | null, error: unknown };
+
+        if (existingTask?.id) {
+          const { error: upErr } = await supabase.from('staff_cards').update({ title, description, due_at: dueAt }).eq('id', existingTask.id);
+          if (upErr) { console.error('[applyRescheduleEffects] task update', upErr.message); task = 'error'; }
+          else { emitLive({ topic: 'tasks' }); task = 'updated'; }
+        } else {
+          const cardId = await createCard({
+            title, description, due_at: dueAt,
+            assignee_ids: [session.id], created_by: session.id,
+            client_id: clientId, booking_id: bookingId, lead_id: foundLeadId,
+            source: 'booking_move', branch_id: branchId,
+          });
+          if (cardId) { emitLive({ topic: 'tasks' }); task = 'created'; }
+          else task = 'error';
+        }
+      } catch (e) { console.error('[applyRescheduleEffects] task', e); task = 'error'; }
+    }
+
+    return { touch, task };
+  }
+
   r.post('/kviz/api/crm/schedule/bookings/:id/move', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!requirePerm(req, res, 'schedule.book', 'edit', session)) return;
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
       const fmt = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Yekaterinburg' });
       const todayUTC5    = fmt.format(new Date());
       const tomorrowUTC5 = fmt.format(new Date(Date.now() + 86400_000));
       let origDate = todayUTC5;
+      let clientIdForEffect: string | null = null;
       if (b.date || b.time) {
         const destDate = String(b.date ?? '');
-        const { data: origBk } = await supabase.from('crm_bookings').select('starts_at').eq('id', req.params.id).single();
+        const { data: origBk } = await supabase.from('crm_bookings').select('starts_at, client_id, phone, crm_clients!client_id(full_name)').eq('id', req.params.id).single();
+        clientIdForEffect = (origBk as Record<string,unknown> | null)?.client_id as string | null;
         origDate = origBk ? String((origBk as Record<string,unknown>).starts_at).slice(0, 10) : todayUTC5;
         const isTodayOrTomorrow = (d: string) => d === todayUTC5 || d === tomorrowUTC5;
         const needsRight = !(isTodayOrTomorrow(destDate || origDate) && isTodayOrTomorrow(origDate));
@@ -5371,10 +5481,24 @@ export function buildCrmRouter(): Router {
         res.status(409).json({ error: translateScheduleRpcError(error.message) }); return;
       }
       await writeAudit('booking', req.params.id, 'move', session.display_name);
-      emitLive({ topic: 'schedule', date: origDate });
       const newDate = String(b.date ?? origDate);
+      let effects: RescheduleEffectsResult = { touch: 'no_lead', task: 'none' };
+      if (b.date) {
+        const { data: bkForEffect } = await supabase.from('crm_bookings')
+          .select('client_id, phone, crm_clients!client_id(full_name)').eq('id', req.params.id).maybeSingle();
+        const bk2 = bkForEffect as Record<string,unknown> | null;
+        const cid = bk2?.client_id as string | null;
+        const ph  = bk2?.phone as string | null;
+        const cname = (bk2?.crm_clients as Record<string,unknown> | null)?.full_name as string | null;
+        effects = await applyRescheduleEffects({
+          bookingId: req.params.id, clientId: cid, phone: ph, clientName: cname,
+          origDate, newDate, newTime: b.time ? String(b.time) : null,
+          withTask: false, branchId, session,
+        });
+      }
+      emitLive({ topic: 'schedule', date: origDate });
       if (newDate !== origDate) emitLive({ topic: 'schedule', date: newDate });
-      res.json(data);
+      res.json({ ...(Array.isArray(data) ? { data } : (data ?? {})), touch: effects.touch, task: effects.task });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -5415,37 +5539,28 @@ export function buildCrmRouter(): Router {
       if (!b.date || !b.time) { res.status(400).json({ error: 'Укажите дату и время' }); return; }
       const fmt = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Yekaterinburg' });
       const origDate = fmt.format(new Date());
-      const { data: origBk } = await supabase.from('crm_bookings').select('starts_at, client_id').eq('id', req.params.id).single();
-      const origDateActual = origBk ? String((origBk as Record<string,unknown>).starts_at).slice(0, 10) : origDate;
-      const clientId = (origBk as Record<string,unknown> | null)?.client_id as string | null;
+      const { data: origBk } = await supabase.from('crm_bookings')
+        .select('starts_at, client_id, phone, crm_clients!client_id(full_name)').eq('id', req.params.id).single();
+      const origBkR = origBk as Record<string,unknown> | null;
+      const origDateActual = origBkR ? String(origBkR.starts_at).slice(0, 10) : origDate;
+      const clientId = origBkR?.client_id as string | null;
+      const phone    = origBkR?.phone as string | null;
+      const clientName = (origBkR?.crm_clients as Record<string,unknown> | null)?.full_name as string | null;
       const { data, error } = await supabase.rpc('crm_booking_move', { p: { booking_id: req.params.id, date: b.date, time: b.time, device_id: b.device_id ?? null } });
       if (error) { res.status(409).json({ error: translateScheduleRpcError(error.message) }); return; }
-      // Set next_touch_at on the client's most recent active lead
-      if (clientId) {
-        const { data: lead } = await supabase.from('crm_leads')
-          .select('id').eq('client_id', clientId).eq('branch_id', branchId)
-          .neq('status', 'lost').order('fb_created_at', { ascending: false }).limit(1).maybeSingle();
-        if (lead) {
-          await supabase.from('crm_leads').update({ next_touch_at: b.date }).eq('id', (lead as Record<string,unknown>).id);
-        }
-      }
       const reason = b.reason ? String(b.reason) : null;
       const comment = b.comment ? String(b.comment) : null;
       const auditDetail = [reason, comment].filter(Boolean).join(': ');
-      // Create kanban task for the rescheduling reason
-      if (reason && clientId) {
-        await createTaskForBooking({
-          booking_id: req.params.id, client_id: clientId,
-          user_id: session.id, due_date: String(b.date),
-          reason, comment: comment ?? undefined,
-        });
-        emitLive({ topic: 'tasks' });
-      }
+      const effects = await applyRescheduleEffects({
+        bookingId: req.params.id, clientId, phone, clientName,
+        origDate: origDateActual, newDate: String(b.date), newTime: String(b.time),
+        withTask: true, reason, comment, branchId, session,
+      });
       await writeAudit('booking', req.params.id, `move_with_task${auditDetail ? ': ' + auditDetail : ''}`, session.display_name);
       emitLive({ topic: 'schedule', date: origDateActual });
       const newDate = String(b.date);
       if (newDate !== origDateActual) emitLive({ topic: 'schedule', date: newDate });
-      res.json(data);
+      res.json({ ...(Array.isArray(data) ? { data } : (data ?? {})), touch: effects.touch, task: effects.task });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

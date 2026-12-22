@@ -14,7 +14,7 @@ function esc(s: string): string {
 function normalizeQ(raw: string): { q: string; phone: string | null } {
   const q = raw.trim().replace(/ё/g, 'е').replace(/\s+/g, ' ');
   const digits = q.replace(/\D/g, '');
-  const phone = digits.length >= 7 ? digits.slice(-10) : null;
+  const phone = digits.length >= 4 ? digits.slice(-10) : null;
   return { q, phone };
 }
 
@@ -52,7 +52,7 @@ async function searchClients(session: Session, q: string, phone: string | null, 
   const activeBranchId   = getActiveBranchId(session);
 
   let query = supabase.from('crm_clients')
-    .select('id,full_name,phone,iin,branch_id,crm_client_plans(plan_name,status)')
+    .select('id,full_name,phone,iin,branch_id,crm_client_plans!client_id(name,status)')
     .eq('is_deleted', false)
     .limit(limit);
 
@@ -71,7 +71,9 @@ async function searchClients(session: Session, q: string, phone: string | null, 
   } else if (hasIin && /^\d{12}$/.test(q)) {
     query = query.ilike('iin', `%${esc(q)}%`);
   } else {
-    query = query.ilike('full_name', `%${esc(q)}%`);
+    for (const word of q.split(' ').filter(Boolean)) {
+      query = query.ilike('full_name', `%${esc(word)}%`);
+    }
   }
 
   const { data } = await query;
@@ -80,9 +82,9 @@ async function searchClients(session: Session, q: string, phone: string | null, 
   return data.map((r: Record<string, unknown>) => {
     const phone = r.phone as string | null;
     const displayPhone = hasPhone ? (phone ?? '') : (phone ? phone.slice(-2).padStart(phone.length, '*').replace(/\*/g, '').padStart(0, '') + `***-**-${phone.slice(-2)}` : '');
-    const plans = (r.crm_client_plans as { plan_name: string; status: string }[] | null) ?? [];
+    const plans = (r.crm_client_plans as { name: string; status: string }[] | null) ?? [];
     const activePlan = plans.find(p => p.status === 'active');
-    const sub = [displayPhone || null, activePlan?.plan_name ?? null].filter(Boolean).join(' · ');
+    const sub = [displayPhone || null, activePlan?.name ?? null].filter(Boolean).join(' · ');
     return {
       id: String(r.id),
       title: String(r.full_name ?? ''),
@@ -98,49 +100,46 @@ async function searchLeads(session: Session, q: string, phone: string | null, li
   if (!hasView) return [];
 
   const seeAll = isAdmin || !!(session.perms?.['funnel.leads']?.see_all);
-  const hasLost = isAdmin || can(session, 'funnel.lost', 'view');
 
   let query = supabase.from('crm_leads')
-    .select('id,name,phone,source,stage,responsible_name,status')
+    .select('id,name,surname,phone,manager_user_id')
     .eq('is_archived', false)
     .limit(limit);
 
-  if (!seeAll) query = query.eq('responsible_id', session.id);
+  if (!seeAll) query = query.eq('manager_user_id', session.id);
 
   if (phone) {
     query = query.ilike('phone', `%${phone}`);
   } else {
-    const eq = esc(q);
-    query = query.or(`name.ilike.%${eq}%,source.ilike.%${eq}%`);
+    for (const word of q.split(' ').filter(Boolean)) {
+      const eq = esc(word);
+      query = (query as ReturnType<typeof query.or>).or(`name.ilike.%${eq}%,surname.ilike.%${eq}%`);
+    }
   }
 
   const { data } = await query;
   if (!data?.length) return [];
 
-  return (data as Record<string, unknown>[])
-    .filter((r) => hasLost || r.status !== 'lost')
-    .map((r) => ({
-      id: String(r.id),
-      title: String(r.name ?? ''),
-      subtitle: [r.stage, r.responsible_name].filter(Boolean).join(' · ') || undefined,
-      open: { kind: 'lead', id: String(r.id) },
-    }));
+  return (data as Record<string, unknown>[]).map((r) => ({
+    id: String(r.id),
+    title: [r.name, r.surname].filter(Boolean).join(' ') || String(r.id),
+    open: { kind: 'lead', id: String(r.id) },
+  }));
 }
 
 async function searchStaff(session: Session, q: string, limit: number) {
   // Visible to all authenticated users per ТЗ 171 (staff.profile_view right, or fallback to all)
   const qe = esc(q);
   const { data } = await supabase.from('app_users')
-    .select('id,display_name,full_name,position,login')
+    .select('id,display_name,full_name,login')
     .eq('is_active', true)
     .is('fired_at', null)
-    .or(`display_name.ilike.%${qe}%,full_name.ilike.%${qe}%,position.ilike.%${qe}%,login.ilike.%${qe}%`)
+    .or(`display_name.ilike.%${qe}%,full_name.ilike.%${qe}%,login.ilike.%${qe}%`)
     .limit(limit);
   if (!data?.length) return [];
   return (data as Record<string, unknown>[]).map((r) => ({
     id: String(r.id),
     title: String(r.display_name ?? r.full_name ?? r.login ?? ''),
-    subtitle: r.position ? String(r.position) : undefined,
     open: { kind: 'staff', id: String(r.id) },
   }));
 }
@@ -176,14 +175,14 @@ async function searchDocs(session: Session, q: string, limit: number) {
   // Sales
   if (isAdmin || can(session, 'reports.sales', 'view') || can(session, 'clients.sales', 'view')) {
     const { data } = await supabase.from('crm_sales')
-      .select('id,number,client_name,paid_at,total,branch_id')
+      .select('id,number,paid_at,total,branch_id,crm_clients!client_id(full_name)')
       .eq('number', numInt)
-      .is('is_deleted', null)
       .limit(limit);
     if (data?.length) {
       for (const r of data as Record<string, unknown>[]) {
+        const clientName = (r.crm_clients as Record<string,unknown> | null)?.full_name as string | null;
         const sub = [r.paid_at ? String(r.paid_at).slice(0, 10) : null, r.total ? `${Number(r.total).toLocaleString('ru')} ₸` : null].filter(Boolean).join(' · ');
-        results.push({ id: String(r.id), title: `Продажа №${r.number}`, subtitle: (r.client_name ? String(r.client_name) + (sub ? ' · ' + sub : '') : sub) || undefined, open: { kind: 'sale', id: String(r.id) } });
+        results.push({ id: String(r.id), title: `Продажа №${r.number}`, subtitle: (clientName ? clientName + (sub ? ' · ' + sub : '') : sub) || undefined, open: { kind: 'sale', id: String(r.id) } });
       }
     }
   }

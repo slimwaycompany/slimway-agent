@@ -21,10 +21,10 @@ function addDays(iso: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-function audit(branchId: string, action: string, userId: string, by: string, details: unknown) {
+function audit(_branchId: string, action: string, userId: string, by: string, details: unknown) {
   supabase.from('crm_audit_log').insert({
-    branch_id: branchId, entity: 'staff_schedule', entity_id: userId,
-    action, changed_by: by, details,
+    entity_type: 'staff_schedule', entity_id: userId,
+    action, actor: by, details,
   }).then(null, () => {});
 }
 

@@ -407,14 +407,19 @@ html[data-theme="dark"],html[data-theme="dark"] body{background:var(--bg);color:
 /* Idle screen overlay */
 #idle-screen{position:fixed;inset:0;z-index:10100;display:none;flex-direction:column;
   align-items:center;justify-content:center;gap:14px;cursor:pointer;
-  background:linear-gradient(135deg,var(--primary-soft) 0%,var(--bg) 50%,var(--accent-soft) 100%);
+  background:linear-gradient(135deg,rgba(2,189,182,.28) 0%,#f8fafc 50%,rgba(38,60,217,.22) 100%);
   background-size:400% 400%;animation:idle-grad 25s ease infinite}
+[data-theme=dark] #idle-screen{
+  background:linear-gradient(135deg,var(--primary-soft) 0%,var(--bg) 50%,var(--accent-soft) 100%);
+  background-size:400% 400%}
+#idle-screen::before{content:'';position:absolute;inset:0;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);z-index:0}
 #idle-screen.active{display:flex}
 @keyframes idle-grad{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
-@media(prefers-reduced-motion:reduce){#idle-screen{animation:none}}
-#idle-logo{width:220px;max-width:60vw;opacity:.85}
-#idle-tagline{font-size:19px;font-weight:600;color:var(--text-2);letter-spacing:.02em;
-  filter:blur(0.15px);opacity:.8;font-family:'Manrope',system-ui,sans-serif}
+@media(prefers-reduced-motion:reduce){#idle-screen,#idle-screen.active{animation:none}}
+#idle-logo{width:220px;max-width:60vw;opacity:.85;position:relative;z-index:1}
+#idle-tagline{font-size:21px;font-weight:600;color:var(--text-2);letter-spacing:.02em;
+  opacity:.85;font-family:'Manrope',system-ui,sans-serif;position:relative;z-index:1;
+  max-width:90vw;text-align:center}
 
 /* Collapsed tabs */
 .tab-collapse-btn{color:var(--text-2);padding:7px 8px!important;flex-shrink:0;opacity:.7}
@@ -619,7 +624,7 @@ html[data-theme="dark"] #srch-field{background:rgba(255,255,255,.08)}
       </div>
     </div>
     <div class="ua-wrap" id="ua-wrap">
-      <button class="ua-btn" id="ua-btn" aria-label="Меню пользователя"><!--INITIAL--></button>
+      <button class="ua-btn" id="ua-btn" aria-label="Меню пользователя" data-initial="<!--UA_INITIAL-->"><!--INITIAL--></button>
       <div class="ua-menu" id="ua-menu">
         <div class="ua-menu-name"><!--DNAME--></div>
         <div id="ua-branch"></div>
@@ -1086,6 +1091,7 @@ export function mountShellRoutes(app: Application): void {
     const html = SHELL_HTML
       .replace('<!--SHELL_THEME-->', themeAttr)
       .replace('<!--META_COLOR-->', metaColor)
+      .replace('<!--UA_INITIAL-->', initial)
       .replace('<!--INITIAL-->', uaBtnInner)
       .replace('<!--DNAME-->', uaMenuName)
       .replace('<!--REPORTS_TAB_BTN-->', `<button class="tab-btn" id="tab-btn-reports">${ICONS.reports}<span class="tab-label"> Отчёты</span></button>`)

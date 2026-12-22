@@ -5,6 +5,7 @@ import { getSessionWithPerms, requireAuth, can } from './auth';
 import { almatyNow } from '../core/almatyNow';
 import { emitLive } from '../core/liveBus';
 import { notify } from '../lib/notify';
+import { onlineIds } from '../core/presence';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
@@ -849,17 +850,21 @@ export function mountFeedRoutes(app: Application): void {
     const todayStart = new Date(`${yyyy}-${mm}-${dd}T00:00:00+05:00`).toISOString();
     const todayEnd   = new Date(`${yyyy}-${mm}-${dd}T23:59:59+05:00`).toISOString();
 
+    const activeBranchId = (session as unknown as Record<string, unknown>).active_branch_id as string | null
+      || (session as unknown as Record<string, unknown>).branch_id as string | null
+      || '00000000-0000-0000-0000-000000000001';
+
     // On shift
     let onShift: { working: number; finished: number; people: { id: string; name: string }[] } = { working: 0, finished: 0, people: [] };
     try {
       const { data: shifts } = await supabase.from('staff_shifts')
-        .select('id, user_id, display_name, status, started_at')
-        .eq('branch_id', '00000000-0000-0000-0000-000000000001')
+        .select('id, user_id, user_name, status, started_at')
+        .or(`branch_id.eq.${activeBranchId},branch_id.is.null`)
         .gte('started_at', todayStart);
       const working: { id: string; name: string }[] = [];
       let finished = 0;
       for (const s of (shifts || []) as Row[]) {
-        if ((s as Row).status === 'open') working.push({ id: (s as Row).user_id as string, name: (s as Row).display_name as string });
+        if ((s as Row).status === 'open') working.push({ id: (s as Row).user_id as string, name: (s as Row).user_name as string });
         else finished++;
       }
       onShift = { working: working.length, finished, people: working };
@@ -889,7 +894,8 @@ export function mountFeedRoutes(app: Application): void {
         if (approveProcesses.length) {
           const { count } = await supabase.from('bp_cards')
             .select('id', { count: 'exact', head: true })
-            .in('process_key', approveProcesses)
+            .in('process', approveProcesses)
+            .eq('is_archived', false)
             .not('stage', 'in', '(success,rejected)')
             .is('decided_at', null);
           waiting = count || 0;
@@ -932,8 +938,25 @@ export function mountFeedRoutes(app: Application): void {
       })).filter(p => p.score > 0).sort((a, b) => b.score - a.score).slice(0, 3);
     }
 
+    // Online users with names and photos
+    const onlineUserIds = onlineIds();
+    let onlineUsers: { id: string; name: string; photo_url: string | null }[] = [];
+    if (onlineUserIds.length > 0) {
+      const { data: oUsers } = await supabase.from('app_users')
+        .select('id, display_name, photo_path').in('id', onlineUserIds).eq('is_active', true);
+      if (oUsers) {
+        const { getPhotoUrl } = await import('./profile') as typeof import('./profile');
+        onlineUsers = await Promise.all((oUsers as Row[]).map(async u => ({
+          id: u.id as string,
+          name: u.display_name as string || '',
+          photo_url: u.photo_path ? await getPhotoUrl(u.photo_path as string) : null,
+        })));
+      }
+    }
+
     const result = {
       on_shift: onShift,
+      online: { count: onlineUserIds.length, people: onlineUsers },
       events: events || [],
       bp,
       tasks: { doing: 0, helping: 0, assigned: 0, watching: 0, stub: true },

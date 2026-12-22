@@ -776,9 +776,9 @@ export function buildChatsRouter(): Router {
       }).eq('id', req.params.id);
 
       await supabase.from('crm_audit_log').insert({
-        branch_id: BRANCH_ID, entity_type: 'chat', entity_id: req.params.id,
+        entity_type: 'chat', entity_id: req.params.id,
         action: client_id ? 'link_client' : 'unlink_client',
-        actor: session!.display_name, meta: { client_id },
+        actor: session!.display_name, details: { client_id },
       });
       emitLive({ topic: 'chats', action: 'update' });
       res.json({ ok: true });
@@ -1078,8 +1078,8 @@ export function buildChatsRouter(): Router {
       if (error) { res.status(500).json({ error: error.message }); return; }
 
       await supabase.from('crm_audit_log').insert({
-        branch_id: BRANCH_ID, entity_type: 'aggregator_settings', entity_id: BRANCH_ID,
-        action: 'update', actor: session!.display_name, meta: upd,
+        entity_type: 'aggregator_settings', entity_id: BRANCH_ID,
+        action: 'update', actor: session!.display_name, details: upd,
       });
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }

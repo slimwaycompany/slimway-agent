@@ -144,6 +144,11 @@ export default function App() {
   }, []);
 
 
+  // Signal shell that this iframe is ready to receive sw-open messages
+  useEffect(() => {
+    try { window.parent.postMessage({ type: 'sw-ready' }, '*'); } catch {}
+  }, []);
+
   // Listen for theme change or tab-home navigation from parent shell
   const navigate = useNavigate();
   const [homeNonce, setHomeNonce] = useState(0);

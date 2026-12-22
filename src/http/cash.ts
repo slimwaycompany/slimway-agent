@@ -310,7 +310,7 @@ export function buildCashRouter(): Router {
       }
       await supabase.from('crm_audit_log').insert({
         entity_type: 'crm_sale', entity_id: String(sale.id), action: 'cashier_change',
-        by_name: session.display_name, data: { from: sale.cashier, to: cashier, fitbase_order_id: sale.fitbase_order_id },
+        actor: session.display_name, details: { from: sale.cashier, to: cashier, fitbase_order_id: sale.fitbase_order_id },
       });
       res.json({ ok: true, cashier });
     } catch (e) {

@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import { supabase } from '../db/supabase';
 import { getSessionWithPerms, can, scopeOfAction, isV3User } from './auth';
 import { almatyNow } from '../core/almatyNow';
-import { getActiveBranchId } from '../core/branch';
+import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
 
 // 15s per-user cache
 const _cache = new Map<string, { ts: number; data: unknown }>();
@@ -56,12 +56,12 @@ export function buildImportantRouter(): Router {
     let kindsByDept: Record<string, ImpKind[]> = DEFAULT_KINDS_BY_DEPT;
     try {
       const { data: setting } = await supabase.from('crm_settings')
-        .select('value').eq('branch_id', branchId).eq('key', 'important.kinds_by_department').maybeSingle();
+        .select('value').eq('branch_id', FIRST_BRANCH_ID).eq('key', 'important.kinds_by_department').maybeSingle();
       if (setting?.value) kindsByDept = setting.value as Record<string, ImpKind[]>;
     } catch {}
 
     // Determine which kinds this user can see based on their departments
-    const userDeptIds: string[] = ((session as unknown as Record<string, unknown>).unit_ids as string[]) || [];
+    const userDeptIds: string[] = ((session as unknown as Record<string, unknown>).units as Array<{ id: string }> | null)?.map(u => u.id) ?? [];
     let enabledKinds: ImpKind[];
     if (session.role === 'admin' || userDeptIds.length === 0) {
       // Admin or no-dept: use defaults + any configured

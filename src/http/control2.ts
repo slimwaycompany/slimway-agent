@@ -67,10 +67,10 @@ export function buildControl2Router(): Router {
       if (!result.ok) { res.status(400).json({ error: result.error }); return; }
 
       await supabase.from('crm_audit_log').insert({
-        entity: 'control_line_versions',
+        entity_type: 'control_line_versions',
         action: 'create',
         actor: session.display_name,
-        note: `role=${role} effective_from=${effective_from}`,
+        details: { role, effective_from },
       });
 
       res.json({ ok: true, id: result.id });
@@ -173,11 +173,11 @@ export function buildControl2Router(): Router {
       if (error) { res.status(500).json({ error: error.message }); return; }
 
       await supabase.from('crm_audit_log').insert({
-        entity: 'control_violations',
+        entity_type: 'control_violations',
         entity_id: id,
         action: 'waive',
         actor: session.display_name,
-        note: reason.trim(),
+        details: { reason: reason.trim() },
       });
 
       res.json({ ok: true });
@@ -219,11 +219,11 @@ export function buildControl2Router(): Router {
       }).eq('id', id);
 
       await supabase.from('crm_audit_log').insert({
-        entity: 'control_violations',
+        entity_type: 'control_violations',
         entity_id: id,
         action: 'dispute',
         actor: session.display_name,
-        note: text.trim(),
+        details: { text: text.trim() },
       });
 
       res.json({ ok: true });
@@ -251,7 +251,7 @@ export function buildControl2Router(): Router {
       }).eq('id', id).eq('branch_id', BRANCH_ID);
 
       await supabase.from('crm_audit_log').insert({
-        entity: 'control_violations',
+        entity_type: 'control_violations',
         entity_id: id,
         action: `dispute_resolve_${decision}`,
         actor: session.display_name,
@@ -312,11 +312,11 @@ export function buildControl2Router(): Router {
       if (error) { res.status(500).json({ error: error.message }); return; }
 
       await supabase.from('crm_audit_log').insert({
-        entity: 'control_manual_reviews',
+        entity_type: 'control_manual_reviews',
         entity_id: id,
         action: `review_${result}`,
         actor: session.display_name,
-        note: comment?.trim() ?? null,
+        details: { comment: comment?.trim() ?? null },
       });
 
       res.json({ ok: true });

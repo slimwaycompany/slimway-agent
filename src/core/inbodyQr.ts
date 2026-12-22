@@ -1,6 +1,6 @@
 // Minimal server-side InBody QR meta parser (height, age, gender)
 // Mirrors the parsing logic from kviz/client/src/utils/inbody.ts
-export interface IBQrMeta { height_cm: number; age: number; gender: 'male' | 'female' }
+export interface IBQrMeta { height_cm: number; age: number; gender: 'male' | 'female'; inbody_score: number | null }
 
 export function parseInBodyMeta(raw: string): IBQrMeta | null {
   try {
@@ -16,6 +16,8 @@ export function parseInBodyMeta(raw: string): IBQrMeta | null {
     const gender: 'male' | 'female' = data[8] === 'M' ? 'male' : 'female';
     if (!height_cm || height_cm < 100 || height_cm > 250) return null;
     if (!age || age < 5 || age > 120) return null;
-    return { height_cm, age, gender };
+    const scoreRaw = parseInt(data.slice(112, 115), 10);
+    const inbody_score = (scoreRaw >= 1 && scoreRaw <= 150) ? scoreRaw : null;
+    return { height_cm, age, gender, inbody_score };
   } catch { return null; }
 }

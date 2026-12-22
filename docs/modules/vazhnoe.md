@@ -46,6 +46,12 @@
 ## Сделано
 <!-- новые записи сверху -->
 
+### 22.12.2026 · task 179 · Важное: настройки по сети (FIRST_BRANCH_ID)
+
+**`src/http/important.ts`:** `GET /kviz/api/important/kinds` и его PUT теперь читают/пишут `crm_settings` по `FIRST_BRANCH_ID` (не по активному филиалу пользователя) — настройка «Важного» сетевая.
+
+**`src/http/kviz.ts`:** аналогичный фикс для `GET/PUT /kviz/api/settings/important/kinds`. Погода: TTL 30 мин при успехе и 2 мин при ошибке (было всегда 30 мин).
+
 ### 19.12.2026 · task 169 · Важное по отделам, сводка с блоками, очистка и история уведомлений
 
 - **Фикс 500 префов** (`src/http/kviz.ts`): `prefsTableError()` возвращает 503 при отсутствии `app_user_prefs`; GET/PUT `prefs/sounds` и `prefs/summary` используют явную проверку `{data,error}` без try/catch.
@@ -73,6 +79,11 @@
 - …
 
 ## Следующее
+- **22.12.2026 — список Сергея (24 пункта), записано, ТЗ не собирать до «собирай».** План: `docs/plan-2026-12-22-tz.md`.
+  - Ответы 22.12: «нет приёма смены» через час после открытия филиала, «касса не закрыта» через час после закрытия; звуки: отделам запрещать и отключение, и громкость ниже минимума (ТЗ 183).
+  - п.1 сводка: блоки «касса не закрыта (Z)», «нет приёма смены», «расхождения по кассе» по филиалам; погода пуста, вероятно, из-за пустых lat/lon; birthdays не выбирает birth_date → ТЗ 183, баги → 179.
+  - п.2 звуки: playSound вызывается только для summary_open; нужны вызовы по событиям, варианты, громкость, проверка, запреты по отделам → ТЗ 183.
+  - п.3 баг: список отделов фильтруется по branch_id активного филиала (у отделов пусто); important.ts читает session.unit_ids вместо session.units[].id → ТЗ 179.
 - **SQL-169 (Сергей выполняет вручную):**
   1. `ALTER TABLE app_notifications ADD COLUMN IF NOT EXISTS cleared_at timestamptz;`
   2. `CREATE TABLE IF NOT EXISTS app_user_prefs (user_id uuid PRIMARY KEY REFERENCES app_users(id), sounds jsonb DEFAULT '{}', summary jsonb DEFAULT '{}', updated_at timestamptz DEFAULT now());`

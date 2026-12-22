@@ -1,6 +1,5 @@
 import { supabase } from '../db/supabase';
 import { onlineIds } from './presence';
-import { FIRST_BRANCH_ID } from './branch';
 import type { Request, Response, NextFunction } from 'express';
 
 // ── Path normalization ──────────────────────────────────────────────────────
@@ -125,22 +124,20 @@ async function flushWindow() {
 
   try {
     await supabase.from('app_metrics_5m').insert({
-      ts: new Date(windowStart).toISOString(),
-      duration_sec: Math.round(durationSec),
-      req_count: reqCount, rps, p50: Math.round(p50), p95: Math.round(p95), p99: Math.round(p99),
-      count_4xx: count4xx, count_5xx: count5xx,
-      mem_rss_mb: maxRss, mem_heap_mb: maxHeap, cpu_pct: maxCpu,
-      el_lag_ms: elLag,
+      bucket_at: new Date(windowStart).toISOString(),
+      req_count: reqCount, rps, p50_ms: Math.round(p50), p95_ms: Math.round(p95), p99_ms: Math.round(p99),
+      err_4xx: count4xx, err_5xx: count5xx,
+      rss_mb: maxRss, heap_mb: maxHeap, cpu_pct: maxCpu,
+      loop_lag_ms: elLag,
       online_users: online,
-      slow_routes: slowRoutes,
-      branch_id: FIRST_BRANCH_ID,
+      top_routes: slowRoutes,
     });
   } catch (e) { console.warn('[monitor] metrics insert:', e); }
 
   if (slowBuf.length) {
     try {
       await supabase.from('app_api_slow').insert(
-        slowBuf.map(s => ({ route: s.route, method: s.method, ms: s.ms, user_id: s.user_id, branch_id: FIRST_BRANCH_ID }))
+        slowBuf.map(s => ({ route: s.route, method: s.method, ms: s.ms, user_id: s.user_id }))
       );
     } catch (e) { console.warn('[monitor] slow insert:', e); }
   }
@@ -148,7 +145,7 @@ async function flushWindow() {
   if (errBuf.length) {
     try {
       await supabase.from('app_api_errors').insert(
-        errBuf.map(e => ({ route: e.route, method: e.method, status: e.status, ms: e.ms, user_id: e.user_id, text: e.text, branch_id: FIRST_BRANCH_ID }))
+        errBuf.map(e => ({ route: e.route, method: e.method, status: e.status, ms: e.ms, user_id: e.user_id, message: e.text }))
       );
     } catch (e) { console.warn('[monitor] err insert:', e); }
   }
@@ -168,27 +165,27 @@ async function checkAlerts(p95: number, fivexx: number, rss: number, durSec: num
   if (p95 > threshold) {
     consecutiveHighP95++;
     if (consecutiveHighP95 >= 2) {
-      await doSendAlert('p95', `p95 = ${p95} мс (порог ${threshold} мс)`,
+      await doSendAlert('p95', p95, threshold, `p95 = ${p95} мс (порог ${threshold} мс)`,
         `p95 latency выше порога ${threshold} мс два окна подряд. Последнее: ${p95} мс.`);
     }
   } else { consecutiveHighP95 = 0; }
 
-  if (fivexx >= 10) await doSendAlert('5xx', `5xx ошибок: ${fivexx} за окно`,
+  if (fivexx >= 10) await doSendAlert('errors_5xx', fivexx, 10, `5xx ошибок: ${fivexx} за окно`,
     `За ${Math.round(durSec / 60)} мин: ${fivexx} ошибок 5xx.`);
 
-  if (rss > 450) await doSendAlert('rss', `Память RSS = ${rss} МБ`,
+  if (rss > 450) await doSendAlert('memory', rss, 450, `Память RSS = ${rss} МБ`,
     `RSS процесса ${rss} МБ (порог 450 МБ). Возможна утечка памяти.`);
 
-  if (dbErrStreak >= 3) await doSendAlert('db', `3 ошибки базы данных подряд`,
+  if (dbErrStreak >= 3) await doSendAlert('db_down', dbErrStreak, 3, `3 ошибки базы данных подряд`,
     `Supabase недоступен (3 ошибки подряд). Проверьте статус базы.`);
 }
 
-async function doSendAlert(kind: string, subject: string, body: string) {
+async function doSendAlert(kind: string, value: number, threshold: number, subject: string, body: string) {
   const now = Date.now();
   if ((alertLastSent[kind] ?? 0) + ALERT_COOLDOWN > now) return;
   alertLastSent[kind] = now;
 
-  try { await supabase.from('app_monitor_alerts').insert({ kind, subject, body: body.substring(0, 2000), branch_id: FIRST_BRANCH_ID }); } catch {}
+  try { await supabase.from('app_monitor_alerts').insert({ kind, value, threshold, channel: 'email', sent_at: new Date().toISOString() }); } catch {}
 
   if (!process.env.ALERT_EMAIL) { console.warn(`[monitor alert] ${kind}: ${subject}`); return; }
   try {
@@ -222,7 +219,7 @@ async function hourlyCleanup() {
     () => supabase.from('app_api_errors').delete().lt('created_at', cut30d),
     () => supabase.from('app_api_slow').delete().lt('created_at', cut30d),
     () => supabase.from('app_client_perf').delete().lt('created_at', cut30d),
-    () => supabase.from('app_metrics_5m').delete().lt('ts', cut90d),
+    () => supabase.from('app_metrics_5m').delete().lt('bucket_at', cut90d),
   ];
   for (const t of tasks) { try { await t(); } catch (e) { console.warn('[monitor cleanup]', e); } }
 }

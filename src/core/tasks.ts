@@ -10,6 +10,7 @@ export interface CreateCardOpts {
   label_ids?: string[];
   due_at?: string | null;
   client_id?: string | null;
+  booking_id?: string | null;
   lead_id?: string | null;
   description?: string | null;
   source?: 'manual' | 'booking_move' | 'automation' | 'legacy_task' | 'process' | 'feed';
@@ -45,7 +46,7 @@ export async function createCard(opts: CreateCardOpts): Promise<string | null> {
     sort, created_by: opts.created_by,
     assignee_ids: opts.assignee_ids ?? [], watcher_ids: opts.watcher_ids ?? [],
     label_ids: opts.label_ids ?? [], due_at: opts.due_at ?? null,
-    client_id: opts.client_id ?? null, lead_id: opts.lead_id ?? null,
+    client_id: opts.client_id ?? null, booking_id: opts.booking_id ?? null, lead_id: opts.lead_id ?? null,
     source: opts.source ?? 'manual', branch_id: opts.branch_id ?? FIRST_BRANCH_ID,
   }).select('id').single();
   if (error || !data) return null;

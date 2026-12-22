@@ -528,11 +528,60 @@
     }
   });
 
+  // ── openEntity: open a tab and send sw-open to its iframe ───────────────────
+  var _swOpenQueues = {}; // tabName → [{kind,id}]
+  var KIND_TAB = { client: 'clients', lead: 'funnel', sale: 'cashier', task: 'tasks', bp: 'bp' };
+
+  function openEntity(kind, id) {
+    var tabName = KIND_TAB[kind] || kind;
+    if (!canTab(tabName)) return;
+    showTab(tabName);
+    var frameId = tabName + '-iframe';
+    var fr = $(frameId);
+    if (!fr) {
+      var home = TAB_HOME[tabName] || ('/kviz/crm/' + tabName);
+      lazyIframe(tabName + '-pane', frameId, home);
+    }
+    // Queue until sw-ready, then flush
+    if (!_swOpenQueues[tabName]) _swOpenQueues[tabName] = [];
+    _swOpenQueues[tabName].push({ kind: kind, id: id });
+    // If frame already loaded try to send immediately (ready came before)
+    var f = $(frameId);
+    if (f && f.dataset.swReady === '1') {
+      var q = _swOpenQueues[tabName]; _swOpenQueues[tabName] = [];
+      for (var qi = 0; qi < q.length; qi++) {
+        try { f.contentWindow.postMessage({ type: 'sw-open', kind: q[qi].kind, id: q[qi].id }, origin); } catch (e) {}
+      }
+    }
+  }
+  window.openEntity = openEntity;
+
   // ── postMessage from iframes ────────────────────────────────────────────────
   window.addEventListener('message', function (e) {
     if (e.origin !== origin) return;
     var d = e.data;
     if (!d || !d.type) return;
+
+    if (d.type === 'sw-ready') {
+      // Find which iframe sent this
+      var frames = document.querySelectorAll('iframe.frame');
+      for (var rfi = 0; rfi < frames.length; rfi++) {
+        try {
+          if (frames[rfi].contentWindow === e.source) {
+            frames[rfi].dataset.swReady = '1';
+            var tabId = frames[rfi].id.replace('-iframe', '');
+            var q = _swOpenQueues[tabId];
+            if (q && q.length) {
+              _swOpenQueues[tabId] = [];
+              for (var qi = 0; qi < q.length; qi++) {
+                try { frames[rfi].contentWindow.postMessage({ type: 'sw-open', kind: q[qi].kind, id: q[qi].id }, origin); } catch (ee) {}
+              }
+            }
+            break;
+          }
+        } catch (e2) {}
+      }
+    }
 
     if (d.type === 'agent:alerts') {
       agentAlertCount = typeof d.count === 'number' ? d.count : agentAlertCount;
@@ -542,6 +591,18 @@
     if (d.type === 'manager:overdue') {
       managerOverdueCount = typeof d.count === 'number' ? d.count : managerOverdueCount;
       updateBadges();
+    }
+    if (d.type === 'sw-photo-update') {
+      var uaBtnEl = $('ua-btn');
+      if (uaBtnEl) {
+        if (d.photo_url) {
+          uaBtnEl.innerHTML = '<img src="' + d.photo_url + '" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%">';
+        } else {
+          // Restore initials (keep existing text if img was there)
+          var initText = uaBtnEl.getAttribute('data-initial') || '?';
+          uaBtnEl.innerHTML = initText;
+        }
+      }
     }
     if (d.type === 'kviz:title') {
       var lbl = $('kviz-tab-text');
@@ -585,11 +646,8 @@
       }
     }
     if (d.type === 'open-clients') {
-      showTab('clients');
-      if (d.path) {
-        var fc = $('clients-iframe');
-        if (fc) fc.src = d.path;
-      }
+      if (d.client_id) { openEntity('client', d.client_id); }
+      else { showTab('clients'); }
     }
     if (d.type === 'open-funnel') {
       var fp2 = $('funnel-pane');
@@ -1045,32 +1103,46 @@
     }(allFrames[fi]));
   }
 
-  // ── "Мой профиль" ────────────────────────────────────────────────────────────
+  // ── "Мой профиль" — открывается поверх текущей вкладки ─────────────────────
   var uaMyProfile = $('ua-my-profile');
   if (uaMyProfile) {
     uaMyProfile.onclick = function () {
       if (uaMenu) uaMenu.classList.remove('open');
       var uid = window.SW_USER_ID || '';
       if (!uid) return;
-      var dest = '/crm/profile/' + uid;
-      // navigate the active kviz iframe to the profile page
-      var allF = document.querySelectorAll('iframe.pane-frame');
-      for (var fi2 = 0; fi2 < allF.length; fi2++) {
-        var f2 = allF[fi2];
-        if (f2.style && f2.style.display !== 'none') {
-          try { f2.contentWindow.postMessage({ type: 'sw-navigate', path: dest }, origin); } catch (e) {}
-          return;
-        }
-      }
-      // fallback: open settings tab and navigate there
-      showTab('settings');
-      var sf = $('settings-iframe');
-      if (sf && sf.contentWindow) {
-        setTimeout(function () {
-          try { sf.contentWindow.postMessage({ type: 'sw-navigate', path: dest }, origin); } catch (e) {}
-        }, 300);
-      }
+      openProfileOverlay('/kviz/crm/profile/' + uid);
     };
+  }
+
+  function openProfileOverlay(url) {
+    var existing = document.getElementById('profile-overlay');
+    if (existing) { document.body.removeChild(existing); }
+    var ov = document.createElement('div');
+    ov.id = 'profile-overlay';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,0.45);display:flex;align-items:stretch;justify-content:center';
+    var box = document.createElement('div');
+    box.style.cssText = 'position:relative;width:100%;max-width:900px;margin:0 auto;display:flex;flex-direction:column;background:var(--surface-1,#fff)';
+    var bar = document.createElement('div');
+    bar.style.cssText = 'flex-shrink:0;height:48px;display:flex;align-items:center;padding:0 16px;border-bottom:1px solid var(--border,#e5e8ec)';
+    var title = document.createElement('span');
+    title.style.cssText = 'flex:1;font-size:14px;font-weight:600;color:var(--text,#1e293b)';
+    title.textContent = 'Мой профиль';
+    var closeBtn = document.createElement('button');
+    closeBtn.textContent = '✕';
+    closeBtn.style.cssText = 'width:36px;height:36px;border-radius:8px;background:none;border:none;cursor:pointer;font-size:18px;color:var(--text-2,#64748b);display:flex;align-items:center;justify-content:center';
+    var frame = document.createElement('iframe');
+    frame.src = url;
+    frame.style.cssText = 'flex:1;border:none;background:var(--surface-1,#fff)';
+    frame.setAttribute('allow', 'camera; clipboard-write');
+    function closeOv() { if (document.body.contains(ov)) document.body.removeChild(ov); document.removeEventListener('keydown', escFn); }
+    closeBtn.onclick = closeOv;
+    ov.onclick = function(e) { if (e.target === ov) closeOv(); };
+    var escFn = function(e) { if (e.key === 'Escape') closeOv(); };
+    document.addEventListener('keydown', escFn);
+    bar.appendChild(title); bar.appendChild(closeBtn);
+    box.appendChild(bar); box.appendChild(frame);
+    ov.appendChild(box);
+    document.body.appendChild(ov);
   }
 
   // ── Restore last tab on reload ──────────────────────────────────────────────
@@ -2293,8 +2365,7 @@
 
     // Add section window when tab is switched
     window._winAddSection = function (tabName) {
-      var label = { manager: 'Менеджер', agent: 'Агент', schedule: 'Расписание', clients: 'Клиенты', funnel: 'Воронка', chats: 'Чаты', cashier: 'Касса', bp: 'Бизнес-процессы', sklad: 'Склад', kviz: 'Квалификация', measure: 'Замеры', reports: 'Отчёты', settings: 'Настройки', feed: 'Лента', ideas: 'Идеи' };
-      var title = label[tabName] || tabName;
+      var title = TAB_LABEL[tabName] || tabName;
       var idx = findWin('section:' + tabName);
       if (idx >= 0) { activeWinId = 'section:' + tabName; renderWinBar(); return; }
       openWin({ id: 'section:' + tabName, section: tabName, kind: 'section', title: title });

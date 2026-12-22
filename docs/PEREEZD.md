@@ -377,6 +377,89 @@ select key, value from crm_settings where key = 'fitbase.disabled';
 - [ ] Снять Fitbase-кроны: watch, new-leads, watch-brief, trial, daily-summary, budget, inactive, lifecycle-plan, fitbase-ops, fitbase-crm-sync, crm-leads-sync, scriptolog-reminders, clients-sync, fitbase-history-import.
 - [ ] **Оставить:** crm-lifecycle, crm-automation, feed-auto, shifts-autoclose, pbx-sync.
 
+**Шаг 12а. Очистить доски бизнес-процессов и непроведённые возвраты** (добавлено 22.12)
+Делать после закрытия студии, до первой рабочей смены. Удаляются ВСЕ карточки «Заявление от клиента», «Закрытие смены (Z-отчёт)», «Приём смены», «Отметка на смене» и все непроведённые заявки на возврат. ЗРС, проведённые возвраты, кассовые смены (`crm_cash_shifts`), смены сотрудников (`staff_shifts`), продажи и РКО/ПКО остаются, остаток кассы не меняется. Такую же чистку (без отметок) Сергей успешно выполнил 22.12.2026.
+- [ ] Проверка: посмотреть список. Есть настоящие карточки или настоящая заявка клиента на возврат → не удалять, сначала исключить их из запроса.
+```sql
+-- П13. Что удалится с досок БП (чтение)
+with c as (
+  select * from bp_cards
+  where process in ('client_statement', 'z_report', 'shift_accept', 'checkin')
+), r as (
+  select * from crm_refund_requests where status <> 'done' and refund_id is null
+)
+select * from (
+  select 1 as n, 'УДАЛИТСЯ карточка: ' || process as chto,
+         '№' || no || ' · ' || stage || ' · ' || coalesce(title, subject_name, '') || ' · ' ||
+         coalesce(author_name, '') || ' · ' || card_date || ' · файлов: ' || jsonb_array_length(files) as detali
+  from c
+  union all
+  select 2, 'УДАЛИТСЯ заявка на возврат',
+         '#' || number || ' · ' || status || ' · ' || coalesce(approved_amount, calc_amount, 0) || ' ₸ · ' || reason
+  from r
+  union all
+  select 3, 'ОСТАНЕТСЯ проведённый возврат',
+         '#' || number || ' · ' || status || ' · ' || coalesce(approved_amount, calc_amount, 0) || ' ₸ · ' || reason
+  from crm_refund_requests where id not in (select id from r)
+  union all
+  select 4, 'ОСТАНЕТСЯ карточка: ' || process,
+         '№' || no || ' · ' || stage || ' · ' || coalesce(title, subject_name, '') || ' · ' || card_date
+  from bp_cards where id not in (select id from c)
+  union all
+  select 5, 'УДАЛИТСЯ событий в истории карточек', count(*)::text
+  from bp_card_events where card_id in (select id from c)
+  union all
+  select 6, 'УДАЛИТСЯ уведомлений в колокольчике', count(*)::text
+  from app_notifications
+  where entity_id in (select id from c) or entity_id in (select id from r)
+) x
+order by n, chto, detali;
+```
+- [ ] Бэкап и удаление одной транзакцией. Если таблица `bak_pereezd_*` уже есть, запрос остановится и ничего не удалит.
+```sql
+-- И4. Очистка досок БП
+begin;
+
+create table bak_pereezd_bp_cards as
+select * from bp_cards
+where process in ('client_statement', 'z_report', 'shift_accept', 'checkin');
+
+create table bak_pereezd_bp_card_events as
+select * from bp_card_events where card_id in (select id from bak_pereezd_bp_cards);
+
+-- проведённые возвраты (done) не берём
+create table bak_pereezd_refund_requests as
+select * from crm_refund_requests where status <> 'done' and refund_id is null;
+
+create table bak_pereezd_notifications as
+select * from app_notifications
+where entity_id in (select id from bak_pereezd_bp_cards)
+   or entity_id in (select id from bak_pereezd_refund_requests);
+
+alter table bak_pereezd_bp_cards        enable row level security;
+alter table bak_pereezd_bp_card_events  enable row level security;
+alter table bak_pereezd_refund_requests enable row level security;
+alter table bak_pereezd_notifications   enable row level security;
+
+delete from app_notifications   where id in (select id from bak_pereezd_notifications);
+delete from crm_refund_requests where id in (select id from bak_pereezd_refund_requests);
+-- с проведённых возвратов снимаем только ссылку на удаляемую карточку
+update crm_refund_requests set bp_card_id = null where bp_card_id in (select id from bak_pereezd_bp_cards);
+delete from bp_card_events      where card_id in (select id from bak_pereezd_bp_cards);
+delete from bp_cards            where id in (select id from bak_pereezd_bp_cards);
+
+commit;
+
+select 'карточек удалено' as chto, count(*) as skolko from bak_pereezd_bp_cards
+union all select 'событий удалено', count(*) from bak_pereezd_bp_card_events
+union all select 'заявок на возврат удалено', count(*) from bak_pereezd_refund_requests
+union all select 'уведомлений удалено', count(*) from bak_pereezd_notifications
+union all select 'осталось карточек этих процессов', count(*) from bp_cards
+  where process in ('client_statement', 'z_report', 'shift_accept', 'checkin');
+```
+- [ ] Supabase → Storage → `bp-files`: удалить папки `z_report`, `shift_accept`, `client_statement`, `checkin`. Папку `clients` (сканы анкет) НЕ трогать.
+- [ ] После очистки НЕ нажимать кнопку в «Настройки → Инструменты БП»: она заново создаст карточки закрытий по старым сменам.
+
 ---
 
 ## ЭТАП 3. Утро 15.12

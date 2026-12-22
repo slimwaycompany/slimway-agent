@@ -18,8 +18,8 @@ function tableCheck(err: unknown): boolean {
   return msg.includes('42P01') || msg.includes('does not exist');
 }
 
-async function writeAudit(entity: string, entityId: string, action: string, by: string, branchId: string) {
-  try { await supabase.from('crm_audit_log').insert({ entity, entity_id: entityId, action, performed_by: by, branch_id: branchId }); } catch { /* ignore */ }
+async function writeAudit(entity_type: string, entityId: string, action: string, by: string, _branchId?: string) {
+  try { await supabase.from('crm_audit_log').insert({ entity_type, entity_id: entityId, action, actor: by }); } catch { /* ignore */ }
 }
 
 // ── Схема SQL-135-A ↔ поля клиента ────────────────────────────────────────────

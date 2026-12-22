@@ -237,7 +237,7 @@ export async function runFitbaseLeadsImportBg(mapping: Record<string, string>): 
       await new Promise(r => setTimeout(r, 300 + Math.random() * 200));
     }
 
-    await supabase.from('crm_audit_log').insert({ branch_id: BRANCH_ID, entity_type: 'fitbase_leads_import', action: 'import', data: { inserted, skipped, failed, mapping_keys: Object.keys(mapping).length } }).then(null, () => {});
+    await supabase.from('crm_audit_log').insert({ entity_type: 'fitbase_leads_import', action: 'import', actor: 'system', details: { inserted, skipped, failed, mapping_keys: Object.keys(mapping).length } }).then(null, () => {});
 
     importRunStatus = { status: 'done', total: fbLeads.length, inserted, skipped, failed, errors, started_at: importRunStatus.started_at, finished_at: new Date().toISOString() };
   } catch (e) {

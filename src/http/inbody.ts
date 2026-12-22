@@ -126,6 +126,7 @@ export function buildInbodyRouter(): Router {
         whr:    ib.whr        != null ? Number(ib.whr)       : null,
         bmr:    ib.bmr_kcal   != null ? Number(ib.bmr_kcal)  : null,
         vfl:    ib.vfl        != null ? Number(ib.vfl)       : null,
+        inbody_score: ib.inbody_score != null ? Number(ib.inbody_score) : null,
         data: {
           weight: ib.weight_kg, bfm: ib.fat_kg, pbf: ib.fat_pct,
           smm: ib.skeletal_muscle_kg, ffm: ib.lean_kg, bmi: ib.bmi, whr: ib.whr, bmr: ib.bmr_kcal,
@@ -164,8 +165,7 @@ export function buildInbodyRouter(): Router {
           minerals_max: (ib.minerals_norm as number[])?.[1] ?? null,
           tbw_min:      (ib.water_norm as number[])?.[0] ?? null,
           tbw_max:      (ib.water_norm as number[])?.[1] ?? null,
-          // not yet parsed from QR
-          vfl: ib.vfl ?? null, inbody_score: null, abdomen_circumference: null,
+          vfl: ib.vfl ?? null, inbody_score: ib.inbody_score ?? null, abdomen_circumference: null,
         },
       };
 
@@ -221,17 +221,24 @@ export function buildInbodyRouter(): Router {
     const session = getSession(req);
     if (!session || session.role !== 'admin') { res.status(403).json({ error: 'Только admin' }); return; }
     try {
-      const { data: tests, error } = await supabase.from('inbody_tests')
-        .select('id,raw_qr,phone_digits,gender,age,height')
-        .eq('source', 'qr')
-        .not('raw_qr', 'is', null)
-        .or('gender.is.null,age.is.null,height.is.null');
-      if (error) { res.status(500).json({ error: error.message }); return; }
-
       let scanned = 0, updated = 0, skipped_no_raw = 0, skipped_bad = 0;
       let client_gender_filled = 0, client_height_filled = 0, gender_conflicts = 0;
+      let scores_filled = 0;
+      let page = 0;
+      const pageSize = 200;
 
-      for (const t of (tests || []) as Record<string,unknown>[]) {
+      while (true) {
+      const { data: tests, error } = await supabase.from('inbody_tests')
+        .select('id,raw_qr,phone_digits,gender,age,height,inbody_score')
+        .eq('source', 'qr')
+        .not('raw_qr', 'is', null)
+        .or('gender.is.null,age.is.null,height.is.null,inbody_score.is.null')
+        .range(page * pageSize, (page + 1) * pageSize - 1);
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      if (!tests?.length) break;
+      page++;
+
+      for (const t of tests as Record<string,unknown>[]) {
         const rawQr = t.raw_qr as string | null;
         if (!rawQr) { skipped_no_raw++; continue; }
         scanned++;
@@ -242,10 +249,14 @@ export function buildInbodyRouter(): Router {
         if (t.gender == null) updCols.gender = meta.gender;
         if (t.age    == null) updCols.age    = meta.age;
         if (t.height == null) updCols.height = meta.height_cm;
+        if (t.inbody_score == null && meta.inbody_score != null) {
+          updCols.inbody_score = meta.inbody_score;
+          scores_filled++;
+        }
 
         if (Object.keys(updCols).length) {
-          await supabase.from('inbody_tests').update(updCols).eq('id', t.id as string);
-          updated++;
+          const { error: uErr } = await supabase.from('inbody_tests').update(updCols).eq('id', t.id as string);
+          if (!uErr) updated++;
         }
 
         // Update CRM client gender/height if newly resolved
@@ -276,7 +287,8 @@ export function buildInbodyRouter(): Router {
         }
       }
 
-      res.json({ scanned, updated, skipped_no_raw, skipped_bad, client_gender_filled, client_height_filled, gender_conflicts });
+      } // end while
+      res.json({ scanned, updated, skipped_no_raw, skipped_bad, client_gender_filled, client_height_filled, gender_conflicts, scores_filled });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

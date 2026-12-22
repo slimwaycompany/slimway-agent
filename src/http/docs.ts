@@ -732,7 +732,7 @@ export function buildDocsRouter(): Router {
         ...Object.fromEntries(Object.entries(bodyVars).map(([k, v]) => [k, htmlEsc(String(v))])),
       };
       const html = await renderDoc(code, vars);
-      try { await supabase.from('crm_audit_log').insert({ entity: 'doc_print', entity_id: code, action: 'print', performed_by: session.display_name, branch_id: branchId, payload: bodyVars }); } catch { /* ignore */ }
+      try { await supabase.from('crm_audit_log').insert({ entity_type: 'doc_print', entity_id: code, action: 'print', actor: session.display_name, details: bodyVars }); } catch { /* ignore */ }
       res.set('Content-Type', 'text/html; charset=utf-8');
       res.send(html);
     } catch (e) { res.status(500).send(String(e)); }

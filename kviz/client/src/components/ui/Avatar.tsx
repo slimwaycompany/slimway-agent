@@ -17,24 +17,26 @@ function gradient(name: string): string {
 
 export function Avatar({ photoUrl, name, size = 36, online, onClick }: AvatarProps) {
   const initial = (name || '?')[0].toUpperCase();
-  const style: React.CSSProperties = {
-    width: size, height: size, borderRadius: '50%', flexShrink: 0,
-    display: 'flex', alignItems: 'center', justifyContent: 'center',
-    fontSize: Math.round(size * 0.4), fontWeight: 700,
-    color: '#fff', background: gradient(name), overflow: 'hidden', position: 'relative',
-    cursor: onClick ? 'pointer' : undefined,
-  };
+  const dotSize = Math.max(8, Math.round(size * 0.22));
   return (
-    <div style={style} onClick={onClick} title={name}>
-      {photoUrl
-        ? <img src={photoUrl} alt={name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-        : initial}
+    <div style={{ position: 'relative', display: 'inline-flex', flexShrink: 0, width: size, height: size, cursor: onClick ? 'pointer' : undefined }} onClick={onClick} title={name}>
+      <div style={{
+        width: size, height: size, borderRadius: '50%',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        fontSize: Math.round(size * 0.4), fontWeight: 700,
+        color: '#fff', background: gradient(name), overflow: 'hidden',
+      }}>
+        {photoUrl
+          ? <img src={photoUrl} alt={name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+          : initial}
+      </div>
       {online && (
         <span style={{
-          position: 'absolute', bottom: 1, right: 1,
-          width: Math.max(8, size * 0.22), height: Math.max(8, size * 0.22),
+          position: 'absolute', bottom: 0, right: 0,
+          width: dotSize, height: dotSize,
           borderRadius: '50%', background: 'var(--color-success, #22c55e)',
           border: '2px solid var(--surface-1, #fff)',
+          pointerEvents: 'none',
         }} />
       )}
     </div>

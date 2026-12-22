@@ -39,6 +39,22 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 22.12.2026 · task 179 · Починить сломанное: оболочка, поиск, виджеты, подсказки
+
+**`public/shell-app.js`:** `openEntity(kind, id)` — маппинг kind→вкладка, очередь `_swOpenQueues` до `sw-ready` от iframe; обработчик `sw-photo-update` обновляет кнопку `#ua-btn` (img или инициал из `data-initial`). Режим ожидания `#idle-screen` — исправлена вёрстка: анимированный градиент, слой blur на неактивных фреймах.
+
+**`src/http/shell.ts`:** `data-initial` на `#ua-btn` хранит инициал для восстановления после удаления фото.
+
+**`kviz/client/src/lib/useOpenEntity.ts`** (новый): React-хук подписки на `sw-open` message.
+
+**`kviz/client/src/App.tsx`:** посылает `{type:'sw-ready'}` в `window.parent` при монтировании.
+
+**`kviz/client/src/pages/crm/ProfilePage.tsx`:** после смены/удаления фото — `postMessage({type:'sw-photo-update', photo_url})` → оболочка обновляет аватар без перезагрузки.
+
+**`src/http/shifts.ts`** + **`src/http/checkin.ts`:** добавлен `branch_id` в insert `staff_shifts`.
+
+**`src/core/monitor.ts`** + **`src/http/monitor.ts`:** исправлены имена колонок (`bucket_at`, `p50_ms`, `p95_ms`, `p99_ms`, `loop_lag_ms`).
+
 ### 22.12.2026 · task 177 · Мониторинг сервера — in-memory + DB + экран в Настройках
 
 **`src/core/monitor.ts`** (новый) — in-memory ring buffer (до 20k записей, reservoir sampling); `recordRequest()`, `monitorMiddleware()` (пропуск SSE/static), `flushWindow()` каждые 5 мин → `app_metrics_5m`+`app_api_slow`+`app_api_errors`; `minuteTick()` (CPU+RSS); `checkAlerts()` (p95/5xx/RSS/DB, 1-ч cooldown, `alertError()`); `hourlyCleanup()` (TTL 24 ч / 30 д / 90 д); `currentSnapshot()`.
@@ -238,6 +254,11 @@
 - **48 ошибок `tsc --noEmit`** в несвязанных модулях (выявлено хотфикс 89b-1, 24.11.2026): `App.tsx`, `kviz/client/src/components/tv/` (ImageBox, TvBackground, TvScreen, TvScreenEditor, tvScreenLayout.ts), `src/pages/ResultsPage.tsx`, `SummaryPage.tsx`, `src/pages/crm/FunnelPage.tsx`, `StagePopup.tsx`, `src/pages/manager/ManagerPage.tsx`, `src/pages/crm/ClientPage.tsx` (если есть), `src/pages/measure/NewMeasurePage.tsx`, `src/pages/reports/ReportsPage.tsx`, `src/utils/inbody.ts`, `parseLookinBodyCSV.ts`. Не добавлять `tsc --noEmit` в `npm run build` — слишком много, в чужих модулях. Чинить по одному при работе с соответствующим модулем.
 
 ## Следующее
+- **22.12.2026 — список Сергея (24 пункта), записано, ТЗ не собирать до «собирай».** План: `docs/plan-2026-12-22-tz.md`.
+  - п.23 p95 2933 мс при 0.5 RPS: медленны цепочки запросов к базе, не нагрузка → ТЗ 182.
+  - Баг ТЗ 177: monitor.ts пишет не в те колонки, что созданы SQL-177 (ts/p95/mem_rss_mb вместо bucket_at/p95_ms/rss_mb; то же errors/slow/client_perf/alerts) → история не сохраняется → ТЗ 179.
+  - п.19 кэш: сборка одним файлом 3,2 МБ → разбить по вкладкам, долгий кэш файлов → ТЗ 182. Electron пока только обсуждаем, рекомендация веб + PWA.
+  - п.9 кнопка «Догнать свежее» без перезаписи изменённого в CRM → ТЗ 181.
 - **19.12.2026 — список Сергея (43 пункта), записано, ТЗ не собирать до «собирай».** План и ответы: `docs/plan-2026-12-19-tz.md`.
   - **Ответы Сергея 19.12:** ожидание без PIN, авто через 5 мин у всех (ТЗ 170); поиск по правам, поле в шапке + Ctrl+K (ТЗ 172); мониторинг — порог 1500 мс, пока письмом, потом Telegram (ТЗ 177).
   - п.10 значки Сводка/Уведомления/БЗ/Идеи одного размера; п.16 мобильная — Идеи и БЗ в гамбургер, в шапке только уведомления и профиль; п.17 из значка профиля — «Мой профиль» + тема + выход; п.18 тема в окне профиля и в Настройках — один механизм (`PUT /kviz/api/me/theme` + `app_users.ui_theme`) → ТЗ 170.

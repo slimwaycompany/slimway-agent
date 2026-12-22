@@ -909,10 +909,10 @@ async function cleanLegacyPermKeys(): Promise<void> {
     if (count) {
       console.log(`[startup] removed ${count} legacy perm keys (tab:*/cashier:*)`);
       await supabase.from('crm_audit_log').insert({
-        entity: 'app_user_permissions',
+        entity_type: 'app_user_permissions',
         action: 'migrate',
         actor: 'system',
-        note: `removed ${count} legacy perm keys (tab:*/cashier:*) — task-56 migration`,
+        details: { note: `removed ${count} legacy perm keys (tab:*/cashier:*) — task-56 migration` },
       });
     }
   } catch (e) {

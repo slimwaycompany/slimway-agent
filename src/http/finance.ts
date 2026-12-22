@@ -19,8 +19,8 @@ function tableCheck(err: unknown): string | null {
   return null;
 }
 
-async function writeAudit(entity: string, entityId: string, action: string, by: string, branchId: string) {
-  try { await supabase.from('crm_audit_log').insert({ entity, entity_id: entityId, action, performed_by: by, branch_id: branchId }); } catch { /* ignore */ }
+async function writeAudit(entity_type: string, entityId: string, action: string, by: string, _branchId?: string) {
+  try { await supabase.from('crm_audit_log').insert({ entity_type, entity_id: entityId, action, actor: by }); } catch { /* ignore */ }
 }
 
 /** Returns the currently open shift for the branch, or null. */
@@ -536,7 +536,7 @@ export function buildFinanceRouter(): Router {
         res.status(409).json({ error: 'Сначала «Отменить проведение», затем «Удалить»' }); return;
       }
       // Аудит с копией документа
-      try { await supabase.from('crm_audit_log').insert({ entity: 'finance_cash_doc', entity_id: req.params.id, action: 'hard_deleted', performed_by: session.display_name, branch_id: branchId, payload: doc }); } catch { /* ignore */ }
+      try { await supabase.from('crm_audit_log').insert({ entity_type: 'finance_cash_doc', entity_id: req.params.id, action: 'hard_deleted', actor: session.display_name, details: doc }); } catch { /* ignore */ }
       const { error: de } = await supabase.from('finance_cash_docs').delete().eq('id', req.params.id).eq('branch_id', branchId);
       if (de) { res.status(500).json({ error: de.message }); return; }
       res.json({ ok: true });

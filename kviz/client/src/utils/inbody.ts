@@ -186,6 +186,9 @@ export function parseInBody(rawInput: string): InBodyData | null {
     const bmi     = Math.round(weight_kg / ((height_cm / 100) ** 2) * 10) / 10;
     const fat_pct = Math.round(fat_kg / weight_kg * 1000) / 10;
 
+    const scoreRaw = parseInt(data.slice(112, 115), 10);
+    const inbody_score = (scoreRaw >= 1 && scoreRaw <= 150) ? scoreRaw : null;
+
     return {
       raw, device_id: device_id_clean, phone,
       height_cm, age, gender, measured_at: measuredAt,
@@ -198,7 +201,7 @@ export function parseInBody(rawInput: string): InBodyData | null {
       lean_pct_norm_by_segment, fat_pct_norm_by_segment,
       bmi_min, bmi_max, pbf_min, pbf_max, ffm_min, ffm_max,
       smi, bmr_min, bmr_max, recommended_kcal, vfl,
-      bmi, fat_pct,
+      bmi, fat_pct, inbody_score,
     };
   } catch { return null; }
 }

@@ -3,7 +3,6 @@ import { supabase } from '../db/supabase';
 import { getSessionWithPerms } from './auth';
 import { canDo } from './auth';
 import { currentSnapshot } from '../core/monitor';
-import { FIRST_BRANCH_ID } from '../core/branch';
 
 export function buildMonitorRouter(): Router {
   const r = Router();
@@ -25,8 +24,8 @@ export function buildMonitorRouter(): Router {
     const since = new Date(Date.now() - hours * 3600_000).toISOString();
 
     const { data: rows } = await supabase.from('app_metrics_5m')
-      .select('ts,req_count,rps,p50,p95,p99,count_4xx,count_5xx,mem_rss_mb,mem_heap_mb,cpu_pct,el_lag_ms,online_users,slow_routes')
-      .gt('ts', since).order('ts', { ascending: true });
+      .select('bucket_at,req_count,rps,p50_ms,p95_ms,p99_ms,err_4xx,err_5xx,rss_mb,heap_mb,cpu_pct,loop_lag_ms,online_users,top_routes')
+      .gt('bucket_at', since).order('bucket_at', { ascending: true });
 
     const snap = currentSnapshot();
     res.json({ rows: rows ?? [], current: snap });
@@ -39,8 +38,8 @@ export function buildMonitorRouter(): Router {
 
     const limit = Math.min(500, Number(req.query.limit ?? 100));
     const { data } = await supabase.from('app_api_errors')
-      .select('created_at,route,method,status,ms,user_id,text')
-      .order('created_at', { ascending: false }).limit(limit);
+      .select('at,route,method,status,ms,user_id,message')
+      .order('at', { ascending: false }).limit(limit);
     res.json({ rows: data ?? [] });
   });
 
@@ -51,7 +50,7 @@ export function buildMonitorRouter(): Router {
 
     const limit = Math.min(500, Number(req.query.limit ?? 100));
     const { data } = await supabase.from('app_api_slow')
-      .select('created_at,route,method,ms,user_id')
+      .select('at,route,method,ms,user_id')
       .order('ms', { ascending: false }).limit(limit);
     res.json({ rows: data ?? [] });
   });
@@ -79,7 +78,6 @@ export function buildMonitorRouter(): Router {
       await supabase.from('app_client_perf').insert({
         user_id: session.id, page: String(page ?? '/').substring(0, 200),
         load_ms: Math.round(load_ms), screen_w: Number(screen_w ?? 0),
-        branch_id: FIRST_BRANCH_ID,
       });
     } catch {}
     res.json({ ok: true });
@@ -99,7 +97,7 @@ export function buildMonitorRouter(): Router {
     if (!requireMonitor(session, res)) return;
     const val = Number((req.body as Record<string, unknown>).value ?? 1500);
     if (val < 100 || val > 30000) { res.status(400).json({ error: 'Порог 100–30000 мс' }); return; }
-    await supabase.from('crm_settings').upsert({ key: 'monitor.p95_alert_ms', branch_id: FIRST_BRANCH_ID, value: val }, { onConflict: 'key,branch_id' });
+    await supabase.from('crm_settings').upsert({ key: 'monitor.p95_alert_ms', branch_id: '00000000-0000-0000-0000-000000000001', value: val }, { onConflict: 'key,branch_id' });
     res.json({ ok: true });
   });
 
