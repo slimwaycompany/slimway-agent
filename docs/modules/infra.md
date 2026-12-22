@@ -39,6 +39,12 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 22.12.2026 · task 185 Stage 4 · Mobile rail fullscreen, popstate, drawer Идеи/Коллеги, lite-mode
+
+**`src/http/shell.ts`:** `#rail-panel` на ≤1023px — `position:fixed;inset:0;width:100%`, slide TranslateX(100%); `.rp-back-btn` (← Назад) появляется только на мобиле; `#top-bar` blur снижен до 8px на ≤640px; lite-mode CSS (`body.sw-lite`): flat bg, bars без blur; inline-script применяет класс `sw-lite` из localStorage до рендера.
+
+**`public/shell-app.js`:** `rpBack` → `history.back()` + `popstate` → `closeRail()`; `openRailPanel` делает `pushState` на мобиле; ↑/↓ keyboard nav по rail-кнопкам; `window.ui.tip()` на rail-кнопках; DRAWER_EXTRAS += Идеи + Коллеги в сети; drawer-extras рендерятся с `.drawer-ibadge` badge; `updateDrawerBadges` синхронизирует rail → drawer.
+
 ### 22.12.2026 · task 185 Stage 3 · window.ts — прозрачный фон, удалены blob-элементы, .glass → card-glass
 
 **`src/http/window.ts`:** `body { background: transparent }`; удалены `.blob`, `.blob-1`, `.blob-2` CSS и HTML `<div class="blob ...">`. `.glass` → `background: var(--card-glass); border: 1px solid var(--card-edge)` без backdrop-filter.

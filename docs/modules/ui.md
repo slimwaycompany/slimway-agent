@@ -190,6 +190,12 @@
 
 ## Сделано
 <!-- новые записи сверху -->
+### 22.12.2026 · task 185 Stage 4 · Mobile: rail fullscreen, popstate, keyboard, tips, drawer Идеи/Коллеги, lite-mode
+
+**`src/http/shell.ts`:** `#rail-panel` на ≤1023px → `position:fixed;inset:0;width:100%;border-left:none`, slide из правого края (нет box-shadow на mobile); `.rp-back-btn` (← Назад) — `display:none` на десктопе, `display:flex!important` на ≤1023px; `.rp-close-btn` скрыт на ≤1023px; `#top-bar` blur снижен до 8px на ≤640px. Lite-режим: `body.sw-lite #app-bg { background: var(--app-bg-flat) }` + `#top-bar/#shell-footer/#win-bar/#rail-panel/.choice-card/#idle-screen::before` без backdrop-filter. Inline-script в `<body>` применяет класс `sw-lite` из `localStorage('sw-lite')` до рендера.
+
+**`public/shell-app.js`:** Rail IIFE — `rpBack` → `history.back()`; `window.addEventListener('popstate', closeRail)` закрывает панель на нажатие «Назад»; `openRailPanel` делает `history.pushState({railPanel:id})` на ≤1023px. Клавиши ↑/↓ циклически переключают видимые rail-кнопки (только когда панель открыта и фокус вне неё). `window.ui.tip()` на 5 rail-кнопках (Важное/Сводка/Уведомления/База знаний/Идеи). `DRAWER_EXTRAS` добавлены «Идеи» (`SW_HAS_IDEAS`) и «Коллеги в сети»; drawer-extra items рендерятся с `<span class="drawer-ibadge" id="dibadge-extra-{key}">` для bell/important/ideas; `updateDrawerBadges` синхронизирует rail-badges → drawer-extras; hamDot учитывает impN+ideaN.
+
 ### 22.12.2026 · task 185 Stage 3 · PageFrame/Card, open-вкладки прозрачные, цвета на токенах
 
 **`kviz/client/src/components/ui/PageFrame.tsx`** (новый): `<PageFrame tone="solid|open">` — solid добавляет `--surface` фон; open — прозрачный (шелл-градиент виден сквозь iframe).
@@ -363,7 +369,8 @@
 
 ## Следующее
 - **22.12.2026 — список Сергея (24 пункта), записано, ТЗ не собирать до «собирай».** План: `docs/plan-2026-12-22-tz.md`.
-  - 22.12 новое (ТЗ 185): правая панель на всех вкладках (сводка, уведомления, база знаний, идеи, кто в сети) вместо кнопок шапки и полос side-btn; цветной фон + стекло. Макет в плане §7.
+  - ~~22.12 новое (ТЗ 185): правая панель, цветной фон + стекло~~ — выполнено (Stages 1–4).
+  - Lite-mode переключатель в Настройки → Оформление (UI-часть отложена).
   - п.6 ожидание: logonev.png не в git (.gitignore img/) → 404; миссия 19→21 px; сильнее размытие; светлая тема почти не видна → ТЗ 179.
   - п.7 «tasks» в открытых окнах → «Задачи» → ТЗ 179.
   - п.8 подсказки: направление к центру экрана, учёт шапки → ТЗ 179.

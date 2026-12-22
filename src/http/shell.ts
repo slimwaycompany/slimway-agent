@@ -258,8 +258,22 @@ iframe.frame{flex:1;border:none;min-width:0;height:100%;display:block}
   cursor:pointer;font-size:18px;color:var(--text-2);display:flex;align-items:center;
   justify-content:center;font-family:inherit;transition:background .12s}
 .rp-close-btn:hover{background:var(--surface-2)}
+.rp-back-btn{display:none;align-items:center;gap:5px;height:30px;padding:0 10px 0 6px;
+  border-radius:8px;background:none;border:none;cursor:pointer;font-size:13px;font-weight:600;
+  color:var(--text-2);font-family:inherit;transition:background .12s;white-space:nowrap}
+.rp-back-btn:hover{background:var(--surface-2)}
 .rp-section{flex:1;display:none;flex-direction:column;overflow:hidden;min-height:0}
 .rp-section.rp-active{display:flex}
+@media(max-width:1023px){
+  #rail-panel{position:fixed;inset:0;width:100%;right:0;border-left:none;
+    transform:translateX(100%);box-shadow:none}
+  #rail-panel.open{transform:translateX(0)}
+  .rp-back-btn{display:flex!important}
+  .rp-close-btn{display:none!important}
+}
+@media(max-width:640px){
+  #top-bar{backdrop-filter:blur(8px) saturate(140%)!important;-webkit-backdrop-filter:blur(8px) saturate(140%)!important}
+}
 
 /* Choice screen overlay */
 #choice-screen{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center}
@@ -568,9 +582,16 @@ html[data-theme="dark"],html[data-theme="dark"] body{color:var(--text)}
   .sp-row{padding:10px 14px}
   .sp-title{font-size:14px}
 }
+/* Lite mode (body.sw-lite): no blur, flat background, opaque bars */
+body.sw-lite #app-bg{background:var(--app-bg-flat)}
+body.sw-lite #top-bar,body.sw-lite #shell-footer,body.sw-lite #win-bar{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--surface-2)}
+body.sw-lite #rail-panel{backdrop-filter:none;-webkit-backdrop-filter:none}
+body.sw-lite .choice-card{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--surface)}
+body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:none}
 </style>
 </head>
 <body>
+<script>if(localStorage.getItem('sw-lite')==='1')document.body.classList.add('sw-lite');</script>
 <div id="app-bg"></div>
 
 <div id="work-area">
@@ -641,6 +662,7 @@ html[data-theme="dark"],html[data-theme="dark"] body{color:var(--text)}
     </div>
     <section id="rail-panel">
       <div id="rp-head">
+        <button class="rp-back-btn" id="rp-back" aria-label="Назад">← Назад</button>
         <span id="rp-title"></span>
         <button class="rp-close-btn" id="rp-close" aria-label="Закрыть">✕</button>
       </div>

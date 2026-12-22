@@ -885,6 +885,7 @@
     if (!railPanel) return;
     var rpTitle = $('rp-title');
     var rpClose = $('rp-close');
+    var rpBack  = $('rp-back');
     var currentId = null;
     var SECTION_TITLES = {
       'rp-important': 'Важное', 'rp-summary': 'Сводка', 'rp-bell': 'Уведомления',
@@ -904,6 +905,7 @@
     }
 
     function closeRail() {
+      if (!railPanel.classList.contains('open')) return;
       railPanel.classList.remove('open');
       var secs = railPanel.querySelectorAll('.rp-section');
       for (var i = 0; i < secs.length; i++) secs[i].classList.remove('rp-active');
@@ -921,12 +923,29 @@
       setExpanded(id, true);
       railPanel.classList.add('open');
       currentId = id;
+      // On mobile, push history so device back button closes the panel
+      if (window.innerWidth <= 1023) history.pushState({ railPanel: id }, '');
       if (window._onRailOpen && window._onRailOpen[id]) window._onRailOpen[id]();
     };
     window.closeRailPanel = closeRail;
 
     if (rpClose) rpClose.addEventListener('click', closeRail);
+    if (rpBack)  rpBack.addEventListener('click', function () { history.back(); });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && currentId) closeRail(); });
+    window.addEventListener('popstate', function (e) { if (currentId) closeRail(); });
+
+    // Keyboard navigation: up/down arrows cycle through visible rail buttons
+    var RAIL_BTN_ORDER = ['rail-btn-important', 'rail-btn-summary', 'bell-btn', 'rail-btn-kb', 'rail-btn-ideas'];
+    document.addEventListener('keydown', function (e) {
+      if (!currentId) return;
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      if (document.activeElement && railPanel.contains(document.activeElement)) return;
+      var visible = RAIL_BTN_ORDER.map(function (id) { return $(id); }).filter(function (b) { return b && b.offsetParent !== null; });
+      if (!visible.length) return;
+      var focusedIdx = visible.indexOf(document.activeElement);
+      var next = e.key === 'ArrowDown' ? (focusedIdx + 1) % visible.length : (focusedIdx - 1 + visible.length) % visible.length;
+      visible[next].focus(); e.preventDefault();
+    });
 
     for (var secId in SECTION_BTNS) {
       (function (id) {
@@ -942,6 +961,21 @@
     if (window.SW_HAS_IMPORTANT) { var ib = $('rail-btn-important'); if (ib) ib.style.display = ''; }
     if (window.SW_HAS_SUMMARY)   { var sb = $('rail-btn-summary');   if (sb) sb.style.display = ''; }
     if (window.SW_HAS_IDEAS)     { var idb = $('rail-btn-ideas');    if (idb) idb.style.display = ''; }
+
+    // Tips for rail buttons
+    if (window.ui && window.ui.tip) {
+      var RAIL_TIPS = {
+        'rail-btn-important': 'Важное — срочные дела и напоминания',
+        'rail-btn-summary': 'Сводка — итоги дня',
+        'bell-btn': 'Уведомления',
+        'rail-btn-kb': 'База знаний',
+        'rail-btn-ideas': 'Идеи',
+      };
+      for (var rtId in RAIL_TIPS) {
+        var rtEl = $(rtId);
+        if (rtEl) window.ui.tip(rtEl, RAIL_TIPS[rtId]);
+      }
+    }
 
     // Online people avatars
     window._onRailOpen = window._onRailOpen || {};
@@ -1071,10 +1105,12 @@
     }
     // On tablet/mobile (≤1023px, rail hidden), add panel shortcuts in drawer
     var DRAWER_EXTRAS = [
-      { id: 'drawer-imp-extra', label: 'Важное', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-important'); closeDrawer(); }, show: !!window.SW_HAS_IMPORTANT },
-      { id: 'drawer-bell-extra', label: 'Уведомления', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-bell'); closeDrawer(); }, show: true },
-      { id: 'drawer-kb-extra', label: 'База знаний', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-kb'); closeDrawer(); }, show: true },
-      { id: 'drawer-sum-extra', label: 'Итоги дня', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-summary'); closeDrawer(); }, show: !!window.SW_HAS_SUMMARY },
+      { id: 'drawer-imp-extra',    label: 'Важное',          badgeId: 'important', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-important'); closeDrawer(); }, show: !!window.SW_HAS_IMPORTANT },
+      { id: 'drawer-bell-extra',   label: 'Уведомления',     badgeId: 'bell',      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-bell'); closeDrawer(); }, show: true },
+      { id: 'drawer-kb-extra',     label: 'База знаний',                           icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-kb'); closeDrawer(); }, show: true },
+      { id: 'drawer-sum-extra',    label: 'Итоги дня',                             icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-summary'); closeDrawer(); }, show: !!window.SW_HAS_SUMMARY },
+      { id: 'drawer-ideas-extra',  label: 'Идеи',            badgeId: 'ideas',     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a7 7 0 0 1 7 7c0 2.6-1.4 4.9-3.5 6.2V17a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-1.8C6.4 13.9 5 11.6 5 9a7 7 0 0 1 7-7z"/><path d="M9 21h6"/><path d="M9 18h6"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-ideas'); closeDrawer(); }, show: !!window.SW_HAS_IDEAS },
+      { id: 'drawer-people-extra', label: 'Коллеги в сети',                        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-people'); closeDrawer(); }, show: true },
     ];
     var sep = document.createElement('div');
     sep.className = 'drawer-sep drawer-extra-only';
@@ -1084,7 +1120,8 @@
         if (ex.show === false) return;
         var exItem = document.createElement('button');
         exItem.className = 'drawer-item drawer-extra-only'; exItem.id = ex.id;
-        exItem.innerHTML = '<span class="di-icon">' + ex.icon + '</span><span>' + ex.label + '</span>';
+        var badgeHtml = ex.badgeId ? '<span class="drawer-ibadge" id="dibadge-extra-' + ex.badgeId + '" style="display:none"></span>' : '';
+        exItem.innerHTML = '<span class="di-icon">' + ex.icon + '</span><span>' + ex.label + '</span>' + badgeHtml;
         exItem.onclick = ex.action;
         drawerItems.appendChild(exItem);
       })(DRAWER_EXTRAS[ei]);
@@ -1154,9 +1191,21 @@
     setDB('chats', (currentTab === 'chats') ? 0 : chatsUnreadCount);
     setDB('bp', (currentTab === 'bp') ? 0 : bpNewCount);
     setDB('tasks', (currentTab === 'tasks') ? 0 : tasksBadgeCount);
+    // Sync rail badges to drawer extras
+    function setDEx(key, n) {
+      var el = $('dibadge-extra-' + key);
+      if (!el) return;
+      if (n > 0) { el.textContent = String(n > 99 ? '99+' : n); el.style.display = 'inline-flex'; }
+      else el.style.display = 'none';
+    }
+    setDEx('bell', bellUnreadCount);
+    var impBadgeEl = $('rail-badge-important'); var impN = impBadgeEl && impBadgeEl.style.display !== 'none' ? (parseInt(impBadgeEl.textContent, 10) || 0) : 0;
+    var ideaBadgeEl = $('rail-badge-ideas');   var ideaN = ideaBadgeEl && ideaBadgeEl.style.display !== 'none' ? (parseInt(ideaBadgeEl.textContent, 10) || 0) : 0;
+    setDEx('important', impN);
+    setDEx('ideas', ideaN);
     // Ham dot: show if any badge
     var hamDot = $('ham-dot');
-    if (hamDot) hamDot.style.display = (agentNew + managerNew + kvizDraftCount + chatsUnreadCount + bpNewCount + tasksBadgeCount + bellUnreadCount > 0) ? 'block' : 'none';
+    if (hamDot) hamDot.style.display = (agentNew + managerNew + kvizDraftCount + chatsUnreadCount + bpNewCount + tasksBadgeCount + bellUnreadCount + impN + ideaN > 0) ? 'block' : 'none';
   }
 
   // ── Mobile user avatar button ───────────────────────────────────────────────
