@@ -7,7 +7,7 @@
 | Модуль | Файл | Чат в claude.ai | Статус | Обновлено | Последнее изменение |
 |---|---|---|---|---|---|
 | Лента, уведомления, идеи | `modules/feed.md` | Агент и овчарка | 🟢 | 22.12.2026 | task 179: виджет онлайн с именами/фото, branch_id в staff_shifts, weather TTL 2/30 мин |
-| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 22.12.2026 | task 185 Stage 1: #main-row + rail (aside) + rail-panel (секции bell/imp/sum/kb/ideas/people), app-bg, hdr-theme-btn |
+| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 22.12.2026 | task 185 Stage 2: оболочка — bar/surface стиль, login/choice card-glass, все rgba(2,189,182,...) убраны |
 | Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 21.12.2026 | task 171: ProfilePage, Avatar, photo_url в staff list, staff.profile_view/admin, StaffDetail кнопка «Профиль» |
 | Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 22.12.2026 | task 179: writeAuditLog, audit log columns actor/details, friendly storage errors |
 | Задачи (канбан) | `modules/tasks.md` | Спроектировать канбан и базу знаний | 🟢 | 18.12.2026 | task 165.3: хотфикс путей API (/tasks → /api/tasks), parseJson, loadError+retry, prefs 500, favicon |
@@ -28,7 +28,7 @@
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 22.12.2026 | task 179: поиск по фамилии, мультислово, explicit FK crm_client_plans!client_id |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |
 | Агрегатор мессенджеров | `modules/aggregator.md` | Агрегатор мессенджеров | 🟡 | 30.11.2026 | task 118.2: отправка 404 (fix route), channel_id из чата, реалтайм SSE, инкрементальные сообщения, кнопка «Повторить»; ждёт SQL+env |
-| UX/UI (дизайн-система, оболочка, мобильная) | `modules/ui.md` | UX/UI | 🟢 | 22.12.2026 | task 185 Stage 1: --app-bg/--bar/--card-glass токены, rail IIFE, bell/imp/sum → rail-panel, presence/people |
+| UX/UI (дизайн-система, оболочка, мобильная) | `modules/ui.md` | UX/UI | 🟢 | 22.12.2026 | task 185 Stage 2: оболочка стиль — bar/card-glass, drawer/toast/search/win-bar/footer токены, --brand-glow |
 | Бизнес-процессы (возвраты) | `modules/bp.md` | CRM: касса | 🟢 | 05.12.2026 | task 131: теперь в bp.md; возвраты — отдельный раздел в BpPage через crm.ts refund-requests |
 | Контроль менеджеров | `modules/control.md` | Контроль | 🟡 | 19.12.2026 | ТЗ 174: computeAttendance единый расчёт опоздания; staffSchedule.ts → canDo вместо role; ждёт SQL-160 |
 | Telegram-бот клиентов | `modules/telegram-bot.md` | Telegram-бот клиентов | 🟡 | 17.11.2026 | task 60: InBody детальный экран — 4 блока (состав/до цели/с прошлого/со старта), навигация ‹/›, ideal_weight |

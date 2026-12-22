@@ -190,6 +190,16 @@
 
 ## Сделано
 <!-- новые записи сверху -->
+### 22.12.2026 · task 185 Stage 2 · Оболочка — стиль на токенах, убраны rgba(2,189,182,...)
+
+**`src/http/shell.ts`:** login/choice переведены на `--card-glass`; `#win-bar`, `#shell-footer`, шапка — на `--bar` с blur; drawer — на `--surface` (без стекла); search field, toast, sp-palette — на токены; idle-screen — `var(--primary-soft)`/`--bg`/`--accent-soft`; `mark` в поиске — `--primary-soft`. Все `rgba(2,189,182,...)` заменены на `--primary-soft`/`--row-hover`/`--border`.
+
+**`public/shell-app.js`:** 4 места с `rgba(2,189,182,...)` → `--primary-soft`/`--row-hover`/`--border`; tab-dropdown CSS — убраны fallback-значения.
+
+**`src/http/window.ts`:** `.sp-brand`, `.source-chip`, `.timer-lbl`, `.btn-a-call` → `--primary-soft`; `pulse-glow` → `var(--brand-glow)`.
+
+**`public/ui/tokens.css`:** добавлен `--brand-glow: rgba(2,189,182,.4)` для анимации pulse-glow.
+
 ### 22.12.2026 · task 185 Stage 1 · Правая панель (rail): токены, структура, Bell/Imp/Sum → rail
 
 **`public/ui/tokens.css`** — новые токены: `--app-bg` (градиент фона), `--app-bg-flat`, `--on-app`, `--bar` (полупрозрачный фон шапки/панелей), `--bar-hover`, `--card-glass`, `--card-edge`, `--soft`, `--pin`, `--on-pin`, `--badge`, `--online`, `--r-card`; `--z-rail:180`, `--z-rail-panel:185`; тёмная тема: `--bg:#101a2a`, `--surface:#141f30` и новые темновые значения; `--brand:#02BDB6` теперь жёстко задан (отвязан от `--primary`).

@@ -1785,7 +1785,7 @@
         if (kbNav) {
           var btns = kbNav.querySelectorAll('button[data-id]');
           for (var i = 0; i < btns.length; i++) {
-            btns[i].style.background = btns[i].getAttribute('data-id') === String(id) ? 'rgba(2,189,182,0.14)' : '';
+            btns[i].style.background = btns[i].getAttribute('data-id') === String(id) ? 'var(--primary-soft)' : '';
           }
         }
       })
@@ -1851,8 +1851,8 @@
         var titleSpan = document.createElement('span');
         titleSpan.textContent = a.title;
         btn.appendChild(iconSpan); btn.appendChild(titleSpan);
-        btn.onmouseenter = function() { if (!btn.style.background) btn.style.background = 'rgba(2,189,182,0.08)'; };
-        btn.onmouseleave = function() { if (btn.style.background === 'rgba(2,189,182,0.08)') btn.style.background = ''; };
+        btn.onmouseenter = function() { if (!btn.style.background) btn.style.background = 'var(--row-hover)'; };
+        btn.onmouseleave = function() { if (btn.style.background === 'var(--row-hover)') btn.style.background = ''; };
         btn.onclick = function() { loadKbArticle(a.id); };
         sec.appendChild(btn);
       });
@@ -1941,8 +1941,8 @@
         tagEl.style.cssText = 'font-size:11px;color:var(--text-2);margin-top:2px';
         tagEl.textContent = r.tabLabel + ' · ' + r.sTitle;
         btn.appendChild(nameEl); btn.appendChild(tagEl);
-        btn.onmouseenter = function() { if (!btn.style.background) btn.style.background = 'rgba(2,189,182,0.08)'; };
-        btn.onmouseleave = function() { if (btn.style.background === 'rgba(2,189,182,0.08)') btn.style.background = ''; };
+        btn.onmouseenter = function() { if (!btn.style.background) btn.style.background = 'var(--row-hover)'; };
+        btn.onmouseleave = function() { if (btn.style.background === 'var(--row-hover)') btn.style.background = ''; };
         btn.onclick = function() {
           kbSearch.value = '';
           if (r.tabId !== kbActiveTab) kbSwitchTab(r.tabId);
@@ -1996,9 +1996,9 @@
   function renderNotification(n) {
     var el = document.createElement('div');
     el.style.cssText = 'position:relative;padding:10px 36px 10px 16px;cursor:pointer;transition:background .12s;border-bottom:1px solid var(--border)';
-    if (!n.read_at) el.style.background = 'rgba(2,189,182,0.06)';
-    el.onmouseenter = function () { el.style.background = 'rgba(2,189,182,0.1)'; hideBtn.style.opacity='1'; };
-    el.onmouseleave = function () { el.style.background = n.read_at ? '' : 'rgba(2,189,182,0.06)'; hideBtn.style.opacity='0'; };
+    if (!n.read_at) el.style.background = 'var(--primary-soft)';
+    el.onmouseenter = function () { el.style.background = 'var(--row-hover)'; hideBtn.style.opacity='1'; };
+    el.onmouseleave = function () { el.style.background = n.read_at ? '' : 'var(--primary-soft)'; hideBtn.style.opacity='0'; };
     var title = document.createElement('div');
     title.style.cssText = 'font-size:13px;font-weight:' + (n.read_at ? '500' : '700') + ';color:var(--text);line-height:1.4';
     title.textContent = n.title || '';
@@ -2214,7 +2214,7 @@
 
     // Inject CSS once — menu is in body, position:fixed
     var ddStyle = document.createElement('style');
-    ddStyle.textContent = '.tab-dd-menu{display:none;position:fixed;z-index:9000;min-width:200px;background:var(--surface,#fff);border:1px solid var(--border,#e5e7eb);border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.18);padding:4px 0}.tab-dd-menu.open{display:block}.tab-dd-item{width:100%;text-align:left;border:none;background:none;padding:9px 16px;font-size:13px;font-weight:600;cursor:pointer;color:var(--text,#111);font-family:inherit;white-space:nowrap;display:block}.tab-dd-item:hover,.tab-dd-item.active{background:var(--primary-soft,rgba(2,189,182,.1));color:var(--primary,#02BDB6)}';
+    ddStyle.textContent = '.tab-dd-menu{display:none;position:fixed;z-index:9000;min-width:200px;background:var(--surface,#fff);border:1px solid var(--border,#e5e7eb);border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.18);padding:4px 0}.tab-dd-menu.open{display:block}.tab-dd-item{width:100%;text-align:left;border:none;background:none;padding:9px 16px;font-size:13px;font-weight:600;cursor:pointer;color:var(--text,#111);font-family:inherit;white-space:nowrap;display:block}.tab-dd-item:hover,.tab-dd-item.active{background:var(--primary-soft);color:var(--primary)}';
     document.head.appendChild(ddStyle);
 
     function navToSection(tabName, path) {
@@ -2543,7 +2543,7 @@
     var winsSection = document.createElement('div');
     winsSection.id = 'drawer-wins';
     winsSection.style.display = 'none';
-    winsSection.innerHTML = '<div style="padding:8px 18px 4px;font-size:11px;font-weight:700;color:var(--text-2);letter-spacing:.05em;text-transform:uppercase">Открытые окна</div><div id="drawer-wins-list"></div><div style="margin:4px 18px 4px;border-top:1px solid rgba(2,189,182,0.1)"></div>';
+    winsSection.innerHTML = '<div style="padding:8px 18px 4px;font-size:11px;font-weight:700;color:var(--text-2);letter-spacing:.05em;text-transform:uppercase">Открытые окна</div><div id="drawer-wins-list"></div><div style="margin:4px 18px 4px;border-top:1px solid var(--border)"></div>';
     drawerItems.parentNode.insertBefore(winsSection, drawerItems.nextSibling);
   }());
 

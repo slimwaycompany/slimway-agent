@@ -47,6 +47,7 @@
 
   /* Charts — brand stays #02BDB6 so charts don't change color */
   --brand: #02BDB6;
+  --brand-glow: rgba(2,189,182,.4);
   --chart-1: var(--brand);
   --chart-2: var(--accent);
   --chart-3: #f59e0b;

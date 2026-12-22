@@ -39,6 +39,14 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 22.12.2026 · task 185 Stage 2 · Оболочка — стиль на токенах
+
+**`src/http/shell.ts`:** login/choice — `--card-glass`; `#win-bar`, footer, шапка — `--bar` с blur; drawer — `--surface`; idle-screen, search, toast, palette, mark — на токенах; все `rgba(2,189,182,...)` убраны.
+
+**`public/shell-app.js`:** оставшиеся 4 `rgba(2,189,182,...)` → `--primary-soft`/`--row-hover`/`--border`.
+
+**`src/http/window.ts`:** `.sp-brand`, `.source-chip`, `.timer-lbl`, `.btn-a-call`, `pulse-glow` — токены.
+
 ### 22.12.2026 · task 185 Stage 1 · Правая панель (rail) — структура оболочки
 
 **`src/http/shell.ts`** — `#main-row` = flex-row (panes + rail-panel + rail); `<aside id="rail">` 60px; `<section id="rail-panel">` 400px абсолютно; удалены отдельные `#imp-backdrop`/`#sum-backdrop`; новый `#hdr-theme-btn`; `GET /kviz/api/presence/people` добавлен в kviz.ts.
