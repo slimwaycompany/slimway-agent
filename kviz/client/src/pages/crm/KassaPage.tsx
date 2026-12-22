@@ -61,11 +61,12 @@ function fmtDT(iso: string) {
   return new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
-async function api(method: string, url: string, body?: unknown, kassaToken?: string | null) {
+async function api(method: string, url: string, body?: unknown, kassaToken?: string | null, opKey?: string | null) {
   const opts: RequestInit = { method, credentials: 'include' };
   const headers: Record<string,string> = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (kassaToken) headers['X-Kassa-Token'] = kassaToken;
+  if (opKey) headers['Idempotency-Key'] = opKey;
   if (Object.keys(headers).length) opts.headers = headers;
   if (body !== undefined) opts.body = JSON.stringify(body);
   const r = await fetch(url, opts);
@@ -252,6 +253,7 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
   const [saving, setSaving] = useState(false);
   const [bonusSaving, setBonusSaving] = useState(false);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const checkoutKeyRef = useRef<string>(crypto.randomUUID());
 
   const clientId = client !== null && client !== 'guest' ? client.id : null;
 
@@ -403,9 +405,10 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
     if (discountKind === 'admin') { payload.admin_discount_type = adminDiscType; payload.admin_discount_value = Number(adminDiscVal); }
     if (payMode === 'installment') { payload.installment_months = installmentMonths; payload.installment_day = installmentDay; }
 
-    const { ok, data } = await api('POST', '/kviz/api/crm/checkout', payload, kassaToken);
+    const { ok, data } = await api('POST', '/kviz/api/crm/checkout', payload, kassaToken, checkoutKeyRef.current);
     setSaving(false);
     if (!ok) { setErr(data.error || 'Ошибка оформления'); return; }
+    checkoutKeyRef.current = crypto.randomUUID();
     const receiptItems = cart.map(it => {
       if (it.type === 'plan') return { label: it.plan.name, amount: it.price };
       if (it.type === 'product') return { label: it.product.name, amount: it.price * it.qty };

@@ -33,6 +33,20 @@
 - Безопасность обсуждается в отдельном чате «Протект» (решено 28.10).
 
 ## Сделано
+### 22.12.2026 · task 177 · Идемпотентность денежных действий
+
+**`src/core/idempotency.ts`** (новый) — `idempotent(tag)` middleware: заголовок `Idempotency-Key` 8–64 симв; INSERT `app_idempotency_keys` со статусом `pending`; при 23505 — повтор (кэш ответа + `Idempotent-Replay: 1`) или 409 (ещё выполняется); при 5xx ключ удаляется; перехват `res.json` → `update status=done`. Деградирует gracefully при ошибке БД.
+
+**Покрыто** `idempotent()`: `crm.checkout`, `crm.refund`, `crm.shift_open`, `crm.shift_close`, `fin.cash_doc`, `fin.post`, `sklad.post`, `sklad.accept`, `bp.card`.
+
+**`src/http/crm.ts`**: shift open — убран select-then-check, 23505 → 409 в INSERT; shift close — добавлено `.eq('status','open')` в UPDATE + проверка `!data` (повтор).
+
+**`kviz/client/src/pages/crm/KassaPage.tsx`** — `checkoutKeyRef` (UUID, сброс после успеха), передаётся в `Idempotency-Key`; локальная `api()` принимает 5-й параметр `opKey`.
+
+**`kviz/client/src/lib/api.ts`** (новый) — экспортирует `newOpKey()` и `postOnce()`.
+
+**Таблица** `app_idempotency_keys` (SQL-177): `key` unique, `user_id`, `route`, `status` pending/done, `http_status`, `response` jsonb. TTL 24 ч (hourlyCleanup в monitor.ts).
+
 ### 05.12.2026 · task 126.2 · Флаги обслуживания и ПЗ1 в базе, опрос 10 с, честные ошибки сейфа
 
 **`src/http/vault.ts`:**

@@ -39,6 +39,28 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 22.12.2026 · task 177 · Мониторинг сервера — in-memory + DB + экран в Настройках
+
+**`src/core/monitor.ts`** (новый) — in-memory ring buffer (до 20k записей, reservoir sampling); `recordRequest()`, `monitorMiddleware()` (пропуск SSE/static), `flushWindow()` каждые 5 мин → `app_metrics_5m`+`app_api_slow`+`app_api_errors`; `minuteTick()` (CPU+RSS); `checkAlerts()` (p95/5xx/RSS/DB, 1-ч cooldown, `alertError()`); `hourlyCleanup()` (TTL 24 ч / 30 д / 90 д); `currentSnapshot()`.
+
+**`src/http/monitor.ts`** (новый) — `buildMonitorRouter()`: 7 эндпоинтов: `GET summary`, `GET errors`, `GET slow`, `GET/POST pages`, `GET/PATCH threshold`, `POST test-alert`. Право: `admin` или `infra.monitoring.view`.
+
+**`src/index.ts`**: `app.use(monitorMiddleware)` после `express.json()`, `startMonitor()` перед `app.listen`.
+
+**`src/http/kviz.ts`**: `app.use(buildMonitorRouter())`.
+
+**`src/core/permissions.ts`**: добавлено `infra.monitoring` (block 'system', action view).
+
+**`src/lib/notify.ts`**: поле `dedupe_key` в `NotifyOpts`; `upsert` при наличии ключа, `insert` без него.
+
+**`src/http/tasksDue.ts`**: задачи `task_reminder` и `task_overdue` — `dedupe_key: task_reminder/overdue:<id>:<todayStr>`.
+
+**`kviz/client/src/main.tsx`**: `window.load` → POST `/kviz/api/monitor/page` с временем загрузки.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`**: раздел «Мониторинг» в группе «Моё», `MonitorSection` со спарклайнами, сводкой текущего окна, таблицами ошибок и медленных запросов, настройкой порога, тест алертом.
+
+**Таблицы** (SQL-177): `app_metrics_5m`, `app_api_slow`, `app_api_errors`, `app_client_perf`, `app_monitor_alerts`, `app_idempotency_keys`, `dedupe_key` на `app_notifications`, `crm_cash_shifts_one_open` partial unique index.
+
 ### 22.12.2026 · task 172 · Глобальный поиск — шапка + Ctrl+K
 
 **`src/http/search.ts`** (новый) — `GET /kviz/api/search?q=&types=`; нормализация (ё→е, пробелы), экранирование `% _ , ( )` перед PostgREST; phone-поиск по последним 10 цифрам; 7 источников параллельно (клиенты/заявки/сотрудники/БЗ/документы по номеру/задачи); таймаут 2500 мс → `partial:true`; scope/права на каждом источнике; limit 6 (одиночный тип — 30); лог источников >500 мс.

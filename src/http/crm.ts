@@ -22,6 +22,7 @@ import { invalidateReportSourceCache } from '../lib/reportData';
 import { amountInWords } from '../lib/xlsxTemplate';
 import { renderDoc } from './docs';
 import { getActiveBranchId, FIRST_BRANCH_ID, checkSql176 } from '../core/branch';
+import { idempotent } from '../core/idempotency';
 
 const BRANCH_ID         = FIRST_BRANCH_ID; // legacy — being replaced per-handler; ASTANA-ONLY uses stay
 const GENERIC_CRM_ERROR = 'Ошибка кассы, сообщите администратору';
@@ -2584,18 +2585,13 @@ export function buildCrmRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
-  r.post('/kviz/api/crm/shifts', async (req, res) => {
+  r.post('/kviz/api/crm/shifts', idempotent('crm.shift_open'), async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const branchId = getActiveBranchId(session);
     if (!canDo(session, 'kassa.shift_open_close', 'create') && !can(session, 'kassa.shift', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     if (!requireKassaToken(req, res)) return;
     try {
-      // Only one open shift allowed
-      const { data: existing } = await supabase.from('crm_cash_shifts')
-        .select('id').eq('branch_id', branchId).eq('status', 'open').maybeSingle();
-      if (existing) { res.status(409).json({ error: 'Смена уже открыта' }); return; }
-
       const b = req.body as Record<string, unknown>;
       // Default opening_cash = counted_cash of last closed shift
       let opening_cash = 0;
@@ -2615,7 +2611,10 @@ export function buildCrmRouter(): Router {
         opened_by: session.display_name, opened_at: new Date().toISOString(),
         opening_cash, opening_cash_overridden: overridden, status: 'open',
       }).select().single();
-      if (error) { res.status(500).json({ error: error.message }); return; }
+      if (error) {
+        if (error.code === '23505') { res.status(409).json({ error: 'Смена уже открыта' }); return; }
+        res.status(500).json({ error: error.message }); return;
+      }
       if (overridden && b.override_reason) {
         await writeAudit('shift', data.id, `opening_cash_override: ${b.override_reason}`, session.display_name);
       }
@@ -2668,7 +2667,7 @@ export function buildCrmRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
-  r.patch('/kviz/api/crm/shifts/:id/close', async (req, res) => {
+  r.patch('/kviz/api/crm/shifts/:id/close', idempotent('crm.shift_close'), async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const branchId = getActiveBranchId(session);
@@ -2701,8 +2700,9 @@ export function buildCrmRouter(): Router {
         status: 'closed', closed_by: session.display_name, closed_at: new Date().toISOString(),
         expected_cash, counted_cash, difference,
         close_comment: b.comment ?? null,
-      }).eq('id', req.params.id).select().single();
+      }).eq('id', req.params.id).eq('status', 'open').select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
+      if (!data) { res.status(409).json({ error: 'Смена уже закрыта' }); return; }
       await writeAudit('shift', req.params.id, 'close', session.display_name);
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -2859,7 +2859,7 @@ export function buildCrmRouter(): Router {
 
   // ── Checkout ──────────────────────────────────────────────────────────────────
 
-  r.post('/kviz/api/crm/checkout', async (req, res) => {
+  r.post('/kviz/api/crm/checkout', idempotent('crm.checkout'), async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!requirePerm(req, res, 'kassa.sale', 'edit', session)) return;
     const branchId = getActiveBranchId(session);
@@ -3117,7 +3117,7 @@ export function buildCrmRouter(): Router {
 
   // ── Refund ────────────────────────────────────────────────────────────────────
 
-  r.post('/kviz/api/crm/refund', async (req, res) => {
+  r.post('/kviz/api/crm/refund', idempotent('crm.refund'), async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!requirePerm(req, res, 'kassa.refunds', 'edit', session)) return;
     if (!requireKassaToken(req, res, ['full', 'master'])) return;

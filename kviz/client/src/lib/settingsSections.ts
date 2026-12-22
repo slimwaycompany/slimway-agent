@@ -16,6 +16,7 @@ export const SETTINGS_SECTIONS: SectionDef[] = [
   { id: 'summary',    label: 'Сводка',            group: 'mine', groupLabel: 'Моё' },
   { id: 'security',   label: 'Безопасность',      group: 'mine', groupLabel: 'Моё' },
   { id: 'vault',      label: 'Сейф',              group: 'mine', groupLabel: 'Моё', permKey: 'settings.vault' },
+  { id: 'monitoring', label: 'Мониторинг',        group: 'mine', groupLabel: 'Моё', permKey: 'infra.monitoring', tip: 'Производительность сервера: p50/p95/p99, RPS, память, медленные запросы, ошибки.' },
   // Студия
   { id: 'branch',    label: 'Филиал',                  group: 'studio', groupLabel: 'Студия', permKey: 'settings.branch' },
   { id: 'branches',  label: 'Филиалы (сеть)',           group: 'studio', groupLabel: 'Студия', permKey: 'settings.branches' },
@@ -86,6 +87,7 @@ export const SETTINGS_SYNONYMS: [string, string][] = [
   ['отделы',        'org'],        ['дерево',     'org'],
   ['документы',     'docs'],       ['договор',    'docs'],
   ['анкета',        'docs'],       ['шаблоны',    'docs'],
+  ['мониторинг',     'monitoring'], ['метрики',    'monitoring'],
   ['звуки',         'sounds'],     ['уведомления','sounds'],
   ['сводка',        'summary'],    ['погода',     'summary'],
 ];

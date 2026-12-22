@@ -6,6 +6,7 @@ import { cashInShift } from './crm';
 import { amountInWords } from '../lib/xlsxTemplate';
 import { renderDoc } from './docs';
 import { getActiveBranchId } from '../core/branch';
+import { idempotent } from '../core/idempotency';
 
 type Row = Record<string, unknown>;
 
@@ -223,7 +224,7 @@ export function buildFinanceRouter(): Router {
 
   // ── Create draft ──────────────────────────────────────────────────────────────
 
-  r.post('/kviz/api/finance/cash-docs', async (req, res) => {
+  r.post('/kviz/api/finance/cash-docs', idempotent('fin.cash_doc'), async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const b = req.body as Row;
@@ -327,7 +328,7 @@ export function buildFinanceRouter(): Router {
 
   // ── Post (провести) ───────────────────────────────────────────────────────────
 
-  r.post('/kviz/api/finance/cash-docs/:id/post', async (req, res) => {
+  r.post('/kviz/api/finance/cash-docs/:id/post', idempotent('fin.post'), async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const branchId = getActiveBranchId(session);

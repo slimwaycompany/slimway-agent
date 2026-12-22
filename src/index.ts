@@ -57,6 +57,7 @@ import { mountTasksRoutes } from './http/tasks';
 import { buildStaffScheduleRouter } from './http/staffSchedule';
 import { materializeAllStaff } from './core/staffSchedule';
 import { initServerBoots, markCleanShutdown } from './core/serverBoots';
+import { monitorMiddleware, startMonitor } from './core/monitor';
 
 const PROCESS_STARTED_AT = new Date().toISOString();
 
@@ -764,6 +765,7 @@ app.use('/api/scriptolog/settings/materials', express.json({ limit: '20mb' }));
 // Raise limit for TV image uploads (base64, max ~11MB for 8MB binary)
 app.use('/kviz/api/tv', express.json({ limit: '16mb' }));
 app.use(express.json());
+app.use(monitorMiddleware);
 // System mode middlewares (after body parsing, after vault API mounts)
 app.use(buildMaintenanceMiddleware());
 app.use(buildPz1Middleware());
@@ -1234,4 +1236,5 @@ seedOkkPosition().then(() => seedPositionPresets()).then(() => seedAccessTemplat
 seedDefaultVersions().catch((e: Error) => console.error('[startup] seedDefaultVersions:', e.message));
 seedKb().catch((e: Error) => console.error('[startup] seedKb:', e.message));
 runFeedAuto().catch((e: Error) => console.error('[startup] runFeedAuto:', e.message));
+startMonitor();
 app.listen(env.PORT, () => console.log(`[server] port ${env.PORT}`));

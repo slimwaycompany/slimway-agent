@@ -7,9 +7,9 @@
 | Модуль | Файл | Чат в claude.ai | Статус | Обновлено | Последнее изменение |
 |---|---|---|---|---|---|
 | Лента, уведомления, идеи | `modules/feed.md` | Агент и овчарка | 🟢 | 22.12.2026 | task 173: лента 20/60/20, MyDay слева, EventModal, объёмные шарики ДР, TasksWidget реальные счётчики |
-| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 22.12.2026 | task 172: поле поиска в шапке + Ctrl+K, палитра, 7 источников по правам, SW_SETTINGS_SECTIONS, settingsSections.ts |
+| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 22.12.2026 | task 177: monitorMiddleware+startMonitor, buildMonitorRouter, dedupe_key уведомлений, экран Мониторинга в Настройках |
 | Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 21.12.2026 | task 171: ProfilePage, Avatar, photo_url в staff list, staff.profile_view/admin, StaffDetail кнопка «Профиль» |
-| Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 05.12.2026 | task 126.2: флаги maintenance/pz1 в app_system_flags, loadFlagsFromDb+setInterval 10 с, честные ошибки АЗ5 через Render |
+| Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 22.12.2026 | task 177: idempotent() middleware, app_idempotency_keys, 9 денежных маршрутов покрыты, shift open/close атомарны, KassaPage checkoutKeyRef |
 | Задачи (канбан) | `modules/tasks.md` | Спроектировать канбан и базу знаний | 🟢 | 18.12.2026 | task 165.3: хотфикс путей API (/tasks → /api/tasks), parseJson, loadError+retry, prefs 500, favicon |
 | База знаний и обучение | `modules/kb.md` | Спроектировать канбан и базу знаний | 🟢 | 05.12.2026 | task 132: 5 вкладок, типы статей, картинки/галерея/вложения, 40+ статей (оборудование, скрипты, обучение Хармози, регламенты/СОП/бланки) |
 | Склад | `modules/sklad.md` | Спроектировать модуль Склад | 🟡 | 21.12.2026 | ТЗ 176: «В пути» status, приёмка sklad_accept, Откуда/Куда в журнале, убрано «Межфилиальное»; ждёт SQL-176 |

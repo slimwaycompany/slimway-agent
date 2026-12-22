@@ -49,7 +49,7 @@ interface PromoCode { id: string; code: string; discount_type: string; discount_
 interface PaymentMethod { id: string; name: string; kind: string; is_system: boolean; is_active: boolean; sort: number }
 interface AdSource { id: string; name: string; requires_referrer: boolean; is_active: boolean; sort: number }
 
-type Section = 'profile' | 'appearance' | 'sounds' | 'summary' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'branches' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'tasks' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs';
+type Section = 'profile' | 'appearance' | 'sounds' | 'summary' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'branches' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'tasks' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs' | 'monitoring';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -6534,6 +6534,177 @@ function ImportantSection() {
   );
 }
 
+// ── Monitor Section ────────────────────────────────────────────────────────────
+
+interface MetricRow { ts: string; req_count: number; rps: number; p50: number; p95: number; p99: number; count_4xx: number; count_5xx: number; mem_rss_mb: number; mem_heap_mb: number; cpu_pct: number; el_lag_ms: number; online_users: number }
+interface ErrRow { created_at: string; route: string; method: string; status: number; ms: number; text: string }
+interface SlowRow { created_at: string; route: string; method: string; ms: number }
+interface SnapShot { online: number; p95: number; rps: number; count_5xx: number; mem_rss_mb: number; mem_heap_mb: number; req_count: number; el_lag_ms: number }
+
+function SparkLine({ data, color = 'var(--primary)' }: { data: number[]; color?: string }) {
+  if (data.length < 2) return null;
+  const max = Math.max(...data, 1);
+  const w = 120; const h = 36;
+  const pts = data.map((v, i) => `${(i / (data.length - 1)) * w},${h - (v / max) * h}`).join(' ');
+  return (
+    <svg width={w} height={h} style={{ display: 'block', overflow: 'visible' }}>
+      <polyline points={pts} fill="none" stroke={color} strokeWidth={1.5} strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function MonitorSection() {
+  const [rows, setRows]     = useState<MetricRow[]>([]);
+  const [snap, setSnap]     = useState<SnapShot | null>(null);
+  const [errs, setErrs]     = useState<ErrRow[]>([]);
+  const [slows, setSlows]   = useState<SlowRow[]>([]);
+  const [hours, setHours]   = useState(24);
+  const [threshold, setThreshold] = useState(1500);
+  const [thInput, setThInput]     = useState('1500');
+  const [thSaving, setThSaving]   = useState(false);
+  const [alertSending, setAlertSending] = useState(false);
+  const [alertMsg, setAlertMsg]   = useState('');
+
+  function load() {
+    api('GET', `/kviz/api/monitor/summary?hours=${hours}`).then(({ data }) => {
+      setRows((data.rows as MetricRow[]) ?? []);
+      setSnap((data.current as SnapShot) ?? null);
+    });
+    api('GET', '/kviz/api/monitor/errors?limit=50').then(({ data }) => setErrs((data.rows as ErrRow[]) ?? []));
+    api('GET', '/kviz/api/monitor/slow?limit=50').then(({ data }) => setSlows((data.rows as SlowRow[]) ?? []));
+    api('GET', '/kviz/api/monitor/threshold').then(({ data }) => {
+      const v = Number((data as Record<string,unknown>).value ?? 1500);
+      setThreshold(v); setThInput(String(v));
+    });
+  }
+  useEffect(() => { load(); }, [hours]);
+
+  async function saveThreshold() {
+    setThSaving(true);
+    await api('PATCH', '/kviz/api/monitor/threshold', { value: Number(thInput) });
+    setThSaving(false); load();
+  }
+
+  async function sendTestAlert() {
+    setAlertSending(true); setAlertMsg('');
+    const { ok, data } = await api('POST', '/kviz/api/monitor/test-alert', {});
+    setAlertSending(false);
+    setAlertMsg(ok ? 'Письмо отправлено' : (data as Record<string,unknown>).error as string || 'Ошибка');
+  }
+
+  const p95data = rows.map(r => r.p95);
+  const rpsData = rows.map(r => r.rps);
+  const rssData = rows.map(r => r.mem_rss_mb);
+
+  const statCard = (label: string, value: string | number, sub?: string) => (
+    <div key={label} style={{ background: 'var(--surface-2)', borderRadius: 12, padding: '14px 18px', minWidth: 110 }}>
+      <div style={{ fontSize: 11, color: 'var(--text-3)', marginBottom: 4 }}>{label}</div>
+      <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--text)' }}>{value}</div>
+      {sub && <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 2 }}>{sub}</div>}
+    </div>
+  );
+
+  return (
+    <div style={{ maxWidth: 900 }}>
+      <Tip id="settings-monitoring-title">Метрики собираются каждые 5 минут. Алерт отправляется, если p95 превышает порог два окна подряд.</Tip>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
+        <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>Мониторинг сервера</h2>
+        <select value={hours} onChange={e => setHours(Number(e.target.value))} style={{ fontSize: 13, padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)' }}>
+          {[1,3,6,12,24,48,72,168].map(h => <option key={h} value={h}>{h < 24 ? `${h} ч` : `${h/24} д`}</option>)}
+        </select>
+        <button onClick={load} style={{ fontSize: 12, padding: '4px 10px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--surface)', cursor: 'pointer', color: 'var(--text)' }}>↺ Обновить</button>
+      </div>
+
+      {snap && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 24 }}>
+          {statCard('Онлайн', snap.online)}
+          {statCard('p95 сейчас', `${snap.p95} мс`, snap.p95 > threshold ? '⚠ выше порога' : undefined)}
+          {statCard('RPS', snap.rps)}
+          {statCard('5xx', snap.count_5xx)}
+          {statCard('RSS', `${snap.mem_rss_mb} МБ`)}
+          {statCard('Heap', `${snap.mem_heap_mb} МБ`)}
+          {statCard('EL lag', `${snap.el_lag_ms} мс`)}
+        </div>
+      )}
+
+      {rows.length > 0 && (
+        <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', marginBottom: 24 }}>
+          <div style={{ background: 'var(--surface-2)', borderRadius: 12, padding: '14px 18px' }}>
+            <div style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 6 }}>p95 латентность (мс)</div>
+            <SparkLine data={p95data} color="var(--primary)" />
+          </div>
+          <div style={{ background: 'var(--surface-2)', borderRadius: 12, padding: '14px 18px' }}>
+            <div style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 6 }}>RPS</div>
+            <SparkLine data={rpsData} color="var(--accent)" />
+          </div>
+          <div style={{ background: 'var(--surface-2)', borderRadius: 12, padding: '14px 18px' }}>
+            <div style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 6 }}>RAM RSS (МБ)</div>
+            <SparkLine data={rssData} color="var(--warning)" />
+          </div>
+        </div>
+      )}
+
+      <div style={{ display: 'flex', gap: 16, alignItems: 'flex-end', marginBottom: 24 }}>
+        <div>
+          <div style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 4 }}>Порог p95 (мс)</div>
+          <input type="number" value={thInput} onChange={e => setThInput(e.target.value)} min={100} max={30000}
+            style={{ width: 100, padding: '6px 10px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', fontSize: 14 }} />
+        </div>
+        <button onClick={saveThreshold} disabled={thSaving}
+          style={{ padding: '7px 16px', borderRadius: 8, background: 'var(--primary)', color: '#fff', border: 'none', cursor: 'pointer', fontSize: 14 }}>
+          {thSaving ? 'Сохранение…' : 'Сохранить'}
+        </button>
+        <button onClick={sendTestAlert} disabled={alertSending}
+          style={{ padding: '7px 16px', borderRadius: 8, background: 'var(--surface-2)', color: 'var(--text)', border: '1px solid var(--border)', cursor: 'pointer', fontSize: 14 }}>
+          {alertSending ? 'Отправка…' : 'Тест алерта'}
+        </button>
+        {alertMsg && <span style={{ fontSize: 13, color: alertMsg.includes('отправлено') ? 'var(--success)' : 'var(--danger)' }}>{alertMsg}</span>}
+      </div>
+
+      {errs.length > 0 && (
+        <div style={{ marginBottom: 24 }}>
+          <h3 style={{ fontSize: 14, fontWeight: 600, margin: '0 0 10px' }}>Последние ошибки 5xx</h3>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+              <thead><tr>{['Время','Метод','Маршрут','Статус','мс'].map(h => <th key={h} style={{ textAlign: 'left', padding: '6px 8px', borderBottom: '1px solid var(--border)', color: 'var(--text-3)' }}>{h}</th>)}</tr></thead>
+              <tbody>{errs.map((r, i) => (
+                <tr key={i} style={{ borderBottom: '1px solid var(--border)' }}>
+                  <td style={{ padding: '5px 8px', whiteSpace: 'nowrap' }}>{new Date(r.created_at).toLocaleTimeString('ru-RU')}</td>
+                  <td style={{ padding: '5px 8px' }}>{r.method}</td>
+                  <td style={{ padding: '5px 8px', fontFamily: 'monospace' }}>{r.route}</td>
+                  <td style={{ padding: '5px 8px', color: 'var(--danger)' }}>{r.status}</td>
+                  <td style={{ padding: '5px 8px' }}>{r.ms}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {slows.length > 0 && (
+        <div>
+          <h3 style={{ fontSize: 14, fontWeight: 600, margin: '0 0 10px' }}>Медленные запросы (&gt;500 мс)</h3>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+              <thead><tr>{['Время','Метод','Маршрут','мс'].map(h => <th key={h} style={{ textAlign: 'left', padding: '6px 8px', borderBottom: '1px solid var(--border)', color: 'var(--text-3)' }}>{h}</th>)}</tr></thead>
+              <tbody>{slows.map((r, i) => (
+                <tr key={i} style={{ borderBottom: '1px solid var(--border)' }}>
+                  <td style={{ padding: '5px 8px', whiteSpace: 'nowrap' }}>{new Date(r.created_at).toLocaleTimeString('ru-RU')}</td>
+                  <td style={{ padding: '5px 8px' }}>{r.method}</td>
+                  <td style={{ padding: '5px 8px', fontFamily: 'monospace' }}>{r.route}</td>
+                  <td style={{ padding: '5px 8px', color: 'var(--warning)' }}>{r.ms}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {rows.length === 0 && !snap && <p style={{ color: 'var(--text-3)', fontSize: 14 }}>Нет данных за выбранный период.</p>}
+    </div>
+  );
+}
+
 const NAV_GROUPS_DEF: NavGroupDef[] = [
   { id: 'mine',   label: 'Моё',           sections: [
     { id: 'profile',    label: 'Профиль',      Icon: User },
@@ -6541,7 +6712,8 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
     { id: 'sounds',     label: 'Звуки',        Icon: Volume2 },
     { id: 'summary',    label: 'Сводка',       Icon: Sun },
     { id: 'security',   label: 'Безопасность', Icon: Shield },
-    { id: 'vault',      label: 'Сейф',         Icon: Lock, permKey: 'settings.vault' },
+    { id: 'vault',       label: 'Сейф',         Icon: Lock,     permKey: 'settings.vault' },
+    { id: 'monitoring',  label: 'Мониторинг',   Icon: Activity, permKey: 'infra.monitoring', tip: 'Производительность сервера: p50/p95/p99, RPS, память, медленные запросы, ошибки.' },
   ]},
   { id: 'studio', label: 'Студия',        sections: [
     { id: 'branch',    label: 'Филиал',                Icon: Building2,    permKey: 'settings.branch' },
@@ -7643,6 +7815,7 @@ export default function SettingsPage() {
         {section === 'security'         && <SecuritySection />}
         {section === 'docs'             && <DocumentsSection />}
         {section === 'important'        && <ImportantSection />}
+        {section === 'monitoring'       && <MonitorSection />}
       </div>
     </div>
   );

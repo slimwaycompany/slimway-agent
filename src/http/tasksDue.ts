@@ -107,6 +107,7 @@ export async function runTasksDue(): Promise<{ reminded: number; overdue: number
           title: 'Напоминание о задаче',
           body: c.title as string,
           link: `#tasks/${c.id as string}`,
+          dedupe_key: `task_reminder:${c.id as string}:${todayStr}`,
         });
       }
       await supabase.from('staff_cards').update({ reminded_at: nowIso }).eq('id', c.id as string);
@@ -136,6 +137,7 @@ export async function runTasksDue(): Promise<{ reminded: number; overdue: number
         title: 'Задача просрочена',
         body: c.title as string,
         link: `#tasks/${c.id as string}`,
+        dedupe_key: `task_overdue:${c.id as string}:${todayStr}`,
       });
     }
     await supabase.from('staff_cards').update({ overdue_notified_at: nowIso }).eq('id', c.id as string);

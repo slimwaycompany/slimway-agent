@@ -769,6 +769,8 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'staff.print_acts':            { label: 'Печать актов сотрудника', block: 'settings', actions: { view: 'Видеть', print: 'Печать' } },
   'staff.profile_view':          { label: 'Видеть профили коллег',   block: 'settings', actions: { view: 'Видеть профиль коллеги' } },
   'staff.profile_admin':         { label: 'Изменять должность и город', block: 'settings', actions: { edit: 'Изменить должность, город, дату приёма' } },
+  // ── Система ───────────────────────────────────────────────────────────────
+  'infra.monitoring': { label: 'Мониторинг',               block: 'system', actions: { view: 'Видеть экран мониторинга' } },
   // ── Остальное ─────────────────────────────────────────────────────────────
   'agent.window':  { label: 'Агент',                       block: 'other', actions: { view: 'Видеть', edit: 'Управлять' } },
   'chats.main':    { label: 'Чаты',                        block: 'other', actions: { view: 'Видеть', create: 'Писать' } },

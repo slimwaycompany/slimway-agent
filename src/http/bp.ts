@@ -7,6 +7,7 @@ import { emitLive } from '../core/liveBus';
 import { notify } from '../lib/notify';
 import { BP_PROCESS_MAP, type BpProcess, type BpStage, bpFileName } from '../core/bpProcesses';
 import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
+import { idempotent } from '../core/idempotency';
 import { renderDoc } from './docs';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -315,7 +316,7 @@ export function buildBpRouter(): Router {
 
   // ── Create card ──────────────────────────────────────────────────────────────
 
-  r.post('/kviz/api/bp/cards', async (req, res) => {
+  r.post('/kviz/api/bp/cards', idempotent('bp.card'), async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const b = req.body as Row;

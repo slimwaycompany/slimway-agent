@@ -3,6 +3,7 @@ import { supabase } from '../db/supabase';
 import { getSessionWithPerms, can, canDo } from './auth';
 import { getActiveBranchId, FIRST_BRANCH_ID, checkSql176 } from '../core/branch';
 import { notify } from '../lib/notify';
+import { idempotent } from '../core/idempotency';
 import { renderDoc } from './docs';
 
 type Row = Record<string, unknown>;
@@ -487,7 +488,7 @@ export function buildSkladRouter(): Router {
 
   // ── Post (провести) ───────────────────────────────────────────────────────────
 
-  r.post('/kviz/api/sklad/docs/:id/post', async (req, res) => {
+  r.post('/kviz/api/sklad/docs/:id/post', idempotent('sklad.post'), async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const branchId = getActiveBranchId(session);
@@ -513,7 +514,7 @@ export function buildSkladRouter(): Router {
 
   // ── Accept (принять) in-transit transfer ─────────────────────────────────────
 
-  r.post('/kviz/api/sklad/docs/:id/accept', async (req, res) => {
+  r.post('/kviz/api/sklad/docs/:id/accept', idempotent('sklad.accept'), async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const sql176 = await checkSql176();
