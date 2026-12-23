@@ -17,7 +17,7 @@ function fmtDuration(startIso: string) {
   return h > 0 ? `${h} ч ${m} мин` : `${m} мин`;
 }
 
-export default function CheckinShiftBar({ onRefresh }: { onRefresh: () => void }) {
+export default function CheckinShiftBar({ onRefresh, embedded }: { onRefresh: () => void; embedded?: boolean }) {
   const [shiftData, setShiftData] = useState<ShiftStatus | null>(null);
   const [trusted, setTrusted] = useState(false);
   const [shiftUsers, setShiftUsers] = useState<{ id: string; display_name: string }[]>([]);
@@ -143,7 +143,7 @@ export default function CheckinShiftBar({ onRefresh }: { onRefresh: () => void }
   const onShift = shiftData?.my_shift?.status === 'open';
 
   return (
-    <div style={{ background: 'var(--surface)', borderBottom: '1px solid var(--border)', padding: '12px 16px' }}>
+    <div style={embedded ? { padding: '12px 16px' } : { background: 'var(--surface)', borderBottom: '1px solid var(--border)', padding: '12px 16px' }}>
       {onShift ? (
         <>
           <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--primary)', marginBottom: 8 }}>

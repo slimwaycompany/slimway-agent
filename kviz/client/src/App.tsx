@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, useCallback } from 'react';
 import { Routes, Route, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { isEmbedded } from './utils/iframe';
 import { PermContext } from './lib/permContext';
@@ -39,6 +39,7 @@ const FeedPage          = lazy(() => import('./pages/crm/FeedPage'));
 const IdeasPage         = lazy(() => import('./pages/crm/IdeasPage'));
 const TasksPage         = lazy(() => import('./pages/crm/tasks/TasksPage'));
 const ProfilePage       = lazy(() => import('./pages/crm/ProfilePage'));
+const CheckinModal      = lazy(() => import('./pages/crm/bp/CheckinModal'));
 
 function PageSkeleton() {
   return (
@@ -203,6 +204,9 @@ function MeasureLandingPage() {
 }
 
 export default function App() {
+  const [checkinOpen, setCheckinOpen] = useState(false);
+  const closeCheckin = useCallback(() => setCheckinOpen(false), []);
+
   // Signal shell that this iframe is ready to receive sw-open messages
   useEffect(() => {
     try { window.parent.postMessage({ type: 'sw-ready' }, '*'); } catch {}
@@ -240,6 +244,8 @@ export default function App() {
           try { sessionStorage.setItem('crm-settings-section', sec); } catch {}
           navigate('/settings');
         }
+      } else if (e.data.type === 'sw-checkin-open') {
+        setCheckinOpen(true);
       }
     }
     function onKey(e: KeyboardEvent) {
@@ -314,6 +320,7 @@ export default function App() {
     </Routes>
     </Suspense>
     <Toaster />
+    <Suspense fallback={null}><CheckinModal open={checkinOpen} onClose={closeCheckin} /></Suspense>
     </ConfirmProvider>
   );
 }
