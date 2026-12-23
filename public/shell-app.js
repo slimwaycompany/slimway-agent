@@ -77,15 +77,6 @@
     else       { el.style.display = 'none'; }
   }
 
-  // Update all side badges pointing to a given tab
-  function setSideBadge(tabName, count) {
-    var btns = document.querySelectorAll('.side-btn[data-target="' + tabName + '"] .sbadge');
-    for (var i = 0; i < btns.length; i++) {
-      if (count > 0) { btns[i].textContent = String(count); btns[i].style.display = 'inline-flex'; }
-      else btns[i].style.display = 'none';
-    }
-  }
-
   function updateBadges() {
     var agentNew   = (currentTab === 'agent')   ? 0 : Math.max(0, agentAlertCount - agentSeenCount);
     var managerNew = (currentTab === 'manager') ? 0 : managerOverdueCount;
@@ -461,39 +452,6 @@
   if ($('tab-btn-reports'))  $('tab-btn-reports').onclick  = function () { showTab('reports'); };
   if ($('tab-btn-settings')) $('tab-btn-settings').onclick = function () { showTab('settings'); };
 
-  // ── Dynamic side buttons ────────────────────────────────────────────────────
-  var SIDE_ICO_LEFT  = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/></svg>';
-  var SIDE_ICO_RIGHT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/></svg>';
-  var ALL_TABS_ORDER = ['feed','manager','agent','schedule','clients','funnel','chats','cashier','tasks','bp','sklad','service','kviz','measure','reports','settings'];
-
-  function buildSideBtns() {
-    var visible = ALL_TABS_ORDER.filter(function(t) { return $(t + '-pane') && canTab(t); });
-    for (var i = 0; i < visible.length; i++) {
-      var tab = visible[i];
-      var pane = $(tab + '-pane');
-      if (!pane) continue;
-      var prev = i > 0 ? visible[i - 1] : null;
-      var next = i < visible.length - 1 ? visible[i + 1] : null;
-      if (prev) {
-        var lb = document.createElement('button');
-        lb.className = 'side-btn left'; lb.dataset.target = prev;
-        lb.setAttribute('aria-label', TAB_LABEL[prev] || prev);
-        lb.innerHTML = SIDE_ICO_LEFT + '<span class="sbadge"></span><span class="side-text">' + (TAB_LABEL[prev] || prev) + '</span>';
-        lb.addEventListener('click', (function(t){ return function(){ showTab(t); }; })(prev));
-        pane.insertBefore(lb, pane.firstChild);
-      }
-      if (next) {
-        var rb = document.createElement('button');
-        rb.className = 'side-btn'; rb.dataset.target = next;
-        rb.setAttribute('aria-label', TAB_LABEL[next] || next);
-        rb.innerHTML = SIDE_ICO_RIGHT + '<span class="sbadge"></span><span class="side-text">' + (TAB_LABEL[next] || next) + '</span>';
-        rb.addEventListener('click', (function(t){ return function(){ showTab(t); }; })(next));
-        pane.appendChild(rb);
-      }
-    }
-    updateBadges();
-  }
-
   // ── Permission filtering (SW_PERMS) ─────────────────────────────────────────
   function applyPermissions() {
     var tabNames2 = ['feed','manager','agent','schedule','clients','funnel','chats','cashier','tasks','bp','sklad','kviz','measure','reports','ideas'];
@@ -508,7 +466,6 @@
     }
   }
   applyPermissions();
-  // buildSideBtns() вызывается ниже, после объявления TAB_LABEL (иначе TypeError и весь скрипт оболочки падает)
 
   // ── Keyboard shortcuts: Alt+1-0 ────────────────────────────────────────────
   // Order: 1=Manager,2=Agent,3=Schedule,4=Clients,5=Funnel,6=Cashier,7=Kviz,8=Measure,9=Reports,0=Settings
@@ -539,7 +496,7 @@
   // ── openEntity: open a tab and send sw-open to its iframe ───────────────────
   var _swOpenQueues = {}; // tabName → [{kind,id}] — pending while frame not ready
   var _swPending    = {}; // tabName → {kind,id}   — sent but not yet sw-opened
-  var KIND_TAB = { client: 'clients', lead: 'funnel', sale: 'cashier', task: 'tasks', bp: 'bp', booking: 'schedule' };
+  var KIND_TAB = { client: 'clients', lead: 'funnel', sale: 'cashier', task: 'tasks', bp: 'bp', booking: 'schedule', employee: 'settings', fin_doc: 'cashier', sklad_doc: 'sklad', refund: 'cashier' };
 
   function openEntity(kind, id) {
     var tabName = KIND_TAB[kind] || kind;

@@ -5182,6 +5182,7 @@ function TvSection() {
   const [templateEditor, setTemplateEditor] = useState<{ kind: TemplateKind } | null>(null);
   interface TvLink { id: string; name: string; url: string | null; is_env: boolean }
   const [tvLinks, setTvLinks] = useState<TvLink[]>([]);
+  const [tvLinksError, setTvLinksError] = useState<string | null>(null);
   const [tvLinkCopied, setTvLinkCopied] = useState<string | null>(null);
   const [tvLinkNewKey, setTvLinkNewKey] = useState<string | null>(null);
   const [rotateSec, setRotateSec] = useState(10);
@@ -5193,7 +5194,7 @@ function TvSection() {
     api('GET', '/kviz/api/tv/slides').then(r => { if (r.ok) setSlides(r.data); });
     api('GET', '/kviz/api/tv/results').then(r => { if (r.ok) setResults(r.data); });
     api('GET', '/kviz/api/tv/templates').then(r => { if (r.ok) setSlideTemplates(r.data); });
-    api('GET', '/kviz/api/tv/links').then(r => { if (r.ok) setTvLinks(r.data); });
+    api('GET', '/kviz/api/tv/links').then(r => { if (r.ok) setTvLinks(r.data); else setTvLinksError((r.data as { error?: string })?.error || 'Ошибка загрузки ссылок'); });
     api('GET', '/kviz/api/tv/settings').then(r => { if (r.ok) { setRotateSec(r.data.rotate_sec ?? 10); setNetworkLabel(r.data.network_label ?? 'Вся сеть SlimWay'); } });
   }, []);
 
@@ -5308,8 +5309,9 @@ function TvSection() {
       {/* Ссылки ТВ по филиалам */}
       <div style={SEC}>
         <Tip id="tv.links.table"><div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10 }}>Ссылки ТВ по филиалам</div></Tip>
+        {tvLinksError && <p style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 8 }}>{tvLinksError}</p>}
         {/* Desktop table */}
-        <div style={{ display: 'none' }} className="tv-links-desktop">
+        <div className="tv-links-desktop">
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
             <thead><tr style={{ background: 'var(--surface)', borderBottom: '1px solid var(--border)' }}>
               <th style={{ padding: '6px 10px', textAlign: 'left', color: 'var(--text-2)', fontWeight: 600 }}>Филиал</th>
@@ -7109,14 +7111,15 @@ function ImportantSection() {
 
 // ── Monitor Section ────────────────────────────────────────────────────────────
 
-interface MetricRow { ts: string; req_count: number; rps: number; p50: number; p95: number; p99: number; count_4xx: number; count_5xx: number; mem_rss_mb: number; mem_heap_mb: number; cpu_pct: number; el_lag_ms: number; online_users: number }
-interface ErrRow { created_at: string; route: string; method: string; status: number; ms: number; text: string }
-interface SlowRow { created_at: string; route: string; method: string; ms: number }
+interface MetricRow { bucket_at: string; req_count: number; rps: number; p50_ms: number; p95_ms: number; p99_ms: number; err_4xx: number; err_5xx: number; rss_mb: number; heap_mb: number; cpu_pct: number; loop_lag_ms: number; online_users: number }
+interface ErrRow { at: string; route: string; method: string; status: number; ms: number; message: string }
+interface SlowRow { at: string; route: string; method: string; ms: number }
 interface SnapShot { online: number; p95: number; rps: number; count_5xx: number; mem_rss_mb: number; mem_heap_mb: number; req_count: number; el_lag_ms: number }
 
 function SparkLine({ data, color = 'var(--primary)' }: { data: number[]; color?: string }) {
   if (data.length < 2) return null;
-  const max = Math.max(...data, 1);
+  const clean = data.filter(v => !isNaN(v));
+  const max = Math.max(...clean, 1);
   const w = 120; const h = 36;
   const pts = data.map((v, i) => `${(i / (data.length - 1)) * w},${h - (v / max) * h}`).join(' ');
   return (
@@ -7177,9 +7180,9 @@ function MonitorSection() {
     setAlertMsg(ok ? 'Письмо отправлено' : (data as Record<string,unknown>).error as string || 'Ошибка');
   }
 
-  const p95data = rows.map(r => r.p95);
+  const p95data = rows.map(r => r.p95_ms);
   const rpsData = rows.map(r => r.rps);
-  const rssData = rows.map(r => r.mem_rss_mb);
+  const rssData = rows.map(r => r.rss_mb);
 
   const statCard = (label: string, value: string | number, sub?: string) => (
     <div key={label} style={{ background: 'var(--surface-2)', borderRadius: 12, padding: '14px 18px', minWidth: 110 }}>
@@ -7267,7 +7270,7 @@ function MonitorSection() {
               <thead><tr>{['Время','Метод','Маршрут','Статус','мс'].map(h => <th key={h} style={{ textAlign: 'left', padding: '6px 8px', borderBottom: '1px solid var(--border)', color: 'var(--text-3)' }}>{h}</th>)}</tr></thead>
               <tbody>{errs.map((r, i) => (
                 <tr key={i} style={{ borderBottom: '1px solid var(--border)' }}>
-                  <td style={{ padding: '5px 8px', whiteSpace: 'nowrap' }}>{new Date(r.created_at).toLocaleTimeString('ru-RU')}</td>
+                  <td style={{ padding: '5px 8px', whiteSpace: 'nowrap' }}>{new Date(r.at).toLocaleTimeString('ru-RU')}</td>
                   <td style={{ padding: '5px 8px' }}>{r.method}</td>
                   <td style={{ padding: '5px 8px', fontFamily: 'monospace' }}>{r.route}</td>
                   <td style={{ padding: '5px 8px', color: 'var(--danger)' }}>{r.status}</td>
@@ -7287,7 +7290,7 @@ function MonitorSection() {
               <thead><tr>{['Время','Метод','Маршрут','мс'].map(h => <th key={h} style={{ textAlign: 'left', padding: '6px 8px', borderBottom: '1px solid var(--border)', color: 'var(--text-3)' }}>{h}</th>)}</tr></thead>
               <tbody>{slows.map((r, i) => (
                 <tr key={i} style={{ borderBottom: '1px solid var(--border)' }}>
-                  <td style={{ padding: '5px 8px', whiteSpace: 'nowrap' }}>{new Date(r.created_at).toLocaleTimeString('ru-RU')}</td>
+                  <td style={{ padding: '5px 8px', whiteSpace: 'nowrap' }}>{new Date(r.at).toLocaleTimeString('ru-RU')}</td>
                   <td style={{ padding: '5px 8px' }}>{r.method}</td>
                   <td style={{ padding: '5px 8px', fontFamily: 'monospace' }}>{r.route}</td>
                   <td style={{ padding: '5px 8px', color: 'var(--warning)' }}>{r.ms}</td>

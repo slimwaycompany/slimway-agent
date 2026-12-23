@@ -77,7 +77,11 @@ function VersionBanner() {
   return (
     <div style={{ position: 'fixed', top: 0, left: 0, right: 0, zIndex: 99999, background: 'var(--accent)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12, padding: '8px 16px', fontSize: 13, fontFamily: 'var(--font,sans-serif)', paddingTop: 'max(8px, env(safe-area-inset-top))' }}>
       <span>Вышла новая версия</span>
-      <button onClick={() => window.location.reload()} style={{ background: 'rgba(255,255,255,0.2)', border: 'none', borderRadius: 6, padding: '4px 12px', color: '#fff', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13 }}>Обновить</button>
+      <button onClick={async () => {
+        if ('serviceWorker' in navigator) { const rs = await navigator.serviceWorker.getRegistrations(); await Promise.all(rs.map(r => r.unregister())); }
+        if ('caches' in window) { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); }
+        window.location.reload();
+      }} style={{ background: 'rgba(255,255,255,0.2)', border: 'none', borderRadius: 6, padding: '4px 12px', color: '#fff', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13 }}>Обновить</button>
       <button onClick={() => setShow(false)} style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.7)', cursor: 'pointer', fontSize: 20, lineHeight: 1, padding: '0 4px' }}>×</button>
     </div>
   );

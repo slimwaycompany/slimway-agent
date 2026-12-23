@@ -15,6 +15,9 @@ const SHELL_APP_JS = fs.readFileSync(
   'utf8',
 );
 
+let _buildNum = '0';
+try { _buildNum = String(JSON.parse(fs.readFileSync(path.join(__dirname, '../buildInfo.json'), 'utf8')).number ?? 0); } catch {}
+
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
@@ -170,7 +173,7 @@ html.embed,html.embed body{background:transparent!important}
 #top-bar{height:56px;flex-shrink:0;display:none;align-items:center;justify-content:space-between;
   padding:0 8px;background:var(--bar);backdrop-filter:blur(18px) saturate(140%);
   -webkit-backdrop-filter:blur(18px) saturate(140%);border-bottom:1px solid rgba(255,255,255,.12);
-  box-shadow:var(--shadow-sm);gap:6px;position:relative;z-index:10;color:var(--on-app)}
+  box-shadow:var(--shadow-sm);gap:6px;position:relative;z-index:200;color:var(--on-app)}
 .tabs{display:flex;gap:2px;flex:1;min-width:0;overflow-x:auto;-webkit-overflow-scrolling:touch;
   scrollbar-width:none;-ms-overflow-style:none;padding-bottom:1px}
 .tabs::-webkit-scrollbar{display:none}
@@ -238,9 +241,9 @@ iframe.frame{flex:1;border:none;min-width:0;height:100%;display:block}
 #rail-online{display:flex;flex-direction:column;align-items:center;gap:4px;flex:1;overflow:hidden;padding:2px 0}
 .rail-av{width:34px;height:34px;border-radius:50%;background:var(--surface-2);
   display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;
-  color:var(--text);cursor:pointer;flex-shrink:0;overflow:hidden;position:relative}
+  color:var(--text);cursor:pointer;flex-shrink:0;overflow:visible;position:relative}
 .rail-av::after{content:'';position:absolute;bottom:1px;right:1px;width:9px;height:9px;
-  border-radius:50%;background:var(--online);border:2px solid transparent}
+  border-radius:50%;background:var(--online);border:2px solid var(--bar)}
 .rail-av-more{background:rgba(255,255,255,.18);color:var(--on-app);font-size:11px}
 .rail-online-label{font-size:9px;font-weight:700;color:rgba(255,255,255,.55);letter-spacing:.05em;
   text-transform:uppercase;padding-bottom:8px;flex-shrink:0}
@@ -277,7 +280,8 @@ iframe.frame{flex:1;border:none;min-width:0;height:100%;display:block}
 }
 
 /* Choice screen overlay */
-#choice-screen{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center}
+#choice-screen{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;
+  background:rgba(0,0,0,.35);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
 .choice-card{background:var(--card-glass);backdrop-filter:blur(8px) saturate(140%);
   -webkit-backdrop-filter:blur(8px) saturate(140%);border:1px solid var(--card-edge);
   border-radius:24px;box-shadow:0 4px 32px rgba(2,49,100,0.14);
@@ -460,7 +464,8 @@ html[data-theme="dark"],html[data-theme="dark"] body{color:var(--text)}
   max-width:90vw;text-align:center}
 
 /* Collapsed tabs */
-.tab-collapse-btn{color:var(--text-2);padding:7px 8px!important;flex-shrink:0;opacity:.7}
+.side-btn{display:none!important}
+.tab-collapse-btn{color:var(--on-app);padding:7px 8px!important;flex-shrink:0;opacity:.7}
 .tab-collapse-btn:hover{opacity:1}
 .tabs.collapsed .tab-btn .tab-label{display:none}
 .tabs.collapsed .tab-btn{padding:7px 8px}
@@ -1171,8 +1176,13 @@ export function mountShellRoutes(app: Application): void {
       .replace('<!--SETTINGS_CHOICE_BTN-->', settingsCh)
       .replace('<!--TABS_COLLAPSE_BTN-->', collapseBtn)
       .replace('<!--TABS_COLLAPSED_CLASS-->', tabsCollapsed ? ' collapsed' : '')
-      .replace('<script src="/shell-app.js"></script>', `${permsScript}<script src="/shell-app.js"></script>`);
+      .replace('<script src="/shell-app.js"></script>', `${permsScript}<script src="/shell-app.js?v=${_buildNum}"></script>`)
+      .replace('href="/ui/tokens.css"', `href="/ui/tokens.css?v=${_buildNum}"`)
+      .replace('src="/ui/ui.js"', `src="/ui/ui.js?v=${_buildNum}"`)
+      .replace('src="/ui/tips.js"', `src="/ui/tips.js?v=${_buildNum}"`)
+      .replace('src="/ui/sounds.js"', `src="/ui/sounds.js?v=${_buildNum}"`);
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.send(html);
   });
 
