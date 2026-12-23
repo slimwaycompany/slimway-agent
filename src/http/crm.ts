@@ -4490,7 +4490,7 @@ export function buildCrmRouter(): Router {
 
       // Second parallel: auto-labels + tag rows
       const [autoLabelsMap, tagRowsRes] = await Promise.all([
-        batchAutoLabelsForDay(bookingsForLabel),
+        batchAutoLabelsForDay(bookingsForLabel, branchId),
         tagIds.length ? supabase.from('crm_client_tags').select('id,name,short_name,color,card_style,only_dietitian,emoji,description,appear_text,disappear_text').in('id', tagIds).eq('is_active', true).eq('is_archived', false) : Promise.resolve({ data: [] as Record<string,unknown>[] }),
       ]);
 

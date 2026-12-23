@@ -6,7 +6,7 @@ import { showConfirm } from '../../lib/confirm';
 import { toast } from '../../lib/toast';
 import { compressImage } from '../../lib/compressImage';
 import { useBreakpoint } from '../../lib/useBreakpoint';
-import { usePerm } from '../../lib/permContext';
+import { usePerm, useRole, useLogin, useActiveBranchId } from '../../lib/permContext';
 import { formatPlanRestriction } from '../../lib/planRestriction';
 import PlanWindow from './PlanWindow';
 import { useLive } from '../../lib/live';
@@ -2247,15 +2247,15 @@ export default function ClientsPage() {
     return m ? m[1] : null;
   });
   const [editClient, setEditClient] = useState<ClientFull | null | 'new'>(null);
-  const [role, setRole]         = useState('manager');
+  const role           = useRole();
+  const activeBranchId = useActiveBranchId();
+  const login          = useLogin();
   const [showImport, setShowImport] = useState(false);
   const [showColPanel, setShowColPanel] = useState(false);
   const [showAllBranches, setShowAllBranches] = useState(false);
-  const [activeBranchId, setActiveBranchId] = useState<string | null>(null);
   const [junkReport, setJunkReport] = useState<{ total: number; no_activity: number; examples: { id: string; full_name: string; phone: string | null; created_at: string }[] } | null>(null);
 
   // Table settings (column order, widths, visibility, sort)
-  const [login, setLogin]       = useState('');
   const [ts, setTs]             = useState<TableSettings>(defaultTableSettings);
   const [sortCol, setSortCol]   = useState('last_visit');
   const [sortDir, setSortDir]   = useState<'asc'|'desc'>('desc');
@@ -2265,18 +2265,13 @@ export default function ClientsPage() {
     fetch('/kviz/api/crm/ad-sources', { credentials: 'include' }).then(r => r.json()).then(d => { if (Array.isArray(d)) setAdSources(d); }).catch(() => {});
     fetch('/kviz/api/crm/client-tags', { credentials: 'include' }).then(r => r.json()).then(d => { if (Array.isArray(d)) setAllClientTags(d); }).catch(() => {});
     fetch('/kviz/api/crm/client-auto-labels', { credentials: 'include' }).then(r => r.ok ? r.json() : []).then(d => { if (Array.isArray(d)) setAllAutoLabels(d.filter((x: AutoLabelDef) => x.is_active).sort((a: AutoLabelDef, b: AutoLabelDef) => a.sort - b.sort)); }).catch(() => {});
-    fetch('/kviz/api/me', { credentials: 'include' }).then(r => r.json()).then(d => {
-      if (d.role) setRole(d.role);
-      if (d.active_branch_id) setActiveBranchId(d.active_branch_id);
-      if (d.login) {
-        setLogin(d.login);
-        const saved = loadTableSettings(d.login);
-        setTs(saved);
-        setSortCol(saved.sortCol);
-        setSortDir(saved.sortDir);
-      }
-    }).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!login) return;
+    const saved = loadTableSettings(login);
+    setTs(saved); setSortCol(saved.sortCol); setSortDir(saved.sortDir);
+  }, [login]);
 
   function updateTs(patch: Partial<TableSettings>) {
     setTs(prev => {

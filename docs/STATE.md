@@ -7,7 +7,7 @@
 | Модуль | Файл | Чат в claude.ai | Статус | Обновлено | Последнее изменение |
 |---|---|---|---|---|---|
 | Лента, уведомления, идеи | `modules/feed.md` | Агент и овчарка | 🟢 | 22.12.2026 | task 179: виджет онлайн с именами/фото, branch_id в staff_shifts, weather TTL 2/30 мин |
-| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 22.12.2026 | task 185 Stage 4: mobile rail-panel fullscreen, ← Назад, popstate, blur 8px, lite-mode, Идеи/Коллеги в ☰ |
+| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 23.12.2026 | task 182 commit 1: undici keepAlive, dbContext AsyncLocalStorage, auth coalesce 120s, /badges endpoint, pollBadges, PermContext login/branch, 7 страниц без лишних /me |
 | Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 21.12.2026 | task 171: ProfilePage, Avatar, photo_url в staff list, staff.profile_view/admin, StaffDetail кнопка «Профиль» |
 | Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 22.12.2026 | task 179: writeAuditLog, audit log columns actor/details, friendly storage errors |
 | Задачи (канбан) | `modules/tasks.md` | Спроектировать канбан и базу знаний | 🟢 | 18.12.2026 | task 165.3: хотфикс путей API (/tasks → /api/tasks), parseJson, loadError+retry, prefs 500, favicon |

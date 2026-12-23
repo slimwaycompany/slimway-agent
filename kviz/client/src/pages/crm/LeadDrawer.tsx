@@ -1,4 +1,5 @@
 ﻿import { useState, useEffect, useRef } from 'react';
+import { useRole } from '../../lib/permContext';
 import { postToParent } from '../../utils/iframe';
 import { showConfirm } from '../../lib/confirm';
 import { toast } from '../../lib/toast';
@@ -126,7 +127,7 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onUpdate
   const [taskDesc, setTaskDesc]   = useState('');
   const [taskDue, setTaskDue]     = useState('');
   const [taskTypeId, setTaskTypeId] = useState('');
-  const [isAdmin, setIsAdmin]     = useState(false);
+  const isAdmin = useRole() === 'admin';
   const [origin, setOrigin]       = useState('');
   const [toastMsg, setToastMsg]   = useState('');
   const [memoStage, setMemoStage] = useState<Stage | null>(null);
@@ -156,9 +157,6 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onUpdate
   const [managerUserId, setManagerUserId] = useState('');
 
   useEffect(() => {
-    // Check admin
-    fetch('/kviz/api/me', { credentials: 'include' }).then(r => r.json()).then(d => setIsAdmin(d?.role === 'admin')).catch(() => {});
-
     Promise.all([
       api('GET', `/kviz/api/crm/leads/${leadId}`),
       api('GET', `/kviz/api/crm/leads/${leadId}/activity`),

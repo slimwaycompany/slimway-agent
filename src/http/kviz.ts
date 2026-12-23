@@ -206,7 +206,40 @@ function buildRouter(): Router {
     const ui_theme = (themeRow?.ui_theme as string) || 'light';
     const ui_tabs_collapsed = !!(themeRow?.ui_tabs_collapsed);
     const ui_tips_enabled = themeRow?.ui_tips_enabled !== false;
-    res.json({ authed: true, id: session.id, login: session.login, display_name: session.display_name, role: session.role, perms: session.perms, ui_theme, ui_tabs_collapsed, ui_tips_enabled, access: session.access ?? {}, subordinates: session.subordinates ?? [], can_change_passwords: session.can_change_passwords ?? false });
+    res.json({ authed: true, id: session.id, login: session.login, display_name: session.display_name, role: session.role, perms: session.perms, ui_theme, ui_tabs_collapsed, ui_tips_enabled, access: session.access ?? {}, subordinates: session.subordinates ?? [], can_change_passwords: session.can_change_passwords ?? false, active_branch_id: session.active_branch_id ?? null });
+  });
+
+  // Combined badge counts — 4 queries in parallel, one round-trip instead of four
+  router.get('/kviz/api/badges', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(session);
+    const tz = new Date(Date.now() + 5 * 3600_000);
+    const p2 = (n: number) => String(n).padStart(2, '0');
+    const today = `${tz.getUTCFullYear()}-${p2(tz.getUTCMonth() + 1)}-${p2(tz.getUTCDate())}`;
+    const hasChats = session.role === 'admin' || can(session, 'chats.main', 'view');
+    const hasRefunds = session.role === 'admin' || can(session, 'bp.refunds', 'view') || can(session, 'bp.refunds_approve', 'view');
+    const hasTasks = session.role === 'admin' || Object.keys(session.perms).some(k => k.startsWith('tasks.')) || Object.keys(session.access).some(k => k.startsWith('tasks.'));
+    const [chatsRes, refundsRes, tasksRes, notifRes] = await Promise.all([
+      hasChats
+        ? supabase.from('crm_chats').select('id', { count: 'exact', head: true }).eq('branch_id', branchId).gt('unread_count', 0)
+        : Promise.resolve({ count: 0 }),
+      hasRefunds
+        ? supabase.from('crm_refund_requests').select('id', { count: 'exact', head: true }).eq('branch_id', branchId).eq('status', 'new')
+        : Promise.resolve({ count: 0 }),
+      hasTasks
+        ? supabase.from('staff_cards').select('id', { count: 'exact', head: true })
+            .eq('branch_id', branchId).eq('is_archived', false).eq('is_done', false).neq('is_template', true)
+            .contains('assignee_ids', [session.id]).or(`due_at.lte.${today},due_at.is.null`)
+        : Promise.resolve({ count: 0 }),
+      supabase.from('app_notifications').select('id', { count: 'exact', head: true }).eq('user_id', session.id).is('read_at', null),
+    ]);
+    res.json({
+      chats:         (chatsRes.count ?? 0),
+      refunds:       (refundsRes.count ?? 0),
+      tasks:         (tasksRes.count ?? 0),
+      notifications: (notifRes.count ?? 0),
+    });
   });
 
   // Personal theme preference — no special perm required
@@ -1184,6 +1217,10 @@ function buildRouter(): Router {
       res.setHeader('X-Frame-Options', 'SAMEORIGIN');
       next();
     });
+    // Hashed filenames → immutable cache (1 year)
+    router.use('/kviz/assets', express.static(path.join(CLIENT_DIST, 'assets'), { maxAge: '365d', immutable: true }));
+    // 404 for missing assets — don't fall through to SPA index.html
+    router.get('/kviz/assets/*', (_req, res) => { res.status(404).end(); });
     router.use('/kviz', express.static(CLIENT_DIST));
     // SPA fallback: redirect direct browser access to shell; serve index for iframes
     router.get(/^\/kviz(?!\/api)/, (req: Request, res: Response) => {

@@ -53,6 +53,8 @@ interface MeResponse {
   subordinates?: string[];
   can_change_passwords?: boolean;
   ui_tips_enabled?: boolean;
+  active_branch_id?: string | null;
+  ui_theme?: string;
 }
 
 interface AuthState {
@@ -69,30 +71,41 @@ interface AuthState {
   userId: string;
   canChangePasswords: boolean;
   tipsEnabled: boolean;
+  login: string;
+  active_branch_id: string | null;
 }
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
   const [state, setState] = useState<AuthState>({
-    ok: null, role: '', perms: {}, display_name: '', departments: [], head_of: [], branches: [], units: [], access: {}, subordinates: [], userId: '', canChangePasswords: false, tipsEnabled: true,
+    ok: null, role: '', perms: {}, display_name: '', departments: [], head_of: [], branches: [], units: [], access: {}, subordinates: [], userId: '', canChangePasswords: false, tipsEnabled: true, login: '', active_branch_id: null,
   });
 
   useEffect(() => {
     const onFail = () => {
-      if (isEmbedded) { setState({ ok: false, role: '', perms: {}, display_name: '', departments: [], head_of: [], branches: [], units: [], access: {}, subordinates: [], userId: '', canChangePasswords: false, tipsEnabled: true }); }
+      if (isEmbedded) { setState({ ok: false, role: '', perms: {}, display_name: '', departments: [], head_of: [], branches: [], units: [], access: {}, subordinates: [], userId: '', canChangePasswords: false, tipsEnabled: true, login: '', active_branch_id: null }); }
       else { window.location.href = '/window?returnTo=' + encodeURIComponent('/kviz/'); }
     };
     fetch('/kviz/api/me', { credentials: 'include' })
       .then(r => r.json() as Promise<MeResponse>)
       .then(d => {
-        if (d.authed) setState({
-          ok: true, role: d.role ?? '', perms: d.perms ?? {}, display_name: d.display_name ?? '',
-          departments: d.departments ?? [], head_of: d.head_of ?? [],
-          branches: d.branches ?? [], units: d.units ?? [],
-          access: d.access ?? {}, subordinates: d.subordinates ?? [],
-          userId: d.id ?? '', canChangePasswords: d.can_change_passwords ?? false,
-          tipsEnabled: d.ui_tips_enabled !== false,
-        });
+        if (d.authed) {
+          if (d.ui_theme) {
+            const root = document.documentElement;
+            if (d.ui_theme === 'dark') root.setAttribute('data-theme', 'dark');
+            else root.removeAttribute('data-theme');
+            try { localStorage.setItem('sw-theme', d.ui_theme); } catch {}
+          }
+          setState({
+            ok: true, role: d.role ?? '', perms: d.perms ?? {}, display_name: d.display_name ?? '',
+            departments: d.departments ?? [], head_of: d.head_of ?? [],
+            branches: d.branches ?? [], units: d.units ?? [],
+            access: d.access ?? {}, subordinates: d.subordinates ?? [],
+            userId: d.id ?? '', canChangePasswords: d.can_change_passwords ?? false,
+            tipsEnabled: d.ui_tips_enabled !== false,
+            login: d.login ?? '', active_branch_id: d.active_branch_id ?? null,
+          });
+        }
         else onFail();
       })
       .catch(onFail);
@@ -111,7 +124,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
 
   return (
     <TipsContext.Provider value={{ enabled: state.tipsEnabled, setEnabled: setTipsEnabled }}>
-      <PermContext.Provider value={{ role: state.role, perms: state.perms, display_name: state.display_name, departments: state.departments, head_of: state.head_of, branches: state.branches, units: state.units, access: state.access, subordinates: state.subordinates, userId: state.userId, canChangePasswords: state.canChangePasswords }}>
+      <PermContext.Provider value={{ role: state.role, perms: state.perms, display_name: state.display_name, departments: state.departments, head_of: state.head_of, branches: state.branches, units: state.units, access: state.access, subordinates: state.subordinates, userId: state.userId, canChangePasswords: state.canChangePasswords, login: state.login, active_branch_id: state.active_branch_id }}>
         {children}
       </PermContext.Provider>
     </TipsContext.Provider>
@@ -127,23 +140,6 @@ function MeasureLandingPage() {
 }
 
 export default function App() {
-  // Sync theme from server on initial load (corrects localStorage cache if stale)
-  useEffect(() => {
-    const p = window.location.pathname;
-    if (p.startsWith('/kviz/results') || p.startsWith('/kviz/r/')) return;
-    fetch('/kviz/api/me', { credentials: 'include' })
-      .then(r => r.ok ? r.json() : null)
-      .then((d: { ui_theme?: string } | null) => {
-        if (!d?.ui_theme) return;
-        const root = document.documentElement;
-        if (d.ui_theme === 'dark') root.setAttribute('data-theme', 'dark');
-        else root.removeAttribute('data-theme');
-        try { localStorage.setItem('sw-theme', d.ui_theme); } catch {}
-      })
-      .catch(() => {});
-  }, []);
-
-
   // Signal shell that this iframe is ready to receive sw-open messages
   useEffect(() => {
     try { window.parent.postMessage({ type: 'sw-ready' }, '*'); } catch {}

@@ -1,5 +1,5 @@
 ﻿import { useState, useCallback, useMemo, useEffect, useRef, Fragment, useContext } from 'react';
-import { PermContext, useAllow, useCan } from '../../lib/permContext';
+import { PermContext, useAllow, useCan, useRole } from '../../lib/permContext';
 import CashDocsJournal from '../finance/CashDocsJournal';
 import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
@@ -174,7 +174,7 @@ export default function ReportsPage() {
     } catch { return null; }
   });
   const { perms } = useContext(PermContext);
-  const [role, setRole] = useState<string>('manager');
+  const role = useRole();
   const [openGroups, setOpenGroups] = useState<Set<string>>(() => {
     const NEW_NAMES = new Set(['Отдел продаж', 'Отдел маркетинга', 'Отдел контроля качества', 'Отдел финансов']);
     const DEFAULT = new Set(['Отдел продаж', 'Отдел контроля качества']);
@@ -197,13 +197,6 @@ export default function ReportsPage() {
       return next;
     });
   }
-
-  useEffect(() => {
-    fetch('/kviz/api/me', { credentials: 'include' })
-      .then(r => r.json())
-      .then(d => { if (d.role) setRole(d.role); })
-      .catch(() => {});
-  }, []);
 
   function openSection(sec: Section) {
     setSection(sec);

@@ -1,4 +1,5 @@
 ﻿import { useState, useEffect, useRef, useCallback } from 'react';
+import { useRole, useUserId } from '../../lib/permContext';
 import LeadDrawer from '../crm/LeadDrawer';
 import MyMonthPage from './MyMonthPage';
 
@@ -82,15 +83,8 @@ function fmtDuration(startIso: string): string {
 
 export default function ManagerPage() {
   const [subTab, setSubTab] = useState<'checklist' | 'mymonth'>('checklist');
-  const [meRole, setMeRole] = useState('');
-  const [meId, setMeId]     = useState('');
-
-  useEffect(() => {
-    fetch('/kviz/api/me', { credentials: 'include' })
-      .then(r => r.ok ? r.json() : {})
-      .then(d => { setMeRole(d?.role ?? ''); setMeId(d?.id ?? ''); })
-      .catch(() => {});
-  }, []);
+  const meRole = useRole();
+  const meId   = useUserId();
 
   const [data, setData] = useState<DayData | null>(null);
   const [err, setErr]   = useState<string | null>(null);
@@ -586,8 +580,8 @@ function LeadTasksSection() {
   const [loading, setLoading]   = useState(true);
   const [busy, setBusy]         = useState<Record<string, boolean>>({});
   const [openLeadId, setOpenLeadId] = useState<string | null>(null);
-  const [isAdmin, setIsAdmin]   = useState(false);
-  const [meId, setMeId]         = useState<string>('');
+  const isAdmin = useRole() === 'admin';
+  const meId    = useUserId();
   const [filterUser, setFilterUser] = useState<string>('me');
   const [appUsers, setAppUsers] = useState<{ id: string; display_name: string }[]>([]);
 
@@ -602,32 +596,20 @@ function LeadTasksSection() {
   }
 
   useEffect(() => {
-    fetch('/kviz/api/me', { credentials: 'include' }).then(r => r.json()).then(d => {
-      const admin = d?.role === 'admin';
-      setIsAdmin(admin);
-      setMeId(d?.id ?? '');
-      if (!admin) {
-        // non-admin: fetch their tasks immediately
-        const params = new URLSearchParams({ status: 'open' });
-        if (d?.id) params.set('responsible_user_id', d.id);
-        fetch(`/kviz/api/crm/lead-tasks?${params}`, { credentials: 'include' })
-          .then(r => r.ok ? r.json() : [])
-          .then(dd => { setTasks(Array.isArray(dd) ? dd : []); setLoading(false); })
-          .catch(() => setLoading(false));
-      } else {
-        // admin: load all, also fetch app users for filter
-        fetch('/kviz/api/crm/lead-tasks?status=open', { credentials: 'include' })
-          .then(r => r.ok ? r.json() : [])
-          .then(dd => { setTasks(Array.isArray(dd) ? dd : []); setLoading(false); })
-          .catch(() => setLoading(false));
-        fetch('/kviz/api/crm/app-users', { credentials: 'include' })
-          .then(r => r.ok ? r.json() : []).then(dd => setAppUsers(Array.isArray(dd) ? dd : [])).catch(() => {});
-      }
-    }).catch(() => setLoading(false));
-
+    if (!meId) return; // wait for auth
+    const params = new URLSearchParams({ status: 'open' });
+    if (!isAdmin) params.set('responsible_user_id', meId);
+    fetch(`/kviz/api/crm/lead-tasks?${params}`, { credentials: 'include' })
+      .then(r => r.ok ? r.json() : [])
+      .then(dd => { setTasks(Array.isArray(dd) ? dd : []); setLoading(false); })
+      .catch(() => setLoading(false));
+    if (isAdmin) {
+      fetch('/kviz/api/crm/app-users', { credentials: 'include' })
+        .then(r => r.ok ? r.json() : []).then(dd => setAppUsers(Array.isArray(dd) ? dd : [])).catch(() => {});
+    }
     fetch('/kviz/api/crm/funnels', { credentials: 'include' })
       .then(r => r.ok ? r.json() : []).then(d => setFunnels(Array.isArray(d) ? d : [])).catch(() => {});
-  }, []);
+  }, [isAdmin, meId]);
 
   function handleFilterChange(uid: string) {
     setFilterUser(uid);

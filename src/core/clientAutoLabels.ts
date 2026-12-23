@@ -91,6 +91,7 @@ function isBirthdayWindow(birthISO: string, daysBefore: number, daysAfter: numbe
 // Mode (a): per-booking labels for schedule/day view
 export async function batchAutoLabelsForDay(
   bookings: BookingInputForLabels[],
+  branchId: string,
 ): Promise<Map<string, AutoLabelResult[]>> {
   const result = new Map<string, AutoLabelResult[]>();
   for (const b of bookings) result.set(b.id, []);
@@ -110,7 +111,7 @@ export async function batchAutoLabelsForDay(
   const [attendedData, histData, plansRes, bodyClientsRes, bookedItemsRes, debtSalesRes, overdueInstallRes, birthRes] = await Promise.all([
     fetchAllPages<Record<string,unknown>>(
       (f, t) => supabase.from('crm_bookings').select('client_id,client_plan_id,starts_at')
-        .eq('branch_id', BRANCH_ID).eq('status', 'attended').in('client_id', clientIds).range(f, t) as any,
+        .eq('branch_id', branchId).eq('status', 'attended').in('client_id', clientIds).range(f, t) as any,
       'forDay.bookings.attended'
     ).then(data => ({ data, error: null })),
     fetchAllPages<Record<string,unknown>>(
@@ -129,7 +130,7 @@ export async function batchAutoLabelsForDay(
       ? supabase.from('crm_bookings').select('client_plan_item_id,starts_at')
           .in('client_plan_item_id', itemIds).in('status', ['booked', 'confirmed'])
       : Promise.resolve({ data: [] as Record<string,unknown>[] }),
-    supabase.from('crm_sales').select('client_id').eq('branch_id', BRANCH_ID).gt('debt_amount', 0).in('client_id', clientIds),
+    supabase.from('crm_sales').select('client_id').eq('branch_id', branchId).gt('debt_amount', 0).in('client_id', clientIds),
     supabase.from('crm_installments').select('client_id').in('status', ['pending', 'partial']).lt('due_date', installmentCutoff).in('client_id', clientIds),
     supabase.from('crm_clients').select('id,birth_date').in('id', clientIds),
   ]);

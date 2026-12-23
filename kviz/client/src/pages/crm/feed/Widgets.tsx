@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useLive } from '../../../lib/live';
-import { usePerm } from '../../../lib/permContext';
+import { usePerm, useUserId } from '../../../lib/permContext';
 import { Tip } from '../../../components/Tip';
 import { EventModal, EventDetailModal } from './EventModal';
 
@@ -111,14 +111,10 @@ export function Widgets({ onScrollToPost, onReload }: { onScrollToPost?: (postId
   const canBp    = usePerm('bp.refunds', 'view') || usePerm('bp.checkin', 'view') || usePerm('bp.z_report', 'view');
   const canEvent = usePerm('feed.event_create', 'edit');
   const isMod    = usePerm('feed.moderate', 'edit');
-  const [myId,   setMyId]   = useState<string | null>(null);
+  const myId = useUserId();
   const [data,   setData]   = useState<WidgetData | null>(null);
   const [addOpen,    setAddOpen]    = useState(false);
   const [detailEvent, setDetailEvent] = useState<Event | null>(null);
-
-  useEffect(() => {
-    fetch('/kviz/api/me', { credentials: 'include' }).then(r => r.json()).then((d: { id?: string }) => d.id && setMyId(d.id)).catch(() => {});
-  }, []);
 
   const load = useCallback(async () => {
     const r = await fetch('/kviz/api/feed/widgets', { credentials: 'include' });

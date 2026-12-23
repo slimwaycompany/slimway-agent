@@ -1,6 +1,7 @@
 ﻿import { useState, useEffect, useCallback, useRef, Component } from 'react';
 import type { ReactNode } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
+import { useRole } from '../../lib/permContext';
 import { apiGet, apiPost } from '../../api';
 import { MeasureLayout } from './MeasureLayout';
 import { parseInBody } from '../../utils/inbody';
@@ -1731,13 +1732,7 @@ export default function ClientPage() {
   const [linkInBodyDialog, setLinkInBodyDialog] = useState(false);
   const [zoneDetailKey, setZoneDetailKey] = useState<CircKey | null>(null);
   const [fbOverrides, setFbOverrides] = useState<Record<string, string>>({}); // mId → fitbase_comment_at
-  const [isAdmin, setIsAdmin] = useState(false);
-  useEffect(() => {
-    fetch('/kviz/api/me', { credentials: 'include' })
-      .then(r => r.ok ? r.json() : null)
-      .then(d => { if (d?.role === 'admin') setIsAdmin(true); })
-      .catch(() => {});
-  }, []);
+  const isAdmin = useRole() === 'admin';
 
   const reload = useCallback(async () => {
     if (!id) return;

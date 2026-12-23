@@ -721,50 +721,21 @@
   pollDrafts();
   setInterval(pollDrafts, 30000);
 
-  // ── Poll chats unread count ─────────────────────────────────────────────────
-  function pollChatsUnread() {
-    var perms = window.SW_PERMS;
-    if (!perms || !perms['chats.main']) return;
-    fetch('/kviz/api/chats/unread-count', { credentials: 'include' })
+  // ── Poll all badge counts in one request ─────────────────────────────────────
+  function pollBadges() {
+    fetch('/kviz/api/badges', { credentials: 'include' })
       .then(function (r) { return r.ok ? r.json() : {}; })
       .then(function (data) {
         chatsUnreadCount = typeof data.chats === 'number' ? data.chats : 0;
+        bpNewCount = typeof data.refunds === 'number' ? data.refunds : 0;
+        tasksBadgeCount = typeof data.tasks === 'number' ? data.tasks : 0;
+        setBellBadge(typeof data.notifications === 'number' ? data.notifications : 0);
         updateBadges();
       })
       .catch(function () {});
   }
-  pollChatsUnread();
-  setInterval(pollChatsUnread, 30000);
-
-  // ── Poll bp new refund requests ─────────────────────────────────────────────
-  function pollBpNew() {
-    var perms = window.SW_PERMS;
-    if (!perms || (!perms['bp.refunds'] && !perms['bp.refunds_approve'])) return;
-    fetch('/kviz/api/crm/refund-requests/count?status=new', { credentials: 'include' })
-      .then(function (r) { return r.ok ? r.json() : {}; })
-      .then(function (data) {
-        bpNewCount = typeof data.count === 'number' ? data.count : 0;
-        updateBadges();
-      })
-      .catch(function () {});
-  }
-  pollBpNew();
-  setInterval(pollBpNew, 30000);
-
-  // ── Poll tasks badge (overdue + assigned to me) ──────────────────────────────
-  function pollTasksBadge() {
-    var perms = window.SW_PERMS;
-    if (!perms || !Object.keys(perms).some(function(k){ return k.indexOf('tasks.') === 0; })) return;
-    fetch('/kviz/api/tasks/badge', { credentials: 'include' })
-      .then(function (r) { return r.ok ? r.json() : {}; })
-      .then(function (data) {
-        tasksBadgeCount = typeof data.count === 'number' ? data.count : 0;
-        updateBadges();
-      })
-      .catch(function () {});
-  }
-  pollTasksBadge();
-  setInterval(pollTasksBadge, 60000);
+  pollBadges();
+  setInterval(pollBadges, 60000);
 
   updateBadges();
 
@@ -787,8 +758,7 @@
         try {
           var d = JSON.parse(ev.data);
           broadcastLive({ type: 'live', topic: d.topic, id: d.id, action: d.action, by: d.by, date: d.date });
-          if (d.topic === 'chats') pollChatsUnread();
-          if (d.topic === 'tasks') pollTasksBadge();
+          if (d.topic === 'chats' || d.topic === 'tasks') pollBadges();
           if (d.topic === 'important' && window._impLoad) window._impLoad();
         } catch (e) {}
       });
@@ -2228,14 +2198,13 @@
   if (bellHistMore) bellHistMore.addEventListener('click', function() { loadHistPage(false); });
   if (bellHistKind) bellHistKind.addEventListener('change', function() { loadHistPage(true); });
 
-  fetchBellCount();
-  setInterval(fetchBellCount, 60000);
+  // notifications updated by pollBadges every 60s
 
 
   // Listen for live events forwarded from SSE relay (also catches 'notify')
   window.addEventListener('message', function (e) {
     if (!e.data || e.data.type !== 'live') return;
-    if (e.data.topic === 'notify') fetchBellCount();
+    if (e.data.topic === 'notify') pollBadges();
   });
 
   // ── Dropdown menus for BP, Склад, Замеры ────────────────────────────────────

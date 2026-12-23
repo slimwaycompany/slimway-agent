@@ -1,5 +1,6 @@
 import { supabase } from '../db/supabase';
 import { onlineIds } from './presence';
+import { dbAls } from './dbContext';
 import type { Request, Response, NextFunction } from 'express';
 
 // ── Path normalization ──────────────────────────────────────────────────────
@@ -12,6 +13,7 @@ function normalizePath(p: string): string {
 // ── Window buffers ──────────────────────────────────────────────────────────
 const MAX_BUF = 20_000;
 let reqBuf:   number[] = [];
+let dbMsBuf:  number[] = []; // per-request average DB call ms
 let count4xx  = 0;
 let count5xx  = 0;
 let reqCount  = 0;
@@ -75,6 +77,14 @@ function _addError(route: string, method: string, status: number, ms: number, us
 export function recordDbError()   { dbErrStreak++; }
 export function recordDbSuccess() { dbErrStreak = 0; }
 
+export function recordDbRequestTime(totalMs: number, calls: number): void {
+  if (calls > 0 && totalMs > 0) {
+    const avg = Math.round(totalMs / calls);
+    if (dbMsBuf.length >= MAX_BUF) dbMsBuf[Math.floor(Math.random() * MAX_BUF)] = avg;
+    else dbMsBuf.push(avg);
+  }
+}
+
 /** Lightweight monitor middleware. */
 export function monitorMiddleware(req: Request, res: Response, next: NextFunction) {
   const p = req.path;
@@ -84,14 +94,21 @@ export function monitorMiddleware(req: Request, res: Response, next: NextFunctio
     (req.method === 'GET' && /\.(js|css|png|jpg|ico|woff2?|map|svg|webp)$/.test(p))
   ) return next();
 
+  const ctx = { calls: 0, ms: 0 };
   const t0 = process.hrtime.bigint();
-  res.on('finish', () => {
-    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
-    // Try to extract user from req (set by getSession in auth.ts)
-    const uid = (req as unknown as Record<string, unknown>)._userId as string | null ?? null;
-    recordRequest(normalizePath(p), req.method, res.statusCode, Math.round(ms), uid);
+  dbAls.run(ctx, () => {
+    res.on('finish', () => {
+      const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+      const uid = (req as unknown as Record<string, unknown>)._userId as string | null ?? null;
+      const route = normalizePath(p);
+      recordRequest(route, req.method, res.statusCode, Math.round(ms), uid);
+      recordDbRequestTime(ctx.ms, ctx.calls);
+      if (ms > 500 && ctx.calls > 0) {
+        console.log(`[slow] ${req.method} ${route} ${Math.round(ms)}ms db=${ctx.calls} dbMs=${Math.round(ctx.ms)}`);
+      }
+    });
+    next();
   });
-  next();
 }
 
 // ── 5-min flush ─────────────────────────────────────────────────────────────
@@ -153,7 +170,7 @@ async function flushWindow() {
   await checkAlerts(Math.round(p95), count5xx, maxRss, durationSec);
 
   // Reset
-  reqBuf = []; count4xx = 0; count5xx = 0; reqCount = 0;
+  reqBuf = []; dbMsBuf = []; count4xx = 0; count5xx = 0; reqCount = 0;
   slowBuf = []; errBuf = []; minSnaps = []; dbErrStreak = 0;
   windowStart = Date.now();
 }
@@ -216,12 +233,15 @@ async function hourlyCleanup() {
   const cut90d = new Date(now.getTime() - 90 * 86400_000).toISOString();
   const tasks = [
     () => supabase.from('app_idempotency_keys').delete().lt('created_at', cut24h),
-    () => supabase.from('app_api_errors').delete().lt('created_at', cut30d),
-    () => supabase.from('app_api_slow').delete().lt('created_at', cut30d),
-    () => supabase.from('app_client_perf').delete().lt('created_at', cut30d),
+    () => supabase.from('app_api_errors').delete().lt('at', cut30d),
+    () => supabase.from('app_api_slow').delete().lt('at', cut30d),
+    () => supabase.from('app_client_perf').delete().lt('at', cut30d),
     () => supabase.from('app_metrics_5m').delete().lt('bucket_at', cut90d),
   ];
-  for (const t of tasks) { try { await t(); } catch (e) { console.warn('[monitor cleanup]', e); } }
+  for (const t of tasks) {
+    try { await t(); }
+    catch (e) { console.warn('[monitor cleanup]', e); }
+  }
 }
 
 // ── Current snapshot for API ─────────────────────────────────────────────────
@@ -240,6 +260,8 @@ export function currentSnapshot() {
     req_count:   reqCount,
     window_start: new Date(windowStart).toISOString(),
     el_lag_ms:   elLag,
+    db_p50_ms:   Math.round(percentile(dbMsBuf, 50)),
+    db_p95_ms:   Math.round(percentile(dbMsBuf, 95)),
   };
 }
 

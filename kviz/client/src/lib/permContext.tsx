@@ -18,6 +18,8 @@ interface PermContextValue {
   subordinates: string[];
   userId: string;
   canChangePasswords: boolean;
+  login: string;
+  active_branch_id: string | null;
 }
 
 export const PermContext = createContext<PermContextValue>({
@@ -25,6 +27,7 @@ export const PermContext = createContext<PermContextValue>({
   departments: [], head_of: [], branches: [], units: [],
   access: {}, subordinates: [],
   userId: '', canChangePasswords: false,
+  login: '', active_branch_id: null,
 });
 
 export function usePerm(key: string, level: 'view' | 'edit' = 'view'): boolean {
@@ -90,6 +93,8 @@ export function useScope(item: string, action: string): AccessScope {
 
 export function useUserId(): string { return useContext(PermContext).userId; }
 export function useCanChangePasswords(): boolean { return useContext(PermContext).canChangePasswords; }
+export function useLogin(): string { return useContext(PermContext).login; }
+export function useActiveBranchId(): string | null { return useContext(PermContext).active_branch_id; }
 
 /** Check both permission and document-level scope in one call.
  *  For v3 users: scope 'own' requires doc.created_by_id === current userId.

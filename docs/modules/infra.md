@@ -39,6 +39,32 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 23.12.2026 · task 182 Commit 1 · Скорость сервера: undici, dbContext, auth TTL/coalesce, refCache, badges, shell polling, PermContext, убраны дубли /me
+
+**`src/db/supabase.ts`:** undici `Agent` (keepAlive, 50 соединений, 60/300 s timeout); `AsyncLocalStorage` (`dbAls`) для per-request трекинга запросов к БД; `dbContext.ts` как общий модуль без цикла.
+
+**`src/core/dbContext.ts`** (новый): `dbAls: AsyncLocalStorage<{ calls: number; ms: number }>` — шарится между `supabase.ts` и `monitor.ts` без circular dep.
+
+**`src/core/monitor.ts`:** `dbMsBuf` для перцентилей p50/p95 по DB; `currentSnapshot()` возвращает `db_p50_ms`, `db_p95_ms`; `flushWindow()` сбрасывает `dbMsBuf`. Баг hourlyCleanup исправлен: `app_api_errors/slow/perf` имеют колонку `at`, не `created_at`.
+
+**`src/lib/refCache.ts`:** `getOrLoad<T>(key, loader)` — coalesce concurrent loads через pending Map; ошибки не кэшируются.
+
+**`src/http/auth.ts`:** TTL кэша перм 30s→120s; `permPending` Map коалесцирует параллельные auth-запросы одного пользователя; `_loadPerms` бросает Error на DB-ошибку (не возвращает null).
+
+**`src/core/clientAutoLabels.ts`:** `batchAutoLabelsForDay(bookings, branchId)` — параметр `branchId` вместо хардкода `FIRST_BRANCH_ID`.
+
+**`src/http/crm.ts`:** передаёт `branchId` в `batchAutoLabelsForDay`.
+
+**`src/http/kviz.ts`:** `/kviz/api/badges` — 1 эндпоинт вместо 4 (chats, refunds, tasks, notifications); `/me` отдаёт `active_branch_id`; `/kviz/assets/*` — `Cache-Control: immutable, max-age=31536000`, 404 на отсутствующие ассеты.
+
+**`public/shell-app.js`:** `pollBadges()` один вызов заменяет 3 отдельных; интервал 60 сек; SSE `chats/tasks/notify` → `pollBadges()`.
+
+**`kviz/client/src/lib/permContext.tsx`:** добавлены `login`, `active_branch_id` в контекст; хуки `useLogin()`, `useActiveBranchId()`.
+
+**`kviz/client/src/App.tsx`:** тема синхронизируется прямо в `RequireAuth` /me handler; дублирующий fetch в `App()` удалён; `PermContext.Provider` отдаёт `login`, `active_branch_id`.
+
+**Убраны дублирующие `/me` вызовы** из: `ClientsPage.tsx`, `FeedPage.tsx`, `LeadDrawer.tsx`, `Widgets.tsx`, `ManagerPage.tsx`, `ClientPage.tsx`, `ReportsPage.tsx`.
+
 ### 22.12.2026 · task 185 Stage 4 · Mobile rail fullscreen, popstate, drawer Идеи/Коллеги, lite-mode
 
 **`src/http/shell.ts`:** `#rail-panel` на ≤1023px — `position:fixed;inset:0;width:100%`, slide TranslateX(100%); `.rp-back-btn` (← Назад) появляется только на мобиле; `#top-bar` blur снижен до 8px на ≤640px; lite-mode CSS (`body.sw-lite`): flat bg, bars без blur; inline-script применяет класс `sw-lite` из localStorage до рендера.

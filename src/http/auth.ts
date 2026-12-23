@@ -367,10 +367,11 @@ export function getSession(req: express.Request): TokenPayload | null {
   return null;
 }
 
-// ── Permission cache (30 s TTL) ───────────────────────────────────────────────
+// ── Permission cache (120 s TTL) ─────────────────────────────────────────────
 
 interface CacheEntry { session: ExtendedSession; exp: number }
 const permCache = new Map<string, CacheEntry>();
+const permPending = new Map<string, Promise<ExtendedSession | null>>();
 
 // Track last last_seen_at update per session (once per 60s)
 const lastSeenUpdates = new Map<string, number>();
@@ -392,12 +393,22 @@ export async function getSessionWithPerms(req: express.Request): Promise<Extende
     return cached.session;
   }
 
+  const pendingKey = `${base.id}:${base.v}`;
+  const inFlight = permPending.get(pendingKey);
+  if (inFlight) return inFlight;
+  const p = _loadPerms(base).finally(() => permPending.delete(pendingKey));
+  permPending.set(pendingKey, p);
+  return p;
+}
+
+async function _loadPerms(base: TokenPayload): Promise<ExtendedSession | null> {
   const [sql154, sql167] = await Promise.all([checkSql154Available(), checkSql167Available()]);
-  const { data: user } = await (supabase.from('app_users') as any)
+  const { data: user, error: userErr } = await (supabase.from('app_users') as any)
     .select(`auth_version, is_active, fired_at, position_id, custom_permissions, branch_id, all_branches, is_dietitian, full_name${sql154 ? ', can_change_passwords' : ''}${sql167 ? ', active_branch_id' : ''}`)
     .eq('id', base.id)
     .maybeSingle();
 
+  if (userErr) throw new Error(`[auth] DB error loading user: ${(userErr as { message: string }).message}`);
   if (!user || !user.is_active || user.fired_at || user.auth_version !== base.v) return null;
 
   // Check session revocation (sid present = new login with session tracking)
@@ -640,7 +651,7 @@ export async function getSessionWithPerms(req: express.Request): Promise<Extende
     can_change_passwords: sql154 ? Boolean((user as any).can_change_passwords) : undefined,
     active_branch_id: activeBranchIdChecked,
   };
-  permCache.set(base.id, { session: extended, exp: Date.now() + 30_000 });
+  permCache.set(base.id, { session: extended, exp: Date.now() + 120_000 });
   return extended;
 }
 

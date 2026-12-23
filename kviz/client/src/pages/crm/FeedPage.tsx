@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useContext } from 'react';
 import { useLive } from '../../lib/live';
-import { usePerm } from '../../lib/permContext';
+import { usePerm, useUserId } from '../../lib/permContext';
 import { PermContext } from '../../lib/permContext';
 import { useBreakpoint } from '../../lib/useBreakpoint';
 import { toast } from '../../lib/toast';
@@ -87,7 +87,7 @@ export default function FeedPage() {
   const { display_name } = useContext(PermContext);
   const bp = useBreakpoint();
 
-  const [myId,   setMyId]   = useState<string | null>(null);
+  const myId = useUserId();
   const [posts,  setPosts]  = useState<FeedPost[]>([]);
   const [loading,     setLoading]     = useState(true);
   const [hasMore,     setHasMore]     = useState(true);
@@ -150,10 +150,6 @@ export default function FeedPage() {
   };
 
   useEffect(() => {
-    if (!myId) {
-      fetch('/kviz/api/me', { credentials: 'include' }).then(r => r.json())
-        .then((d: { id?: string }) => d.id && setMyId(d.id)).catch(() => {});
-    }
     load();
   }, []);
 
