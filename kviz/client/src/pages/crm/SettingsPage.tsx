@@ -5735,6 +5735,63 @@ function AppearanceSection() {
           </label>
         </Tip>
       </div>
+
+      <div style={{ marginTop: 28 }}>
+        <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', textTransform: 'uppercase' as const, letterSpacing: '0.07em', marginBottom: 12 }}>Фон</div>
+        <AppBgPicker />
+      </div>
+    </div>
+  );
+}
+
+const APP_BG_OPTIONS: { id: string; label: string; preview: string }[] = [
+  { id: 'default', label: 'Стандартный', preview: 'radial-gradient(60% 70% at 8% 0%,#19a3a6 0,transparent 70%),radial-gradient(60% 80% at 100% 100%,#2a4fc4 0,transparent 70%),#14699b' },
+  { id: 'lagoon',  label: 'Лагуна',      preview: 'radial-gradient(ellipse 100% 60% at 10% 100%,rgba(2,189,182,.4) 0,transparent 60%),radial-gradient(ellipse 60% 80% at 95% 5%,rgba(38,60,217,.5) 0,transparent 60%),linear-gradient(160deg,#0d4f6e 0%,#0c2340 60%,#071529 100%)' },
+  { id: 'wave',    label: 'Волна',        preview: 'radial-gradient(ellipse 120% 30% at 50% 80%,rgba(2,189,182,.35) 0,transparent 55%),radial-gradient(ellipse 80% 50% at 0% 50%,rgba(38,60,217,.4) 0,transparent 60%),linear-gradient(170deg,#1e3a5f 0%,#0f1f33 100%)' },
+  { id: 'dusk',    label: 'Сумерки',      preview: 'radial-gradient(ellipse 80% 60% at 80% 10%,rgba(150,100,230,.5) 0,transparent 60%),radial-gradient(ellipse 60% 80% at 10% 90%,rgba(38,60,217,.4) 0,transparent 60%),linear-gradient(160deg,#2d1b4e 0%,#1a1030 60%,#0a0a1f 100%)' },
+];
+
+function AppBgPicker() {
+  const [current, setCurrent] = useState<string>(() => {
+    try { const p = JSON.parse((window as Window & { SW_APP_BG?: string }).SW_APP_BG || '"lagoon"'); return typeof p === 'string' ? p : 'lagoon'; } catch { return 'lagoon'; }
+  });
+  const [saving, setSaving] = useState(false);
+
+  async function choose(id: string) {
+    if (saving || id === current) return;
+    const prev = current;
+    setCurrent(id);
+    try { window.parent.postMessage({ type: 'sw-app-bg', app_bg: id }, window.location.origin); } catch {}
+    setSaving(true);
+    try {
+      const r = await fetch('/kviz/api/me/ui-prefs', {
+        method: 'PUT', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ app_bg: id }),
+      });
+      if (!r.ok) throw new Error();
+    } catch {
+      setCurrent(prev);
+      try { window.parent.postMessage({ type: 'sw-app-bg', app_bg: prev }, window.location.origin); } catch {}
+      toast.error('Не удалось сохранить фон.');
+    } finally { setSaving(false); }
+  }
+
+  return (
+    <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' as const }}>
+      {APP_BG_OPTIONS.map(opt => (
+        <button key={opt.id} onClick={() => choose(opt.id)} disabled={saving}
+          style={{ width: 90, padding: '10px 10px 12px', borderRadius: 'var(--r-lg)',
+            border: `2px solid ${current === opt.id ? 'var(--primary)' : 'var(--border)'}`,
+            background: current === opt.id ? 'var(--primary-soft)' : 'var(--surface)',
+            cursor: saving ? 'wait' : 'pointer', fontFamily: 'inherit',
+            display: 'flex', flexDirection: 'column' as const, alignItems: 'center', gap: 8,
+            transition: 'border-color var(--dur-fast), background var(--dur-fast)' }}>
+          <div style={{ width: '100%', height: 50, borderRadius: 7, background: opt.preview, flexShrink: 0 }} />
+          <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text)' }}>{opt.label}</div>
+          {current === opt.id && <div style={{ fontSize: 10, color: 'var(--primary)', fontWeight: 600 }}>Выбран ✓</div>}
+        </button>
+      ))}
     </div>
   );
 }

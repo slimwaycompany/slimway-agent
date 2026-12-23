@@ -404,7 +404,7 @@ export default function FeedPage() {
   );
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', fontFamily: "'Manrope',system-ui,sans-serif", color: 'var(--text)' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', fontFamily: "'Manrope',system-ui,sans-serif", color: 'var(--text)', background: 'var(--bg)' }}>
 
       {/* ── Desktop ── */}
       {isDesktop && (

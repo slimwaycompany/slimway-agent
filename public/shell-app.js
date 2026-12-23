@@ -690,6 +690,10 @@
     if (d.type === 'sw-theme') {
       applyTheme(d.theme, { save: false });
     }
+    if (d.type === 'sw-app-bg') {
+      var bgEl = document.getElementById('app-bg');
+      if (bgEl) { var newBg = d.app_bg || 'lagoon'; bgEl.className = newBg === 'default' ? '' : 'bg-' + newBg; }
+    }
     if (d.type === 'sw-activity') {
       if (window.resetIdle) window.resetIdle();
     }
@@ -1350,6 +1354,18 @@
     };
   }
 
+  // ── "Отметка на смене" — постит в активный iframe ───────────────────────────
+  var uaCheckinBtn = $('ua-checkin-btn');
+  if (uaCheckinBtn) {
+    uaCheckinBtn.onclick = function () {
+      if (uaMenu) uaMenu.classList.remove('open');
+      var active = document.querySelector('.pane:not(.hidden) iframe.frame');
+      if (active && active.contentWindow) {
+        try { active.contentWindow.postMessage({ type: 'sw-checkin-open' }, origin); } catch (e) {}
+      }
+    };
+  }
+
   function openProfileOverlay(url) {
     var existing = document.getElementById('profile-overlay');
     if (existing) { document.body.removeChild(existing); }
@@ -1397,6 +1413,20 @@
       }
     }
   } catch (e) {}
+
+  // ── Daily shift reminder (не чаще раза в день) ──────────────────────────────
+  (function () {
+    var today = new Date().toISOString().slice(0, 10);
+    try { if (localStorage.getItem('sw-shift-reminder-date') === today) return; } catch (e) { return; }
+    fetch('/kviz/api/shifts/current', { credentials: 'include' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d || d.id) return; // already open — no reminder
+        try { localStorage.setItem('sw-shift-reminder-date', today); } catch (e) {}
+        showToast('Смена не открыта — нажмите «Отметка на смене» в меню профиля.');
+      })
+      .catch(function () {});
+  })();
 
   // ── База знаний ─────────────────────────────────────────────────────────────
   var kbBtn       = $('rail-btn-kb');

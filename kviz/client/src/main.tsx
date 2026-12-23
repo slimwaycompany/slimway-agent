@@ -15,6 +15,8 @@ window.addEventListener('load', () => {
   }
 });
 
+if (window.self !== window.top) { document.documentElement.classList.add('embed'); }
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
   <BrowserRouter basename={window.location.pathname === '/results' || window.location.pathname.startsWith('/r/') ? '/' : '/kviz'}>

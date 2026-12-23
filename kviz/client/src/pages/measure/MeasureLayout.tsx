@@ -15,7 +15,7 @@ export function MeasureLayout({ children }: Props) {
 
   if (isLanding) {
     return (
-      <div style={{ minHeight: '100%', background: 'var(--bg)', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
         <div style={{ background: 'var(--surface)', borderBottom: '1px solid var(--border)', padding: '0 24px', height: 56, display: 'flex', alignItems: 'center' }}>
           <span style={{ fontWeight: 700, fontSize: 17, color: 'var(--text)' }}>📏 Замеры</span>
         </div>
@@ -45,7 +45,7 @@ export function MeasureLayout({ children }: Props) {
   };
 
   return (
-    <div style={{ minHeight: '100%', background: 'var(--bg)' }}>
+    <div style={{ minHeight: '100%' }}>
       <div style={{ background: 'var(--surface)', borderBottom: '1px solid var(--border)', padding: '0 16px', position: 'sticky', top: 0, zIndex: 50 }}>
         <div style={{ maxWidth: 560, margin: '0 auto', display: 'flex', alignItems: 'center', gap: 8, height: 48 }}>
           <button onClick={handleBack} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 14, color: 'var(--primary)', padding: '4px 0', fontFamily: 'inherit', fontWeight: 600 }}>

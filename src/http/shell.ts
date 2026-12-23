@@ -167,6 +167,10 @@ const SHELL_HTML = `<!DOCTYPE html>
 html,body{height:100%;overflow:hidden;font-family:'Manrope',system-ui,sans-serif;color:var(--text)}
 html.embed,html.embed body{background:transparent!important}
 #app-bg{position:fixed;inset:0;z-index:0;background:var(--app-bg)}
+#app-bg-veil{position:fixed;inset:0;z-index:1;background:var(--veil);pointer-events:none}
+#app-bg.bg-lagoon{background:radial-gradient(ellipse 100% 60% at 10% 100%,rgba(2,189,182,.4) 0,transparent 60%),radial-gradient(ellipse 60% 80% at 95% 5%,rgba(38,60,217,.5) 0,transparent 60%),linear-gradient(160deg,#0d4f6e 0%,#0c2340 60%,#071529 100%)}
+#app-bg.bg-wave{background:radial-gradient(ellipse 120% 30% at 50% 80%,rgba(2,189,182,.35) 0,transparent 55%),radial-gradient(ellipse 80% 50% at 0% 50%,rgba(38,60,217,.4) 0,transparent 60%),linear-gradient(170deg,#1e3a5f 0%,#0f1f33 100%)}
+#app-bg.bg-dusk{background:radial-gradient(ellipse 80% 60% at 80% 10%,rgba(150,100,230,.5) 0,transparent 60%),radial-gradient(ellipse 60% 80% at 10% 90%,rgba(38,60,217,.4) 0,transparent 60%),linear-gradient(160deg,#2d1b4e 0%,#1a1030 60%,#0a0a1f 100%)}
 
 /* Work area */
 #work-area{display:flex;flex-direction:column;height:100vh;height:100dvh;position:relative;z-index:1}
@@ -458,8 +462,8 @@ html[data-theme="dark"],html[data-theme="dark"] body{color:var(--text)}
 #idle-screen.active{display:flex}
 @keyframes idle-grad{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
 @media(prefers-reduced-motion:reduce){#idle-screen,#idle-screen.active{animation:none}}
-#idle-logo{width:220px;max-width:60vw;opacity:.85;position:relative;z-index:1}
-#idle-tagline{font-size:21px;font-weight:600;color:var(--text-2);letter-spacing:.02em;
+#idle-logo{max-width:min(880px,90vw);max-height:50vh;width:auto;height:auto;opacity:.85;position:relative;z-index:1}
+#idle-tagline{font-size:clamp(18px,5vw,63px);font-weight:600;color:var(--text-2);letter-spacing:.02em;
   opacity:.85;font-family:'Manrope',system-ui,sans-serif;position:relative;z-index:1;
   max-width:90vw;text-align:center}
 
@@ -695,6 +699,8 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
 <body>
 <script>if(localStorage.getItem('sw-lite')==='1')document.body.classList.add('sw-lite');</script>
 <div id="app-bg"></div>
+<div id="app-bg-veil"></div>
+<script>(function(){var bg=window.SW_APP_BG||'lagoon';var el=document.getElementById('app-bg');if(el&&bg&&bg!=='default')el.className='bg-'+bg;})();</script>
 
 <div id="work-area">
   <div id="top-bar">
@@ -732,7 +738,8 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
       <div class="ua-menu" id="ua-menu">
         <div class="ua-menu-name"><!--DNAME--></div>
         <div id="ua-branch"></div>
-        <button id="ua-my-profile" style="width:100%;background:none;border:none;text-align:left;padding:7px 0;font-size:13px;font-weight:600;color:var(--primary);cursor:pointer;font-family:inherit;margin-bottom:4px;border-bottom:1px solid var(--border)">Мой профиль</button>
+        <button id="ua-my-profile" style="width:100%;background:none;border:none;text-align:left;padding:7px 0;font-size:13px;font-weight:600;color:var(--primary);cursor:pointer;font-family:inherit;border-bottom:1px solid var(--border)">Мой профиль</button>
+        <button id="ua-checkin-btn" style="width:100%;background:none;border:none;text-align:left;padding:7px 0;font-size:13px;font-weight:600;color:var(--primary);cursor:pointer;font-family:inherit;margin-bottom:4px;border-bottom:1px solid var(--border)">Отметка на смене</button>
         <div id="ua-cache-row" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 0;font-size:12px;color:var(--text-2);border-bottom:1px solid var(--border);margin-bottom:6px"><span id="ua-cache-size">Кэш данных</span><button id="ua-cache-clear" style="padding:3px 9px;border-radius:6px;border:1px solid var(--border);background:var(--surface-2);color:var(--text);font-size:12px;cursor:pointer;font-family:inherit">Очистить</button></div>
         <button class="ua-menu-exit" id="ua-menu-exit">Выйти</button>
       </div>
@@ -1103,6 +1110,7 @@ export function mountShellRoutes(app: Application): void {
     const navMini        = !!(uiPrefs.nav_mini);
     const sideButtons    = !!(uiPrefs.side_buttons);
     const swNavPrefs     = JSON.stringify({ nav_mode: navMode, nav_mini: navMini, side_buttons: sideButtons });
+    const appBg          = (['wave','dusk','lagoon'].includes(uiPrefs.app_bg as string) ? uiPrefs.app_bg : 'lagoon') as string;
     const collapseIcon   = tabsCollapsed
       ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M11 17l-5-5 5-5"/><path d="M18 17l-5-5 5-5"/></svg>`
       : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M13 17l5-5-5-5"/><path d="M6 17l5-5-5-5"/></svg>`;
@@ -1188,7 +1196,7 @@ export function mountShellRoutes(app: Application): void {
 
     const hasFeed  = isAdmin || can(session, 'feed.main', 'view');
     const hasIdeas = isAdmin || can(session, 'ideas.main', 'view');
-    const permsScript    = `<script>window.SW_PERMS=${swPerms};window.SW_ACCESS=${swAccess};window.SW_USER_ID=${JSON.stringify(session.id)};window.SW_TABS_COLLAPSED=${tabsCollapsed};window.SW_TIPS_ENABLED=${tipsEnabled};window.SW_HAS_IMPORTANT=${hasImportant};window.SW_HAS_SUMMARY=${hasSummary};window.SW_HAS_IDEAS=${hasIdeas};window.SW_BRANCH=${swBranch};window.SW_SETTINGS_SECTIONS=${swSections};window.SW_NAV_PREFS=${swNavPrefs};</script>`;
+    const permsScript    = `<script>window.SW_PERMS=${swPerms};window.SW_ACCESS=${swAccess};window.SW_USER_ID=${JSON.stringify(session.id)};window.SW_TABS_COLLAPSED=${tabsCollapsed};window.SW_TIPS_ENABLED=${tipsEnabled};window.SW_HAS_IMPORTANT=${hasImportant};window.SW_HAS_SUMMARY=${hasSummary};window.SW_HAS_IDEAS=${hasIdeas};window.SW_BRANCH=${swBranch};window.SW_SETTINGS_SECTIONS=${swSections};window.SW_NAV_PREFS=${swNavPrefs};window.SW_APP_BG=${JSON.stringify(appBg)};</script>`;
     const hasCash  = isAdmin || canDo(session, 'kassa.window', 'view');
 
     const feedTabBtn    = hasFeed ? `<button class="tab-btn" id="tab-btn-feed">${ICONS.feed}<span class="tab-label"> Лента</span></button>` : '';
