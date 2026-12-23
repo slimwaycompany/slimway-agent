@@ -1,9 +1,16 @@
 import { Router } from 'express';
+import multer from 'multer';
 import { supabase } from '../db/supabase';
 import { getSessionWithPerms, can } from './auth';
 import { getActiveBranchId } from '../core/branch';
-import { checkSql188, evaluateDevices, closeLabelDone, snoozeLabelUnblock } from '../core/deviceService';
+import { checkSql188, checkSql189, evaluateDevices, closeLabelDone, snoozeLabelUnblock } from '../core/deviceService';
 import { writeAuditLog } from '../core/audit';
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+
+const ALLOWED_MIMES = new Set(['image/jpeg','image/png','image/webp','image/gif','application/pdf','application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
 
 export function buildServiceRouter(): Router {
   const r = Router();
@@ -22,6 +29,13 @@ export function buildServiceRouter(): Router {
     if (action === 'view'   && can(session, 'service.labels'))             return true;
     if (action === 'edit'   && can(session, 'service.labels', 'edit'))     return true;
     if (action === 'status' && can(session, 'service.labels.status'))      return true;
+    return isHeadOfBranch(session.id, branchId);
+  }
+
+  async function canPassport(session: any, action: 'view' | 'edit', branchId: string): Promise<boolean> {
+    if (session.role === 'admin') return true;
+    if (action === 'view' && can(session, 'service.passport'))             return true;
+    if (action === 'edit' && can(session, 'service.passport', 'edit'))     return true;
     return isHeadOfBranch(session.id, branchId);
   }
 
@@ -227,6 +241,230 @@ export function buildServiceRouter(): Router {
       await writeAuditLog({ entity_type: 'device_label', entity_id: req.params.id, action: 'manual', actor: session.display_name, details: { date } });
       await evaluateDevices((label.crm_devices as any)?.branch_id);
       res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── GET /kviz/api/service/devices/:id — passport ────────────────────────────
+
+  r.get('/kviz/api/service/devices/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!(await checkSql189())) { res.status(503).json({ error: 'Выполните SQL-189' }); return; }
+    try {
+      const { data: device } = await (supabase as any).from('crm_devices')
+        .select('id,type_code,number,status,branch_id,serial_number,model,supplier,purchased_at,installed_at,warranty_until,passport_extra,notes,blocked_at')
+        .eq('id', req.params.id).single();
+      if (!device) { res.status(404).json({ error: 'Аппарат не найден' }); return; }
+      if (!(await canPassport(session, 'view', device.branch_id))) { res.status(403).json({ error: 'Нет доступа' }); return; }
+      const { data: deviceType } = await supabase.from('crm_device_types').select('code,name').eq('code', device.type_code).maybeSingle();
+      res.json({ ...device, type_name: (deviceType as any)?.name ?? device.type_code });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── PATCH /kviz/api/service/devices/:id — update passport fields ─────────────
+
+  r.patch('/kviz/api/service/devices/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!(await checkSql189())) { res.status(503).json({ error: 'Выполните SQL-189' }); return; }
+    try {
+      const { data: device } = await (supabase as any).from('crm_devices')
+        .select('id,branch_id').eq('id', req.params.id).single();
+      if (!device) { res.status(404).json({ error: 'Аппарат не найден' }); return; }
+      if (!(await canPassport(session, 'edit', device.branch_id))) { res.status(403).json({ error: 'Нет доступа' }); return; }
+      const b = req.body as Record<string, unknown>;
+      const upd: Record<string, unknown> = {};
+      if ('serial_number'  in b) upd.serial_number  = b.serial_number  ? String(b.serial_number)  : null;
+      if ('model'          in b) upd.model          = b.model          ? String(b.model)          : null;
+      if ('supplier'       in b) upd.supplier       = b.supplier       ? String(b.supplier)       : null;
+      if ('purchased_at'   in b) upd.purchased_at   = b.purchased_at   ? String(b.purchased_at)   : null;
+      if ('installed_at'   in b) upd.installed_at   = b.installed_at   ? String(b.installed_at)   : null;
+      if ('warranty_until' in b) upd.warranty_until = b.warranty_until ? String(b.warranty_until) : null;
+      if ('notes'          in b) upd.notes          = b.notes          ? String(b.notes)          : null;
+      if ('passport_extra' in b) upd.passport_extra = Array.isArray(b.passport_extra) ? b.passport_extra : [];
+      if (!Object.keys(upd).length) { res.json({ ok: true }); return; }
+      await (supabase as any).from('crm_devices').update(upd).eq('id', req.params.id);
+      await writeAuditLog({ entity_type: 'device', entity_id: req.params.id, action: 'update_passport', actor: session.display_name, details: upd });
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── GET /kviz/api/service/devices/:id/log — service log ─────────────────────
+
+  r.get('/kviz/api/service/devices/:id/log', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!(await checkSql189())) { res.status(503).json({ error: 'Выполните SQL-189' }); return; }
+    try {
+      const { data: device } = await (supabase as any).from('crm_devices').select('id,branch_id').eq('id', req.params.id).single();
+      if (!device) { res.status(404).json({ error: 'Аппарат не найден' }); return; }
+      if (!(await canPassport(session, 'view', device.branch_id))) { res.status(403).json({ error: 'Нет доступа' }); return; }
+      const { data: log } = await (supabase as any).from('crm_device_service_log')
+        .select('id,device_id,label_id,kind,actor,note,sessions_count,created_at')
+        .eq('device_id', req.params.id).order('created_at', { ascending: false }).limit(100);
+      // attach signed file URLs
+      const logIds = (log ?? []).map((e: any) => e.id);
+      let filesByLog: Record<string, any[]> = {};
+      if (logIds.length && (await checkSql189())) {
+        const { data: files } = await (supabase as any).from('crm_device_files')
+          .select('id,service_log_id,name,mime,path,size_bytes').in('service_log_id', logIds).eq('is_deleted', false);
+        for (const f of (files ?? [])) {
+          const { data: su } = await supabase.storage.from('service-files').createSignedUrl(String(f.path), 600);
+          if (!filesByLog[f.service_log_id]) filesByLog[f.service_log_id] = [];
+          filesByLog[f.service_log_id].push({ ...f, url: su?.signedUrl ?? '' });
+        }
+      }
+      res.json((log ?? []).map((e: any) => ({ ...e, files: filesByLog[e.id] ?? [] })));
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── POST /kviz/api/service/devices/:id/log — add manual work entry ───────────
+
+  r.post('/kviz/api/service/devices/:id/log', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!(await checkSql189())) { res.status(503).json({ error: 'Выполните SQL-189' }); return; }
+    try {
+      const { data: device } = await (supabase as any).from('crm_devices').select('id,branch_id').eq('id', req.params.id).single();
+      if (!device) { res.status(404).json({ error: 'Аппарат не найден' }); return; }
+      if (!(await canPassport(session, 'edit', device.branch_id))) { res.status(403).json({ error: 'Нет доступа' }); return; }
+      const { note } = req.body as { note?: string };
+      if (!note?.trim()) { res.status(400).json({ error: 'Комментарий обязателен' }); return; }
+      const { data: entry, error } = await (supabase as any).from('crm_device_service_log').insert({
+        device_id: req.params.id, kind: 'manual', actor: session.display_name, note: note.trim(), sessions_count: null,
+      }).select().single();
+      if (error) { res.status(400).json({ error: error.message }); return; }
+      await writeAuditLog({ entity_type: 'device_log', entity_id: entry.id, action: 'manual_work', actor: session.display_name });
+      res.json(entry);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── POST /kviz/api/service/devices/:id/done-report — done with files ─────────
+  // Multipart: comment (text field) + up to 10 files; replaces JSON /labels/:id/done when files are attached
+
+  r.post('/kviz/api/service/labels/:id/done-report', upload.array('files', 10), async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!(await checkSql188())) { res.status(503).json({ error: 'Выполните SQL-188' }); return; }
+    try {
+      const { data: label } = await (supabase as any).from('crm_device_labels')
+        .select('id,device_id,crm_devices(branch_id)').eq('id', req.params.id).single();
+      if (!label) { res.status(404).json({ error: 'Метка не найдена' }); return; }
+      const branchId = (label.crm_devices as any)?.branch_id;
+      if (!(await canLabels(session, 'edit', branchId))) { res.status(403).json({ error: 'Нет доступа' }); return; }
+      const comment = typeof req.body?.comment === 'string' ? req.body.comment.trim() : '';
+
+      // close the label
+      await closeLabelDone(req.params.id, session.display_name, comment || undefined);
+
+      // get the just-created log entry
+      const { data: logEntry } = await (supabase as any).from('crm_device_service_log')
+        .select('id').eq('device_id', label.device_id).eq('kind', 'done').order('created_at', { ascending: false }).limit(1).single();
+
+      // upload files if sql-189 is ready and files provided
+      const files = req.files as Express.Multer.File[] | undefined;
+      if (files?.length && logEntry && (await checkSql189())) {
+        for (const file of files) {
+          if (!ALLOWED_MIMES.has(file.mimetype)) continue;
+          const ext = file.originalname.split('.').pop() ?? 'bin';
+          const path = `service/${label.device_id}/${logEntry.id}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+          const { error: upErr } = await supabase.storage.from('service-files').upload(path, file.buffer, { contentType: file.mimetype });
+          if (!upErr) {
+            await (supabase as any).from('crm_device_files').insert({
+              device_id: label.device_id, service_log_id: logEntry.id,
+              path, name: file.originalname, mime: file.mimetype, size_bytes: file.size, is_deleted: false,
+            });
+          }
+        }
+      }
+
+      await writeAuditLog({ entity_type: 'device_label', entity_id: req.params.id, action: 'done', actor: session.display_name, details: { comment } });
+      await evaluateDevices(branchId);
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── POST /kviz/api/service/devices/:id/files — upload passport file ──────────
+
+  r.post('/kviz/api/service/devices/:id/files', upload.single('file'), async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!(await checkSql189())) { res.status(503).json({ error: 'Выполните SQL-189' }); return; }
+    if (!req.file) { res.status(400).json({ error: 'Файл не передан' }); return; }
+    if (!ALLOWED_MIMES.has(req.file.mimetype)) { res.status(400).json({ error: 'Недопустимый тип файла' }); return; }
+    try {
+      const { data: device } = await (supabase as any).from('crm_devices').select('id,branch_id').eq('id', req.params.id).single();
+      if (!device) { res.status(404).json({ error: 'Аппарат не найден' }); return; }
+      if (!(await canPassport(session, 'edit', device.branch_id))) { res.status(403).json({ error: 'Нет доступа' }); return; }
+      const { originalname, mimetype, buffer, size } = req.file;
+      const ext = originalname.split('.').pop() ?? 'bin';
+      const path = `service/${req.params.id}/passport/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+      const { error: upErr } = await supabase.storage.from('service-files').upload(path, buffer, { contentType: mimetype });
+      if (upErr) { res.status(500).json({ error: 'Ошибка загрузки файла' }); return; }
+      const { data: row, error: dbErr } = await (supabase as any).from('crm_device_files').insert({
+        device_id: req.params.id, service_log_id: null, path, name: originalname, mime: mimetype, size_bytes: size, is_deleted: false,
+      }).select().single();
+      if (dbErr) { await supabase.storage.from('service-files').remove([path]); res.status(400).json({ error: dbErr.message }); return; }
+      const { data: su } = await supabase.storage.from('service-files').createSignedUrl(path, 600);
+      await writeAuditLog({ entity_type: 'device_file', entity_id: row.id, action: 'upload', actor: session.display_name });
+      res.json({ ...row, url: su?.signedUrl ?? '' });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── GET /kviz/api/service/devices/:id/files — list passport files ────────────
+
+  r.get('/kviz/api/service/devices/:id/files', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!(await checkSql189())) { res.json([]); return; }
+    try {
+      const { data: device } = await (supabase as any).from('crm_devices').select('id,branch_id').eq('id', req.params.id).single();
+      if (!device) { res.status(404).json({ error: 'Аппарат не найден' }); return; }
+      if (!(await canPassport(session, 'view', device.branch_id))) { res.status(403).json({ error: 'Нет доступа' }); return; }
+      const { data: files } = await (supabase as any).from('crm_device_files')
+        .select('id,name,mime,path,size_bytes,created_at').eq('device_id', req.params.id).is('service_log_id', null).eq('is_deleted', false).order('created_at');
+      const result = [];
+      for (const f of (files ?? [])) {
+        const { data: su } = await supabase.storage.from('service-files').createSignedUrl(String(f.path), 600);
+        result.push({ ...f, url: su?.signedUrl ?? '' });
+      }
+      res.json(result);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── DELETE /kviz/api/service/files/:id — soft-delete file ───────────────────
+
+  r.delete('/kviz/api/service/files/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!(await checkSql189())) { res.status(503).json({ error: 'Выполните SQL-189' }); return; }
+    try {
+      const { data: file } = await (supabase as any).from('crm_device_files')
+        .select('id,device_id,crm_devices(branch_id)').eq('id', req.params.id).single();
+      if (!file) { res.status(404).json({ error: 'Файл не найден' }); return; }
+      const branchId = (file.crm_devices as any)?.branch_id;
+      if (session.role !== 'admin' && !(await isHeadOfBranch(session.id, branchId))) { res.status(403).json({ error: 'Нет доступа' }); return; }
+      await (supabase as any).from('crm_device_files').update({ is_deleted: true }).eq('id', req.params.id);
+      await writeAuditLog({ entity_type: 'device_file', entity_id: req.params.id, action: 'delete', actor: session.display_name });
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── GET /kviz/api/service/devices/:id/sessions — attended bookings by day ────
+
+  r.get('/kviz/api/service/devices/:id/sessions', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      const { data: device } = await (supabase as any).from('crm_devices').select('id,branch_id').eq('id', req.params.id).single();
+      if (!device) { res.status(404).json({ error: 'Аппарат не найден' }); return; }
+      if (!(await canPassport(session, 'view', device.branch_id))) { res.status(403).json({ error: 'Нет доступа' }); return; }
+      const from = req.query.from ? String(req.query.from) : undefined;
+      let q = supabase.from('crm_bookings').select('id,starts_at,client_id,crm_clients(first_name,last_name)', { count: 'exact' } as any)
+        .eq('device_id', req.params.id).eq('status', 'attended').order('starts_at', { ascending: false }).limit(500);
+      if (from) q = (q as any).gte('starts_at', from);
+      const { data } = await q;
+      res.json(data ?? []);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

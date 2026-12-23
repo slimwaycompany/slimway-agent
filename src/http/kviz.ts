@@ -254,6 +254,7 @@ function buildRouter(): Router {
     const hasChats = session.role === 'admin' || can(session, 'chats.main', 'view');
     const hasRefunds = session.role === 'admin' || can(session, 'bp.refunds', 'view') || can(session, 'bp.refunds_approve', 'view');
     const hasTasks = session.role === 'admin' || Object.keys(session.perms).some(k => k.startsWith('tasks.')) || Object.keys(session.access).some(k => k.startsWith('tasks.'));
+    const hasService = session.role === 'admin' || can(session, 'service.labels', 'view') || can(session, 'service.passport', 'view');
     const [chatsRes, refundsRes, tasksRes, notifRes] = await Promise.all([
       hasChats
         ? supabase.from('crm_chats').select('id', { count: 'exact', head: true }).eq('branch_id', branchId).gt('unread_count', 0)
@@ -268,6 +269,9 @@ function buildRouter(): Router {
         : Promise.resolve({ count: 0 }),
       supabase.from('app_notifications').select('id', { count: 'exact', head: true }).eq('user_id', session.id).is('read_at', null),
     ]);
+    const serviceAlertRes = hasService
+      ? await (supabase as any).from('crm_devices').select('id', { count: 'exact', head: true }).eq('branch_id', branchId).not('blocked_at', 'is', null)
+      : { count: 0 };
     const [swRowRes, branchCtrlRes] = await Promise.all([
       supabase.from('crm_settings').select('value').eq('branch_id', FIRST_BRANCH_ID).eq('key', 'ui.sw_enabled').maybeSingle(),
       (session.role === 'admin' || can(session, 'kassa.closings') || can(session, 'bp.z_report_approve') || can(session, 'bp.shift_accept') || can(session, 'bp.shift_accept_approve'))
@@ -288,6 +292,7 @@ function buildRouter(): Router {
       tasks:          (tasksRes.count ?? 0),
       notifications:  (notifRes.count ?? 0),
       summary_alerts: branchCtrlRes,
+      service_alert:  (serviceAlertRes.count ?? 0),
       sw_enabled,
     });
   });

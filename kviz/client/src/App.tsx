@@ -34,6 +34,7 @@ const FunnelPage        = lazy(() => import('./pages/crm/FunnelPage'));
 const ChatsPage         = lazy(() => import('./pages/crm/ChatsPage'));
 const BpPage            = lazy(() => import('./pages/crm/BpPage'));
 const SkladPage         = lazy(() => import('./pages/crm/SkladPage'));
+const ServicePage       = lazy(() => import('./pages/crm/ServicePage'));
 const FeedPage          = lazy(() => import('./pages/crm/FeedPage'));
 const IdeasPage         = lazy(() => import('./pages/crm/IdeasPage'));
 const TasksPage         = lazy(() => import('./pages/crm/tasks/TasksPage'));
@@ -282,6 +283,7 @@ export default function App() {
       <Route path="/crm/chats" element={<ErrorBoundary name="chats"><RequireAuth><ChatsPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/bp/*" element={<ErrorBoundary name="bp"><RequireAuth><BpPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/sklad/*" element={<ErrorBoundary name="sklad"><RequireAuth><SkladPage /></RequireAuth></ErrorBoundary>} />
+      <Route path="/crm/service/*" element={<ErrorBoundary name="service"><RequireAuth><ServicePage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/feed" element={<ErrorBoundary name="feed"><RequireAuth><FeedPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/ideas" element={<ErrorBoundary name="ideas"><RequireAuth><IdeasPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/tasks" element={<ErrorBoundary name="tasks"><RequireAuth><TasksPage /></RequireAuth></ErrorBoundary>} />

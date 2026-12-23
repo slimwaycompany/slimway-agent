@@ -245,6 +245,7 @@ export const PERM_CATALOG: PermBlock[] = [
     rows: [
       { key: 'service.labels',        label: 'Метки обслуживания',                      kind: 'row' },
       { key: 'service.labels.status', label: 'Снять блокировку без выполнения',          kind: 'action', parent: 'service.labels' },
+      { key: 'service.passport',      label: 'Паспорт аппарата',                        kind: 'row' },
     ],
   },
   {
@@ -291,6 +292,7 @@ export const TAB_BLOCK: Record<string, string> = {
   reports:  'reports',
   settings: 'settings',
   sklad:    'sklad',
+  service:  'service',
   feed:     'feed',
   ideas:    'ideas',
 };
@@ -313,7 +315,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('chats.main'),
     e('feed.main'), e('ideas.main'),
     e('tasks.cards'),
-    v('service.labels'),
+    v('service.labels'), v('service.passport'),
     v('shell.important'), v('shell.summary'),
   ],
   trainer: [
@@ -394,6 +396,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('tasks.cards', true), e('tasks.cards.delete'), e('tasks.columns'), e('settings.tasks'),
     e('tasks.calendar'), e('tasks.archive'), e('tasks.templates'), e('tasks.repeat'),
     e('service.labels'), e('service.labels.status'),
+    v('service.passport'), e('service.passport'),
     v('shell.important'), v('shell.summary'),
   ],
   company_manager: [
@@ -427,6 +430,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('feed.main'), e('feed.moderate'), e('feed.event_create'), e('ideas.main'), e('ideas.manage'),
     e('tasks.cards', true), e('tasks.cards.delete'), e('tasks.columns'), e('settings.tasks'),
     e('tasks.calendar'), e('tasks.archive'), e('tasks.templates'), e('tasks.repeat'),
+    v('service.passport'),
     v('shell.important'), v('shell.summary'),
   ],
   // ── New positions (ТЗ 140) ──────────────────────────────────────────────────
@@ -664,7 +668,8 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'finance.pko': { label: 'ПКО', block: 'finance', owner: 'finance_cash_docs.created_by_user_id', actions: { view: 'Видеть', create: 'Записать', edit: 'Изменить непроведённый', post: 'Провести', unpost: 'Отменить проведение', delete: 'Удалить', print: 'Печать', export: 'Экспорт в Excel' } },
   'finance.rko': { label: 'РКО', block: 'finance', owner: 'finance_cash_docs.created_by_user_id', actions: { view: 'Видеть', create: 'Записать', edit: 'Изменить непроведённый', post: 'Провести', unpost: 'Отменить проведение', delete: 'Удалить', print: 'Печать', export: 'Экспорт в Excel' } },
   // ── Сервис ────────────────────────────────────────────────────────────────
-  'service.labels': { label: 'Метки обслуживания', block: 'service', actions: { view: 'Видеть метки и статус аппаратов', edit: 'Отметить выполнение обслуживания', status: 'Снять блокировку без выполнения' } },
+  'service.labels':   { label: 'Метки обслуживания', block: 'service', actions: { view: 'Видеть метки и статус аппаратов', edit: 'Отметить выполнение обслуживания', status: 'Снять блокировку без выполнения' } },
+  'service.passport': { label: 'Паспорт аппарата',   block: 'service', actions: { view: 'Видеть паспорт', edit: 'Заполнять паспорт и добавлять работы' } },
   // ── Склад ─────────────────────────────────────────────────────────────────
   'sklad.main':             { label: 'Остатки',                      block: 'sklad', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'sklad.money':            { label: 'Себестоимость и суммы',        block: 'sklad', actions: { view: 'Видеть суммы и себестоимость' } },

@@ -59,6 +59,8 @@
   var bpCreated           = false;
   var tasksCreated        = false;
   var skladCreated        = false;
+  var serviceCreated      = false;
+  var serviceAlertCount   = 0;
   var chatsCreated        = false;
   var settingsCreated     = false;
   var feedCreated         = false;
@@ -90,30 +92,33 @@
     var chatsNew   = (currentTab === 'chats')   ? 0 : chatsUnreadCount;
     var bpNew      = (currentTab === 'bp')      ? 0 : bpNewCount;
     var tasksNew   = (currentTab === 'tasks')   ? 0 : tasksBadgeCount;
+    var serviceNew = (currentTab === 'service') ? 0 : serviceAlertCount;
     setBadge('badge-tab-manager',    managerNew);
     setBadge('badge-tab-agent',      agentNew);
     setBadge('badge-tab-kviz',       kvizDraftCount);
     setBadge('badge-tab-chats',      chatsNew);
     setBadge('badge-tab-bp',         bpNew);
     setBadge('badge-tab-tasks',      tasksNew);
+    setBadge('badge-tab-service',    serviceNew);
     setBadge('badge-choice-manager', managerOverdueCount);
     setBadge('badge-choice-agent',   agentAlertCount);
     setBadge('badge-choice-kviz',    kvizDraftCount);
     setBadge('badge-choice-chats',   chatsNew);
     setBadge('badge-choice-bp',      bpNewCount);
     setBadge('badge-choice-tasks',   tasksBadgeCount);
+    setBadge('badge-choice-service', serviceAlertCount);
     updateDrawerBadges();
   }
 
   function hidePanes() {
     var ids = ['feed-pane', 'manager-pane', 'agent-pane', 'kviz-pane', 'measure-pane', 'reports-pane',
-               'schedule-pane', 'clients-pane', 'funnel-pane', 'chats-pane', 'cashier-pane', 'tasks-pane', 'bp-pane', 'sklad-pane', 'settings-pane', 'ideas-pane'];
+               'schedule-pane', 'clients-pane', 'funnel-pane', 'chats-pane', 'cashier-pane', 'tasks-pane', 'bp-pane', 'sklad-pane', 'service-pane', 'settings-pane', 'ideas-pane'];
     for (var i = 0; i < ids.length; i++) {
       var p = $(ids[i]);
       if (p) p.classList.add('hidden');
     }
     var tabs = ['tab-btn-feed', 'tab-btn-manager', 'tab-btn-agent', 'tab-btn-kviz', 'tab-btn-measure', 'tab-btn-reports',
-                'tab-btn-schedule', 'tab-btn-clients', 'tab-btn-funnel', 'tab-btn-chats', 'tab-btn-cashier', 'tab-btn-tasks', 'tab-btn-bp', 'tab-btn-sklad', 'tab-btn-settings'];
+                'tab-btn-schedule', 'tab-btn-clients', 'tab-btn-funnel', 'tab-btn-chats', 'tab-btn-cashier', 'tab-btn-tasks', 'tab-btn-bp', 'tab-btn-sklad', 'tab-btn-service', 'tab-btn-settings'];
     for (var j = 0; j < tabs.length; j++) {
       var b = $(tabs[j]);
       if (b) b.classList.remove('active');
@@ -145,6 +150,7 @@
     tasks:    '/kviz/crm/tasks',
     bp:       '/kviz/crm/bp',
     sklad:    '/kviz/crm/sklad',
+    service:  '/kviz/crm/service',
     settings: '/kviz/crm/settings',
   };
   var TAB_FRAME = {
@@ -163,13 +169,14 @@
     tasks:    'tasks-iframe',
     bp:       'bp-iframe',
     sklad:    'sklad-iframe',
+    service:  'service-iframe',
     settings: 'settings-iframe',
   };
   // tab name → catalog block key (cashier → kassa)
   var TAB_BLOCK = {
     feed:'feed', ideas:'ideas',
     manager:'manager', agent:'agent', schedule:'schedule', clients:'clients',
-    funnel:'funnel', chats:'chats', cashier:'kassa', tasks:'tasks', bp:'bp', sklad:'sklad', kviz:'kviz', measure:'measure',
+    funnel:'funnel', chats:'chats', cashier:'kassa', tasks:'tasks', bp:'bp', sklad:'sklad', service:'service', kviz:'kviz', measure:'measure',
     reports:'reports', settings:'settings',
   };
   function canTab(name) {
@@ -355,6 +362,18 @@
       }
       history.replaceState(null, '', '#sklad');
 
+    } else if (name === 'service') {
+      var svp = $('service-pane');
+      if (!svp) return;
+      svp.classList.remove('hidden');
+      var svtb = $('tab-btn-service');
+      if (svtb) svtb.classList.add('active');
+      if (!serviceCreated) {
+        lazyIframe('service-pane', 'service-iframe', '/kviz/crm/service');
+        serviceCreated = true;
+      }
+      history.replaceState(null, '', '#service');
+
     } else if (name === 'kviz') {
       var kp = $('kviz-pane');
       if (!kp) return;
@@ -420,6 +439,7 @@
   if ($('choice-tasks'))   $('choice-tasks').onclick   = function () { showTab('tasks'); };
   if ($('choice-bp'))      $('choice-bp').onclick      = function () { showTab('bp'); };
   if ($('choice-sklad'))   $('choice-sklad').onclick   = function () { showTab('sklad'); };
+  if ($('choice-service')) $('choice-service').onclick = function () { showTab('service'); };
   if ($('choice-reports'))  $('choice-reports').onclick  = function () { showTab('reports'); };
   if ($('choice-settings')) $('choice-settings').onclick = function () { showTab('settings'); };
 
@@ -437,13 +457,14 @@
   if ($('tab-btn-tasks'))   $('tab-btn-tasks').onclick   = function () { showTab('tasks'); };
   if ($('tab-btn-bp'))      $('tab-btn-bp').onclick      = function () { showTab('bp'); };
   if ($('tab-btn-sklad'))   $('tab-btn-sklad').onclick   = function () { showTab('sklad'); };
+  if ($('tab-btn-service')) $('tab-btn-service').onclick = function () { showTab('service'); };
   if ($('tab-btn-reports'))  $('tab-btn-reports').onclick  = function () { showTab('reports'); };
   if ($('tab-btn-settings')) $('tab-btn-settings').onclick = function () { showTab('settings'); };
 
   // ── Dynamic side buttons ────────────────────────────────────────────────────
   var SIDE_ICO_LEFT  = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/></svg>';
   var SIDE_ICO_RIGHT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/></svg>';
-  var ALL_TABS_ORDER = ['feed','manager','agent','schedule','clients','funnel','chats','cashier','tasks','bp','sklad','kviz','measure','reports','settings'];
+  var ALL_TABS_ORDER = ['feed','manager','agent','schedule','clients','funnel','chats','cashier','tasks','bp','sklad','service','kviz','measure','reports','settings'];
 
   function buildSideBtns() {
     var visible = ALL_TABS_ORDER.filter(function(t) { return $(t + '-pane') && canTab(t); });
@@ -772,6 +793,7 @@
         chatsUnreadCount = typeof data.chats === 'number' ? data.chats : 0;
         bpNewCount = typeof data.refunds === 'number' ? data.refunds : 0;
         tasksBadgeCount = typeof data.tasks === 'number' ? data.tasks : 0;
+        serviceAlertCount = typeof data.service_alert === 'number' ? data.service_alert : 0;
         setBellBadge(typeof data.notifications === 'number' ? data.notifications : 0);
         setSummaryAlertsBadge(typeof data.summary_alerts === 'number' ? data.summary_alerts : 0);
         updateBadges();
@@ -803,7 +825,7 @@
         try {
           var d = JSON.parse(ev.data);
           broadcastLive({ type: 'live', topic: d.topic, id: d.id, action: d.action, by: d.by, date: d.date, sound: d.sound });
-          if (d.topic === 'chats' || d.topic === 'tasks') pollBadges();
+          if (d.topic === 'chats' || d.topic === 'tasks' || d.topic === 'service') pollBadges();
           if (d.topic === 'important' && window._impLoad) window._impLoad();
           if (d.topic === 'sound' && d.sound && window.ui && window.ui.playSound) window.ui.playSound(d.sound);
           if (d.topic === 'sound.policy') {

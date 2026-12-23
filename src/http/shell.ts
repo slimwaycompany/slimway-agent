@@ -133,6 +133,7 @@ const ICONS: Record<string, string> = {
   settings: `<svg ${_S}><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>`,
   chats:    `<svg ${_S}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`,
   warehouse: `<svg ${_S}><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 2 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" x2="12" y1="22" y2="12"/></svg>`,
+  service:   `<svg ${_S}><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93 17.66 6.34"/><path d="M20.49 9H19"/><path d="M4.51 15H3"/><path d="M6.34 17.66 4.93 19.07"/><path d="M9 20.49V19"/><path d="M15 20.49V19"/><path d="M17.66 17.66l1.41 1.41"/><path d="M19 9h1.49"/><path d="M6.34 6.34 4.93 4.93"/><path d="M3 15h1.51"/><path d="M15 3.51V5"/><path d="M9 3.51V5"/></svg>`,
   feed:      `<svg ${_S}><path d="M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8 9h8"/><path d="M8 13h8"/><path d="M8 17h4"/></svg>`,
   tasks:     `<svg ${_S}><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>`,
   ideas:     `<svg ${_S}><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>`,
@@ -611,6 +612,7 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
       <!--TASKS_TAB_BTN-->
       <!--BP_TAB_BTN-->
       <!--SKLAD_TAB_BTN-->
+      <!--SERVICE_TAB_BTN-->
       <!--KVIZ_TAB_BTN-->
       <button class="tab-btn" id="tab-btn-measure">${ICONS.measure}<span class="tab-label"> Замеры</span></button>
       <!--REPORTS_TAB_BTN-->
@@ -653,6 +655,7 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
       <!--TASKS_PANE-->
       <!--BP_PANE-->
       <!--SKLAD_PANE-->
+      <!--SERVICE_PANE-->
       <!--KVIZ_PANE-->
       <div class="pane hidden" id="measure-pane"></div>
       <!--REPORTS_PANE-->
@@ -772,6 +775,7 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
       <!--TASKS_CHOICE_BTN-->
       <!--BP_CHOICE_BTN-->
       <!--SKLAD_CHOICE_BTN-->
+      <!--SERVICE_CHOICE_BTN-->
       <!--KVIZ_CHOICE_BTN-->
       <button class="choice-btn" id="choice-measure">
         <span class="choice-icon">${ICONS.measure}</span>
@@ -1097,6 +1101,8 @@ export function mountShellRoutes(app: Application): void {
       || Object.keys(session.access).some(k => k.startsWith('bp.') && Object.values(session.access[k]).some(v => v.scope !== 'none'));
     const hasSklad = isAdmin || can(session, 'sklad.main', 'view')
       || Object.keys(session.access).some(k => k.startsWith('sklad.') && Object.values(session.access[k]).some(v => v.scope !== 'none'));
+    const hasService = isAdmin || can(session, 'service.labels', 'view') || can(session, 'service.passport', 'view')
+      || Object.keys(session.access).some(k => k.startsWith('service.') && Object.values(session.access[k]).some(v => v.scope !== 'none'));
     const bpTabBtn    = hasBp ? `<button class="tab-btn" id="tab-btn-bp">${ICONS.bp}<span class="tab-label"> Бизнес-процессы</span><span class="tbadge" id="badge-tab-bp">0</span></button>` : '';
     const bpPane      = hasBp ? `<div class="pane hidden" id="bp-pane"></div>` : '';
     const bpChoiceBtn = hasBp
@@ -1105,6 +1111,10 @@ export function mountShellRoutes(app: Application): void {
     const skladTabBtn    = hasSklad ? `<button class="tab-btn" id="tab-btn-sklad">${ICONS.warehouse}<span class="tab-label"> Склад</span></button>` : '';
     const skladPane      = hasSklad ? `<div class="pane hidden" id="sklad-pane"></div>` : '';
     const skladChoiceBtn = hasSklad ? `<button class="choice-btn" id="choice-sklad"><span class="choice-icon">${ICONS.warehouse}</span><span class="choice-label">Склад</span></button>` : '';
+
+    const serviceTabBtn    = hasService ? `<button class="tab-btn" id="tab-btn-service">${ICONS.service}<span class="tab-label"> Сервис</span><span class="tbadge" id="badge-tab-service">0</span></button>` : '';
+    const servicePane      = hasService ? `<div class="pane hidden" id="service-pane"></div>` : '';
+    const serviceChoiceBtn = hasService ? `<button class="choice-btn" id="choice-service"><span class="cbadge" id="badge-choice-service">0</span><span class="choice-icon">${ICONS.service}</span><span class="choice-label">Сервис</span></button>` : '';
 
     const kvizTabBtn     = KVIZ_TAB_VISIBLE ? `<button class="tab-btn" id="tab-btn-kviz">${ICONS.kviz}<span class="tab-label"> <span id="kviz-tab-text">Квалификация</span></span><span class="tbadge" id="badge-tab-kviz">0</span></button>` : '';
     const kvizPane       = KVIZ_TAB_VISIBLE ? `<div class="pane hidden" id="kviz-pane"></div>` : '';
@@ -1150,6 +1160,9 @@ export function mountShellRoutes(app: Application): void {
       .replace('<!--SKLAD_TAB_BTN-->',     skladTabBtn)
       .replace('<!--SKLAD_PANE-->',        skladPane)
       .replace('<!--SKLAD_CHOICE_BTN-->',  skladChoiceBtn)
+      .replace('<!--SERVICE_TAB_BTN-->',   serviceTabBtn)
+      .replace('<!--SERVICE_PANE-->',      servicePane)
+      .replace('<!--SERVICE_CHOICE_BTN-->', serviceChoiceBtn)
       .replace('<!--KVIZ_TAB_BTN-->',      kvizTabBtn)
       .replace('<!--KVIZ_PANE-->',         kvizPane)
       .replace('<!--KVIZ_CHOICE_BTN-->',   kvizChoiceBtn)

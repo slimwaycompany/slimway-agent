@@ -13,6 +13,16 @@ export async function checkSql188(): Promise<boolean> {
 }
 export function resetSql188Cache(): void { _sql188 = null; }
 
+// Guard — false until SQL-189 creates crm_device_files
+let _sql189: boolean | null = null;
+export async function checkSql189(): Promise<boolean> {
+  if (_sql189 !== null) return _sql189;
+  const { error } = await (supabase as any).from('crm_device_files').select('id').limit(1);
+  _sql189 = !error;
+  return _sql189;
+}
+export function resetSql189Cache(): void { _sql189 = null; }
+
 // Throttle: at most once per 10 min per branch (fire-and-forget from schedule/day)
 const _evalThrottle = new Map<string, number>();
 export function triggerEvaluate(branchId: string): void {
