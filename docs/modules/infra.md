@@ -39,6 +39,30 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 23.12.2026 · task 191 · Скорость и кэш: Server-Timing DB, бейджи 20s, state 60s, hidden-guard, IndexedDB воронки
+
+**`src/core/monitor.ts`:** `pingDb()` — лёгкий запрос к `crm_settings` раз в 5 мин, результат в `dbPingMs`; `currentSnapshot()` включает `db_ping_ms`.
+
+**`src/http/kviz.ts`:** Server-Timing добавляет `db;dur=X;desc="Nq"` из `dbAls` контекста; `/kviz/api/badges` — 20s кэш per `userId:branchId` через `badgesCache` Map.
+
+**`src/http/window.ts`:** `/window/api/state` при `since_id=0` — 10s кэш `_stateCache`.
+
+**`public/window-app.js`:** интервал 10s→60s, `fetchState()` пропускает вызов при `document.hidden`; `visibilitychange` вызывает `fetchState()` при возврате.
+
+**`public/shell-app.js`:** удалена мёртвая функция `fetchBellCount`; `pollBadges()` — guard `document.hidden`; `visibilitychange` вызывает `pollBadges()` при возврате на вкладку.
+
+**`kviz/client/src/pages/crm/ClientsPage.tsx`:** `limit: '100'` → `'50'` в `load()` и `loadMore()`.
+
+**`src/http/feed.ts`:** `/feed/posts` — `orgUnits` и `readSet` запросы параллельно через `Promise.all`.
+
+**`kviz/client/src/pages/crm/FunnelPage.tsx`:** доска-лиды мигрированы с `localStorage` на `dcGet/dcSet`; `freshLeadsRef` предотвращает затирание свежих данных кэшем.
+
+**`kviz/client/src/pages/crm/feed/Widgets.tsx`:** stale-while-revalidate через `dcGet/dcSet`; `setData(d => d ?? hit.data)` — не затирает свежие данные.
+
+**`kviz/client/src/tips/tips.ts`:** 2 ключа — `settings-monitoring-db-ping`, `stale.refreshing`.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`:** `db_ping_ms` в `SnapShot`; карточка «База отвечает за N мс» с предупреждением >150 мс.
+
 ### 23.12.2026 · task 190 · Боковые кнопки, кэш-бастинг, Cache-Control, z-index меню, SW-очистка
 
 **`src/http/shell.ts`:** читает `buildInfo.json` → `_buildNum`; добавляет `?v=${_buildNum}` к `shell-app.js`, `window-app.js`, `tokens.css`, `ui.js`, `tips.js`, `sounds.js`; заголовок `Cache-Control: no-cache, no-store, must-revalidate` на HTML-ответ оболочки; `#top-bar{z-index:200}` (было 10 — меню профиля уходило под рейл-панель); `.rail-av{overflow:visible}` (было `hidden` — обрезало зелёную точку онлайн); `.rail-av::after{border:2px solid var(--bar)}`; `.tab-collapse-btn{color:var(--on-app)}`; `.side-btn{display:none!important}` (защита); `#choice-screen` — добавлены `background` + `backdrop-filter`; KIND_TAB в `shell-app.js` дополнен `employee`, `fin_doc`, `sklad_doc`, `refund`.

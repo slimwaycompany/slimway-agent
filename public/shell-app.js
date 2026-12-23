@@ -744,6 +744,7 @@
 
   // ── Poll all badge counts in one request ─────────────────────────────────────
   function pollBadges() {
+    if (document.hidden) return;
     fetch('/kviz/api/badges', { credentials: 'include' })
       .then(function (r) { return r.ok ? r.json() : {}; })
       .then(function (data) {
@@ -806,6 +807,7 @@
           broadcastLive({ type: 'live', topic: '*' });
         }
         hiddenAt = 0;
+        pollBadges();
       }
     });
 
@@ -2041,13 +2043,6 @@
     if (!el) return;
     if (n > 0) { el.textContent = String(n > 99 ? '99+' : n); el.style.display = 'inline-flex'; }
     else el.style.display = 'none';
-  }
-
-  function fetchBellCount() {
-    fetch('/kviz/api/notifications/unread-count', { credentials: 'include' })
-      .then(function (r) { return r.ok ? r.json() : {}; })
-      .then(function (d) { setBellBadge(typeof d.count === 'number' ? d.count : 0); })
-      .catch(function () {});
   }
 
   function renderNotification(n) {

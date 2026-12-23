@@ -38,6 +38,7 @@ import { getActiveBranchId, getAllowedBranches, FIRST_BRANCH_ID, checkSql176 } f
 import { getBranchControl } from '../core/branchControl';
 import { checkSql167Available, invalidateUserCache } from './auth';
 import { studioToday } from '../core/studioToday';
+import { dbAls } from '../core/dbContext';
 
 const CLIENT_DIST = path.resolve(process.cwd(), 'kviz', 'client', 'dist');
 
@@ -169,6 +170,9 @@ function topicFromPath(p: string): string | null {
   return null;
 }
 
+// 20-second badge cache per userId:branchId
+const badgesCache = new Map<string, { data: unknown; exp: number }>();
+
 function buildRouter(): Router {
   const router = Router();
 
@@ -180,7 +184,11 @@ function buildRouter(): Router {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (res as any).end = (...args: Parameters<typeof origEnd>) => {
       const ms = Date.now() - t0;
-      if (!res.headersSent) res.setHeader('Server-Timing', `total;dur=${ms}`);
+      if (!res.headersSent) {
+        const ctx = dbAls.getStore();
+        const dbPart = ctx && ctx.calls > 0 ? `, db;dur=${Math.round(ctx.ms)};desc="${ctx.calls}q"` : '';
+        res.setHeader('Server-Timing', `total;dur=${ms}${dbPart}`);
+      }
       if (ms > 500) {
         const len = res.getHeader('content-length') ?? '';
         console.log(`[slow] ${req.method} ${req.path} ${ms}ms${len ? ` ${len}b` : ''}`);
@@ -248,6 +256,9 @@ function buildRouter(): Router {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const branchId = getActiveBranchId(session);
+    const badgeKey = `${session.id}:${branchId}`;
+    const badgeHit = badgesCache.get(badgeKey);
+    if (badgeHit && Date.now() < badgeHit.exp) { res.json(badgeHit.data); return; }
     const tz = almatyNow();
     const p2 = (n: number) => String(n).padStart(2, '0');
     const today = `${tz.getUTCFullYear()}-${p2(tz.getUTCMonth() + 1)}-${p2(tz.getUTCDate())}`;
@@ -286,7 +297,7 @@ function buildRouter(): Router {
         : Promise.resolve(0),
     ]);
     const sw_enabled = (swRowRes.data as null | { value: unknown })?.value !== 'false';
-    res.json({
+    const badgesResult = {
       chats:          (chatsRes.count ?? 0),
       refunds:        (refundsRes.count ?? 0),
       tasks:          (tasksRes.count ?? 0),
@@ -294,7 +305,9 @@ function buildRouter(): Router {
       summary_alerts: branchCtrlRes,
       service_alert:  (serviceAlertRes.count ?? 0),
       sw_enabled,
-    });
+    };
+    badgesCache.set(badgeKey, { data: badgesResult, exp: Date.now() + 20_000 });
+    res.json(badgesResult);
   });
 
   // GET/PATCH service worker enabled flag (admin only)

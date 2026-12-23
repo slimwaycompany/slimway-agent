@@ -13,6 +13,7 @@ import ClientPickerModal from './ClientPickerModal';
 import { useRole, usePerm, PermContext } from '../../lib/permContext';
 import { useCachedApi } from '../../lib/useCachedApi';
 import { useLive } from '../../lib/live';
+import { dcGet, dcSet } from '../../lib/dataCache';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -603,6 +604,7 @@ export default function FunnelPage() {
   const { data: tagsData }                                 = useCachedApi<LeadTag[]>(userName, 'lead-tags',       '/kviz/api/crm/lead-tags');
   const { data: funnelCfg }                                = useCachedApi<Record<string,unknown>>(userName, 'funnel-settings', '/kviz/api/crm/settings/funnels');
 
+  const freshLeadsRef = useRef(false); // prevents stale dcGet from overwriting fresh fetch result
   const funnelInitRef = useRef(false);
   useEffect(() => {
     if (!funnelsData) return;
@@ -761,20 +763,25 @@ export default function FunnelPage() {
       if (fDateTo)    params.set('created_to',      fDateTo);
       // Show stale cached leads immediately (unfiltered board view only)
       if (noFilters) {
-        try {
-          const stale = localStorage.getItem(`cca:${userRef.current}:leads:${selFunnelId}`);
-          if (stale) setLeads(JSON.parse(stale) as Lead[]);
-        } catch {}
+        freshLeadsRef.current = false;
+        const cacheKey = `${userRef.current}:leads:${selFunnelId}`;
+        dcGet<Lead[]>(cacheKey).then(hit => {
+          if (hit && !freshLeadsRef.current) setLeads(hit.data);
+        }).catch(() => {});
+        // Remove legacy localStorage entry
+        try { localStorage.removeItem(`cca:${userRef.current}:leads:${selFunnelId}`); } catch {}
       }
       // Cache only when no filters (board mode)
       const noFiltersRef = noFilters;
+      const funnelIdForCache = selFunnelId;
       fetch(`/kviz/api/crm/leads?${params}`, { credentials: 'include', signal: abortCtrl.current.signal })
         .then(r => { if (r.status === 401) { window.parent?.postMessage({ type: 'auth-required' }, '*'); throw new Error('401'); } return r.json(); })
         .then(data => {
           if (Array.isArray(data)) {
+            freshLeadsRef.current = true;
             setLeads(data as Lead[]);
             if (noFiltersRef) {
-              try { localStorage.setItem(`cca:${userRef.current}:leads:${selFunnelId}`, JSON.stringify(data)); } catch {}
+              void dcSet(`${userRef.current}:leads:${funnelIdForCache}`, data);
             }
           }
           setLoading(false);

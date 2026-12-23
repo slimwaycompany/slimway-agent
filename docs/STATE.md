@@ -7,7 +7,7 @@
 | Модуль | Файл | Чат в claude.ai | Статус | Обновлено | Последнее изменение |
 |---|---|---|---|---|---|
 | Лента, уведомления, идеи | `modules/feed.md` | Агент и овчарка | 🟢 | 23.12.2026 | task 184: is_archived → is_deleted в фильтрах bp_cards |
-| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 23.12.2026 | task 190: z-index меню 200, кэш-бастинг ?v=N, Cache-Control no-cache, SW-очистка при обновлении, убраны side-btn |
+| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 23.12.2026 | task 191: Server-Timing DB, бейджи 20s кэш, state 10s кэш, poll 60s+hidden, IndexedDB воронки/виджеты, limit 50 клиентов |
 | Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 21.12.2026 | task 171: ProfilePage, Avatar, photo_url в staff list, staff.profile_view/admin, StaffDetail кнопка «Профиль» |
 | Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 22.12.2026 | task 179: writeAuditLog, audit log columns actor/details, friendly storage errors |
 | Задачи (канбан) | `modules/tasks.md` | Спроектировать канбан и базу знаний | 🟢 | 18.12.2026 | task 165.3: хотфикс путей API (/tasks → /api/tasks), parseJson, loadError+retry, prefs 500, favicon |

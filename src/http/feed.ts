@@ -92,16 +92,20 @@ export function mountFeedRoutes(app: Application): void {
 
     const hasFilter = q_search || q_author || q_kind || q_important || q_mine || q_pinned || q_me;
 
-    const { data: myUnits } = await supabase.from('app_org_unit_members').select('unit_id').eq('user_id', userId);
+    const isSection = (section === 'top' || section === 'list') && !hasFilter;
+    // Parallel: org units (needed for audience filter) + read set (needed for section filtering)
+    const [{ data: myUnits }, readSetData] = await Promise.all([
+      supabase.from('app_org_unit_members').select('unit_id').eq('user_id', userId),
+      isSection ? supabase.from('staff_feed_reads').select('post_id').eq('user_id', userId) : Promise.resolve({ data: [] as Row[] }),
+    ]);
     const myUnitIds = (myUnits || []).map((u: Row) => u.unit_id as string);
     const audienceParts = [`audience_kind.eq.all`, `author_id.eq.${userId}`, `audience_user_ids.cs.{${userId}}`];
     if (myUnitIds.length) audienceParts.push(`audience_unit_ids.ov.{${myUnitIds.join(',')}}`);
 
-    // For section mode: pre-fetch user's read post IDs to separate top/list
+    // Build read set from pre-fetched data (section mode only)
     let readSet = new Set<string>();
-    if ((section === 'top' || section === 'list') && !hasFilter) {
-      const { data: rr } = await supabase.from('staff_feed_reads').select('post_id').eq('user_id', userId);
-      readSet = new Set((rr || []).map((r: Row) => r.post_id as string));
+    if (isSection) {
+      readSet = new Set(((readSetData as { data: Row[] }).data || []).map((r: Row) => r.post_id as string));
     }
 
     const SEL = 'id, author_id, author_name, kind, text, links, files, thanks_to, poll, is_important, is_pinned, auto_key, created_at, edited_at, audience_kind, audience_unit_ids, audience_user_ids, view_count';

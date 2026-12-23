@@ -429,6 +429,7 @@
   function hideError()    { $('err-banner').classList.remove('show'); }
 
   async function fetchState() {
+    if (document.hidden) return;
     try {
       var res = await fetch('/window/api/state?since_id=' + since_id);
       if (res.status === 401) { try { window.parent.postMessage({ type: 'auth-required' }, location.origin); } catch(e2) {} return; }
@@ -470,7 +471,8 @@
   // Start immediately (auth is handled by shell)
   showApp();
   fetchState();
-  setInterval(fetchState, 10000);
+  setInterval(fetchState, 60000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) fetchState(); });
 
   // ── PWA service worker ────────────────────────────────────────────────────
   if ('serviceWorker' in navigator) {

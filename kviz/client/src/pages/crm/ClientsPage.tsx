@@ -2291,7 +2291,7 @@ export default function ClientsPage() {
 
   const load = useCallback(async () => {
     setLoading(true); setOffset(0);
-    const params = new URLSearchParams({ limit: '100', offset: '0' });
+    const params = new URLSearchParams({ limit: '50', offset: '0' });
     if (search) params.set('search', search);
     if (filterSource) params.set('ad_source_id', filterSource);
     if (filterComplete) params.set('profile_complete', filterComplete);
@@ -2312,7 +2312,7 @@ export default function ClientsPage() {
 
   async function loadMore() {
     setLoading(true);
-    const params = new URLSearchParams({ limit: '100', offset: String(offset) });
+    const params = new URLSearchParams({ limit: '50', offset: String(offset) });
     if (search) params.set('search', search);
     if (filterSource) params.set('ad_source_id', filterSource);
     if (filterComplete) params.set('profile_complete', filterComplete);

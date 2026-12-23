@@ -11,6 +11,9 @@ const ALMATY_MS = 5 * 3600 * 1000;
 // Agent-state cache (15 s)
 let _agentStateCache: { data: unknown; at: number } | null = null;
 
+// Window state cache (10 s, only for since_id=0)
+let _stateCache: { data: unknown; exp: number } | null = null;
+
 // Loaded once at startup; served as /window/app.js
 const WINDOW_APP_JS = fs.readFileSync(
   path.join(__dirname, '../../public/window-app.js'),
@@ -326,6 +329,9 @@ export function mountWindowRoutes(app: express.Application): void {
     if (!requireAuth(req, res)) return;
     try {
       const sinceId   = Number(req.query.since_id) || 0;
+      if (sinceId === 0 && _stateCache && Date.now() < _stateCache.exp) {
+        res.json(_stateCache.data); return;
+      }
       const cutoff24h = new Date(Date.now() - 86400_000).toISOString();
 
       const { data: alerts, error: e1 } = await supabase
@@ -439,7 +445,7 @@ export function mountWindowRoutes(app: express.Application): void {
           : null,
       };
 
-      res.json({
+      const stateResult = {
         alerts:        merged,
         closed,
         new_alerts:    newAlerts ?? [],
@@ -447,7 +453,9 @@ export function mountWindowRoutes(app: express.Application): void {
         stats,
         server_time:   new Date().toISOString(),
         last_watch_at: lastRun?.finished_at ?? null,
-      });
+      };
+      if (sinceId === 0) _stateCache = { data: stateResult, exp: Date.now() + 10_000 };
+      res.json(stateResult);
     } catch (e) {
       console.error('[window] state error:', (e as Error).message);
       res.status(500).json({ error: 'Server error' });

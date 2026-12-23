@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useLive } from '../../../lib/live';
 import { usePerm, useUserId } from '../../../lib/permContext';
+import { dcGet, dcSet } from '../../../lib/dataCache';
 import { Tip } from '../../../components/Tip';
 import { EventModal, EventDetailModal } from './EventModal';
 
@@ -125,9 +126,17 @@ export function Widgets({ onScrollToPost, onReload }: { onScrollToPost?: (postId
   const [detailEvent, setDetailEvent] = useState<Event | null>(null);
 
   const load = useCallback(async () => {
+    // Show stale cached data while loading
+    dcGet<WidgetData>(`${myId}:feed-widgets`).then(hit => {
+      if (hit) setData(d => d ?? hit.data);
+    }).catch(() => {});
     const r = await fetch('/kviz/api/feed/widgets', { credentials: 'include' });
-    if (r.ok) setData(await r.json());
-  }, []);
+    if (r.ok) {
+      const fresh = await r.json() as WidgetData;
+      setData(fresh);
+      void dcSet(`${myId}:feed-widgets`, fresh);
+    }
+  }, [myId]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => { const t = setInterval(load, 60000); return () => clearInterval(t); }, [load]);

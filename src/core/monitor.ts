@@ -41,6 +41,17 @@ function measureElLag() {
   setImmediate(() => { elLag = Date.now() - t0; });
 }
 
+// ── DB latency probe ────────────────────────────────────────────────────────
+let dbPingMs = 0;
+
+async function pingDb() {
+  try {
+    const t0 = Date.now();
+    await supabase.from('crm_settings').select('key').limit(1);
+    dbPingMs = Date.now() - t0;
+  } catch {}
+}
+
 // ── Window state ────────────────────────────────────────────────────────────
 let windowStart = Date.now();
 
@@ -262,6 +273,7 @@ export function currentSnapshot() {
     el_lag_ms:   elLag,
     db_p50_ms:   Math.round(percentile(dbMsBuf, 50)),
     db_p95_ms:   Math.round(percentile(dbMsBuf, 95)),
+    db_ping_ms:  dbPingMs,
   };
 }
 
@@ -271,5 +283,7 @@ export function startMonitor() {
   setInterval(minuteTick, 60_000);
   setInterval(() => hourlyCleanup().catch(e => console.warn('[monitor] cleanup:', e)), 3600_000);
   setInterval(measureElLag, 60_000);
+  setInterval(() => pingDb().catch(() => {}), 5 * 60_000);
   minuteTick(); // initial snapshot
+  void pingDb(); // first measurement
 }

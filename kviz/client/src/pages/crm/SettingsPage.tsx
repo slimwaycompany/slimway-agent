@@ -7114,7 +7114,7 @@ function ImportantSection() {
 interface MetricRow { bucket_at: string; req_count: number; rps: number; p50_ms: number; p95_ms: number; p99_ms: number; err_4xx: number; err_5xx: number; rss_mb: number; heap_mb: number; cpu_pct: number; loop_lag_ms: number; online_users: number }
 interface ErrRow { at: string; route: string; method: string; status: number; ms: number; message: string }
 interface SlowRow { at: string; route: string; method: string; ms: number }
-interface SnapShot { online: number; p95: number; rps: number; count_5xx: number; mem_rss_mb: number; mem_heap_mb: number; req_count: number; el_lag_ms: number }
+interface SnapShot { online: number; p95: number; rps: number; count_5xx: number; mem_rss_mb: number; mem_heap_mb: number; req_count: number; el_lag_ms: number; db_ping_ms?: number }
 
 function SparkLine({ data, color = 'var(--primary)' }: { data: number[]; color?: string }) {
   if (data.length < 2) return null;
@@ -7212,6 +7212,11 @@ function MonitorSection() {
           {statCard('RSS', `${snap.mem_rss_mb} МБ`)}
           {statCard('Heap', `${snap.mem_heap_mb} МБ`)}
           {statCard('EL lag', `${snap.el_lag_ms} мс`)}
+          {snap.db_ping_ms != null && snap.db_ping_ms > 0 && (
+            <Tip id="settings-monitoring-db-ping">
+              {statCard('База отвечает за', `${snap.db_ping_ms} мс`, snap.db_ping_ms > 150 ? '⚠ медленно' : undefined)}
+            </Tip>
+          )}
         </div>
       )}
 
