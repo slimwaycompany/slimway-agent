@@ -177,6 +177,8 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'reports.cash_statement',           label: 'Ведомость по кассе',           kind: 'row' },
       { key: 'reports.cash_flow',                label: 'Движение ДС',                  kind: 'row' },
       { key: 'reports.cash_opening',             label: 'Нач. остатки кассы',           kind: 'action', parent: 'reports.cash_statement' },
+      { key: 'reports.sklad_moves',              label: 'Движение товаров',             kind: 'row' },
+      { key: 'reports.variants_shared',          label: 'Общие варианты отчётов',       kind: 'row' },
     ],
   },
   ...(KVIZ_TAB_VISIBLE ? [{
@@ -471,6 +473,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     v('kassa.sale', false, 'all'), v('kassa.shift'), v('kassa.refunds', false, 'all'), e('kassa.refund_negative'),
     v('reports.sales', false, 'all'), v('reports.renewals', false, 'all'), v('reports.payroll', false, 'all'), v('reports.tbu', false, 'all'),
     v('reports.cash_statement', false, 'all'), v('reports.cash_flow', false, 'all'), e('reports.cash_opening', false, 'all'),
+    v('reports.sklad_moves', false, 'all'), e('reports.variants_shared', false, 'all'),
     v('reports.shifts', true, 'all'),
     v('settings.suppliers'), v('settings.products'),
     e('finance.rko', false, 'all'), e('finance.rko_post', false, 'all'), e('finance.pko', false, 'all'), e('finance.pko_post', false, 'all'),
@@ -483,6 +486,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     v('kassa.sale', false, 'all'), v('kassa.shift'), v('kassa.refunds', false, 'all'),
     v('reports.sales', false, 'all'), v('reports.renewals', false, 'all'), v('reports.payroll', false, 'all'), v('reports.tbu', false, 'all'),
     v('reports.cash_statement', false, 'all'), v('reports.cash_flow', false, 'all'), e('reports.cash_opening', false, 'all'),
+    v('reports.sklad_moves', false, 'all'),
     v('reports.shifts', true, 'all'),
     v('settings.suppliers'), v('settings.products'),
     e('finance.rko', false, 'all'), e('finance.rko_post', false, 'all'), e('finance.pko', false, 'all'), e('finance.pko_post', false, 'all'),
@@ -727,6 +731,8 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'reports.cash_docs':          { label: 'Документы кассы',          block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'reports.cash_statement':     { label: 'Ведомость по кассе',        block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка', print: 'Печать' } },
   'reports.cash_opening':       { label: 'Нач. остатки кассы',        block: 'reports', parent: 'reports.cash_statement', actions: { edit: 'Изменить' } },
+  'reports.sklad_moves':        { label: 'Движение товаров',          block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка', print: 'Печать' } },
+  'reports.variants_shared':    { label: 'Общие варианты отчётов',    block: 'reports', actions: { edit: 'Создавать и менять общие варианты' } },
   // ── Настройки ─────────────────────────────────────────────────────────────
   'settings.staff':              { label: 'Сотрудники',              block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
   'settings.staff_passwords':    { label: 'Пароли сотрудников',      block: 'settings', parent: 'settings.staff', actions: { view: 'Видеть пароли' } },

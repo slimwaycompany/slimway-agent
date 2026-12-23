@@ -10,6 +10,8 @@ const MAX_BYTES = 50 * 1024 * 1024;
 // URL paths that must never be cached (security / privacy)
 const NEVER_CACHE_RE = [
   /\/cash-reports\//,
+  /\/reports\/variants/,
+  /\/reports\/filter-options/,
   /\/z-report/,
   /\/salary/,
   /\/vault/,
