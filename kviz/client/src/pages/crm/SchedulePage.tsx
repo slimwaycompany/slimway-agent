@@ -4,7 +4,7 @@ import { CalendarPlus, SlidersHorizontal } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import * as Tooltip from '@radix-ui/react-tooltip';
-import { PermContext, usePerm } from '../../lib/permContext';
+import { PermContext, usePerm, useCan } from '../../lib/permContext';
 import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
 import { itemLabel } from '../../utils/planItemLabel';
@@ -18,7 +18,7 @@ import { Tip } from '../../components/Tip';
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 interface AdSource { id: string; name: string; requires_referrer: boolean; is_active: boolean }
-interface DeviceInfo { id: string; number: string; status: string; session_minutes: number | null }
+interface DeviceInfo { id: string; number: string; status: string; session_minutes: number | null; blocked_at?: string | null; labels?: Array<{id: string; color: string; name: string}> }
 interface VirtualDevice { id: string; number: string }
 interface DayBlock {
   type_code: string; name: string; grid_step_minutes: number;
@@ -504,6 +504,8 @@ function BookingFormPanel({
       const errMsg = (data as { error: string }).error;
       if (ctx.isVirtualDevice && errMsg?.includes('NO_FINISHING_SLOT')) {
         toast.error('Все реальные аппараты завершающей заняты — поставьте галочку "Без завершающей" и запишите завершающую отдельно (можно на доп. колонку)');
+      } else if (errMsg?.includes('DEVICE_BLOCKED')) {
+        toast.error('Аппарат закрыт: не сделано обслуживание. Выберите другой аппарат');
       } else {
         toast.error(errMsg);
       }
@@ -1453,6 +1455,9 @@ export default function SchedulePage() {
   const canCancelEarly       = usePerm('schedule.cancel_early', 'edit');
   const canMinimizeNoshow    = usePerm('schedule.noshow_popup_minimize', 'edit');
   const isAdmin              = role === 'admin';
+  const canServiceView       = usePerm('service.labels') || isAdmin;
+  const canServiceEdit       = usePerm('service.labels', 'edit') || isAdmin;
+  const canServiceStatus     = useCan('service.labels', 'status') || isAdmin;
 
   // Noshow popup state
   interface OverdueBooking { id: string; group_id: string; starts_at: string; client_id: string; device_type_code: string; session_no: number | null; sessions_total: number | null; crm_clients: { full_name: string; phone: string | null } | null }
@@ -1530,6 +1535,7 @@ export default function SchedulePage() {
   const [smsBlock, setSmsBlock]   = useState<string | null>(null);
   const [formCtx, setFormCtx]     = useState<{ type_code: string; slot?: string; device_id?: string; freeTime?: boolean; isVirtualDevice?: boolean } | null>(null);
   const [detail, setDetail]       = useState<BookingData | null>(null);
+  const [deviceLabelModal, setDeviceLabelModal] = useState<string | null>(null);
   const pendingBookingRef = useRef<string | null>(null);
   useOpenEntity((kind, id) => {
     if (kind !== 'booking') return;
@@ -1716,6 +1722,7 @@ export default function SchedulePage() {
     const evDate = e?.date;
     if (!evDate || evDate === date) loadDay(date);
   });
+  useLive(['service'], () => { loadDay(date); });
   useEffect(() => { const t = setInterval(() => setNowTick(n => n + 1), 60_000); return () => clearInterval(t); }, []);
   useEffect(() => { const t = setInterval(loadOverdueBookings, 60_000); return () => clearInterval(t); }, []);
   useEffect(() => {
@@ -2076,8 +2083,19 @@ export default function SchedulePage() {
                               : (isDynamic && !devBookings.length)
                                 ? <span style={{ fontWeight: 700, fontSize: 9 }} title={`${block.name} ${dev.number}`}>{dev.number}</span>
                                 : <><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }} title={`${block.name} ${dev.number}`}>{block.name} {dev.number}</span>
-                                    {isRepair && <span style={{ fontSize: 9, fontWeight: 400 }}>Ремонт</span>}</>
+                                    {isRepair && !dev.blocked_at && <span style={{ fontSize: 9, fontWeight: 400 }}>Ремонт</span>}
+                                    {dev.blocked_at && <Tip id="schedule.device.lock"><span style={{ fontSize: 9, fontWeight: 600, color: 'var(--error,#e53e3e)', cursor: 'pointer' }} onClick={e => { e.stopPropagation(); if (canServiceView) setDeviceLabelModal(dev.id); }}>🔒 ТО</span></Tip>}</>
                             }
+                            {!isVirt && canServiceView && (dev.labels ?? []).length > 0 && (
+                              <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap', justifyContent: 'center', padding: '2px 0', minHeight: 16, cursor: 'pointer' }}
+                                onClick={e => { e.stopPropagation(); setDeviceLabelModal(dev.id); }}>
+                                {(dev.labels ?? []).map(lb => (
+                                  <Tip key={lb.id} id="schedule.device.label-dot">
+                                    <div style={{ width: 10, height: 10, borderRadius: '50%', background: lb.color, flexShrink: 0 }} title={lb.name} />
+                                  </Tip>
+                                ))}
+                              </div>
+                            )}
                           </div>
 
                           {/* Slot click rows (includes extra time marks for non-grid bookings) */}
@@ -2085,6 +2103,7 @@ export default function SchedulePage() {
                             <div key={s}
                               style={{ height: getMarkH(i), background: colBg, borderBottom: slotSet.has(s) ? cellBorder : `1px dashed ${isVirt ? 'var(--border)' : 'var(--border)'}`, borderRight: cellBorder, boxSizing: 'border-box', cursor: (!isRepair && canBook && !isPast) ? 'pointer' : 'default' }}
                               onClick={() => {
+                                if (!isVirt && dev.blocked_at) { toast.info('Аппарат закрыт на обслуживание'); return; }
                                 if (!isRepair && canBook && !isPast) {
                                   setFormCtx({ type_code: block.type_code, slot: s, device_id: dev.id, isVirtualDevice: isVirt, freeTime: !slotSet.has(s) ? true : undefined });
                                 }
@@ -2314,6 +2333,148 @@ export default function SchedulePage() {
           onDone={() => { setNoshowOutcomeBooking(null); loadOverdueBookings(); loadDay(date); }}
         />
       )}
+
+      {deviceLabelModal && (
+        <DeviceLabelsModal
+          deviceId={deviceLabelModal}
+          canEdit={canServiceEdit}
+          canStatus={canServiceStatus}
+          onClose={() => setDeviceLabelModal(null)}
+          onDone={() => { setDeviceLabelModal(null); loadDay(date); }}
+        />
+      )}
+    </div>
+  );
+}
+
+// ── Device Labels Modal ───────────────────────────────────────────────────────
+
+interface DeviceLabelRow {
+  id: string; type_name: string; color: string;
+  due_since: string | null; snoozed_until: string | null;
+  counted_from: string; days_elapsed: number; days_total: number | null;
+  sessions_total: number | null; block_after_hours: number;
+}
+
+interface DeviceLabelsDevice {
+  id: string; name: string; status: string; blocked_at: string | null; labels: DeviceLabelRow[];
+}
+
+function DeviceLabelsModal({ deviceId, canEdit, canStatus, onClose, onDone }: {
+  deviceId: string; canEdit: boolean; canStatus: boolean; onClose: () => void; onDone: () => void;
+}) {
+  const [device, setDevice]           = useState<DeviceLabelsDevice | null>(null);
+  const [unblockId, setUnblockId]     = useState<string | null>(null);
+  const [unblockComment, setUnblockComment] = useState('');
+  const [loading, setLoading]         = useState(false);
+
+  useEffect(() => {
+    fetch('/kviz/api/service/devices', { credentials: 'include' })
+      .then(r => r.json())
+      .then((arr: DeviceLabelsDevice[]) => setDevice(arr.find(d => d.id === deviceId) ?? null));
+  }, [deviceId]);
+
+  async function handleDone(labelId: string) {
+    setLoading(true);
+    const r = await fetch(`/kviz/api/service/labels/${labelId}/done`, {
+      method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    });
+    setLoading(false);
+    if (r.ok) onDone(); else toast.error((await r.json()).error || 'Ошибка');
+  }
+
+  async function handleUnblock() {
+    if (!unblockId || !unblockComment.trim()) return;
+    setLoading(true);
+    const r = await fetch(`/kviz/api/service/labels/${unblockId}/unblock`, {
+      method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ comment: unblockComment.trim() }),
+    });
+    setLoading(false);
+    if (r.ok) onDone(); else toast.error((await r.json()).error || 'Ошибка');
+  }
+
+  if (!device) {
+    return (
+      <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.4)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ background: 'var(--surface)', borderRadius: 12, padding: 32, fontSize: 14, color: 'var(--text-3)' }}>Загрузка…</div>
+      </div>
+    );
+  }
+
+  if (unblockId) {
+    return (
+      <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.4)', zIndex: 300, display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}>
+        <div style={{ background: 'var(--surface)', borderRadius: '12px 12px 0 0', padding: 20, width: '100%', maxWidth: 480, boxSizing: 'border-box', fontFamily: "'Manrope',system-ui,sans-serif" }}>
+          <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 12 }}>Снять блокировку на 24 часа</div>
+          <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 8 }}>Укажите причину — обязательно</div>
+          <input autoFocus value={unblockComment} onChange={e => setUnblockComment(e.target.value)}
+            placeholder="Причина снятия…"
+            style={{ width: '100%', padding: '8px 10px', border: '1px solid var(--border)', borderRadius: 7, fontSize: 14, background: 'var(--surface)', color: 'var(--text)', boxSizing: 'border-box', marginBottom: 12 }} />
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button onClick={() => { setUnblockId(null); setUnblockComment(''); }}
+              style={{ flex: 1, padding: '9px', border: '1px solid var(--border)', borderRadius: 7, background: 'var(--surface)', cursor: 'pointer', fontSize: 13 }}>Отмена</button>
+            <Tip id="schedule.device.unblock">
+              <button onClick={handleUnblock} disabled={loading || !unblockComment.trim()}
+                style={{ flex: 2, padding: '9px', border: 'none', borderRadius: 7, background: 'var(--warning,#f59e0b)', color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 700, opacity: unblockComment.trim() ? 1 : 0.5 }}>
+                {loading ? '…' : 'Снять на сутки'}
+              </button>
+            </Tip>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const isMobile = typeof window !== 'undefined' && window.innerWidth <= 640;
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.4)', zIndex: 300, display: 'flex', alignItems: isMobile ? 'flex-end' : 'center', justifyContent: 'center' }}
+      onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div style={{ background: 'var(--surface)', borderRadius: isMobile ? '12px 12px 0 0' : 12, padding: 20, width: '100%', maxWidth: 480, boxSizing: 'border-box', fontFamily: "'Manrope',system-ui,sans-serif", maxHeight: '80dvh', overflowY: 'auto' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+          <div style={{ fontWeight: 700, fontSize: 15 }}>{device.name}</div>
+          <button onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', color: 'var(--text-3)' }}>✕</button>
+        </div>
+        {device.labels.length === 0 && (
+          <div style={{ fontSize: 13, color: 'var(--text-3)', padding: '12px 0' }}>Горящих меток нет</div>
+        )}
+        {device.labels.map(lb => {
+          const daysText = lb.days_total ? `${lb.days_elapsed} из ${lb.days_total} дн` : '';
+          const isOverdue = !!lb.due_since;
+          const isSnoozed = lb.snoozed_until && new Date(lb.snoozed_until) > new Date();
+          return (
+            <div key={lb.id} style={{ borderRadius: 8, border: `1.5px solid ${lb.color}`, padding: '10px 12px', marginBottom: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                <Tip id="schedule.device.label-dot">
+                  <div style={{ width: 12, height: 12, borderRadius: '50%', background: lb.color, flexShrink: 0 }} />
+                </Tip>
+                <span style={{ fontWeight: 700, fontSize: 14 }}>{lb.type_name}</span>
+                {isOverdue && <span style={{ fontSize: 11, color: 'var(--error,#e53e3e)', fontWeight: 600 }}>просрочено</span>}
+                {isSnoozed && <span style={{ fontSize: 11, color: 'var(--warning,#f59e0b)', fontWeight: 600 }}>снято до {new Date(lb.snoozed_until!).toLocaleDateString('ru')}</span>}
+              </div>
+              {daysText && <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 6 }}>{daysText}</div>}
+              {(canEdit || canStatus) && (
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+                  {canEdit && (
+                    <Tip id="schedule.device.done">
+                      <button onClick={() => handleDone(lb.id)} disabled={loading}
+                        style={{ padding: '6px 14px', border: 'none', borderRadius: 6, background: 'var(--primary)', color: '#fff', cursor: 'pointer', fontSize: 12, fontWeight: 700 }}>
+                        {loading ? '…' : 'Выполнено'}
+                      </button>
+                    </Tip>
+                  )}
+                  {canStatus && (
+                    <button onClick={() => { setUnblockId(lb.id); setUnblockComment(''); }}
+                      style={{ padding: '6px 14px', border: '1px solid var(--border)', borderRadius: 6, background: 'var(--surface)', cursor: 'pointer', fontSize: 12 }}>
+                      Снять на сутки
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

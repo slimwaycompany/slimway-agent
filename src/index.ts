@@ -54,6 +54,8 @@ import { runFitbaseToCrm, mirrorSalesLinks } from './jobs/fitbaseToCrm';
 import { mountVaultRoutes, buildMaintenanceMiddleware, buildPz1Middleware } from './http/vault';
 import { mountFeedRoutes, runFeedAuto } from './http/feed';
 import { mountTasksRoutes } from './http/tasks';
+import { buildServiceRouter } from './http/service';
+import { evaluateDevices, checkSql188 } from './core/deviceService';
 import { buildStaffScheduleRouter } from './http/staffSchedule';
 import { materializeAllStaff } from './core/staffSchedule';
 import { initServerBoots, markCleanShutdown } from './core/serverBoots';
@@ -596,6 +598,21 @@ async function handleFeedAuto(req: express.Request, res: express.Response): Prom
 app.get('/run/feed-auto',  handleFeedAuto);
 app.post('/run/feed-auto', handleFeedAuto);
 
+// device-maintenance: re-evaluate all device labels every 30 min
+async function handleDeviceMaintenance(req: express.Request, res: express.Response): Promise<void> {
+  if (!checkSecret(req)) { res.status(401).json({ error: 'Unauthorized' }); return; }
+  if (!(await checkSql188())) { res.json({ status: 'skipped', reason: 'SQL-188 not applied' }); return; }
+  try {
+    const { data: branches } = await supabase.from('app_org_units' as any)
+      .select('branch_id').eq('kind', 'branch').eq('is_archived', false);
+    const ids: string[] = (branches ?? []).map((b: any) => b.branch_id).filter(Boolean);
+    await Promise.all(ids.map((id: string) => evaluateDevices(id)));
+    res.json({ ok: true, branches: ids.length });
+  } catch (e) { res.status(500).json({ error: String(e) }); }
+}
+app.get('/run/device-maintenance',  handleDeviceMaintenance);
+app.post('/run/device-maintenance', handleDeviceMaintenance);
+
 // fitbase-history-import — start full or nightly history import
 async function handleFitbaseHistoryImport(req: express.Request, res: express.Response): Promise<void> {
   if (!checkSecret(req)) { res.status(401).json({ error: 'Unauthorized' }); return; }
@@ -792,6 +809,7 @@ app.use(buildCheckinRouter());
 app.use(buildStaffScheduleRouter());
 app.use(buildPbxRouter());
 app.use(buildControl2Router());
+app.use(buildServiceRouter());
 buildWebhookRoute(app);
 
 // ── Startup: seed default permissions for managers without any ────────────────

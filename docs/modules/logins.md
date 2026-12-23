@@ -60,6 +60,9 @@
 
 ## Сделано
 
+### 23.12.2026 · ТЗ 188 · Права сервиса (service.labels)
+`src/core/permissions.ts`: блок `service` в `PERM_CATALOG` (ключ `service`, иконка 🔧, 2 строки: `service.labels` row + `service.labels.status` action); блок `service` в `ACCESS_BLOCKS`; `service.labels` в `ACCESS_CATALOG` с actions view/edit/status. Пресеты: `branch_manager` → `e('service.labels'), e('service.labels.status')`; `hall_admin` → `v('service.labels')`.
+
 ### 21.12.2026 · task 171 · Профиль сотрудника и связь с «Командой»
 
 **`src/http/profile.ts`** (новый): `getPhotoUrl(path)` 50-мин кэш, `getShellPhotoUrl(userId, knownPath?)`, `buildProfile()`, `buildProfileRouter()` — 7 эндпоинтов (`GET /kviz/api/presence`, `GET/PATCH /kviz/api/profile/me`, `GET /kviz/api/profile/:userId`, `PATCH /kviz/api/profile/:userId/admin`, `POST/DELETE /kviz/api/profile/me/photo`). `src/core/permissions.ts`: `staff.profile_view` и `staff.profile_admin` в PERM_CATALOG + ACCESS_CATALOG. `src/http/staff.ts`: `photo_path` в select, `getPhotoUrl()` для всех → поле `photo_url` в ответе. **`kviz/client/src/components/ui/Avatar.tsx`** (новый): показывает фото или инициал-на-градиенте, зелёная точка при `online=true`. **`kviz/client/src/pages/crm/ProfilePage.tsx`** (новый): двухколоночный профиль — фото/статус/благодарности слева, «О себе»/контакты/смены справа; `PATCH /kviz/api/profile/me` для себя. `StaffPage.tsx`: `Avatar` вместо initials-div, polling `/kviz/api/presence` каждые 30 с, кнопка «Профиль» в `StaffDetail`. Таблицы (нужен SQL): `app_users + photo_path/about/preferences/birth_date/hired_on/city_id`, `app_user_contacts`.
@@ -430,6 +433,9 @@ SQL-140 уже выполнен Сергеем. `STAFF_PWD_KEY` — 32 байт�
 - `kassa.bonus` — ключ в PERM_CATALOG есть, но оплата бонусами в checkout не реализована (бонусы — только balance-ops). Когда появится — добавить `requirePerm(kassa.bonus)` в `/kviz/api/crm/checkout`.
 
 ## Следующее
+- **23.12.2026 — список Сергея (50 пунктов), записано, ТЗ не собирать до «собирай».** План, причины, вопросы: `docs/plan-2026-12-23-tz.md`.
+  - ТЗ 197: п.1 и 36 «Мой профиль» по скринам Сергея, ждём скрины. Вкладки профиля по решению 22.12 тоже здесь; черновик хранения документов у треда 22.12.
+  - ТЗ 193: п.26 клик по сотруднику онлайн открывает карточку.
 - **22.12.2026 — список Сергея (24 пункта), записано, ТЗ не собирать до «собирай».** План: `docs/plan-2026-12-22-tz.md`.
   - Ответы 22.12: вкладки профиля Профиль, Задачи, Календарь, Лента, Документы, Эффективность, Время, Отчёты (ТЗ 186).
   - п.15 «Мой профиль» ищет iframe.pane-frame вместо frame → ТЗ 179; вид по референсу templates/2/профиль.png → ТЗ 185.

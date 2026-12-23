@@ -241,6 +241,13 @@ export const PERM_CATALOG: PermBlock[] = [
     ],
   },
   {
+    key: 'service', label: 'Сервис', icon: '🔧',
+    rows: [
+      { key: 'service.labels',        label: 'Метки обслуживания',                      kind: 'row' },
+      { key: 'service.labels.status', label: 'Снять блокировку без выполнения',          kind: 'action', parent: 'service.labels' },
+    ],
+  },
+  {
     key: 'sklad', label: 'Склад', icon: '📦',
     rows: [
       { key: 'sklad.main',             label: 'Склад',                      kind: 'row' },
@@ -306,6 +313,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('chats.main'),
     e('feed.main'), e('ideas.main'),
     e('tasks.cards'),
+    v('service.labels'),
     v('shell.important'), v('shell.summary'),
   ],
   trainer: [
@@ -385,6 +393,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('feed.main'), e('feed.moderate'), e('feed.event_create'), e('ideas.main'), e('ideas.manage'),
     e('tasks.cards', true), e('tasks.cards.delete'), e('tasks.columns'), e('settings.tasks'),
     e('tasks.calendar'), e('tasks.archive'), e('tasks.templates'), e('tasks.repeat'),
+    e('service.labels'), e('service.labels.status'),
     v('shell.important'), v('shell.summary'),
   ],
   company_manager: [
@@ -612,6 +621,7 @@ export const ACCESS_BLOCKS: AccessBlockDef[] = [
   { key: 'kassa',    label: 'Касса',           icon: '💰' },
   { key: 'finance',  label: 'Финансы',         icon: '💵' },
   { key: 'bp',       label: 'Бизнес-процессы', icon: '🔄' },
+  { key: 'service',  label: 'Сервис',          icon: '🔧' },
   { key: 'sklad',    label: 'Склад',           icon: '📦' },
   { key: 'clients',  label: 'Клиенты',         icon: '👥' },
   { key: 'funnel',   label: 'Воронка',         icon: '📈' },
@@ -653,6 +663,8 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   // ── Финансы ───────────────────────────────────────────────────────────────
   'finance.pko': { label: 'ПКО', block: 'finance', owner: 'finance_cash_docs.created_by_user_id', actions: { view: 'Видеть', create: 'Записать', edit: 'Изменить непроведённый', post: 'Провести', unpost: 'Отменить проведение', delete: 'Удалить', print: 'Печать', export: 'Экспорт в Excel' } },
   'finance.rko': { label: 'РКО', block: 'finance', owner: 'finance_cash_docs.created_by_user_id', actions: { view: 'Видеть', create: 'Записать', edit: 'Изменить непроведённый', post: 'Провести', unpost: 'Отменить проведение', delete: 'Удалить', print: 'Печать', export: 'Экспорт в Excel' } },
+  // ── Сервис ────────────────────────────────────────────────────────────────
+  'service.labels': { label: 'Метки обслуживания', block: 'service', actions: { view: 'Видеть метки и статус аппаратов', edit: 'Отметить выполнение обслуживания', status: 'Снять блокировку без выполнения' } },
   // ── Склад ─────────────────────────────────────────────────────────────────
   'sklad.main':             { label: 'Остатки',                      block: 'sklad', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'sklad.money':            { label: 'Себестоимость и суммы',        block: 'sklad', actions: { view: 'Видеть суммы и себестоимость' } },

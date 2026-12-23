@@ -22,6 +22,7 @@ import { invalidateReportSourceCache } from '../lib/reportData';
 import { amountInWords } from '../lib/xlsxTemplate';
 import { renderDoc } from './docs';
 import { getActiveBranchId, FIRST_BRANCH_ID, checkSql176 } from '../core/branch';
+import { checkSql188, triggerEvaluate } from '../core/deviceService';
 import { idempotent } from '../core/idempotency';
 import { setMainPlan, refreshMainPlan, refreshAllMainPlans } from '../core/mainPlan';
 
@@ -974,6 +975,11 @@ export function buildCrmRouter(): Router {
       if (b.status !== undefined) {
         const status = String(b.status);
         if (!VALID_STATUSES.has(status)) { res.status(400).json({ error: 'Неверный статус аппарата' }); return; }
+        if (status !== 'disabled' && await checkSql188()) {
+          const { data: cur } = await supabase.from('crm_devices').select('blocked_at').eq('id', req.params.id).maybeSingle();
+          if ((cur as any)?.blocked_at) { res.status(400).json({ error: 'Сначала закройте метку обслуживания' }); return; }
+        }
+        if (status === 'disabled') upd.blocked_at = null;
         upd.status = status;
       }
       const { data, error } = await supabase.from('crm_devices')
@@ -4378,7 +4384,7 @@ export function buildCrmRouter(): Router {
       const [settingsRows, deviceTypesRaw, devicesRaw, dayHoursRes, exRes, branchRes] = await Promise.all([
         supabase.from('crm_settings').select('key,value').in('key', ['schedule.day_start','schedule.day_end']),
         supabase.from('crm_device_types').select('code,name,sort,grid_step_minutes').order('sort'),
-        supabase.from('crm_devices').select('id,type_code,number,status,session_minutes,is_virtual').eq('branch_id', branchId).not('status', 'eq', 'disabled').order('number'),
+        supabase.from('crm_devices').select('id,type_code,number,status,session_minutes,is_virtual,blocked_at').eq('branch_id', branchId).not('status', 'eq', 'disabled').order('number'),
         supabase.rpc('crm_day_hours', { p_date: dateStr }),
         supabase.from('crm_branch_hours_exceptions').select('is_open,note').eq('branch_id', branchId).eq('day', dateStr).maybeSingle(),
         (supabase.from('crm_branches') as any).select('id,short_code,name,city,is_active').eq('id', branchId).maybeSingle(),
@@ -4404,7 +4410,7 @@ export function buildCrmRouter(): Router {
         return;
       }
 
-      const realByType: Record<string, { id: string; number: string; status: string; session_minutes: number | null }[]> = {};
+      const realByType: Record<string, { id: string; number: string; status: string; session_minutes: number | null; blocked_at: string | null }[]> = {};
       const virtByType: Record<string, { id: string; number: string }[]> = {};
       for (const d of devicesRaw.data || []) {
         const isVirt = !!(d as Record<string,unknown>).is_virtual;
@@ -4413,8 +4419,26 @@ export function buildCrmRouter(): Router {
           virtByType[d.type_code]!.push({ id: d.id, number: d.number });
         } else {
           if (!realByType[d.type_code]) realByType[d.type_code] = [];
-          realByType[d.type_code]!.push({ id: d.id, number: d.number, status: d.status, session_minutes: d.session_minutes });
+          realByType[d.type_code]!.push({ id: d.id, number: d.number, status: d.status, session_minutes: d.session_minutes, blocked_at: (d as Record<string,unknown>).blocked_at as string | null ?? null });
         }
+      }
+
+      // Load firing device labels (guarded — absent before SQL-188)
+      const labelsByDevice = new Map<string, Array<{id: string; color: string; name: string}>>();
+      if (await checkSql188()) {
+        const realDeviceIds = Object.values(realByType).flat().map(d => d.id);
+        if (realDeviceIds.length) {
+          const { data: firingLabels } = await (supabase as any).from('crm_device_labels')
+            .select('id,device_id,crm_device_label_types(name,color,is_active)')
+            .in('device_id', realDeviceIds).not('due_since', 'is', null);
+          for (const l of firingLabels ?? []) {
+            const lt = l.crm_device_label_types as any;
+            if (!lt?.is_active) continue;
+            if (!labelsByDevice.has(l.device_id)) labelsByDevice.set(l.device_id, []);
+            labelsByDevice.get(l.device_id)!.push({ id: l.id, color: lt.color, name: lt.name });
+          }
+        }
+        triggerEvaluate(branchId);
       }
 
       const blocks = (deviceTypesRaw.data || [])
@@ -4422,7 +4446,7 @@ export function buildCrmRouter(): Router {
         .map(dt => ({
           type_code: dt.code, name: dt.name,
           grid_step_minutes: dt.grid_step_minutes ?? 40,
-          devices: (realByType[dt.code] || []),
+          devices: (realByType[dt.code] || []).map(d => ({ ...d, labels: labelsByDevice.get(d.id) ?? [] })),
           virtual_devices: (virtByType[dt.code] || []),
         }));
 

@@ -3,6 +3,7 @@ import { supabase } from '../db/supabase';
 import { getSessionWithPerms, can, scopeOfAction, isV3User } from './auth';
 import { almatyNow } from '../core/almatyNow';
 import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
+import { checkSql188 } from '../core/deviceService';
 
 // 15s per-user cache
 const _cache = new Map<string, { ts: number; data: unknown }>();
@@ -18,7 +19,7 @@ function minsAgo(iso: string): string {
   return `${Math.floor(h / 24)} дн назад`;
 }
 
-type ImpKind = 'lead' | 'touch' | 'task' | 'booking' | 'no_show' | 'plan_ending' | 'bp_waiting' | 'refund_waiting';
+type ImpKind = 'lead' | 'touch' | 'task' | 'booking' | 'no_show' | 'plan_ending' | 'bp_waiting' | 'refund_waiting' | 'device_blocked';
 
 type ImpItem = {
   id: string;
@@ -32,7 +33,7 @@ type ImpItem = {
 
 const DEFAULT_KINDS_BY_DEPT: Record<string, ImpKind[]> = {}; // empty → all defaults apply
 
-const KIND_DEFAULTS: ImpKind[] = ['lead', 'touch', 'task', 'booking'];
+const KIND_DEFAULTS: ImpKind[] = ['lead', 'touch', 'task', 'booking', 'device_blocked'];
 
 export function buildImportantRouter(): Router {
   const r = Router();
@@ -94,6 +95,7 @@ export function buildImportantRouter(): Router {
     const hasClients  = can(session, 'crm.clients')     || session.role === 'admin';
     const hasBp       = can(session, 'bp.refunds')      || can(session, 'bp.trial') || session.role === 'admin';
     const hasRefunds  = can(session, 'kassa.refunds')   || session.role === 'admin';
+    const hasService  = can(session, 'service.labels')  || session.role === 'admin';
 
     // v3 scope: 'own'→self only, 'branch'/'city'/'network'→all allowed
     function leadsOwnOnly(): boolean {
@@ -350,6 +352,30 @@ export function buildImportantRouter(): Router {
               at: rf.created_at as string,
               overdue: false,
               link: { section: 'cashier', params: { refund_id: rf.id } },
+            });
+          }
+        })(),
+
+        // 9. Blocked devices (need maintenance)
+        (async () => {
+          if (!hasService) return;
+          if (!enabledKinds.includes('device_blocked')) return;
+          if (!(await checkSql188())) return;
+          const { data: blocked } = await (supabase as any).from('crm_devices')
+            .select('id,type_code,number,blocked_at,crm_device_types(name)')
+            .eq('branch_id', branchId).eq('is_virtual', false)
+            .not('blocked_at', 'is', null).neq('status', 'disabled')
+            .order('blocked_at').limit(20);
+          for (const d of (blocked || []) as Record<string, unknown>[]) {
+            const typeName = (d.crm_device_types as Record<string,unknown> | null)?.name ?? d.type_code;
+            items.push({
+              id: `device_${d.id}`,
+              kind: 'device_blocked',
+              title: `${typeName} ${d.number}`,
+              subtitle: 'Аппарат заблокирован — требуется обслуживание',
+              at: d.blocked_at as string,
+              overdue: true,
+              link: { section: 'schedule', params: {} },
             });
           }
         })(),
