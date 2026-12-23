@@ -1,15 +1,18 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
+import * as XLSX from 'xlsx';
 import { PageFrame } from '../../../components/ui/PageFrame';
-import { ReportConfig } from './reportConfigs';
+import { ReportConfig, ColDef } from './reportConfigs';
 import { ReportSettings, ReportSettingsValue, defaultSettings, formatFilterSummary } from './ReportSettings';
-import { ReportTable, ReportData } from './ReportTable';
+import { ReportTable, ReportData, ReportRow } from './ReportTable';
 import { Tip } from '../../../components/Tip';
 
 interface Props {
   config: ReportConfig;
   /** Called when user triggers «Сформировать». Must return resolved ReportData. */
   onFetch: (settings: ReportSettingsValue) => Promise<ReportData>;
+  /** Override default print. If omitted, internal HTML print is used. */
   onPrint?: (settings: ReportSettingsValue, data: ReportData) => void;
+  /** Override default Excel. If omitted, internal XLSX export is used. */
   onExcel?: (settings: ReportSettingsValue, data: ReportData) => void;
   /** Extra buttons rendered between «Настройки» and «Варианты» */
   extraActions?: React.ReactNode;
@@ -37,6 +40,7 @@ export function ReportShell({ config, onFetch, onPrint, onExcel, extraActions, o
   const [error, setError]               = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [dirty, setDirty]               = useState(false);
+  const printFrameRef                   = useRef<HTMLIFrameElement>(null);
 
   const run = useCallback(async (s: ReportSettingsValue) => {
     setSettings(s);
@@ -59,6 +63,23 @@ export function ReportShell({ config, onFetch, onPrint, onExcel, extraActions, o
     setSettings(s);
     if (applied !== null) setDirty(true);
   }, [applied]);
+
+  const handlePrint = useCallback(() => {
+    if (!data || !applied) return;
+    if (onPrint) { onPrint(applied, data); return; }
+    const iframe = printFrameRef.current;
+    if (!iframe || !iframe.contentWindow) return;
+    const html = buildPrintHtml(config, applied, data);
+    const doc = iframe.contentDocument!;
+    doc.open(); doc.write(html); doc.close();
+    setTimeout(() => { try { iframe.contentWindow!.print(); } catch {} }, 300);
+  }, [data, applied, config, onPrint]);
+
+  const handleExcel = useCallback(() => {
+    if (!data || !applied) return;
+    if (onExcel) { onExcel(applied, data); return; }
+    exportReportExcel(config, applied, data);
+  }, [data, applied, config, onExcel]);
 
   const actionBtn: React.CSSProperties = {
     padding: '0 14px', height: 'var(--btn)',
@@ -96,11 +117,11 @@ export function ReportShell({ config, onFetch, onPrint, onExcel, extraActions, o
 
         <div style={{ flex: 1 }} />
 
-        {data && onPrint && (
-          <button onClick={() => onPrint(settings, data)} style={actionBtn}>Печать</button>
+        {data && (
+          <button onClick={handlePrint} style={actionBtn}>Печать</button>
         )}
-        {data && onExcel && (
-          <button onClick={() => onExcel(settings, data)} style={actionBtn}>Excel</button>
+        {data && (
+          <button onClick={handleExcel} style={actionBtn}>Excel</button>
         )}
       </div>
 
@@ -156,14 +177,144 @@ export function ReportShell({ config, onFetch, onPrint, onExcel, extraActions, o
       </div>
 
       {/* ── Settings modal ──────────────────────────────────────────────────── */}
-      <ReportSettings
-        open={settingsOpen}
-        config={config}
-        value={settings}
-        onChange={handleSettingsChange}
-        onApply={run}
-        onClose={() => setSettingsOpen(false)}
-      />
+      {settingsOpen && (
+        <ReportSettings
+          config={config}
+          value={settings}
+          onChange={handleSettingsChange}
+          onApply={run}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {/* Hidden iframe for printing */}
+      <iframe ref={printFrameRef} style={{ display: 'none' }} title="print" />
     </PageFrame>
   );
+}
+
+// ── Print ─────────────────────────────────────────────────────────────────────
+
+function esc(s: unknown): string {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function fmtForPrint(val: unknown, type: ColDef['type']): string {
+  if (val === null || val === undefined || val === '') return '';
+  if (type === 'money' || type === 'number') {
+    const n = Number(val);
+    return isNaN(n) ? '' : new Intl.NumberFormat('ru-KZ', { minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(n);
+  }
+  if (type === 'date') {
+    const s = String(val);
+    return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10).split('-').reverse().join('.') : s;
+  }
+  if (type === 'time') {
+    const s = String(val);
+    if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
+      const d = new Date(new Date(s).getTime() + 5 * 3600_000);
+      return `${d.toISOString().slice(0, 10).split('-').reverse().join('.')} ${d.toISOString().slice(11, 16)}`;
+    }
+    return s;
+  }
+  return String(val);
+}
+
+function buildPrintHtml(config: ReportConfig, settings: ReportSettingsValue, data: ReportData): string {
+  const isLandscape = config.columns.length >= 7;
+  const filterSummary = formatFilterSummary(config, settings);
+  const now = new Date(Date.now() + 5 * 3600_000); // UTC+5
+  const printed = `${now.toISOString().slice(0, 10).split('-').reverse().join('.')} ${now.toISOString().slice(11, 16)}`;
+  const cols = config.columns;
+
+  const thead = `<thead><tr>${cols.map(c =>
+    `<th style="text-align:${c.type === 'money' || c.type === 'number' ? 'right' : 'left'}">${esc(c.label)}</th>`
+  ).join('')}</tr></thead>`;
+
+  const tbody = data.rows.map((row: ReportRow) => {
+    const bg = row._kind !== 'data' ? '#f0f0f0' : '#fff';
+    const fw = row._kind !== 'data' ? 'bold' : 'normal';
+    return `<tr style="background:${bg};font-weight:${fw}">` + cols.map((col, ci) => {
+      const cell = esc(fmtForPrint(row.cells[col.key], col.type));
+      const align = col.align ?? (col.type === 'money' || col.type === 'number' ? 'right' : 'left');
+      const indentPx = ci === 0 ? (row._level * 16 + 6) : 6;
+      return `<td style="text-align:${align};padding:3px ${ci === cols.length - 1 ? 6 : 4}px 3px ${indentPx}px">${cell}</td>`;
+    }).join('') + '</tr>';
+  }).join('');
+
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(config.label)}</title>
+<style>
+  @page { size: A4 ${isLandscape ? 'landscape' : 'portrait'}; margin: 1.2cm; }
+  body { font-family: Arial, sans-serif; font-size: 11px; color: #000; background: #fff; }
+  h1 { font-size: 14px; font-weight: 700; margin: 0 0 4px; }
+  .filter { font-size: 10px; color: #555; margin-bottom: 10px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+  th { background: #e8e8e8; border: 1px solid #bbb; padding: 4px 6px; font-size: 10px; font-weight: 700; }
+  td { border: 1px solid #ddd; }
+  thead { display: table-header-group; }
+  .footer { font-size: 9px; color: #888; margin-top: 10px; text-align: right; }
+</style>
+</head><body>
+<h1>${esc(config.label)}</h1>
+<div class="filter">Отбор: ${esc(filterSummary)}</div>
+<table>${thead}<tbody>${tbody}</tbody></table>
+<div class="footer">Напечатано: ${esc(printed)}</div>
+</body></html>`;
+}
+
+// ── Excel ─────────────────────────────────────────────────────────────────────
+
+function fmtForExcel(val: unknown, type: ColDef['type']): number | string {
+  if (val === null || val === undefined || val === '') return '';
+  if (type === 'money' || type === 'number') {
+    const n = Number(val);
+    return isNaN(n) ? String(val) : n;
+  }
+  if (type === 'date') {
+    const s = String(val);
+    return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10).split('-').reverse().join('.') : s;
+  }
+  if (type === 'time') {
+    const s = String(val);
+    if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
+      const d = new Date(new Date(s).getTime() + 5 * 3600_000);
+      return `${d.toISOString().slice(0, 10).split('-').reverse().join('.')} ${d.toISOString().slice(11, 16)}`;
+    }
+    return s;
+  }
+  const sv = String(val);
+  // Prevent formula injection
+  return /^[=+\-@]/.test(sv) ? "'" + sv : sv;
+}
+
+function exportReportExcel(config: ReportConfig, settings: ReportSettingsValue, data: ReportData) {
+  const summary = formatFilterSummary(config, settings);
+  const cols = config.columns;
+  const aoa: (number | string)[][] = [
+    [`Отчёт: ${config.label}`],
+    [`Отбор: ${summary}`],
+    [],
+    cols.map(c => c.label),
+  ];
+  const rowLevels: number[] = [0, 0, 0, 0];
+
+  data.rows.forEach((row: ReportRow) => {
+    aoa.push(cols.map(col => fmtForExcel(row.cells[col.key], col.type)));
+    rowLevels.push(row._level);
+  });
+
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+
+  // Outline grouping via !rows
+  const rowMeta: { level?: number; hidden?: boolean }[] = rowLevels.map(level =>
+    level > 0 ? { level, hidden: false } : {},
+  );
+  ws['!rows'] = rowMeta;
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, config.label.slice(0, 31));
+
+  const p = settings.period as any;
+  const period = p.at ? p.at : `${p.from ?? ''}_${p.to ?? ''}`;
+  XLSX.writeFile(wb, `${config.label}_${period}.xlsx`);
 }

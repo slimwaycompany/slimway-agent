@@ -21,7 +21,6 @@ export interface ReportSettingsValue {
 interface FilterOption { id: string; name: string }
 
 interface Props {
-  open: boolean;
   config: ReportConfig;
   value: ReportSettingsValue;
   onChange: (v: ReportSettingsValue) => void;
@@ -80,15 +79,14 @@ export function defaultSettings(config: ReportConfig): ReportSettingsValue {
   };
 }
 
-export function ReportSettings({ open, config, value, onChange, onApply, onClose, onSaveVariant }: Props) {
+export function ReportSettings({ config, value, onChange, onApply, onClose, onSaveVariant }: Props) {
   const [local, setLocal] = useState<ReportSettingsValue>(value);
   const [filterOptions, setFilterOptions] = useState<Record<string, FilterOption[]>>({});
 
-  useEffect(() => { if (open) setLocal(value); }, [open, value]);
+  useEffect(() => { setLocal(value); }, [value]);
 
-  // Load filter options when modal opens
+  // Load filter options when modal mounts
   useEffect(() => {
-    if (!open) return;
     apiGet<{ branches: FilterOption[]; cities: FilterOption[]; accounts: FilterOption[]; warehouses: FilterOption[] }>(
       `/kviz/api/reports/filter-options?report=${config.id}`,
     ).then(data => {
@@ -100,7 +98,7 @@ export function ReportSettings({ open, config, value, onChange, onApply, onClose
         warehouse: data.warehouses,
       });
     }).catch(() => {});
-  }, [open, config.id]);
+  }, [config.id]);
 
   const setPeriod = useCallback((patch: Partial<any>) => {
     setLocal(l => ({ ...l, period: { ...l.period, ...patch } as any }));
@@ -159,9 +157,37 @@ export function ReportSettings({ open, config, value, onChange, onApply, onClose
     cursor: 'pointer', fontSize: 14, fontFamily: 'inherit',
   };
 
+  const actionButtons = (
+    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+      <button onClick={handleReset}
+        style={{ ...btn, background: 'var(--surface-2)', color: 'var(--text-2)', border: '1px solid var(--border)', flex: '0 0 auto' }}>
+        Сбросить
+      </button>
+      {onSaveVariant && (
+        <Tip id="reports.settings.save_variant">
+          <button onClick={() => onSaveVariant(local)}
+            style={{ ...btn, background: 'var(--surface-2)', color: 'var(--text)', border: '1px solid var(--border)', flex: '0 0 auto' }}>
+            Сохранить вариант
+          </button>
+        </Tip>
+      )}
+      <button onClick={onClose}
+        style={{ ...btn, background: 'var(--surface-2)', color: 'var(--text-2)', border: '1px solid var(--border)', flex: '0 0 auto' }}>
+        Отмена
+      </button>
+      <Tip id="reports.settings.apply">
+        <button onClick={handleApply} disabled={hasInvalidFilter}
+          style={{ ...btn, background: 'var(--primary)', color: 'var(--on-primary)',
+                   opacity: hasInvalidFilter ? 0.5 : 1, cursor: hasInvalidFilter ? 'not-allowed' : 'pointer', flex: '0 0 auto' }}>
+          Сформировать
+        </button>
+      </Tip>
+    </div>
+  );
+
   return (
-    <Modal open={open} onClose={onClose} title={`Настройки отчёта «${config.label}»`}
-      style={{ maxWidth: 560, width: '100%' }}>
+    <Modal onClose={onClose} title={`Настройки отчёта «${config.label}»`}
+      actions={actionButtons}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
 
         {/* Period */}
@@ -259,32 +285,6 @@ export function ReportSettings({ open, config, value, onChange, onApply, onClose
           </section>
         )}
 
-        {/* Buttons */}
-        <div style={{ display: 'flex', gap: 8, padding: '16px 20px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-          <button onClick={handleReset}
-            style={{ ...btn, background: 'var(--surface-2)', color: 'var(--text-2)', border: '1px solid var(--border)' }}>
-            Сбросить
-          </button>
-          {onSaveVariant && (
-            <Tip id="reports.settings.save_variant">
-              <button onClick={() => onSaveVariant(local)}
-                style={{ ...btn, background: 'var(--surface-2)', color: 'var(--text)', border: '1px solid var(--border)' }}>
-                Сохранить вариант
-              </button>
-            </Tip>
-          )}
-          <button onClick={onClose}
-            style={{ ...btn, background: 'var(--surface-2)', color: 'var(--text-2)', border: '1px solid var(--border)' }}>
-            Отмена
-          </button>
-          <Tip id="reports.settings.apply">
-            <button onClick={handleApply} disabled={hasInvalidFilter}
-              style={{ ...btn, background: 'var(--primary)', color: 'var(--on-primary)',
-                       opacity: hasInvalidFilter ? 0.5 : 1, cursor: hasInvalidFilter ? 'not-allowed' : 'pointer' }}>
-              Сформировать
-            </button>
-          </Tip>
-        </div>
       </div>
     </Modal>
   );

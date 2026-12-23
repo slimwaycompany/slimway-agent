@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, Fragment } from 'react';
 import { ColDef } from './reportConfigs';
 
 export type ReportRowKind = 'group' | 'data' | 'grand-total';
@@ -61,7 +61,19 @@ function fmtCell(val: unknown, type: ColDef['type']): string {
 
 const ROW_H = 36; // estimated row height for virtual scroll
 
+function useMobile() {
+  const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 640px)').matches);
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 640px)');
+    const h = (e: MediaQueryListEvent) => setMobile(e.matches);
+    mq.addEventListener('change', h);
+    return () => mq.removeEventListener('change', h);
+  }, []);
+  return mobile;
+}
+
 export function ReportTable({ columns, data, onEntityClick, faded }: Props) {
+  const isMobile = useMobile();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -104,6 +116,35 @@ export function ReportTable({ columns, data, onEntityClick, faded }: Props) {
 
   const hasGroups = data.rows.some(r => r._kind === 'group');
   const slice     = visible.slice(firstVis, lastVis + 1);
+
+  // ── Mobile card view ──────────────────────────────────────────────────────
+  if (isMobile) {
+    const sumCols = columns.filter(c => c.sum);
+    return (
+      <div style={{ flex: 1, overflow: 'auto', opacity: faded ? 0.4 : 1, transition: 'opacity var(--dur)', padding: '8px 0' }}>
+        {(hasGroups || data.truncated) && (
+          <div style={{ display: 'flex', gap: 8, padding: '4px 12px 8px', flexWrap: 'wrap' }}>
+            {hasGroups && <>
+              <button onClick={collapseAll} style={tbBtn}>Свернуть всё</button>
+              <button onClick={expandAll} style={tbBtn}>Развернуть всё</button>
+            </>}
+            {data.truncated && <span style={{ fontSize: 12, color: 'var(--warning)' }}>Слишком много строк — сузьте период</span>}
+          </div>
+        )}
+        {visible.map(row => (
+          <MobileRow
+            key={row._key}
+            row={row}
+            columns={columns}
+            sumCols={sumCols}
+            isCollapsed={row._kind === 'group' && !!row._groupId && collapsed.has(row._groupId)}
+            onToggle={row._kind === 'group' && row._groupId ? () => toggleGroup(row._groupId!) : undefined}
+            onEntityClick={onEntityClick}
+          />
+        ))}
+      </div>
+    );
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
@@ -198,6 +239,84 @@ interface RowProps {
   onToggle?: () => void;
   onEntityClick?: (kind: string, id: string) => void;
 }
+
+// ── MobileRow ──────────────────────────────────────────────────────────────
+
+interface MobileRowProps {
+  row: ReportRow;
+  columns: ColDef[];
+  sumCols: ColDef[];
+  isCollapsed: boolean;
+  onToggle?: () => void;
+  onEntityClick?: (kind: string, id: string) => void;
+}
+
+function MobileRow({ row, columns, sumCols, isCollapsed, onToggle, onEntityClick }: MobileRowProps) {
+  const isGroup  = row._kind === 'group';
+  const isTotal  = row._kind === 'grand-total';
+  const isData   = row._kind === 'data';
+  const nameCol  = columns[0];
+  const name     = fmtCell(row.cells[nameCol.key], nameCol.type);
+  const indent   = row._level * 12;
+  const isClickable = isData && !!row._entityId && !!onEntityClick;
+
+  if (isGroup) {
+    return (
+      <div
+        onClick={onToggle}
+        style={{ display: 'flex', alignItems: 'center', gap: 8, padding: `10px 16px 10px ${indent + 16}px`,
+          background: 'var(--surface-2)', borderBottom: '1px solid var(--border)', cursor: 'pointer' }}
+      >
+        <span style={{ fontSize: 11, color: 'var(--text-2)', width: 16, textAlign: 'center', flexShrink: 0 }}>
+          {isCollapsed ? '+' : '−'}
+        </span>
+        <span style={{ flex: 1, fontWeight: 600, fontSize: 13 }}>{name}</span>
+        {sumCols.slice(0, 2).map(c => (
+          <span key={c.key} style={{ fontSize: 12, color: 'var(--text-2)' }}>
+            {fmtCell(row.cells[c.key], c.type)}
+          </span>
+        ))}
+      </div>
+    );
+  }
+
+  if (isTotal) {
+    return (
+      <div style={{ padding: '10px 16px', background: 'var(--surface-2)', borderTop: '2px solid var(--border)', borderBottom: '1px solid var(--border)', display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        <span style={{ flex: 1, fontWeight: 700, fontSize: 13 }}>{name || 'Итого'}</span>
+        {sumCols.map(c => (
+          <span key={c.key} style={{ fontWeight: 700, fontSize: 13 }}>
+            {c.label}: {fmtCell(row.cells[c.key], c.type)}
+          </span>
+        ))}
+      </div>
+    );
+  }
+
+  // Data row
+  return (
+    <div
+      onClick={isClickable ? () => onEntityClick!(row._entityKind!, row._entityId!) : undefined}
+      style={{ padding: `8px 16px 8px ${indent + 24}px`, borderBottom: '1px solid var(--border)',
+        cursor: isClickable ? 'pointer' : undefined, background: 'var(--surface)' }}
+    >
+      <div style={{ fontWeight: 500, fontSize: 13, marginBottom: 4 }}>{name}</div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 16px' }}>
+        {columns.slice(1).map(c => {
+          const v = fmtCell(row.cells[c.key], c.type);
+          if (!v) return null;
+          return (
+            <span key={c.key} style={{ fontSize: 12, color: 'var(--text-2)' }}>
+              {c.label}: <span style={{ color: 'var(--text)', fontWeight: c.sum ? 600 : 400 }}>{v}</span>
+            </span>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ── ReportTableRow ────────────────────────────────────────────────────────────
 
 function ReportTableRow({ row, columns, isCollapsed, onToggle, onEntityClick }: RowProps) {
   const isGroup  = row._kind === 'group';

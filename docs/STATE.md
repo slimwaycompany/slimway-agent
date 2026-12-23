@@ -19,7 +19,7 @@
 | Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 05.12.2026 | task 131: кнопки смены удалены из ManagerPage, ссылка на /crm/bp/checkin |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 23.12.2026 | task 178: recalcStudioResultForClient пишет branch_id в studio_results (после SQL-178) |
-| Отчёты | `modules/reports.md` | Отчёты | 🟢 | 23.12.2026 | ТЗ 187 commit 2: variantsAPI, верные продажи, branch-compare, /sklad/moves (новый), BpReport {rows,truncated}, ReportShell-обёртки |
+| Отчёты | `modules/reports.md` | Отчёты | 🟢 | 23.12.2026 | ТЗ 187 commit 3: печать и Excel из ReportShell, мобильный карточный вид, подсказки, исправлен modal-open bug |
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 23.12.2026 | task 178: своя ссылка ТВ у каждого филиала, чередование студия/сеть каждые rotate_sec сек; ждёт SQL-178 |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
 | CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 22.12.2026 | task 180: apply_to_sold — применить дни/часы абонемента к уже проданным |

@@ -52,7 +52,7 @@ export function VariantsPanel({ report, currentSettings, onApply, onClose, isAdm
       const existing = variants.find(v => v.is_own && v.name === nm);
       if (existing) {
         const yes = await new Promise<boolean>(res => {
-          import('../../../lib/confirm').then(m => res(m.showConfirm({ title: 'Заменить вариант?', body: `Вариант «${nm}» уже существует. Перезаписать настройки?`, confirm: 'Заменить', cancel: 'Отмена', danger: true })));
+          import('../../../lib/confirm').then(m => res(m.showConfirm(`Вариант «${nm}» уже существует. Перезаписать настройки?`, { okText: 'Заменить', danger: true })));
         });
         if (!yes) { setSaving(false); return; }
         const settings = { ...currentSettings, ...(isDefault ? { is_default: true } : {}) };
@@ -79,7 +79,7 @@ export function VariantsPanel({ report, currentSettings, onApply, onClose, isAdm
 
   async function deleteVariant(v: Variant) {
     const yes = await new Promise<boolean>(res => {
-      import('../../../lib/confirm').then(m => res(m.showConfirm({ title: 'Удалить вариант?', body: `«${v.name}»`, confirm: 'Удалить', cancel: 'Отмена', danger: true })));
+      import('../../../lib/confirm').then(m => res(m.showConfirm(`Удалить вариант «${v.name}»?`, { okText: 'Удалить', danger: true })));
     });
     if (!yes) return;
     const r = await fetch(`/kviz/api/reports/variants/${v.id}`, { method: 'DELETE', credentials: 'include' });

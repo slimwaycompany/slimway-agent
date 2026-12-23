@@ -37,6 +37,28 @@
 
 ## Сделано (верхние записи)
 
+### 23.12.2026 · ТЗ 187 commit 3 · Печать и Excel из ReportShell, мобильный вид, подсказки
+
+**`kviz/client/src/pages/reports/shell/ReportShell.tsx`**: внутренние `handlePrint` и `handleExcel`; `buildPrintHtml()` — HTML A4 (альбом при ≥7 колонок), экранирование HTML, `thead { display: table-header-group }`, подпись «Напечатано: …»; `exportReportExcel()` — XLSX, числа числами, escape `=+−@`, outline grouping через `!rows`; кнопки Печать/Excel всегда при наличии данных. Исправлен bug: `{settingsOpen && <ReportSettings>}` (ранее Dialog.Root open={true} всегда).
+
+**`kviz/client/src/pages/reports/shell/ReportSettings.tsx`**: убран `open` из Props; кнопки → `Modal actions` prop (sticky снизу на mobile).
+
+**`kviz/client/src/pages/reports/shell/ReportTable.tsx`**: `useMobile()` (matchMedia ≤640px); на мобиле — карточный вид (группа с toggle, данные key-value, grand-total).
+
+**`kviz/client/src/pages/reports/shell/VariantsPanel.tsx`**: исправлены `showConfirm` (строка, не объект).
+
+**`kviz/client/src/tips/tips.ts`**: 12 новых ключей `reports.shell.*`, `reports.settings.*`, `reports.variants.*`, `reports.opening.none`, `reports.discrepancy`.
+
+**Не сделано:** Часть 1 (reportFilter.ts, scope/охват) и Часть 2 (cashReports.ts rewrite на report_money_lines) — отдельная задача.
+
+---
+
+**Как добавить новый отчёт в ReportShell:** 1) конфиг в `reportConfigs.ts`; 2) `fetchXxx(settings): Promise<ReportData>` в `reportFetchers.ts`; 3) добавить в `REPORT_COLUMNS` и `section === 'xxx' && <ReportShellSection>` в `ReportsPage.tsx`; 4) право в `permissions.ts`; 5) URL в `NEVER_CACHE_RE` в `dataCache.ts`.
+
+**`report_variants`** (SQL-187): `id, report, name, owner_id, owner_name, is_shared, settings, created_at, updated_at`. API: `GET/POST /kviz/api/reports/variants`, `PATCH/DELETE /kviz/api/reports/variants/:id` в `src/http/reportVariants.ts`.
+
+**`report_money_lines`** (view, SQL-187): `branch_id, ts, account, account_name, line_kind, income, expense, sale_id, sale_number, refund_id, doc_id, doc_kind, client_id, comment, line_id`. Используется в `branch-compare`. Rewrite `cashReports.ts` на эту view — pending.
+
 ### 21.12.2026 · ТЗ 175 · Ведомость: начальный остаток из смен + расхождение
 
 **`src/http/cashReports.ts`:** `computeOpening()` для кассового счёта: если нет ручного снэпшота `crm_cash_opening`, берёт `counted_cash` последней закрытой смены перед `fromDate` (не пересчитывает движения — устраняет двойной счёт). Эндпоинт `GET /statement` добавляет поле `discrepancy: {computed, shift_cash, diff}` — разница расчётного закрывающего остатка и баланса открытой смены через `shiftBalance()`.
