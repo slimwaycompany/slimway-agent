@@ -1,46 +1,55 @@
 import { useState, useEffect, useRef } from 'react';
+import { dcGet, dcSet, dcClear, dcEvict, isCacheable } from './dataCache';
 
-function ck(user: string, key: string) { return `cca:${user}:${key}`; }
-
-function readStale<T>(user: string, key: string): T | null {
-  try {
-    const s = localStorage.getItem(ck(user, key));
-    return s ? (JSON.parse(s) as T) : null;
-  } catch { return null; }
+// One-time migration: remove legacy localStorage keys
+function pruneLs(user: string, key: string) {
+  try { localStorage.removeItem(`cca:${user}:${key}`); } catch {}
 }
 
 export function writeCache(user: string, key: string, data: unknown): void {
-  try { localStorage.setItem(ck(user, key), JSON.stringify(data)); } catch {}
+  void dcSet(`${user}:${key}`, data);
 }
 
 export function useCachedApi<T>(
   user: string,
   key: string,
   url: string,
-): { data: T | null; refreshing: boolean; reload: () => void } {
-  const [data, setData] = useState<T | null>(() => readStale<T>(user, key));
+): { data: T | null; refreshing: boolean; reload: () => void; savedAt: number | null; stale: boolean } {
+  const [data, setData] = useState<T | null>(null);
+  const [savedAt, setSavedAt] = useState<number | null>(null);
   const [refreshing, setRefreshing] = useState(true);
   const [rev, setRev] = useState(0);
-  const prevCk = useRef(ck(user, key));
+  const evicted = useRef(false);
 
   useEffect(() => {
-    const newCk = ck(user, key);
-    if (prevCk.current !== newCk) {
-      prevCk.current = newCk;
-      const stale = readStale<T>(user, key);
-      if (stale !== null) setData(stale);
-    }
-    setRefreshing(true);
+    if (!evicted.current) { evicted.current = true; void dcEvict(); }
+  }, []);
+
+  useEffect(() => {
+    const cacheKey = `${user}:${key}`;
+    pruneLs(user, key);
     let cancelled = false;
+    setRefreshing(true);
+
+    dcGet<T>(cacheKey).then(hit => {
+      if (cancelled) return;
+      if (hit) { setData(hit.data); setSavedAt(hit.saved_at); }
+    });
+
     fetch(url, { credentials: 'include' })
       .then(r => {
-        if (r.status === 401) { window.parent?.postMessage({ type: 'auth-required' }, '*'); throw new Error('401'); }
+        if (r.status === 401) {
+          void dcClear();
+          window.parent?.postMessage({ type: 'auth-required' }, '*');
+          throw new Error('401');
+        }
         return r.json();
       })
       .then((d: T) => {
         if (cancelled) return;
         setData(d);
-        try { localStorage.setItem(newCk, JSON.stringify(d)); } catch {}
+        setSavedAt(Date.now());
+        if (isCacheable(url)) void dcSet(cacheKey, d);
         setRefreshing(false);
       })
       .catch(() => { if (!cancelled) setRefreshing(false); });
@@ -48,5 +57,5 @@ export function useCachedApi<T>(
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, key, url, rev]);
 
-  return { data, refreshing, reload: () => setRev(r => r + 1) };
+  return { data, refreshing, reload: () => setRev(r => r + 1), savedAt, stale: refreshing && data !== null };
 }

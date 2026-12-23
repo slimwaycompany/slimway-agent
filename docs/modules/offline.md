@@ -8,13 +8,14 @@ CRM продолжает работать, когда лежит Render (или 
 Повод: 08.12.2026 лёг общий Render (не наш сервис, а платформа) — CRM встала целиком.
 
 ## Где код
-- Пока нет. Что уже есть и на чём строить:
-  - `kviz/client/src/lib/useCachedApi.ts` (task 128) — stale-while-revalidate в localStorage, ключи `cca:*`.
-  - `SchedulePage.tsx` `loadDay(d, quiet)` (task 128) — stale день расписания из localStorage + prefetch соседних дней.
-  - `FunnelPage.tsx` (task 128) — 6 `useCachedApi` + кеш лидов.
-  - `src/lib/refCache.ts` (task 128) — серверный in-memory кеш справочников, TTL 5 мин (офлайну не помогает — живёт на том же Render).
-  - `public/manifest.webmanifest` + иконки (task 35) — манифест PWA есть, **service worker для CRM нет**.
-  - `/window/sw.js` (`src/http/window.ts`, Овчарка) — scope только `/window/`, только push, fetch не перехватывает (task 72: перехват навигации давал network error).
+- `public/sw.js` — service worker, scope `/`, cache-first для статики CRM.
+- `kviz/client/src/lib/dataCache.ts` — IndexedDB кэш данных (`sw-cache` → store `api`), `isCacheable()`, TTL/eviction.
+- `kviz/client/src/lib/useCachedApi.ts` (task 128, обновлён task 182) — stale-while-revalidate теперь через IndexedDB.
+- `SchedulePage.tsx` `loadDay(d, quiet)` — stale день расписания из IndexedDB + prefetch соседних дней.
+- `FunnelPage.tsx` — 6 `useCachedApi` + кеш лидов (IndexedDB).
+- `src/lib/refCache.ts` — серверный in-memory кеш справочников, TTL 5 мин.
+- `public/manifest.webmanifest` + иконки — манифест PWA, service worker зарегистрирован из `shell-app.js`.
+- `/window/sw.js` — scope только `/window/`, только push (Овчарка, не трогать).
 
 ## Таблицы
 - Пока нет. Возможно понадобится журнал конфликтов (`offline_conflicts`: кто, что, локальное и серверное значение, когда) — SQL пишет чат перед ТЗ.
@@ -43,6 +44,18 @@ CRM продолжает работать, когда лежит Render (или 
 - Пока нет экранов. Индикатор «нет связи / N действий не отправлено» — в оболочке, на всех ширинах.
 
 ## Сделано
+### 23.12.2026 · task 182 Commit 3 · Service Worker + IndexedDB кэш данных
+
+Реализованы шаги 1 и 2 из предложения (PWA-кэш интерфейса и локальная копия данных).
+
+**PWA-кэш интерфейса:** `public/sw.js` — scope `/`, cache-first для `/kviz/assets/*`, `/img/*`, иконок. Не перехватывает навигацию (урок task 72). Управляется флагом `ui.sw_enabled` в `crm_settings` через toggle в Настройках → Мониторинг (admin).
+
+**Кэш данных (IndexedDB):** `kviz/client/src/lib/dataCache.ts` — `sw-cache` DB, store `api`, ключ `user:key`, TTL 14 дней, лимит 50 МБ, `isCacheable()` блокирует финансы/ЗП/сейф/ИИН/чаты. `useCachedApi.ts` полностью мигрирован с localStorage на IndexedDB.
+
+**Безопасность:** `dcClear()` при 401 и при выходе из учётки. Размер кэша и кнопка «Очистить» в Настройки → Профиль.
+
+Шаги 3 (очередь действий), 4 (Supabase напрямую), 5-6 (офлайн-UI, конфликты) — не реализованы, ждут команды Сергея.
+
 ### 08.12.2026 · — · Модуль заведён
 - Создан файл модуля, строка в STATE.md (⚪). Записано предложение и место в очереди.
 
@@ -50,8 +63,7 @@ CRM продолжает работать, когда лежит Render (или 
 - —
 
 ## Следующее
-- **22.12.2026 — список Сергея (24 пункта), записано, ТЗ не собирать до «собирай».** План: `docs/plan-2026-12-22-tz.md`.
-  - п.19 постоянный кэш: IndexedDB для данных вкладок, service worker для файлов программы → ТЗ 182.
+- **23.12.2026 — ТЗ 182 выполнено (шаги 1-2).** Шаги 3-6 ждут команды Сергея.
 - **16.12.2026 — Сергей, план ТЗ 154–168 (записано, ТЗ не собирать до «собирай»), полностью в `docs/plan-2026-12-16-tz.md`.**
   - После ТЗ 168 (бывш. 148).
 - Ждёт команды Сергея. Вопросы перед ТЗ: какие действия точно нужны офлайн (отметка, запись, перенос, заметка — ещё что-то?); сколько дней расписания держать на устройстве; на каких устройствах (ПК ресепшена, телефоны); нужен ли запасной путь через Supabase или хватит PWA+IndexedDB+очереди.

@@ -39,6 +39,20 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 23.12.2026 · task 182 Commit 3 · Постоянный кэш в браузере: Service Worker, IndexedDB dataCache, sw_enabled toggle
+
+**`public/sw.js`** (новый): Cache-first сервис-воркер scope `/`. Перехватывает GET `/kviz/assets/*`, `/img/*`, `/ui/icons/*`, иконки/webmanifest. Не перехватывает навигацию и API. При activate удаляет старые версии кэша и `clients.claim()`.
+
+**`kviz/client/src/lib/dataCache.ts`** (новый): IndexedDB (`sw-cache`, store `api`), ключ `${user}:${key}`. TTL 14 дней, лимит 50 МБ. `isCacheable(url)` блокирует /cash-reports/, /z-report, /salary, /vault, /me/totp, /anketa, /chats/.*/messages, /statement, /finance/reports. `dcGet/dcSet/dcClear/dcSize/dcEvict` — полный CRUD + eviction при старте.
+
+**`kviz/client/src/lib/useCachedApi.ts`**: мигрирован с localStorage на IndexedDB. Удаляет старые ключи `cca:*` при первом запуске. `dcEvict()` один раз при монтировании. `dcClear()` при 401 перед `auth-required`. Добавлены `savedAt: number | null` и `stale: boolean` в возврат.
+
+**`src/http/kviz.ts`**: `/kviz/api/badges` включает `sw_enabled` (читает из `crm_settings` ключ `ui.sw_enabled`); `GET /kviz/api/crm/settings/sw` и `PATCH /kviz/api/crm/settings/sw` — только для admin.
+
+**`public/shell-app.js`**: регистрирует `/sw.js` при загрузке; `applySw(enabled)` — регистрирует или отменяет регистрацию при изменении флага `sw_enabled` из badges.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`**: ProfileSection — `dcSize()` при монтировании → «Занято: X МБ» + кнопка «Очистить сохранённые данные»; `dcClear()` при логауте. MonitorSection — чекбокс «Кэшировать статику в браузере (Service Worker)», `GET/PATCH /kviz/api/crm/settings/sw`.
+
 ### 23.12.2026 · task 182 Commit 2 · Программа по частям: React.lazy, Suspense, version banner, prefetch, vite manualChunks
 
 **`kviz/client/src/App.tsx`:** все 25 страниц через `React.lazy(() => import(...))`. `<Suspense fallback={<PageSkeleton />}>` обёртывает роуты. `VersionBanner` опрашивает `/kviz/api/status` каждые 5 мин, показывает полоску «Вышла новая версия» с кнопкой «Обновить» при смене версии. После auth `requestIdleCallback` предзагружает 4 приоритетных чанка (Schedule, Clients, Kassa, Funnel).

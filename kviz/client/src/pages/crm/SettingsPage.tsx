@@ -26,6 +26,7 @@ import { migrateFreeLayoutToV2, TEMPLATE_KIND_LABELS, defaultSlideTemplates, def
 import { compressForUpload } from '../../lib/tvImage';
 import { useBreakpoint } from '../../lib/useBreakpoint';
 import { Tip } from '../../components/Tip';
+import { dcClear, dcSize } from '../../lib/dataCache';
 import type { SheetModel } from '../../lib/sheetModel';
 const SheetEditorLazy = lazy(() => import('./SheetEditor'));
 import type { LucideIcon } from 'lucide-react';
@@ -5225,13 +5226,27 @@ function ProfileSection() {
   const { display_name, role } = useContext(PermContext);
   const { enabled: tipsOn, setEnabled: setTipsOn } = useTips();
   const [busy, setBusy] = useState(false);
+  const [cacheBytes, setCacheBytes] = useState<number | null>(null);
+  const [clearing, setClearing] = useState(false);
   const roleLabel = role === 'admin' ? 'Администратор' : 'Менеджер';
+
+  useEffect(() => { dcSize().then(setCacheBytes); }, []);
+
+  async function handleClearCache() {
+    setClearing(true);
+    await dcClear();
+    const n = await dcSize();
+    setCacheBytes(n);
+    setClearing(false);
+    toast.success('Сохранённые данные очищены');
+  }
 
   async function handleLogout() {
     const ok = await showConfirm('Выйти из учётки?');
     if (!ok) return;
     setBusy(true);
     try { sessionStorage.removeItem('sw-session'); } catch {}
+    await dcClear();
     await fetch('/api/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
     try { window.parent.postMessage({ type: 'logout' }, window.location.origin); } catch {}
     // fallback if opened outside iframe
@@ -5260,6 +5275,16 @@ function ProfileSection() {
           />
           <span style={{ fontSize: 14, color: 'var(--text)' }}>Показывать подсказки</span>
         </label>
+        <Tip id="settings.my.clear-cache">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <span style={{ fontSize: 13, color: 'var(--text-2)' }}>
+              {cacheBytes !== null ? `Занято: ${(cacheBytes / 1024 / 1024).toFixed(1)} МБ` : 'Кэш данных'}
+            </span>
+            <button onClick={handleClearCache} disabled={clearing} style={{ padding: '6px 14px', borderRadius: 'var(--r-md)', border: '1px solid var(--border)', background: 'var(--surface-2)', color: 'var(--text)', fontSize: 13, cursor: clearing ? 'wait' : 'pointer', fontFamily: 'inherit' }}>
+              {clearing ? 'Очистка…' : 'Очистить сохранённые данные'}
+            </button>
+          </div>
+        </Tip>
         <button onClick={handleLogout} disabled={busy} style={{ padding: '11px 18px', borderRadius: 'var(--r-md)', border: '1.5px solid var(--danger)', background: 'var(--danger-soft)', color: 'var(--danger)', fontSize: 14, fontWeight: 700, cursor: busy ? 'wait' : 'pointer', fontFamily: 'inherit', transition: 'opacity var(--dur-fast)' }}>
           {busy ? 'Выходим…' : 'Выйти из учётки'}
         </button>
@@ -6577,6 +6602,8 @@ function MonitorSection() {
   const [thSaving, setThSaving]   = useState(false);
   const [alertSending, setAlertSending] = useState(false);
   const [alertMsg, setAlertMsg]   = useState('');
+  const [swEnabled, setSwEnabled] = useState(true);
+  const [swSaving, setSwSaving]   = useState(false);
 
   function load() {
     api('GET', `/kviz/api/monitor/summary?hours=${hours}`).then(({ data }) => {
@@ -6589,8 +6616,18 @@ function MonitorSection() {
       const v = Number((data as Record<string,unknown>).value ?? 1500);
       setThreshold(v); setThInput(String(v));
     });
+    api('GET', '/kviz/api/crm/settings/sw').then(({ data }) => {
+      setSwEnabled((data as Record<string,unknown>).sw_enabled !== false);
+    });
   }
   useEffect(() => { load(); }, [hours]);
+
+  async function saveSwEnabled(val: boolean) {
+    setSwSaving(true);
+    await api('PATCH', '/kviz/api/crm/settings/sw', { sw_enabled: val });
+    setSwEnabled(val);
+    setSwSaving(false);
+  }
 
   async function saveThreshold() {
     setThSaving(true);
@@ -6656,6 +6693,19 @@ function MonitorSection() {
           </div>
         </div>
       )}
+
+      <Tip id="settings-monitoring-sw-cache">
+        <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: swSaving ? 'wait' : 'pointer', userSelect: 'none', marginBottom: 20 }}>
+          <input
+            type="checkbox"
+            checked={swEnabled}
+            disabled={swSaving}
+            onChange={e => saveSwEnabled(e.target.checked)}
+            style={{ width: 16, height: 16, cursor: 'pointer', accentColor: 'var(--primary)' }}
+          />
+          <span style={{ fontSize: 14, color: 'var(--text)' }}>Кэшировать статику в браузере (Service Worker)</span>
+        </label>
+      </Tip>
 
       <div style={{ display: 'flex', gap: 16, alignItems: 'flex-end', marginBottom: 24 }}>
         <div>

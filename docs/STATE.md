@@ -7,7 +7,7 @@
 | Модуль | Файл | Чат в claude.ai | Статус | Обновлено | Последнее изменение |
 |---|---|---|---|---|---|
 | Лента, уведомления, идеи | `modules/feed.md` | Агент и овчарка | 🟢 | 22.12.2026 | task 179: виджет онлайн с именами/фото, branch_id в staff_shifts, weather TTL 2/30 мин |
-| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 23.12.2026 | task 182 commit 2: React.lazy все страницы, Suspense, version banner, prefetch idle, vite manualChunks — main bundle 3219→20 KB |
+| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 23.12.2026 | task 182 commit 3: service worker /sw.js, IndexedDB dataCache, useCachedApi на IndexedDB, sw_enabled toggle, кэш в профиле |
 | Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 21.12.2026 | task 171: ProfilePage, Avatar, photo_url в staff list, staff.profile_view/admin, StaffDetail кнопка «Профиль» |
 | Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 22.12.2026 | task 179: writeAuditLog, audit log columns actor/details, friendly storage errors |
 | Задачи (канбан) | `modules/tasks.md` | Спроектировать канбан и базу знаний | 🟢 | 18.12.2026 | task 165.3: хотфикс путей API (/tasks → /api/tasks), parseJson, loadError+retry, prefs 500, favicon |
@@ -35,7 +35,7 @@
 | Виртуальная АТС (OnlinePBX) | `modules/pbx.md` | АТС (OnlinePBX) | 🟡 | 21.11.2026 | модуль создан; приёмник вебхука из task 65, объём «виртуальной АТС» уточняется |
 | OCR (лист, QR, штрих-коды, EAN) | `modules/ocr.md` | OCR | ⚪ | 25.11.2026 | модуль заведён; QR InBody уже в zamery.md, требования собираются |
 | SW — ИИ-ассистент (JARVIS) | `modules/sw.md` | SW (ассистент) | ⚪ | 26.11.2026 | модуль заведён: технический анализ концепции, Алиса, архитектура ядра в slimway-agent; вопросы Сергею |
-| Офлайн (работа без сервера) | `modules/offline.md` | Завести модуль «Офлайн» | ⚪ | 08.12.2026 | модуль заведён: PWA-кеш интерфейса, IndexedDB-копия данных, очередь действий, чтение из Supabase при падении Render; без офлайна для денег/смены/склада; после 131.1, до ускорения |
+| Офлайн (работа без сервера) | `modules/offline.md` | Завести модуль «Офлайн» | 🟡 | 23.12.2026 | task 182: service worker + IndexedDB кэш данных (шаги 1-2); шаги 3-6 (очередь действий, Supabase напрямую, конфликты) ждут команды |
 | Важное (попап важных дел) | `modules/vazhnoe.md` | Переписать план ТЗ по новому списку | 🟢 | 22.12.2026 | task 179: настройки по FIRST_BRANCH_ID (сетевые), погода 2 мин TTL при ошибке |
 
 **План ТЗ 16.12.2026** — 27 пунктов Сергея разложены на ТЗ 154–168 по этапам (права и РКО/ПКО → возврат в кассе → склад/БП → анкета/договор/«Документы» → перенос/отмены/ДР → QR InBody → график смен → защита кассы → оболочка → сводка/звуки → лента → канбан → ведомость → мультифилиальность → печатные формы): `docs/plan-2026-12-16-tz.md`. Переезд с Fitbase — январь 2027. ТЗ по «собирай».

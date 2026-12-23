@@ -234,12 +234,32 @@ function buildRouter(): Router {
         : Promise.resolve({ count: 0 }),
       supabase.from('app_notifications').select('id', { count: 'exact', head: true }).eq('user_id', session.id).is('read_at', null),
     ]);
+    const { data: swRow } = await supabase.from('crm_settings').select('value').eq('branch_id', FIRST_BRANCH_ID).eq('key', 'ui.sw_enabled').maybeSingle();
+    const sw_enabled = (swRow as null | { value: unknown })?.value !== 'false';
     res.json({
       chats:         (chatsRes.count ?? 0),
       refunds:       (refundsRes.count ?? 0),
       tasks:         (tasksRes.count ?? 0),
       notifications: (notifRes.count ?? 0),
+      sw_enabled,
     });
+  });
+
+  // GET/PATCH service worker enabled flag (admin only)
+  router.get('/kviz/api/crm/settings/sw', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session || session.role !== 'admin') { res.status(403).json({ error: 'Нет прав' }); return; }
+    const { data } = await supabase.from('crm_settings').select('value').eq('branch_id', FIRST_BRANCH_ID).eq('key', 'ui.sw_enabled').maybeSingle();
+    res.json({ sw_enabled: (data as null | { value: unknown })?.value !== 'false' });
+  });
+
+  router.patch('/kviz/api/crm/settings/sw', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session || session.role !== 'admin') { res.status(403).json({ error: 'Нет прав' }); return; }
+    const { sw_enabled } = req.body as { sw_enabled?: boolean };
+    if (typeof sw_enabled !== 'boolean') { res.status(400).json({ error: 'sw_enabled должно быть boolean' }); return; }
+    await supabase.from('crm_settings').upsert({ branch_id: FIRST_BRANCH_ID, key: 'ui.sw_enabled', value: String(sw_enabled) }, { onConflict: 'branch_id,key' });
+    res.json({ ok: true });
   });
 
   // Personal theme preference — no special perm required

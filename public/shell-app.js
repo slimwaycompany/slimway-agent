@@ -721,6 +721,22 @@
   pollDrafts();
   setInterval(pollDrafts, 30000);
 
+  // ── Service worker registration (scope /) ───────────────────────────────────
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () {});
+  }
+
+  function applySw(enabled) {
+    if (!('serviceWorker' in navigator)) return;
+    if (enabled) {
+      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () {});
+    } else {
+      navigator.serviceWorker.getRegistrations().then(function (regs) {
+        regs.forEach(function (r) { if (r.scope === location.origin + '/') r.unregister(); });
+      });
+    }
+  }
+
   // ── Poll all badge counts in one request ─────────────────────────────────────
   function pollBadges() {
     fetch('/kviz/api/badges', { credentials: 'include' })
@@ -731,6 +747,7 @@
         tasksBadgeCount = typeof data.tasks === 'number' ? data.tasks : 0;
         setBellBadge(typeof data.notifications === 'number' ? data.notifications : 0);
         updateBadges();
+        if (typeof data.sw_enabled === 'boolean') applySw(data.sw_enabled);
       })
       .catch(function () {});
   }
