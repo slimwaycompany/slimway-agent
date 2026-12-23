@@ -39,6 +39,20 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 23.12.2026 · task 182 Commit 2 · Программа по частям: React.lazy, Suspense, version banner, prefetch, vite manualChunks
+
+**`kviz/client/src/App.tsx`:** все 25 страниц через `React.lazy(() => import(...))`. `<Suspense fallback={<PageSkeleton />}>` обёртывает роуты. `VersionBanner` опрашивает `/kviz/api/status` каждые 5 мин, показывает полоску «Вышла новая версия» с кнопкой «Обновить» при смене версии. После auth `requestIdleCallback` предзагружает 4 приоритетных чанка (Schedule, Clients, Kassa, Funnel).
+
+**`kviz/client/src/components/ui/ErrorBoundary.tsx`:** `ChunkLoadError` → авто-перезагрузка один раз (через `sessionStorage`).
+
+**`kviz/client/vite.config.ts`:** `manualChunks`: `vendor-react` (react+dom+router), `vendor-radix`, `vendor-charts` (recharts+d3), `vendor-xlsx`.
+
+**`kviz/client/src/index.css`:** `@keyframes pulse` для скелета.
+
+**`kviz/client/src/tips/tips.ts`:** 4 новых подсказки (db-p50/p95, sw-cache, clear-cache).
+
+**Результат сборки:** main index.js 20 KB (было 3 219 KB); per-page chunks 1–595 KB; vendor-react 280 KB, vendor-charts 398 KB, vendor-xlsx 283 KB. SettingsPage (595 KB) — разбивка по разделам выходит за рамки этой задачи.
+
 ### 23.12.2026 · task 182 Commit 1 · Скорость сервера: undici, dbContext, auth TTL/coalesce, refCache, badges, shell polling, PermContext, убраны дубли /me
 
 **`src/db/supabase.ts`:** undici `Agent` (keepAlive, 50 соединений, 60/300 s timeout); `AsyncLocalStorage` (`dbAls`) для per-request трекинга запросов к БД; `dbContext.ts` как общий модуль без цикла.

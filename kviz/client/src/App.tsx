@@ -1,34 +1,5 @@
-﻿import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Routes, Route, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { MeasureLayout } from './pages/measure/MeasureLayout';
-import HomePage from './pages/HomePage';
-import QuizPage from './pages/QuizPage';
-import SummaryPage from './pages/SummaryPage';
-import HistoryPage from './pages/HistoryPage';
-import NewPage from './pages/NewPage';
-import NewMeasurePage from './pages/measure/NewMeasurePage';
-import ClientPage from './pages/measure/ClientPage';
-import PrintPage from './pages/measure/PrintPage';
-import ManagerPage from './pages/manager/ManagerPage';
-import AdminPage from './pages/manager/AdminPage';
-import AdminReportsPage from './pages/reports/ReportsPage';
-import ResultsPage from './pages/ResultsPage';
-import SharePage from './pages/measure/SharePage';
-import InBodyImportPage from './pages/measure/InBodyImportPage';
-import InBodyScanPage from './pages/measure/InBodyScanPage';
-import PlaceholderPage from './pages/crm/PlaceholderPage';
-import SchedulePage from './pages/crm/SchedulePage';
-import SettingsPage from './pages/crm/SettingsPage';
-import ClientsPage from './pages/crm/ClientsPage';
-import KassaPage from './pages/crm/KassaPage';
-import FunnelPage from './pages/crm/FunnelPage';
-import ChatsPage from './pages/crm/ChatsPage';
-import BpPage from './pages/crm/BpPage';
-import SkladPage from './pages/crm/SkladPage';
-import FeedPage from './pages/crm/FeedPage';
-import IdeasPage from './pages/crm/IdeasPage';
-import TasksPage from './pages/crm/tasks/TasksPage';
-import ProfilePage from './pages/crm/ProfilePage';
 import { isEmbedded } from './utils/iframe';
 import { PermContext } from './lib/permContext';
 import type { PermEntry, OrgUnit, AccessScope } from './lib/permContext';
@@ -38,6 +9,80 @@ import { ConfirmProvider } from './components/ui/ConfirmProvider';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import './index.css';
 
+// ── Lazy page imports ─────────────────────────────────────────────────────────
+const HomePage          = lazy(() => import('./pages/HomePage'));
+const QuizPage          = lazy(() => import('./pages/QuizPage'));
+const SummaryPage       = lazy(() => import('./pages/SummaryPage'));
+const HistoryPage       = lazy(() => import('./pages/HistoryPage'));
+const NewPage           = lazy(() => import('./pages/NewPage'));
+const NewMeasurePage    = lazy(() => import('./pages/measure/NewMeasurePage'));
+const ClientPage        = lazy(() => import('./pages/measure/ClientPage'));
+const PrintPage         = lazy(() => import('./pages/measure/PrintPage'));
+const MeasureLayout     = lazy(() => import('./pages/measure/MeasureLayout').then(m => ({ default: m.MeasureLayout })));
+const InBodyImportPage  = lazy(() => import('./pages/measure/InBodyImportPage'));
+const InBodyScanPage    = lazy(() => import('./pages/measure/InBodyScanPage'));
+const ManagerPage       = lazy(() => import('./pages/manager/ManagerPage'));
+const AdminPage         = lazy(() => import('./pages/manager/AdminPage'));
+const AdminReportsPage  = lazy(() => import('./pages/reports/ReportsPage'));
+const ResultsPage       = lazy(() => import('./pages/ResultsPage'));
+const SharePage         = lazy(() => import('./pages/measure/SharePage'));
+const SchedulePage      = lazy(() => import('./pages/crm/SchedulePage'));
+const SettingsPage      = lazy(() => import('./pages/crm/SettingsPage'));
+const ClientsPage       = lazy(() => import('./pages/crm/ClientsPage'));
+const KassaPage         = lazy(() => import('./pages/crm/KassaPage'));
+const FunnelPage        = lazy(() => import('./pages/crm/FunnelPage'));
+const ChatsPage         = lazy(() => import('./pages/crm/ChatsPage'));
+const BpPage            = lazy(() => import('./pages/crm/BpPage'));
+const SkladPage         = lazy(() => import('./pages/crm/SkladPage'));
+const FeedPage          = lazy(() => import('./pages/crm/FeedPage'));
+const IdeasPage         = lazy(() => import('./pages/crm/IdeasPage'));
+const TasksPage         = lazy(() => import('./pages/crm/tasks/TasksPage'));
+const ProfilePage       = lazy(() => import('./pages/crm/ProfilePage'));
+
+function PageSkeleton() {
+  return (
+    <div style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 12, opacity: 0.5 }}>
+      {[80, 160, 120, 200].map((w, i) => (
+        <div key={i} style={{ height: 16, width: w, background: 'var(--border)', borderRadius: 4, animation: 'pulse 1.4s ease-in-out infinite' }} />
+      ))}
+    </div>
+  );
+}
+
+// ── Version banner ────────────────────────────────────────────────────────────
+function VersionBanner() {
+  const [show, setShow] = useState(false);
+  const initialVer = useRef<string | null>(null);
+
+  useEffect(() => {
+    function check() {
+      if (document.hidden) return;
+      fetch('/kviz/api/status', { credentials: 'include' })
+        .then(r => r.ok ? r.json() as Promise<{ version?: string | number }> : Promise.reject())
+        .then(d => {
+          if (!d.version) return;
+          const v = String(d.version);
+          if (!initialVer.current) { initialVer.current = v; return; }
+          if (v !== initialVer.current) setShow(true);
+        })
+        .catch(() => {});
+    }
+    check();
+    const t = setInterval(check, 5 * 60_000);
+    return () => clearInterval(t);
+  }, []);
+
+  if (!show) return null;
+  return (
+    <div style={{ position: 'fixed', top: 0, left: 0, right: 0, zIndex: 99999, background: 'var(--accent)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12, padding: '8px 16px', fontSize: 13, fontFamily: 'var(--font,sans-serif)', paddingTop: 'max(8px, env(safe-area-inset-top))' }}>
+      <span>Вышла новая версия</span>
+      <button onClick={() => window.location.reload()} style={{ background: 'rgba(255,255,255,0.2)', border: 'none', borderRadius: 6, padding: '4px 12px', color: '#fff', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13 }}>Обновить</button>
+      <button onClick={() => setShow(false)} style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.7)', cursor: 'pointer', fontSize: 20, lineHeight: 1, padding: '0 4px' }}>×</button>
+    </div>
+  );
+}
+
+// ── Types ─────────────────────────────────────────────────────────────────────
 interface MeResponse {
   authed: boolean;
   id?: string;
@@ -110,6 +155,19 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
       })
       .catch(onFail);
   }, [navigate]);
+
+  // Prefetch priority chunks when idle after auth
+  useEffect(() => {
+    if (!state.ok) return;
+    const cb = () => {
+      void import('./pages/crm/SchedulePage');
+      void import('./pages/crm/ClientsPage');
+      void import('./pages/crm/KassaPage');
+      void import('./pages/crm/FunnelPage');
+    };
+    if (typeof requestIdleCallback !== 'undefined') requestIdleCallback(cb, { timeout: 5000 });
+    else setTimeout(cb, 2000);
+  }, [state.ok]);
 
   if (state.ok === null) return null;
   if (state.ok === false) return (
@@ -194,6 +252,8 @@ export default function App() {
 
   return (
     <ConfirmProvider>
+    <VersionBanner />
+    <Suspense fallback={<PageSkeleton />}>
     <Routes key={homeNonce}>
       <Route path="/results" element={<ResultsPage />} />
       <Route path="/r/:token" element={<SharePage />} />
@@ -228,6 +288,7 @@ export default function App() {
       <Route path="/crm/profile/:userId" element={<ErrorBoundary name="profile"><RequireAuth><ProfilePage /></RequireAuth></ErrorBoundary>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </Suspense>
     <Toaster />
     </ConfirmProvider>
   );

@@ -9,6 +9,15 @@ export class ErrorBoundary extends Component<Props, State> {
   static getDerivedStateFromError(e: Error): State { return { error: e }; }
   componentDidCatch(e: Error, info: ErrorInfo) {
     console.error(`[ErrorBoundary${this.props.name ? ':' + this.props.name : ''}]`, e, info.componentStack);
+    // Auto-reload once on chunk load failure (after deploy, stale chunk URL)
+    const isChunk = e.name === 'ChunkLoadError' || /Loading chunk|failed to fetch dynamically imported module/i.test(e.message);
+    if (isChunk) {
+      const key = 'sw-chunk-reload';
+      if (!sessionStorage.getItem(key)) {
+        sessionStorage.setItem(key, '1');
+        window.location.reload();
+      }
+    }
   }
   render() {
     if (!this.state.error) return this.props.children;
