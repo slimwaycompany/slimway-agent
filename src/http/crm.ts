@@ -22,7 +22,7 @@ import { invalidateReportSourceCache } from '../lib/reportData';
 import { amountInWords } from '../lib/xlsxTemplate';
 import { renderDoc } from './docs';
 import { getActiveBranchId, FIRST_BRANCH_ID, checkSql176 } from '../core/branch';
-import { checkSql188, triggerEvaluate } from '../core/deviceService';
+import { checkSql188, triggerEvaluate, evaluateDevices } from '../core/deviceService';
 import { idempotent } from '../core/idempotency';
 import { setMainPlan, refreshMainPlan, refreshAllMainPlans } from '../core/mainPlan';
 
@@ -5298,13 +5298,23 @@ export function buildCrmRouter(): Router {
       for (const id of (ids ?? [req.params.id])) {
         await writeAudit('booking', id, `status:${b.status}`, session.display_name);
       }
-      supabase.from('crm_bookings').select('id, client_id, starts_at').in('id', (ids ?? [req.params.id])).then(r => {
+      supabase.from('crm_bookings').select('id, client_id, starts_at, device_id').in('id', (ids ?? [req.params.id])).then(r => {
         const rows = (r.data || []) as Record<string,unknown>[];
         const cids = [...new Set(rows.map(row => row.client_id as string).filter(Boolean))];
         if (cids.length && ['attended','no_show'].includes(b.status as string)) runAutomation({ clientIds: cids }).catch(console.error);
         for (const cid of cids) refreshMainPlan(cid, session.display_name).catch(() => {});
         const dates = [...new Set(rows.map(row => String(row.starts_at ?? '').slice(0, 10)).filter(d => d.length === 10))];
         for (const date of dates) emitLive({ topic: 'schedule', date });
+        // After attended: re-evaluate device labels without throttle (counts new session)
+        if (b.status === 'attended') {
+          const devIds = [...new Set(rows.map(row => row.device_id as string).filter(Boolean))];
+          if (devIds.length) {
+            (supabase as any).from('crm_devices').select('branch_id').in('id', devIds).then((devR: any) => {
+              const bids = [...new Set(((devR.data || []) as any[]).map((d: any) => d.branch_id as string).filter(Boolean))];
+              for (const bid of bids) evaluateDevices(bid).catch(console.error);
+            }).catch(console.error);
+          }
+        }
       }, () => {});
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }

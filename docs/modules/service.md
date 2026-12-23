@@ -34,7 +34,7 @@
 - `crm_devices`: `blocked_at` (timestamp), `blocked_prev_status` (text) — SQL-188; `serial_number`, `model`, `supplier`, `purchased_at`, `installed_at`, `warranty_until` (date), `passport_extra` (jsonb `[{label,value}]`), `notes` (text) — SQL-189
 - `crm_device_label_types`: id, code, name, color, device_types (text[]), by_days, by_sessions, block_after_hours (default 24), sort, is_active — SQL-188
 - `crm_device_labels`: id, device_id, label_type_id, counted_from, due_since, snoozed_until, task_card_id — SQL-188
-- `crm_device_service_log`: device_id, label_id, kind (done|unblock|manual), actor, note, sessions_count — SQL-188
+- `crm_device_service_log`: device_id, label_type_id, branch_id, kind (done|unblock|manual), comment, sessions_count, done_at, done_by_user_id, done_by_name — SQL-188
 - `crm_device_files`: id, device_id, service_log_id (nullable), path, name, mime, size_bytes, is_deleted, created_at — SQL-189
 
 ## Ключевые решения
@@ -55,6 +55,14 @@
 - `ServicePage` — колонка flex, Card-карточки, переключатель секций вверху — работает на 375px.
 
 ## Сделано
+
+### 23.12.2026 · ТЗ 188.1 · Метки обслуживания — исправления и улучшения
+Исправлено 5 блоков:
+1. **0 дней = сразу**: `checkFires` теперь принимает `by_days=0`; `blockHours` через явный null-check (`!= null`) вместо `|| 24`; клиент валидирует отрицательные значения.
+2. **Проверка всех филиалов сразу**: `evaluateDevices` возвращает `EvalStats`; добавлен `evaluateAllBranches()` в `service.ts`; POST/PATCH типов меток вызывают его; новый `POST /kviz/api/service/evaluate` (admin); «Пришёл» в `crm.ts` вызывает `evaluateDevices` по branch без throttle; `/done` и `/unblock` возвращают 503 если evaluator залочен.
+3. **Колонки `crm_device_service_log`**: исправлены в `closeLabelDone` / `snoozeLabelUnblock` / `/manual`: `branch_id`, `label_type_id`, `comment`, `done_by_user_id`, `done_by_name`, `done_at`.
+4. **Аккордеон типов меток**: `DeviceLabelTypesSection` + `LabelTypeModal` заменены на `LabelTypeRow`-аккордеон; авто-код через `toCode()`, кнопка «Проверить сейчас».
+5. **sw.js**: клон до `caches.open` (fix «Response body is already used»).
 
 ### 23.12.2026 · ТЗ 189 · Вкладка Сервис, паспорт аппарата, отчёты о работах с фото
 Добавлена `service.passport` в PERM_CATALOG/ACCESS_CATALOG/TAB_BLOCK/пресеты. `checkSql189()` в `deviceService.ts`. В `service.ts`: эндпоинты паспорта (GET/PATCH device), журнала (GET/POST log), файлов (POST/GET/DELETE), сессий (GET), done-report (multipart). В `kviz.ts`: `service_alert` в `/kviz/api/badges`. В `shell.ts`: иконка, таб, pane, choice-btn, `hasService`. В `shell-app.js`: `serviceCreated`, `serviceAlertCount`, showTab, pollBadges, SSE, updateBadges. Создана `ServicePage.tsx` (секции Горит/Аппараты, модали DoneModal+файлы, UnblockModal, AddWorkModal, PassportModal). Новые подсказки в `tips.ts`. Ждёт SQL-189 и bucket `service-files` в Supabase.

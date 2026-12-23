@@ -3,7 +3,7 @@ import multer from 'multer';
 import { supabase } from '../db/supabase';
 import { getSessionWithPerms, can } from './auth';
 import { getActiveBranchId } from '../core/branch';
-import { checkSql188, checkSql189, evaluateDevices, closeLabelDone, snoozeLabelUnblock } from '../core/deviceService';
+import { checkSql188, checkSql189, evaluateDevices, closeLabelDone, snoozeLabelUnblock, EvalStats } from '../core/deviceService';
 import { writeAuditLog } from '../core/audit';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -38,6 +38,33 @@ export function buildServiceRouter(): Router {
     if (action === 'edit' && can(session, 'service.passport', 'edit'))     return true;
     return isHeadOfBranch(session.id, branchId);
   }
+
+  // Evaluate all active branches; returns allRan=false if any was locked
+  async function evaluateAllBranches(): Promise<{ allRan: boolean } & Omit<EvalStats, 'ran'>> {
+    const { data: branches } = await (supabase as any).from('crm_branches').select('id').eq('is_active', true);
+    const branchIds: string[] = (branches ?? []).map((b: any) => b.id as string);
+    if (!branchIds.length) return { allRan: true, burning: 0, blocked: 0, tasks_created: 0 };
+    const results = await Promise.all(branchIds.map(bid => evaluateDevices(bid)));
+    return {
+      allRan: results.every(r => r.ran),
+      burning: results.reduce((s, r) => s + r.burning, 0),
+      blocked: results.reduce((s, r) => s + r.blocked, 0),
+      tasks_created: results.reduce((s, r) => s + r.tasks_created, 0),
+    };
+  }
+
+  // ── POST /kviz/api/service/evaluate — force check now (admin only) ───────────
+
+  r.post('/kviz/api/service/evaluate', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin') { res.status(403).json({ error: 'Только для администратора' }); return; }
+    if (!(await checkSql188())) { res.status(503).json({ error: 'Выполните SQL-188' }); return; }
+    try {
+      const result = await evaluateAllBranches();
+      res.json({ ok: true, burning: result.burning, blocked: result.blocked, tasks_created: result.tasks_created });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
 
   // ── GET /kviz/api/service/devices ────────────────────────────────────────────
 
@@ -113,9 +140,10 @@ export function buildServiceRouter(): Router {
       const branchId = (label.crm_devices as any)?.branch_id;
       if (!(await canLabels(session, 'edit', branchId))) { res.status(403).json({ error: 'Нет доступа' }); return; }
 
-      await closeLabelDone(req.params.id, session.display_name, comment);
+      await closeLabelDone(req.params.id, session.id, session.display_name, comment);
       await writeAuditLog({ entity_type: 'device_label', entity_id: req.params.id, action: 'done', actor: session.display_name, details: { comment } });
-      await evaluateDevices(branchId);
+      const ev = await evaluateDevices(branchId);
+      if (!ev.ran) { res.status(503).json({ error: 'Расчёт занят, попробуйте через минуту' }); return; }
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -135,9 +163,10 @@ export function buildServiceRouter(): Router {
       const branchId = (label.crm_devices as any)?.branch_id;
       if (!(await canLabels(session, 'status', branchId))) { res.status(403).json({ error: 'Нет доступа' }); return; }
 
-      await snoozeLabelUnblock(req.params.id, session.display_name, comment.trim());
+      await snoozeLabelUnblock(req.params.id, session.id, session.display_name, comment.trim());
       await writeAuditLog({ entity_type: 'device_label', entity_id: req.params.id, action: 'unblock', actor: session.display_name, details: { comment } });
-      await evaluateDevices(branchId);
+      const ev = await evaluateDevices(branchId);
+      if (!ev.ran) { res.status(503).json({ error: 'Расчёт занят, попробуйте через минуту' }); return; }
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -167,20 +196,25 @@ export function buildServiceRouter(): Router {
     try {
       const b = req.body as Record<string, unknown>;
       if (!b.name || !b.code) { res.status(400).json({ error: 'Укажите код и название' }); return; }
+      const byDays      = b.by_days      != null && b.by_days      !== '' ? Number(b.by_days)      : null;
+      const bySessions  = b.by_sessions  != null && b.by_sessions  !== '' ? Number(b.by_sessions)  : null;
+      const blockHours  = b.block_after_hours != null ? Number(b.block_after_hours) : 24;
+      if (byDays     != null && (byDays     < 0 || !Number.isFinite(byDays)))    { res.status(400).json({ error: 'Дней: число от 0' }); return; }
+      if (bySessions != null && (bySessions < 1 || !Number.isFinite(bySessions))) { res.status(400).json({ error: 'Сессий: число от 1' }); return; }
+      if (blockHours < 0 || !Number.isFinite(blockHours)) { res.status(400).json({ error: 'Часов блокировки: число от 0' }); return; }
       const row: Record<string, unknown> = {
         code: String(b.code), name: String(b.name),
         color: String(b.color || '#888888'),
         device_types: Array.isArray(b.device_types) ? b.device_types : [],
-        by_days: b.by_days != null && b.by_days !== '' ? Number(b.by_days) : null,
-        by_sessions: b.by_sessions != null && b.by_sessions !== '' ? Number(b.by_sessions) : null,
-        block_after_hours: Number(b.block_after_hours ?? 24),
+        by_days: byDays, by_sessions: bySessions, block_after_hours: blockHours,
         sort: Number(b.sort ?? 0),
         is_active: b.is_active !== false,
       };
       const { data, error } = await (supabase as any).from('crm_device_label_types').insert(row).select().single();
-      if (error) { res.status(400).json({ error: error.message }); return; }
+      if (error) { res.status(400).json({ error: 'Не удалось сохранить' }); return; }
       await writeAuditLog({ entity_type: 'device_label_type', entity_id: data.id, action: 'create', actor: session.display_name });
-      res.json(data);
+      const ev = await evaluateAllBranches();
+      res.json({ ...data, _eval: { burning: ev.burning, blocked: ev.blocked, tasks_created: ev.tasks_created } });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -197,13 +231,24 @@ export function buildServiceRouter(): Router {
       if (b.name         !== undefined) upd.name           = String(b.name);
       if (b.color        !== undefined) upd.color          = String(b.color);
       if (b.device_types !== undefined) upd.device_types   = Array.isArray(b.device_types) ? b.device_types : [];
-      if (b.by_days      !== undefined) upd.by_days        = b.by_days !== '' && b.by_days != null ? Number(b.by_days) : null;
-      if (b.by_sessions  !== undefined) upd.by_sessions    = b.by_sessions !== '' && b.by_sessions != null ? Number(b.by_sessions) : null;
-      if (b.block_after_hours !== undefined) upd.block_after_hours = Number(b.block_after_hours);
+      if (b.by_days !== undefined) {
+        const v = b.by_days !== '' && b.by_days != null ? Number(b.by_days) : null;
+        if (v != null && (v < 0 || !Number.isFinite(v))) { res.status(400).json({ error: 'Дней: число от 0' }); return; }
+        upd.by_days = v;
+      }
+      if (b.by_sessions !== undefined) {
+        const v = b.by_sessions !== '' && b.by_sessions != null ? Number(b.by_sessions) : null;
+        if (v != null && (v < 1 || !Number.isFinite(v))) { res.status(400).json({ error: 'Сессий: число от 1' }); return; }
+        upd.by_sessions = v;
+      }
+      if (b.block_after_hours !== undefined) {
+        const v = Number(b.block_after_hours);
+        if (v < 0 || !Number.isFinite(v)) { res.status(400).json({ error: 'Часов блокировки: число от 0' }); return; }
+        upd.block_after_hours = v;
+      }
       if (b.sort         !== undefined) upd.sort           = Number(b.sort);
       if (b.is_active    !== undefined) {
         upd.is_active = Boolean(b.is_active);
-        // When disabling: unblock all devices blocked by this label type
         if (!b.is_active) {
           const { data: affectedLabels } = await (supabase as any).from('crm_device_labels')
             .select('id,device_id').eq('label_type_id', req.params.id).not('due_since', 'is', null);
@@ -214,9 +259,10 @@ export function buildServiceRouter(): Router {
       }
       const { data, error } = await (supabase as any).from('crm_device_label_types')
         .update(upd).eq('id', req.params.id).select().single();
-      if (error) { res.status(400).json({ error: error.message }); return; }
+      if (error) { res.status(400).json({ error: 'Не удалось сохранить' }); return; }
       await writeAuditLog({ entity_type: 'device_label_type', entity_id: req.params.id, action: 'update', actor: session.display_name, details: upd });
-      res.json(data);
+      const ev = await evaluateAllBranches();
+      res.json({ ...data, _eval: { burning: ev.burning, blocked: ev.blocked, tasks_created: ev.tasks_created } });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -232,12 +278,16 @@ export function buildServiceRouter(): Router {
       const { date } = req.body as { date?: string };
       if (!date) { res.status(400).json({ error: 'Укажите дату' }); return; }
       const { data: label } = await (supabase as any).from('crm_device_labels')
-        .select('device_id,crm_devices(branch_id)').eq('id', req.params.id).single();
+        .select('device_id,label_type_id,crm_devices(branch_id)').eq('id', req.params.id).single();
       if (!label) { res.status(404).json({ error: 'Метка не найдена' }); return; }
+      const branchId = (label.crm_devices as any)?.branch_id ?? null;
       await (supabase as any).from('crm_device_labels').update({ counted_from: new Date(date).toISOString(), due_since: null, snoozed_until: null }).eq('id', req.params.id);
-      await (supabase as any).from('crm_device_service_log').insert({
-        device_id: label.device_id, label_id: req.params.id, kind: 'manual', actor: session.display_name, note: `Вручную: ${date}`, sessions_count: null,
-      }).select();
+      const { error: logErr } = await (supabase as any).from('crm_device_service_log').insert({
+        device_id: label.device_id, label_type_id: label.label_type_id, branch_id: branchId,
+        kind: 'manual', comment: `Вручную: ${date}`, sessions_count: null,
+        done_at: new Date().toISOString(), done_by_user_id: session.id, done_by_name: session.display_name,
+      });
+      if (logErr) console.error('[service] manual log:', logErr.message);
       await writeAuditLog({ entity_type: 'device_label', entity_id: req.params.id, action: 'manual', actor: session.display_name, details: { date } });
       await evaluateDevices((label.crm_devices as any)?.branch_id);
       res.json({ ok: true });
@@ -355,7 +405,7 @@ export function buildServiceRouter(): Router {
       const comment = typeof req.body?.comment === 'string' ? req.body.comment.trim() : '';
 
       // close the label
-      await closeLabelDone(req.params.id, session.display_name, comment || undefined);
+      await closeLabelDone(req.params.id, session.id, session.display_name, comment || undefined);
 
       // get the just-created log entry
       const { data: logEntry } = await (supabase as any).from('crm_device_service_log')
@@ -379,7 +429,8 @@ export function buildServiceRouter(): Router {
       }
 
       await writeAuditLog({ entity_type: 'device_label', entity_id: req.params.id, action: 'done', actor: session.display_name, details: { comment } });
-      await evaluateDevices(branchId);
+      const ev2 = await evaluateDevices(branchId);
+      if (!ev2.ran) { res.status(503).json({ error: 'Расчёт занят, попробуйте через минуту' }); return; }
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });

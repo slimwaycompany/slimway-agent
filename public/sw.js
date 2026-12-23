@@ -22,7 +22,7 @@ self.addEventListener('fetch', e => {
   e.respondWith(
     caches.match(req).then(cached => {
       const net = fetch(req).then(r => {
-        if (r.ok) caches.open(CACHE).then(c => c.put(req, r.clone()));
+        if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
         return r;
       }).catch(() => cached);               // serve stale on network error
       return cached ?? net;

@@ -23,6 +23,9 @@ export async function checkSql189(): Promise<boolean> {
 }
 export function resetSql189Cache(): void { _sql189 = null; }
 
+export interface EvalStats { ran: boolean; burning: number; blocked: number; tasks_created: number }
+const _ZERO: EvalStats = { ran: false, burning: 0, blocked: 0, tasks_created: 0 };
+
 // Throttle: at most once per 10 min per branch (fire-and-forget from schedule/day)
 const _evalThrottle = new Map<string, number>();
 export function triggerEvaluate(branchId: string): void {
@@ -32,31 +35,32 @@ export function triggerEvaluate(branchId: string): void {
   evaluateDevices(branchId).catch(e => console.error('[deviceService] evaluate:', e));
 }
 
-export async function evaluateDevices(branchId: string): Promise<void> {
-  if (!(await checkSql188())) return;
+export async function evaluateDevices(branchId: string): Promise<EvalStats> {
+  if (!(await checkSql188())) return _ZERO;
   const lockKey = `device_eval_${branchId}`;
   const locked = await acquireLock(lockKey, 60);
-  if (!locked) return;
+  if (!locked) return _ZERO;
   try {
-    await _doEvaluate(branchId);
+    const stats = await _doEvaluate(branchId);
     emitLive({ topic: 'schedule' });
     emitLive({ topic: 'service' });
+    return { ran: true, ...stats };
   } finally {
     await releaseLock(lockKey);
   }
 }
 
-async function _doEvaluate(branchId: string): Promise<void> {
+async function _doEvaluate(branchId: string): Promise<{ burning: number; blocked: number; tasks_created: number }> {
   const { data: devices } = await (supabase as any).from('crm_devices')
     .select('id,type_code,number,branch_id,status,blocked_at,blocked_prev_status')
     .eq('branch_id', branchId).eq('is_virtual', false).neq('status', 'disabled');
-  if (!devices?.length) return;
+  if (!devices?.length) return { burning: 0, blocked: 0, tasks_created: 0 };
 
   const { data: labelTypes } = await (supabase as any).from('crm_device_label_types')
     .select('id,name,color,device_types,by_days,by_sessions,block_after_hours').eq('is_active', true);
   if (!labelTypes?.length) {
     await clearAllBlocks(devices);
-    return;
+    return { burning: 0, blocked: 0, tasks_created: 0 };
   }
 
   const deviceIds = devices.map((d: any) => d.id);
@@ -69,6 +73,7 @@ async function _doEvaluate(branchId: string): Promise<void> {
 
   const headUserId = await getBranchHeadUserId(branchId);
   const now = new Date().toISOString();
+  let burning = 0, blocked = 0, tasks_created = 0;
 
   for (const device of devices) {
     const matchTypes = labelTypes.filter((lt: any) => {
@@ -94,7 +99,8 @@ async function _doEvaluate(branchId: string): Promise<void> {
       const fires = await checkFires(device.id, lt, label);
 
       if (fires && !label.due_since) {
-        const taskId = await maybeCreateTask(device, lt, label, headUserId, branchId);
+        const taskId = await maybeCreateTask(device, lt, label, headUserId, branchId, now);
+        if (taskId) tasks_created++;
         const upd: Record<string, unknown> = { due_since: now };
         if (taskId) upd.task_card_id = taskId;
         await (supabase as any).from('crm_device_labels').update(upd).eq('id', label.id);
@@ -105,7 +111,8 @@ async function _doEvaluate(branchId: string): Promise<void> {
       }
 
       if (label.due_since) {
-        const blockHours = Number(lt.block_after_hours) || 24;
+        burning++;
+        const blockHours = lt.block_after_hours != null ? Number(lt.block_after_hours) : 24;
         const blockAt = new Date(new Date(label.due_since).getTime() + blockHours * 3600000);
         const snoozed = label.snoozed_until && new Date(label.snoozed_until) > new Date();
         if (new Date() >= blockAt && !snoozed) anyBlocking = true;
@@ -113,6 +120,7 @@ async function _doEvaluate(branchId: string): Promise<void> {
     }
 
     if (anyBlocking && !device.blocked_at) {
+      blocked++;
       const upd: Record<string, unknown> = { blocked_at: now };
       if (device.status === 'working') { upd.blocked_prev_status = 'working'; upd.status = 'repair'; }
       await (supabase as any).from('crm_devices').update(upd).eq('id', device.id);
@@ -122,14 +130,18 @@ async function _doEvaluate(branchId: string): Promise<void> {
         upd.status = 'working'; upd.blocked_prev_status = null;
       }
       await (supabase as any).from('crm_devices').update(upd).eq('id', device.id);
+    } else if (anyBlocking) {
+      blocked++;
     }
   }
+  return { burning, blocked, tasks_created };
 }
 
 async function checkFires(deviceId: string, lt: any, label: any): Promise<boolean> {
   if (!label.counted_from) return false;
-  const hasDays     = lt.by_days     != null && Number(lt.by_days)     > 0;
-  const hasSessions = lt.by_sessions != null && Number(lt.by_sessions) > 0;
+  // by_days=0 means fires immediately; null/undefined means disabled
+  const hasDays     = lt.by_days     != null && Number(lt.by_days)     >= 0;
+  const hasSessions = lt.by_sessions != null && Number(lt.by_sessions) >= 1;
   if (!hasDays && !hasSessions) return false;
   if (hasDays && (Date.now() - new Date(label.counted_from).getTime()) / 86400000 >= Number(lt.by_days)) return true;
   if (hasSessions) {
@@ -141,10 +153,10 @@ async function checkFires(deviceId: string, lt: any, label: any): Promise<boolea
   return false;
 }
 
-async function maybeCreateTask(device: any, lt: any, label: any, headUserId: string | null, branchId: string): Promise<string | null> {
+async function maybeCreateTask(device: any, lt: any, label: any, headUserId: string | null, branchId: string, dueBase: string): Promise<string | null> {
   if (label.task_card_id) return null;
-  const blockHours = Number(lt.block_after_hours) || 24;
-  const dueAt = new Date(new Date(label.counted_from).getTime() + blockHours * 3600000).toISOString();
+  const blockHours = lt.block_after_hours != null ? Number(lt.block_after_hours) : 24;
+  const dueAt = new Date(new Date(dueBase).getTime() + blockHours * 3600000).toISOString();
   const assigneeIds = headUserId ? [headUserId] : await getAdminIds(branchId);
   if (!assigneeIds.length) return null;
   return createCard({
@@ -178,20 +190,21 @@ async function clearAllBlocks(devices: any[]): Promise<void> {
 }
 
 /** Mark label as done: reset counter, complete task, write log. */
-export async function closeLabelDone(labelId: string, actor: string, comment?: string): Promise<void> {
+export async function closeLabelDone(labelId: string, userId: string, actorName: string, comment?: string): Promise<void> {
   const now = new Date().toISOString();
   const { data: label } = await (supabase as any).from('crm_device_labels')
-    .select('device_id,task_card_id,label_type_id').eq('id', labelId).single();
+    .select('device_id,task_card_id,label_type_id,counted_from').eq('id', labelId).single();
   if (!label) return;
 
-  // Count sessions to log
-  const { data: prevLabel } = await (supabase as any).from('crm_device_labels')
-    .select('counted_from').eq('id', labelId).single();
+  // Get branch_id from device
+  const { data: dev } = await (supabase as any).from('crm_devices').select('branch_id').eq('id', label.device_id).single();
+  const branchId = dev?.branch_id ?? null;
+
   let sessCount = 0;
-  if (prevLabel?.counted_from) {
+  if (label.counted_from) {
     const { count } = await supabase.from('crm_bookings')
       .select('*', { count: 'exact', head: true })
-      .eq('device_id', label.device_id).eq('status', 'attended').gt('starts_at', prevLabel.counted_from);
+      .eq('device_id', label.device_id).eq('status', 'attended').gt('starts_at', label.counted_from);
     sessCount = count ?? 0;
   }
 
@@ -203,22 +216,30 @@ export async function closeLabelDone(labelId: string, actor: string, comment?: s
     await supabase.from('staff_cards').update({ is_done: true, done_at: now } as any).eq('id', label.task_card_id);
   }
 
-  await (supabase as any).from('crm_device_service_log').insert({
-    device_id: label.device_id, label_id: labelId, kind: 'done',
-    actor, note: comment ?? null, sessions_count: sessCount,
-  }).select();
+  const { error: logErr } = await (supabase as any).from('crm_device_service_log').insert({
+    device_id: label.device_id, label_type_id: label.label_type_id, branch_id: branchId,
+    kind: 'done', comment: comment ?? null, sessions_count: sessCount,
+    done_at: now, done_by_user_id: userId, done_by_name: actorName,
+  });
+  if (logErr) console.error('[deviceService] closeLabelDone log:', logErr.message);
 }
 
 /** Snooze label block for 24 hours without closing. */
-export async function snoozeLabelUnblock(labelId: string, actor: string, comment: string): Promise<void> {
+export async function snoozeLabelUnblock(labelId: string, userId: string, actorName: string, comment: string): Promise<void> {
   const until = new Date(Date.now() + 24 * 3600000).toISOString();
   const { data: label } = await (supabase as any).from('crm_device_labels')
-    .select('device_id').eq('id', labelId).single();
+    .select('device_id,label_type_id').eq('id', labelId).single();
+  if (!label) return;
+
+  const { data: dev } = await (supabase as any).from('crm_devices').select('branch_id').eq('id', label.device_id).single();
+  const branchId = dev?.branch_id ?? null;
 
   await (supabase as any).from('crm_device_labels').update({ snoozed_until: until }).eq('id', labelId);
 
-  await (supabase as any).from('crm_device_service_log').insert({
-    device_id: label?.device_id, label_id: labelId, kind: 'unblock',
-    actor, note: comment, sessions_count: null,
-  }).select();
+  const { error: logErr } = await (supabase as any).from('crm_device_service_log').insert({
+    device_id: label.device_id, label_type_id: label.label_type_id, branch_id: branchId,
+    kind: 'unblock', comment, sessions_count: null,
+    done_at: new Date().toISOString(), done_by_user_id: userId, done_by_name: actorName,
+  });
+  if (logErr) console.error('[deviceService] snoozeLabelUnblock log:', logErr.message);
 }

@@ -314,14 +314,182 @@ type LabelType = {
   block_after_hours: number; sort: number; is_active: boolean;
 };
 
+function toCode(name: string): string {
+  const tr: Record<string, string> = {
+    а:'a',б:'b',в:'v',г:'g',д:'d',е:'e',ё:'yo',ж:'zh',з:'z',и:'i',й:'y',к:'k',л:'l',м:'m',
+    н:'n',о:'o',п:'p',р:'r',с:'s',т:'t',у:'u',ф:'f',х:'h',ц:'ts',ч:'ch',ш:'sh',щ:'sch',
+    ъ:'',ы:'y',ь:'',э:'e',ю:'yu',я:'ya',
+  };
+  const s = name.toLowerCase().split('').map(c => tr[c] ?? (c.match(/[a-z0-9]/) ? c : '_')).join('')
+    .replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 30);
+  return s || `label_${Date.now()}`;
+}
+
+function labelFiresText(lt: LabelType): string {
+  const parts: string[] = [];
+  if (lt.by_days != null) parts.push(lt.by_days === 0 ? 'сразу' : `каждые ${lt.by_days} дн`);
+  if (lt.by_sessions != null && lt.by_sessions >= 1) parts.push(`или после ${lt.by_sessions} сеансов`);
+  return parts.length ? parts.join(' ') : 'правило не задано';
+}
+
+type DraftLT = Partial<LabelType> & { isNew?: boolean };
+
+function LabelTypeRow({ lt, deviceTypes, onSaved }: {
+  lt: LabelType | DraftLT;
+  deviceTypes: { code: string; name: string }[];
+  onSaved: () => void;
+}) {
+  const isNew = !('id' in lt);
+  const [open, setOpen] = useState(isNew);
+  const [name, setName] = useState(lt.name ?? '');
+  const [color, setColor] = useState(lt.color ?? '#02BDB6');
+  const [byDays, setByDays] = useState(lt.by_days != null ? String(lt.by_days) : '');
+  const [bySessions, setBySessions] = useState(lt.by_sessions != null ? String(lt.by_sessions) : '');
+  const [blockHours, setBlockHours] = useState(lt.block_after_hours != null ? String(lt.block_after_hours) : '24');
+  const [selTypes, setSelTypes] = useState<string[]>(lt.device_types ?? []);
+  const [sort, setSort] = useState(String(lt.sort ?? 0));
+  const [isActive, setIsActive] = useState(lt.is_active ?? true);
+  const [saving, setSaving] = useState(false);
+
+  function toggleType(code: string) {
+    setSelTypes(prev => prev.includes(code) ? prev.filter(c => c !== code) : [...prev, code]);
+  }
+
+  async function save() {
+    if (!name.trim()) { toast.error('Укажите название'); return; }
+    const byDaysVal = byDays !== '' ? Number(byDays) : null;
+    const bySessionsVal = bySessions !== '' ? Number(bySessions) : null;
+    const blockHoursVal = blockHours !== '' ? Number(blockHours) : 0;
+    if (byDaysVal != null && (byDaysVal < 0 || !Number.isFinite(byDaysVal))) { toast.error('Дней: число от 0'); return; }
+    if (bySessionsVal != null && (bySessionsVal < 1 || !Number.isFinite(bySessionsVal))) { toast.error('Сессий: число от 1'); return; }
+    if (blockHoursVal < 0 || !Number.isFinite(blockHoursVal)) { toast.error('Часов блокировки: число от 0'); return; }
+    setSaving(true);
+    const isExisting = 'id' in lt;
+    const method = isExisting ? 'PATCH' : 'POST';
+    const url = isExisting ? `/kviz/api/service/label-types/${(lt as LabelType).id}` : '/kviz/api/service/label-types';
+    const body: Record<string, unknown> = {
+      name: name.trim(), color, by_days: byDaysVal, by_sessions: bySessionsVal,
+      block_after_hours: blockHoursVal, device_types: selTypes, sort: Number(sort) || 0, is_active: isActive,
+    };
+    if (!isExisting) body.code = toCode(name.trim());
+    const r = await fetch(url, { method, credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json();
+    setSaving(false);
+    if (!r.ok) { toast.error(j.error || 'Ошибка сохранения'); return; }
+    toast.success('Сохранено');
+    setOpen(false);
+    onSaved();
+  }
+
+  async function toggleActive(val: boolean) {
+    if (!('id' in lt)) return;
+    setIsActive(val);
+    const r = await fetch(`/kviz/api/service/label-types/${(lt as LabelType).id}`, {
+      method: 'PATCH', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_active: val }),
+    });
+    if (!r.ok) { setIsActive(!val); toast.error('Ошибка'); return; }
+    onSaved();
+  }
+
+  const fireText = labelFiresText({ ...lt, name, by_days: byDays !== '' ? Number(byDays) : null, by_sessions: bySessions !== '' ? Number(bySessions) : null } as LabelType);
+  const disappearText = 'Когда нажали «Выполнено» или поставили дату обслуживания вручную';
+  const devLabel = selTypes.length ? deviceTypes.filter(d => selTypes.includes(d.code)).map(d => d.name).join(', ') : 'Все аппараты';
+
+  return (
+    <div style={{ ...S.row, flexDirection: 'column', alignItems: 'stretch', gap: 0, padding: 0 }}>
+      {/* ── Header ── */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', cursor: 'pointer' }}
+        onClick={() => setOpen(o => !o)}>
+        <span style={{ width: 14, height: 14, borderRadius: '50%', background: color, flexShrink: 0, display: 'inline-block', border: '1px solid var(--border)' }} />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontWeight: 600, fontSize: 14, color: 'var(--text)', opacity: isActive ? 1 : 0.5 }}>{name || '—'}</div>
+          <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {fireText}
+          </div>
+        </div>
+        {!isNew && (
+          <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer', flexShrink: 0 }} onClick={e => e.stopPropagation()}>
+            <input type="checkbox" checked={isActive} onChange={e => toggleActive(e.target.checked)} />
+            {isActive ? 'Вкл' : 'Выкл'}
+          </label>
+        )}
+        <span style={{ fontSize: 11, color: 'var(--text-3)', flexShrink: 0 }}>{open ? '▲' : '▼'}</span>
+      </div>
+      {/* ── Expanded ── */}
+      {open && (
+        <div style={{ padding: '0 12px 14px', borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+            <div style={{ flex: 3, minWidth: 160 }}>
+              <label style={S.label}>Название</label>
+              <input style={S.inp} value={name} onChange={e => setName(e.target.value)} placeholder="Название метки" />
+            </div>
+            <div style={{ minWidth: 60 }}>
+              <label style={S.label}>Цвет <Tip id="settings.service.labels.color" /></label>
+              <input type="color" value={color} onChange={e => setColor(e.target.value)} style={{ width: 44, height: 38, padding: 2, border: '1.5px solid var(--input-border)', borderRadius: 8, cursor: 'pointer' }} />
+            </div>
+          </div>
+          <div style={{ background: 'var(--soft,var(--surface-2))', borderRadius: 8, padding: '8px 10px', fontSize: 12, color: 'var(--text-2)' }}>
+            <div><b>Когда появляется:</b> {fireText}</div>
+            <div style={{ marginTop: 4 }}><b>Когда исчезает:</b> {disappearText}</div>
+            <div style={{ marginTop: 4 }}><b>Для каких аппаратов:</b> {devLabel}</div>
+          </div>
+          <div>
+            <label style={S.label}>Для каких аппаратов (пусто — для всех)</label>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {deviceTypes.map(dt => (
+                <label key={dt.code} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 13, minHeight: 44, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={selTypes.includes(dt.code)} onChange={() => toggleType(dt.code)} />
+                  {dt.name}
+                </label>
+              ))}
+            </div>
+          </div>
+          <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px' }}>
+            <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 10 }}>Параметры правила</div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ flex: 1, minWidth: 80 }}>
+                <label style={S.label}>Горит каждые … дней</label>
+                <input style={S.inp} type="number" min="0" step="1" placeholder="—" value={byDays} onChange={e => setByDays(e.target.value)} />
+              </div>
+              <div style={{ flex: 1, minWidth: 80 }}>
+                <label style={S.label}>или после … сеансов</label>
+                <input style={S.inp} type="number" min="1" step="1" placeholder="—" value={bySessions} onChange={e => setBySessions(e.target.value)} />
+              </div>
+              <div style={{ flex: 1, minWidth: 80 }}>
+                <label style={S.label}>Закрыть запись через … часов</label>
+                <input style={S.inp} type="number" min="0" step="1" value={blockHours} onChange={e => setBlockHours(e.target.value)} />
+              </div>
+              <div style={{ flex: 1, minWidth: 60 }}>
+                <label style={S.label}>Порядок</label>
+                <input style={S.inp} type="number" value={sort} onChange={e => setSort(e.target.value)} />
+              </div>
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 8, fontStyle: 'italic' }}>
+              Для проверки поставьте 0 дней и 0 часов: метка загорится и закроет аппарат сразу. После проверки верните свои значения.
+            </div>
+            <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
+              <button style={{ ...S.saveBtn, minHeight: 44 }} onClick={save} disabled={saving}>
+                {saving ? 'Сохранение…' : 'Сохранить'}
+              </button>
+              {isNew && <button style={{ ...S.cancelBtn, minHeight: 44 }} onClick={onSaved}>Отмена</button>}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function DeviceLabelTypesSection() {
   const [types, setTypes] = useState<LabelType[]>([]);
   const [deviceTypes, setDeviceTypes] = useState<{ code: string; name: string }[]>([]);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
-  const [editing, setEditing] = useState<LabelType | null | 'new'>(null);
-
-  const SQL188_MSG = 'Выполните SQL-188 для активации этой функции.';
+  const [newDraft, setNewDraft] = useState<DraftLT | null>(null);
+  const [evaluating, setEvaluating] = useState(false);
+  const [evalResult, setEvalResult] = useState<{ burning: number; blocked: number; tasks_created: number } | null>(null);
 
   async function load() {
     setLoading(true);
@@ -338,137 +506,52 @@ function DeviceLabelTypesSection() {
   }
   useEffect(() => { load(); }, []);
 
-  async function save(form: Partial<LabelType> & { id?: string }) {
-    const method = form.id ? 'PATCH' : 'POST';
-    const url = form.id ? `/kviz/api/service/label-types/${form.id}` : '/kviz/api/service/label-types';
-    const r = await fetch(url, { method, credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
-    const j = await r.json();
-    if (!r.ok) { toast.error(j.error || 'Ошибка сохранения'); return; }
-    toast.success('Сохранено');
-    setEditing(null);
-    load();
+  async function runEvaluate() {
+    setEvaluating(true); setEvalResult(null);
+    try {
+      const r = await fetch('/kviz/api/service/evaluate', { method: 'POST', credentials: 'include' });
+      const j = await r.json();
+      if (!r.ok) { toast.error(j.error || 'Ошибка'); }
+      else { setEvalResult({ burning: j.burning, blocked: j.blocked, tasks_created: j.tasks_created }); }
+    } catch { toast.error('Ошибка'); }
+    setEvaluating(false);
   }
 
   return (
-    <div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-        <h3 style={{ margin: 0 }}>Метки обслуживания</h3>
+    <div style={S.section}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+        <span style={S.subTitle}>Метки обслуживания</span>
         <Tip id="settings.service.labels" />
-        <button onClick={() => setEditing('new')} style={{ marginLeft: 'auto' }}>+ Добавить</button>
+        <button style={{ ...S.addBtn, marginLeft: 'auto' }} onClick={() => setNewDraft({ isNew: true, is_active: true, device_types: [], by_days: null, by_sessions: null, block_after_hours: 24, sort: types.length })}>
+          + Добавить метку
+        </button>
       </div>
-      {err && <div style={{ color: 'var(--danger)', marginBottom: 8 }}>{err}</div>}
+      <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 12 }}>
+        Загораются на аппарате по правилам, снимаются кнопкой «Выполнено».
+      </div>
+      {err && <div style={S.errBox}>{err}</div>}
       {loading && <div>Загрузка…</div>}
-      {!loading && !err && types.length === 0 && <div style={{ color: 'var(--muted)' }}>Меток нет</div>}
-      {types.map(lt => (
-        <div key={lt.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderBottom: '1px solid var(--border)' }}>
-          <span style={{ width: 12, height: 12, borderRadius: '50%', background: lt.color, flexShrink: 0, display: 'inline-block' }} />
-          <span style={{ flex: 1, opacity: lt.is_active ? 1 : 0.5 }}>{lt.name}</span>
-          <span style={{ color: 'var(--muted)', fontSize: 12 }}>
-            {lt.by_days ? `${lt.by_days} дн` : ''}{lt.by_days && lt.by_sessions ? ' / ' : ''}{lt.by_sessions ? `${lt.by_sessions} сес` : ''}
+      {!loading && !err && (
+        <div style={S.list}>
+          {types.length === 0 && !newDraft && <div style={S.empty}>Меток нет</div>}
+          {types.map(lt => (
+            <LabelTypeRow key={lt.id} lt={lt} deviceTypes={deviceTypes} onSaved={load} />
+          ))}
+          {newDraft && (
+            <LabelTypeRow lt={newDraft} deviceTypes={deviceTypes} onSaved={() => { setNewDraft(null); load(); }} />
+          )}
+        </div>
+      )}
+      <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <button style={{ ...S.editBtn, minHeight: 44 }} onClick={runEvaluate} disabled={evaluating}>
+          {evaluating ? 'Проверка…' : '⟳ Проверить сейчас'}
+        </button>
+        {evalResult && (
+          <span style={{ fontSize: 13, color: 'var(--text-2)' }}>
+            горит: {evalResult.burning}, закрыто аппаратов: {evalResult.blocked}, задач создано: {evalResult.tasks_created}
           </span>
-          <button onClick={() => setEditing(lt)} style={{ fontSize: 12 }}>Изменить</button>
-        </div>
-      ))}
-
-      {editing && editing !== 'new' && (
-        <LabelTypeModal lt={editing} deviceTypes={deviceTypes} onSave={save} onClose={() => setEditing(null)} />
-      )}
-      {editing === 'new' && (
-        <LabelTypeModal lt={null} deviceTypes={deviceTypes} onSave={save} onClose={() => setEditing(null)} />
-      )}
-    </div>
-  );
-}
-
-function LabelTypeModal({ lt, deviceTypes, onSave, onClose }: {
-  lt: LabelType | null;
-  deviceTypes: { code: string; name: string }[];
-  onSave: (f: Partial<LabelType> & { id?: string }) => void;
-  onClose: () => void;
-}) {
-  const [name, setName] = useState(lt?.name ?? '');
-  const [code, setCode] = useState(lt?.code ?? '');
-  const [color, setColor] = useState(lt?.color ?? '#02BDB6');
-  const [byDays, setByDays] = useState(lt?.by_days != null ? String(lt.by_days) : '');
-  const [bySessions, setBySessions] = useState(lt?.by_sessions != null ? String(lt.by_sessions) : '');
-  const [blockAfterHours, setBlockAfterHours] = useState(String(lt?.block_after_hours ?? 24));
-  const [selTypes, setSelTypes] = useState<string[]>(lt?.device_types ?? []);
-  const [sort, setSort] = useState(String(lt?.sort ?? 0));
-  const [isActive, setIsActive] = useState(lt?.is_active ?? true);
-
-  function toggleType(code: string) {
-    setSelTypes(prev => prev.includes(code) ? prev.filter(c => c !== code) : [...prev, code]);
-  }
-
-  function submit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!name.trim()) { toast.error('Укажите название'); return; }
-    if (!lt && !code.trim()) { toast.error('Укажите код'); return; }
-    onSave({
-      id: lt?.id,
-      name: name.trim(),
-      code: code.trim(),
-      color,
-      by_days: byDays !== '' ? Number(byDays) : null,
-      by_sessions: bySessions !== '' ? Number(bySessions) : null,
-      block_after_hours: Number(blockAfterHours) || 24,
-      device_types: selTypes,
-      sort: Number(sort) || 0,
-      is_active: isActive,
-    });
-  }
-
-  return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.4)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <form onSubmit={submit} style={{ background: 'var(--surface)', borderRadius: 12, padding: 24, width: 360, maxWidth: '95vw', display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <h3 style={{ margin: 0 }}>{lt ? 'Редактировать метку' : 'Новая метка'}</h3>
-        {!lt && <input placeholder="Код (латиница, без пробелов)" value={code} onChange={e => setCode(e.target.value)} required />}
-        <input placeholder="Название" value={name} onChange={e => setName(e.target.value)} required />
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <label>Цвет</label>
-          <input type="color" value={color} onChange={e => setColor(e.target.value)} style={{ width: 40, height: 32 }} />
-          <Tip id="settings.service.labels.color" />
-        </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 4 }}>Дней</div>
-            <input type="number" min="0" placeholder="—" value={byDays} onChange={e => setByDays(e.target.value)} />
-          </div>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 4 }}>Сессий</div>
-            <input type="number" min="0" placeholder="—" value={bySessions} onChange={e => setBySessions(e.target.value)} />
-          </div>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 4 }}>Блок через ч</div>
-            <input type="number" min="0" value={blockAfterHours} onChange={e => setBlockAfterHours(e.target.value)} />
-          </div>
-        </div>
-        <div>
-          <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 4 }}>Типы аппаратов (пусто = все)</div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {deviceTypes.map(dt => (
-              <label key={dt.code} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 13 }}>
-                <input type="checkbox" checked={selTypes.includes(dt.code)} onChange={() => toggleType(dt.code)} />
-                {dt.name}
-              </label>
-            ))}
-          </div>
-        </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 4 }}>Сортировка</div>
-            <input type="number" value={sort} onChange={e => setSort(e.target.value)} />
-          </div>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1 }}>
-            <input type="checkbox" checked={isActive} onChange={e => setIsActive(e.target.checked)} />
-            Активна
-          </label>
-        </div>
-        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-          <button type="button" onClick={onClose}>Отмена</button>
-          <button type="submit">Сохранить</button>
-        </div>
-      </form>
+        )}
+      </div>
     </div>
   );
 }
