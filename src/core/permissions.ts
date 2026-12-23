@@ -233,6 +233,7 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'settings.docs_templates', label: 'Шаблоны документов', kind: 'row' },
       { key: 'staff.print_acts',        label: 'Печать актов сотрудника', kind: 'row' },
       { key: 'settings.important',      label: 'Важное (что видит отдел)', kind: 'row' },
+      { key: 'settings.sounds',         label: 'Звуки по отделам',         kind: 'row' },
       { key: 'staff.profile_view',      label: 'Видеть профили коллег',   kind: 'row' },
       { key: 'staff.profile_admin',     label: 'Изменять должность и город', kind: 'row' },
     ],
@@ -769,6 +770,8 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'staff.print_acts':            { label: 'Печать актов сотрудника', block: 'settings', actions: { view: 'Видеть', print: 'Печать' } },
   'staff.profile_view':          { label: 'Видеть профили коллег',   block: 'settings', actions: { view: 'Видеть профиль коллеги' } },
   'staff.profile_admin':         { label: 'Изменять должность и город', block: 'settings', actions: { edit: 'Изменить должность, город, дату приёма' } },
+  'settings.important':          { label: 'Важное (что видит отдел)', block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
+  'settings.sounds':             { label: 'Звуки по отделам',         block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
   // ── Система ───────────────────────────────────────────────────────────────
   'infra.monitoring': { label: 'Мониторинг',               block: 'system', actions: { view: 'Видеть экран мониторинга' } },
   // ── Остальное ─────────────────────────────────────────────────────────────

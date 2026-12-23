@@ -1,6 +1,6 @@
 import { EventEmitter } from 'events';
 
-export interface LiveEvent { topic: string; id?: string; action?: string; by?: string; date?: string; }
+export interface LiveEvent { topic: string; id?: string; action?: string; by?: string; date?: string; sound?: string; users?: string[]; }
 
 const bus = new EventEmitter();
 bus.setMaxListeners(300);

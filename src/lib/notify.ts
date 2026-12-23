@@ -31,4 +31,5 @@ export async function notify(userIds: string[], opts: NotifyOpts): Promise<void>
     await supabase.from('app_notifications').insert(rows);
   }
   emitLive({ topic: 'notify' });
+  for (const uid of userIds) emitLive({ topic: 'sound', sound: 'notify', users: [uid] });
 }

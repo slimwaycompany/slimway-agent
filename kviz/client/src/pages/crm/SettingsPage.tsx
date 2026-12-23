@@ -5377,23 +5377,37 @@ const SOUND_EVENTS = [
   { key: 'shift_start',    label: 'Начало смены' },
   { key: 'message',        label: 'Новое сообщение в чате' },
   { key: 'feed',           label: 'Новая публикация в ленте' },
+  { key: 'notify',         label: 'Уведомление' },
   { key: 'summary_open',   label: 'Открытие сводки' },
 ];
 
+const MELODY_LABELS: Record<string, string> = {
+  rise: 'Подъём', double: 'Двойной', alert: 'Тревога', knock: 'Стук',
+  chord: 'Аккорд', ping: 'Пинг', splash: 'Всплеск', calm: 'Тихий',
+  bell: 'Колокол', marimba: 'Маримба', gong: 'Гонг', pip: 'Пип', chime: 'Перезвон', fanfare: 'Фанфара',
+};
+const ALL_MELODIES = ['rise','double','alert','knock','chord','ping','splash','calm','bell','marimba','gong','pip','chime','fanfare'];
+
+type SoundEventPrefs = { on?: boolean; sound?: string | null; volume?: number | null };
+type SoundPrefs = { enabled?: boolean; volume?: number; events?: Record<string, SoundEventPrefs> };
+
 function SoundsSection() {
-  const [prefs, setPrefs] = useState<Record<string, boolean>>({});
+  const [prefs, setPrefs] = useState<SoundPrefs>({ enabled: false, volume: 70, events: {} });
+  const [policy, setPolicy] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     fetch('/kviz/api/me/prefs/sounds', { credentials: 'include' })
       .then(r => r.ok ? r.json() : {})
-      .then(d => setPrefs(d as Record<string, boolean>))
+      .then(d => {
+        const data = d as { effective?: SoundPrefs; policy?: Record<string, unknown> };
+        setPrefs(data.effective || (d as SoundPrefs));
+        setPolicy(data.policy || null);
+      })
       .catch(() => {});
   }, []);
 
-  async function toggle(key: string, val: boolean) {
-    const prev = { ...prefs };
-    const updated = { ...prefs, [key]: val };
+  async function save(updated: SoundPrefs) {
     setPrefs(updated);
     setBusy(true);
     try {
@@ -5405,34 +5419,214 @@ function SoundsSection() {
       if (!r.ok) {
         const data = await r.json().catch(() => ({}));
         toast.error((data as Record<string,string>).error || 'Ошибка сохранения');
-        setPrefs(prev);
+      } else {
+        const resp = await r.json().catch(() => ({})) as { effective?: SoundPrefs };
+        if (resp.effective) setPrefs(resp.effective);
+        if ((window as unknown as Record<string,unknown>).ui) {
+          ((window as unknown as Record<string, { updateSoundPrefs?: (p: unknown) => void }>).ui).updateSoundPrefs?.(resp.effective);
+        }
       }
-    } catch { toast.error('Ошибка сохранения'); setPrefs(prev); }
+    } catch { toast.error('Ошибка сохранения'); }
     finally { setBusy(false); }
   }
 
+  function setEvent(key: string, patch: Partial<SoundEventPrefs>) {
+    const events = { ...(prefs.events || {}) };
+    events[key] = { ...(events[key] || {}), ...patch };
+    save({ ...prefs, events });
+  }
+
+  function resetDefaults() {
+    save({ enabled: prefs.enabled, volume: 70, events: {} });
+  }
+
+  const defSounds: Record<string,string> = (typeof window !== 'undefined' && (window as unknown as Record<string, Record<string,string>>).ui?.DEFAULT_SOUNDS) || {
+    new_lead:'rise', touch_due:'double', task_due:'alert', booking_missed:'knock',
+    shift_start:'chord', message:'ping', feed:'splash', notify:'ping', summary_open:'calm',
+  };
+
+  function testEv(key: string) {
+    const ev = prefs.events?.[key] || {};
+    const sound = ev.sound || defSounds[key] || 'ping';
+    const vol = typeof ev.volume === 'number' ? ev.volume : (prefs.volume ?? 70);
+    const ui = (window as unknown as Record<string, { testSound?: (a: string, b: string, c: number) => void }>).ui;
+    ui?.testSound?.(key, sound, vol);
+  }
+
+  const lockedEvents: string[] = Array.isArray((policy as Record<string,unknown> | null)?.locked_events)
+    ? ((policy as Record<string,string[]>).locked_events) : [];
+  const policyEnabled = !!(policy as Record<string,unknown> | null)?.lock_enabled;
+
   const enabled = !!prefs.enabled;
+  const masterVol = prefs.volume ?? 70;
+
+  const rowStyle: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderBottom: '1px solid var(--border)' };
+  const selStyle: React.CSSProperties = { fontSize: 12, padding: '3px 6px', border: '1px solid var(--border)', borderRadius: 6, background: 'var(--input-bg,var(--surface))', color: 'var(--text)', fontFamily: 'inherit', cursor: 'pointer' };
+  const btnStyle: React.CSSProperties = { fontSize: 11, padding: '3px 8px', border: '1px solid var(--border)', borderRadius: 6, background: 'none', color: 'var(--text-2)', cursor: 'pointer', fontFamily: 'inherit', flexShrink: 0 };
+
   return (
     <div style={S.section}>
       <div style={S.subheader}><div style={S.subTitle}>Звуки</div></div>
-      <p style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 20 }}>Звуки генерируются браузером — файлы не загружаются.</p>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 360 }}>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', userSelect: 'none' as const }}>
-          <input type="checkbox" checked={enabled} onChange={e => toggle('enabled', e.target.checked)} disabled={busy}
+      <p style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 4 }}>Звуки генерируются браузером — файлы не загружаются.</p>
+      <p style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 20 }}>CRM не управляет громкостью самого компьютера и колонок.</p>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 480 }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', userSelect: 'none' }}>
+          <input type="checkbox" checked={enabled} onChange={e => save({ ...prefs, enabled: e.target.checked })} disabled={busy}
             style={{ width: 16, height: 16, cursor: 'pointer', accentColor: 'var(--primary)' }} />
           <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--text)' }}>Включить звуки</span>
         </label>
-        {enabled && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingLeft: 8, borderLeft: '2px solid var(--border)' }}>
-            {SOUND_EVENTS.map(ev => (
-              <label key={ev.key} style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', userSelect: 'none' as const }}>
-                <input type="checkbox" checked={prefs[ev.key] !== false} onChange={e => toggle(ev.key, e.target.checked)} disabled={busy}
-                  style={{ width: 16, height: 16, cursor: 'pointer', accentColor: 'var(--primary)' }} />
-                <span style={{ fontSize: 13, color: 'var(--text)' }}>{ev.label}</span>
-              </label>
-            ))}
+
+        {enabled && (<>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span style={{ fontSize: 13, color: 'var(--text-2)', minWidth: 120 }}>Общая громкость</span>
+            <input type="range" min={0} max={100} value={masterVol}
+              onChange={e => save({ ...prefs, volume: Number(e.target.value) })}
+              style={{ flex: 1, accentColor: 'var(--primary)' as string }} disabled={busy} />
+            <span style={{ fontSize: 12, color: 'var(--text-2)', minWidth: 32 }}>{masterVol}%</span>
           </div>
-        )}
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 0, border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden' }}>
+            {/* header row */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 10px', background: 'var(--surface-2,var(--surface))', fontSize: 11, fontWeight: 700, color: 'var(--text-3)', borderBottom: '1px solid var(--border)' }}>
+              <span style={{ width: 20 }}></span>
+              <span style={{ flex: 1 }}>Событие</span>
+              <span style={{ width: 110 }}>Мелодия</span>
+              <span style={{ width: 90 }}>Громкость</span>
+              <span style={{ width: 68 }}></span>
+            </div>
+            {SOUND_EVENTS.map(ev => {
+              const evPrefs = prefs.events?.[ev.key] || {};
+              const isOn = evPrefs.on !== false;
+              const curSound = evPrefs.sound || '';
+              const curVol = typeof evPrefs.volume === 'number' ? evPrefs.volume : null;
+              const locked = policyEnabled && lockedEvents.includes(ev.key);
+              return (
+                <div key={ev.key} style={{ ...rowStyle, padding: '6px 10px', background: locked ? 'var(--surface-2,var(--surface))' : undefined, opacity: locked ? 0.75 : 1 }}>
+                  {locked
+                    ? <span title={`Заблокировано политикой отдела`} style={{ fontSize: 14, cursor: 'default' }}>🔒</span>
+                    : <input type="checkbox" checked={isOn} onChange={e => setEvent(ev.key, { on: e.target.checked })} disabled={busy}
+                        style={{ width: 15, height: 15, cursor: 'pointer', accentColor: 'var(--primary)', flexShrink: 0 }} />
+                  }
+                  <span style={{ flex: 1, fontSize: 13, color: 'var(--text)' }}>{ev.label}</span>
+                  <select value={curSound} onChange={e => setEvent(ev.key, { sound: e.target.value || null })}
+                    disabled={busy || locked} style={{ ...selStyle, width: 110 }}>
+                    <option value="">по умолчанию ({MELODY_LABELS[defSounds[ev.key]] || defSounds[ev.key]})</option>
+                    {ALL_MELODIES.map(m => <option key={m} value={m}>{MELODY_LABELS[m] || m}</option>)}
+                  </select>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, width: 90 }}>
+                    <input type="range" min={0} max={100} value={curVol ?? masterVol}
+                      onChange={e => setEvent(ev.key, { volume: Number(e.target.value) === masterVol ? null : Number(e.target.value) })}
+                      disabled={busy || locked} style={{ width: 60, accentColor: 'var(--primary)' as string }} />
+                    <span style={{ fontSize: 11, color: 'var(--text-3)', minWidth: 24 }}>{curVol ?? masterVol}%</span>
+                  </div>
+                  <button onClick={() => testEv(ev.key)} style={btnStyle} disabled={busy} title="Проверить звук">▶</button>
+                </div>
+              );
+            })}
+          </div>
+
+          <button onClick={resetDefaults} disabled={busy}
+            style={{ alignSelf: 'flex-start', fontSize: 13, padding: '6px 14px', border: '1px solid var(--border)', borderRadius: 8, background: 'none', cursor: 'pointer', color: 'var(--text-2)', fontFamily: 'inherit' }}>
+            Вернуть по умолчанию
+          </button>
+        </>)}
+      </div>
+    </div>
+  );
+}
+
+// ── SoundsPolicySection ────────────────────────────────────────────────────────
+
+function SoundsPolicySection() {
+  const canEdit = usePerm('settings.sounds', 'edit');
+  const [policy, setPolicy] = useState<Record<string, unknown>>({});
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    fetch('/kviz/api/settings/sounds/policy', { credentials: 'include' })
+      .then(r => r.ok ? r.json() : {})
+      .then(d => setPolicy((d as Record<string, unknown>) || {}))
+      .catch(() => {});
+  }, []);
+
+  async function save(updated: Record<string, unknown>) {
+    setPolicy(updated);
+    setBusy(true);
+    try {
+      const r = await fetch('/kviz/api/settings/sounds/policy', {
+        method: 'PUT', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updated),
+      });
+      if (!r.ok) {
+        const data = await r.json().catch(() => ({}));
+        toast.error((data as Record<string,string>).error || 'Ошибка сохранения');
+      } else {
+        toast.success('Сохранено');
+      }
+    } catch { toast.error('Ошибка сохранения'); }
+    finally { setBusy(false); }
+  }
+
+  const lockEnabled = !!policy.lock_enabled;
+  const minVolume = typeof policy.min_volume === 'number' ? policy.min_volume : 0;
+  const lockedEvents: string[] = Array.isArray(policy.locked_events) ? (policy.locked_events as string[]) : [];
+
+  const LOCKABLE = SOUND_EVENTS.filter(e => !['summary_open'].includes(e.key));
+
+  if (!canEdit) {
+    return (
+      <div style={S.section}>
+        <div style={S.subheader}><div style={S.subTitle}>Звуки по отделам</div></div>
+        <p style={{ fontSize: 13, color: 'var(--text-3)' }}>Нет прав на редактирование.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div style={S.section}>
+      <div style={S.subheader}><div style={S.subTitle}>Звуки по отделам</div></div>
+      <p style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 20 }}>
+        Настройте ограничения для всех сотрудников. На Разработчика запреты не действуют.
+      </p>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 420 }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', userSelect: 'none' }}>
+          <input type="checkbox" checked={lockEnabled} disabled={busy}
+            onChange={e => save({ ...policy, lock_enabled: e.target.checked })}
+            style={{ width: 16, height: 16, accentColor: 'var(--primary)', cursor: 'pointer' }} />
+          <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--text)' }}>Включить политику звуков</span>
+        </label>
+        {lockEnabled && (<>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span style={{ fontSize: 13, color: 'var(--text-2)', minWidth: 160 }}>Минимальная громкость</span>
+            <input type="range" min={0} max={100} value={minVolume} disabled={busy}
+              onChange={e => save({ ...policy, min_volume: Number(e.target.value) })}
+              style={{ flex: 1, accentColor: 'var(--primary)' as string }} />
+            <span style={{ fontSize: 12, color: 'var(--text-2)', minWidth: 32 }}>{minVolume}%</span>
+          </div>
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)', marginBottom: 8 }}>Заблокированные события</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {LOCKABLE.map(ev => {
+                const checked = lockedEvents.includes(ev.key);
+                return (
+                  <label key={ev.key} style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', userSelect: 'none' }}>
+                    <input type="checkbox" checked={checked} disabled={busy}
+                      onChange={e => {
+                        const next = e.target.checked
+                          ? [...lockedEvents, ev.key]
+                          : lockedEvents.filter(k => k !== ev.key);
+                        save({ ...policy, locked_events: next });
+                      }}
+                      style={{ width: 15, height: 15, accentColor: 'var(--primary)', cursor: 'pointer' }} />
+                    <span style={{ fontSize: 13, color: 'var(--text)' }}>{ev.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        </>)}
       </div>
     </div>
   );
@@ -5441,14 +5635,17 @@ function SoundsSection() {
 // ── SummaryPrefsSection ───────────────────────────────────────────────────────
 
 const ALL_SUMMARY_BLOCKS: { code: string; label: string }[] = [
-  { code: 'my_bookings',    label: 'Расписание на сегодня' },
-  { code: 'my_tasks',       label: 'Мои задачи' },
-  { code: 'next_shift',     label: 'Следующая смена' },
-  { code: 'my_sales_shift', label: 'Мои продажи сегодня' },
-  { code: 'branch_plan',    label: 'Продажи филиала' },
-  { code: 'new_leads',      label: 'Новые заявки' },
-  { code: 'birthdays',      label: 'Дни рождения' },
-  { code: 'plans_ending',   label: 'Абонементы заканчиваются' },
+  { code: 'my_bookings',       label: 'Расписание на сегодня' },
+  { code: 'my_tasks',          label: 'Мои задачи' },
+  { code: 'next_shift',        label: 'Следующая смена' },
+  { code: 'my_sales_shift',    label: 'Мои продажи сегодня' },
+  { code: 'branch_plan',       label: 'Продажи филиала' },
+  { code: 'new_leads',         label: 'Новые заявки' },
+  { code: 'birthdays',         label: 'Дни рождения' },
+  { code: 'plans_ending',      label: 'Абонементы заканчиваются' },
+  { code: 'cash_not_closed',   label: 'Касса не закрыта' },
+  { code: 'shift_not_accepted',label: 'Смена не принята' },
+  { code: 'cash_diff',         label: 'Расхождение кассы' },
 ];
 const DEFAULT_BLOCKS = ['my_bookings', 'my_tasks', 'next_shift'];
 
@@ -6813,8 +7010,9 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
     { id: 'scriptolog',    label: 'Скриптолог',           Icon: MessageSquare, permKey: 'settings.scriptolog' },
   ]},
   { id: 'automate', label: 'Автоматизация', sections: [
-    { id: 'automation', label: 'Правила воронок', Icon: Cpu, permKey: 'settings.automation' },
-    { id: 'important', label: 'Важное по отделам', Icon: Bell, permKey: 'settings.important', tip: 'Настройте, какие типы событий отображаются в панели «Важное» для каждого отдела.' },
+    { id: 'automation',    label: 'Правила воронок',       Icon: Cpu,     permKey: 'settings.automation' },
+    { id: 'important',     label: 'Важное по отделам',     Icon: Bell,    permKey: 'settings.important', tip: 'Настройте, какие типы событий отображаются в панели «Важное» для каждого отдела.' },
+    { id: 'sounds-policy', label: 'Звуки по отделам',      Icon: Volume2, permKey: 'settings.sounds', tip: 'Минимальная громкость и список событий, которые нельзя отключить.' },
   ]},
   { id: 'team',   label: 'Команда',       sections: [
     { id: 'staff',            label: 'Сотрудники',           Icon: Users,         permKey: 'settings.staff' },
@@ -8112,6 +8310,7 @@ export default function SettingsPage() {
         {section === 'security'         && <SecuritySection />}
         {section === 'docs'             && <DocumentsSection />}
         {section === 'important'        && <ImportantSection />}
+        {section === 'sounds-policy'    && <SoundsPolicySection />}
         {section === 'monitoring'       && <MonitorSection />}
       </div>
     </div>

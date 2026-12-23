@@ -27,6 +27,10 @@
 
 ## Сделано
 
+### 23.12.2026 · task 183 · Блоки cash_not_closed / cash_diff в сводке
+
+**`src/http/kviz.ts`:** `GET /kviz/api/summary` добавил блоки `cash_not_closed` (смены без Z-отчёта >1 ч по расписанию), `cash_diff` (расхождение Z-отчёта и смены) через `getBranchControl(branchIds, now)`. `cash_diff.amount` отдаётся только при праве `kassa.closings` (иначе поле скрыто). `renderSummary` в `public/shell-app.js` отображает оба блока.
+
 ### 21.12.2026 · ТЗ 175 · Сейф, статьи РКО/ПКО, промокод без ограничений, атомарное проведение
 
 **`src/core/permissions.ts`:** добавлен `kassa.safe` в PERM_CATALOG и ACCESS_CATALOG; добавлен в пресеты `branch_manager`, `fin_director`, `senior_accountant`. Переименована метка `settings.expense_items` → «Статьи РКО и ПКО».

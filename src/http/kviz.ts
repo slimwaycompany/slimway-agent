@@ -34,6 +34,7 @@ import { buildSearchRouter } from './search';
 import { buildMonitorRouter } from './monitor';
 import { almatyNow } from '../core/almatyNow';
 import { getActiveBranchId, getAllowedBranches, FIRST_BRANCH_ID, checkSql176 } from '../core/branch';
+import { getBranchControl } from '../core/branchControl';
 import { checkSql167Available, invalidateUserCache } from './auth';
 
 const CLIENT_DIST = path.resolve(process.cwd(), 'kviz', 'client', 'dist');
@@ -63,7 +64,7 @@ function shareRateOk(ip: string): boolean {
 
 // sseCounts replaced by src/core/presence
 
-let _weatherCache: { ts: number; data: { icon: string; temp: number; description: string } | null } | null = null;
+const _weatherCache = new Map<string, { ts: number; data: { icon: string; temp: number; description: string; city?: string } | null; lastOk?: { ts: number; data: { icon: string; temp: number; description: string; city?: string } } }>();
 
 function weatherCodeToIcon(code: number): { icon: string; description: string } {
   if (code === 0)   return { icon: '☀️',  description: 'Ясно' };
@@ -77,39 +78,69 @@ function weatherCodeToIcon(code: number): { icon: string; description: string } 
   return { icon: '⛈️', description: 'Гроза' };
 }
 
-async function fetchWeather(): Promise<{ icon: string; temp: number; description: string } | null> {
+async function fetchWeather(branchId: string): Promise<{ icon: string; temp: number; description: string; city?: string; stale?: boolean } | null> {
   const now = Date.now();
-  if (_weatherCache) {
-    const ttl = _weatherCache.data ? 30 * 60_000 : 2 * 60_000;
-    if (now - _weatherCache.ts < ttl) return _weatherCache.data;
+  const cached = _weatherCache.get(branchId);
+  if (cached) {
+    const ttl = cached.data ? 30 * 60_000 : 2 * 60_000;
+    if (now - cached.ts < ttl) {
+      if (cached.data) return cached.data;
+      // null cached (error) but we have a recent successful one
+      if (cached.lastOk && now - cached.lastOk.ts < 3 * 3600_000) return { ...cached.lastOk.data, stale: true };
+      return null;
+    }
   }
   try {
     const { data: branch } = await supabase.from('crm_branches')
-      .select('lat, lon').eq('id', '00000000-0000-0000-0000-000000000001').maybeSingle();
+      .select('lat, lon, city').eq('id', branchId).maybeSingle();
     const lat = (branch as Record<string, unknown> | null)?.lat as number | null;
     const lon = (branch as Record<string, unknown> | null)?.lon as number | null;
+    const city = (branch as Record<string, unknown> | null)?.city as string | null;
     if (!lat || !lon) {
-      console.warn('[weather] нет координат филиала');
-      _weatherCache = { ts: now, data: null }; return null;
+      console.warn('[weather] нет координат филиала', branchId);
+      _weatherCache.set(branchId, { ts: now, data: null, lastOk: cached?.lastOk });
+      return null;
     }
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weathercode&timezone=Asia%2FYekaterinburg`;
-    const _fetch = (globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<{ ok: boolean; json(): Promise<unknown> }>);
+    const _fetch = (globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>);
     const resp = await _fetch(url, { signal: AbortSignal.timeout(5000) });
     if (!resp.ok) {
-      console.warn('[weather] сервис вернул', resp.ok);
-      _weatherCache = { ts: now, data: null }; return null;
+      console.warn('[weather] сервис вернул', resp.status);
+      _weatherCache.set(branchId, { ts: now, data: null, lastOk: cached?.lastOk });
+      if (cached?.lastOk && now - cached.lastOk.ts < 3 * 3600_000) return { ...cached.lastOk.data, stale: true };
+      return null;
     }
     const json = await resp.json() as Record<string, unknown>;
     const current = json.current as Record<string, unknown>;
     const temp = Math.round(current.temperature_2m as number);
     const { icon, description } = weatherCodeToIcon(current.weathercode as number);
-    _weatherCache = { ts: now, data: { icon, temp, description } };
-    return _weatherCache.data;
+    const result = { icon, temp, description, ...(city ? { city } : {}) };
+    _weatherCache.set(branchId, { ts: now, data: result, lastOk: { ts: now, data: result } });
+    return result;
   } catch (e) {
     console.warn('[weather] ошибка запроса:', e);
-    _weatherCache = { ts: now, data: null };
+    _weatherCache.set(branchId, { ts: now, data: null, lastOk: cached?.lastOk });
+    if (cached?.lastOk && now - cached.lastOk.ts < 3 * 3600_000) return { ...cached.lastOk.data, stale: true };
     return null;
   }
+}
+
+async function geocodeBranch(branchId: string): Promise<{ lat: number; lon: number } | null> {
+  const { data: branch } = await supabase.from('crm_branches').select('city').eq('id', branchId).maybeSingle();
+  const city = (branch as Record<string, unknown> | null)?.city as string | null;
+  if (!city) return null;
+  try {
+    const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=ru&format=json`;
+    const _fetch = (globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<{ ok: boolean; json(): Promise<unknown> }>);
+    const resp = await _fetch(url, { signal: AbortSignal.timeout(5000) });
+    if (!resp.ok) return null;
+    const json = await resp.json() as { results?: Array<{ latitude: number; longitude: number }> };
+    const r = json.results?.[0];
+    if (!r) return null;
+    await supabase.from('crm_branches').update({ lat: r.latitude, lon: r.longitude }).eq('id', branchId);
+    _weatherCache.delete(branchId); // invalidate
+    return { lat: r.latitude, lon: r.longitude };
+  } catch { return null; }
 }
 
 function getGreeting(): string {
@@ -214,7 +245,7 @@ function buildRouter(): Router {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const branchId = getActiveBranchId(session);
-    const tz = new Date(Date.now() + 5 * 3600_000);
+    const tz = almatyNow();
     const p2 = (n: number) => String(n).padStart(2, '0');
     const today = `${tz.getUTCFullYear()}-${p2(tz.getUTCMonth() + 1)}-${p2(tz.getUTCDate())}`;
     const hasChats = session.role === 'admin' || can(session, 'chats.main', 'view');
@@ -234,13 +265,26 @@ function buildRouter(): Router {
         : Promise.resolve({ count: 0 }),
       supabase.from('app_notifications').select('id', { count: 'exact', head: true }).eq('user_id', session.id).is('read_at', null),
     ]);
-    const { data: swRow } = await supabase.from('crm_settings').select('value').eq('branch_id', FIRST_BRANCH_ID).eq('key', 'ui.sw_enabled').maybeSingle();
-    const sw_enabled = (swRow as null | { value: unknown })?.value !== 'false';
+    const [swRowRes, branchCtrlRes] = await Promise.all([
+      supabase.from('crm_settings').select('value').eq('branch_id', FIRST_BRANCH_ID).eq('key', 'ui.sw_enabled').maybeSingle(),
+      (session.role === 'admin' || can(session, 'kassa.closings') || can(session, 'bp.z_report_approve') || can(session, 'bp.shift_accept') || can(session, 'bp.shift_accept_approve'))
+        ? (async () => {
+            try {
+              const allowed = getAllowedBranches(session);
+              const bids = allowed === 'all' ? [branchId] : (allowed as string[]);
+              const ctrl = await getBranchControl(bids, tz);
+              return ctrl.cash_not_closed.length + ctrl.shift_not_accepted.filter(s => s.kind === 'today').length + ctrl.cash_diff.length;
+            } catch { return 0; }
+          })()
+        : Promise.resolve(0),
+    ]);
+    const sw_enabled = (swRowRes.data as null | { value: unknown })?.value !== 'false';
     res.json({
-      chats:         (chatsRes.count ?? 0),
-      refunds:       (refundsRes.count ?? 0),
-      tasks:         (tasksRes.count ?? 0),
-      notifications: (notifRes.count ?? 0),
+      chats:          (chatsRes.count ?? 0),
+      refunds:        (refundsRes.count ?? 0),
+      tasks:          (tasksRes.count ?? 0),
+      notifications:  (notifRes.count ?? 0),
+      summary_alerts: branchCtrlRes,
       sw_enabled,
     });
   });
@@ -401,23 +445,117 @@ function buildRouter(): Router {
     return 'OTHER';
   }
 
-  // Personal sounds prefs
+  // ── Sounds policy helpers ────────────────────────────────────────────────────
+
+  async function getSoundsPolicy(userId: string): Promise<Record<string, unknown> | null> {
+    // Load user's departments
+    const { data: userRow } = await supabase.from('app_users').select('units:app_org_memberships(unit_id)').eq('id', userId).maybeSingle() as { data: { units?: Array<{ unit_id: string }> } | null };
+    const deptIds = (userRow?.units || []).map(u => u.unit_id);
+    if (!deptIds.length) return null;
+
+    const { data: setting } = await supabase.from('crm_settings')
+      .select('value').eq('branch_id', FIRST_BRANCH_ID).eq('key', 'sounds.policy_by_department').maybeSingle();
+    const policyByDept = (setting?.value as Record<string, Record<string, unknown>>) ?? {};
+
+    // Merge: most strict
+    let minVol: number | null = null;
+    let lockEnabled = false;
+    const lockedEvents = new Set<string>();
+    for (const deptId of deptIds) {
+      const p = policyByDept[deptId];
+      if (!p) continue;
+      if (p.lock_enabled) lockEnabled = true;
+      if (typeof p.min_volume === 'number') {
+        if (minVol === null || p.min_volume > minVol) minVol = p.min_volume;
+      }
+      if (Array.isArray(p.locked_events)) for (const ev of p.locked_events) lockedEvents.add(String(ev));
+    }
+    if (!lockEnabled && minVol === null && !lockedEvents.size) return null;
+    return { lock_enabled: lockEnabled, min_volume: minVol, locked_events: [...lockedEvents] };
+  }
+
+  function enforcePolicy(raw: Record<string, unknown>, policy: Record<string, unknown> | null): Record<string, unknown> {
+    if (!policy) return raw;
+    const result = JSON.parse(JSON.stringify(raw)) as Record<string, unknown>;
+    if (policy.lock_enabled) result.enabled = true;
+    const minVol = policy.min_volume as number | null;
+    if (typeof minVol === 'number') {
+      if (typeof result.volume !== 'number' || result.volume < minVol) result.volume = minVol;
+    }
+    const locked = Array.isArray(policy.locked_events) ? policy.locked_events as string[] : [];
+    if (!result.events || typeof result.events !== 'object') result.events = {};
+    const events = result.events as Record<string, Record<string, unknown>>;
+    for (const ev of locked) {
+      if (!events[ev]) events[ev] = {};
+      events[ev].on = true;
+      if (typeof minVol === 'number') {
+        const evVol = events[ev].volume as number | null | undefined;
+        if (evVol !== null && evVol !== undefined && evVol < minVol) events[ev].volume = minVol;
+      }
+    }
+    return result;
+  }
+
+  function migrateOldSoundsPrefs(raw: Record<string, unknown>): Record<string, unknown> {
+    if (!raw || raw.events !== undefined) return raw;
+    // Old format: { enabled: bool, new_lead: bool, ... }
+    const OLD_EVENTS = ['new_lead', 'touch_due', 'task_due', 'booking_missed', 'shift_start', 'message', 'feed', 'summary_open'];
+    const events: Record<string, Record<string, unknown>> = {};
+    for (const k of OLD_EVENTS) {
+      if (raw[k] === false) events[k] = { on: false, sound: null, volume: null };
+    }
+    return { enabled: raw.enabled !== false, volume: raw.volume ?? 70, events };
+  }
+
+  // Personal sounds prefs — returns { prefs, policy, effective }
   router.get('/kviz/api/me/prefs/sounds', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const { data, error } = await supabase.from('app_user_prefs').select('sounds').eq('user_id', session.id).maybeSingle();
-    if (error) { console.error('prefs/sounds GET', error.code, error.message); res.json({}); return; }
-    res.json((data?.sounds as Record<string, unknown>) ?? {});
+    if (error) { console.error('prefs/sounds GET', error.code, error.message); res.json({ prefs: {}, policy: null, effective: {} }); return; }
+    const rawPrefs = (data?.sounds as Record<string, unknown>) ?? {};
+    const prefs = migrateOldSoundsPrefs(rawPrefs);
+    const policy = session.role === 'developer' ? null : await getSoundsPolicy(session.id);
+    const effective = enforcePolicy(prefs, policy);
+    res.json({ prefs, policy, effective });
   });
 
   router.put('/kviz/api/me/prefs/sounds', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const body = req.body as Record<string, unknown>;
-    const sounds: Record<string, unknown> = {};
-    for (const k of ['enabled', 'new_lead', 'touch_due', 'task_due', 'booking_missed', 'shift_start', 'message', 'feed', 'summary_open'] as const) {
-      if (typeof body[k] === 'boolean') sounds[k] = body[k];
+
+    // Load existing prefs for merge-patch
+    const { data: existing } = await supabase.from('app_user_prefs').select('sounds').eq('user_id', session.id).maybeSingle();
+    const currentRaw = (existing?.sounds as Record<string, unknown>) ?? {};
+    const current = migrateOldSoundsPrefs(currentRaw);
+
+    // Merge-patch: only update sent fields
+    const merged: Record<string, unknown> = { ...current };
+    if (typeof body.enabled === 'boolean') merged.enabled = body.enabled;
+    if (typeof body.volume === 'number') merged.volume = Math.max(0, Math.min(100, Math.round(body.volume)));
+    if (body.events && typeof body.events === 'object') {
+      const VALID_EVENTS = ['new_lead', 'touch_due', 'task_due', 'booking_missed', 'shift_start', 'message', 'feed', 'summary_open', 'notify'];
+      const VALID_SOUNDS = ['rise', 'double', 'alert', 'knock', 'chord', 'ping', 'splash', 'calm', 'bell', 'marimba', 'gong', 'pip', 'chime', 'fanfare'];
+      const events = (merged.events as Record<string, Record<string, unknown>>) || {};
+      for (const [evKey, evVal] of Object.entries(body.events as Record<string, unknown>)) {
+        if (!VALID_EVENTS.includes(evKey)) continue;
+        if (!evVal || typeof evVal !== 'object') continue;
+        const ev = evVal as Record<string, unknown>;
+        const existing = events[evKey] || {};
+        const updated: Record<string, unknown> = { ...existing };
+        if (typeof ev.on === 'boolean') updated.on = ev.on;
+        if (ev.sound === null || (typeof ev.sound === 'string' && VALID_SOUNDS.includes(ev.sound))) updated.sound = ev.sound;
+        if (ev.volume === null || (typeof ev.volume === 'number')) updated.volume = ev.volume === null ? null : Math.max(0, Math.min(100, Math.round(ev.volume as number)));
+        events[evKey] = updated;
+      }
+      merged.events = events;
     }
+
+    // Enforce policy
+    const policy = session.role === 'developer' ? null : await getSoundsPolicy(session.id);
+    const sounds = enforcePolicy(merged, policy);
+
     const { error } = await supabase.from('app_user_prefs')
       .upsert({ user_id: session.id, sounds, updated_at: new Date().toISOString() }, { onConflict: 'user_id' });
     if (error) {
@@ -428,6 +566,63 @@ function buildRouter(): Router {
       });
       return;
     }
+    const effective = enforcePolicy(sounds, policy);
+    res.json({ ok: true, effective });
+  });
+
+  // Geocode branch by city name (admin or settings.branch)
+  router.post('/kviz/api/crm/branches/:id/geocode', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin' && !can(session, 'settings.branch', 'edit')) {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    const coords = await geocodeBranch(req.params.id);
+    if (!coords) { res.status(404).json({ error: 'Город не найден или не задан' }); return; }
+    res.json({ ok: true, lat: coords.lat, lon: coords.lon });
+  });
+
+  // Sounds policy by department (admin or settings.sounds)
+  router.get('/kviz/api/settings/sounds/policy', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin' && !can(session, 'settings.sounds')) {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    const [{ data: depts }, { data: setting }] = await Promise.all([
+      supabase.from('app_org_units').select('id, name').eq('kind', 'department').eq('is_archived', false).order('name'),
+      supabase.from('crm_settings').select('value').eq('branch_id', FIRST_BRANCH_ID).eq('key', 'sounds.policy_by_department').maybeSingle(),
+    ]);
+    const config = (setting?.value as Record<string, unknown>) ?? {};
+    res.json({ departments: depts || [], config });
+  });
+
+  router.put('/kviz/api/settings/sounds/policy', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin' && !can(session, 'settings.sounds', 'edit')) {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    const body = req.body as Record<string, unknown>;
+    if (!body.config || typeof body.config !== 'object') {
+      res.status(400).json({ error: 'config обязателен' }); return;
+    }
+    const VALID_EVENTS = ['new_lead', 'touch_due', 'task_due', 'booking_missed', 'shift_start', 'message', 'feed', 'summary_open', 'notify'];
+    const config: Record<string, unknown> = {};
+    for (const [deptId, v] of Object.entries(body.config as Record<string, unknown>)) {
+      if (!v || typeof v !== 'object') continue;
+      const p = v as Record<string, unknown>;
+      config[deptId] = {
+        lock_enabled: !!p.lock_enabled,
+        min_volume: typeof p.min_volume === 'number' ? Math.max(0, Math.min(100, Math.round(p.min_volume))) : 0,
+        locked_events: Array.isArray(p.locked_events) ? (p.locked_events as unknown[]).filter(e => typeof e === 'string' && VALID_EVENTS.includes(e as string)) : [],
+      };
+    }
+    const { error } = await supabase.from('crm_settings')
+      .upsert({ branch_id: FIRST_BRANCH_ID, key: 'sounds.policy_by_department', value: config }, { onConflict: 'branch_id,key' });
+    if (error) { console.error('settings/sounds/policy', error); res.status(500).json({ error: 'Ошибка сохранения' }); return; }
+    // Emit live event so clients reload effective prefs
+    emitLive({ topic: 'sound.policy' });
     res.json({ ok: true });
   });
 
@@ -451,8 +646,12 @@ function buildRouter(): Router {
     if (typeof body.auto_open === 'boolean') patch.auto_open = body.auto_open;
     if (typeof body.last_auto_date === 'string') patch.last_auto_date = body.last_auto_date;
     if (Array.isArray(body.blocks)) {
-      const KNOWN_BLOCKS = ['my_bookings','my_tasks','my_sales_shift','branch_plan','new_leads','birthdays','plans_ending','next_shift'];
-      patch.blocks = (body.blocks as unknown[]).filter(b => typeof b === 'string' && KNOWN_BLOCKS.includes(b as string));
+      const KB = ['my_bookings','my_tasks','my_sales_shift','branch_plan','new_leads','birthdays','plans_ending','next_shift','cash_not_closed','shift_not_accepted','cash_diff'];
+      patch.blocks = (body.blocks as unknown[]).filter(b => typeof b === 'string' && KB.includes(b as string));
+    }
+    if (Array.isArray(body.seen_blocks)) {
+      const KB2 = ['cash_not_closed','shift_not_accepted','cash_diff'];
+      patch.seen_blocks = (body.seen_blocks as unknown[]).filter(b => typeof b === 'string' && KB2.includes(b as string));
     }
     const { error } = await supabase.from('app_user_prefs')
       .upsert({ user_id: session.id, summary: patch, updated_at: new Date().toISOString() }, { onConflict: 'user_id' });
@@ -476,20 +675,42 @@ function buildRouter(): Router {
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
 
     const now = Date.now();
-    const cached = _summaryCache.get(session.id);
+    const branchId = getActiveBranchId(session);
+    const cacheKey = `${session.id}:${branchId}`;
+    const cached = _summaryCache.get(cacheKey);
     if (cached && now - cached.ts < 60_000) { res.json(cached.data); return; }
 
     const tz = almatyNow();
     const p2 = (n: number) => String(n).padStart(2, '0');
     const todayStr = `${tz.getUTCFullYear()}-${p2(tz.getUTCMonth() + 1)}-${p2(tz.getUTCDate())}`;
     const mmdd = `${p2(tz.getUTCMonth() + 1)}-${p2(tz.getUTCDate())}`;
-    const branchId = getActiveBranchId(session);
 
     // Load user's summary prefs to know which blocks they want
     const { data: prefsRow } = await supabase.from('app_user_prefs').select('summary').eq('user_id', session.id).maybeSingle();
     const prefs = (prefsRow?.summary as Record<string, unknown>) ?? {};
     const DEFAULT_BLOCKS = ['my_bookings', 'my_tasks', 'next_shift'];
-    const wantedBlocks: string[] = Array.isArray(prefs.blocks) ? (prefs.blocks as string[]) : DEFAULT_BLOCKS;
+    const KNOWN_BLOCKS = [...DEFAULT_BLOCKS, 'my_sales_shift', 'branch_plan', 'new_leads', 'birthdays', 'plans_ending', 'cash_not_closed', 'shift_not_accepted', 'cash_diff'];
+    const storedBlocks: string[] = Array.isArray(prefs.blocks) ? (prefs.blocks as string[]) : DEFAULT_BLOCKS;
+    const seenBlocks: string[] = Array.isArray(prefs.seen_blocks) ? (prefs.seen_blocks as string[]) : [];
+
+    // Auto-add new privileged blocks if user has the perm and hasn't dismissed them yet
+    const newPrivBlocks: string[] = [];
+    const canClosings = session.role === 'admin' || can(session, 'kassa.closings') || can(session, 'bp.z_report_approve');
+    const canShiftAccept = session.role === 'admin' || can(session, 'bp.shift_accept') || can(session, 'bp.shift_accept_approve');
+    if (canClosings && !storedBlocks.includes('cash_not_closed') && !seenBlocks.includes('cash_not_closed')) newPrivBlocks.push('cash_not_closed');
+    if (canShiftAccept && !storedBlocks.includes('shift_not_accepted') && !seenBlocks.includes('shift_not_accepted')) newPrivBlocks.push('shift_not_accepted');
+    if (canClosings && !storedBlocks.includes('cash_diff') && !seenBlocks.includes('cash_diff')) newPrivBlocks.push('cash_diff');
+
+    const wantedBlocks: string[] = [...storedBlocks, ...newPrivBlocks].filter(b => KNOWN_BLOCKS.includes(b));
+    if (newPrivBlocks.length) {
+      // Persist newly added blocks + seen_blocks update (best-effort, no await)
+      const newSeen = [...seenBlocks, ...newPrivBlocks];
+      (supabase.from('app_user_prefs').upsert({
+        user_id: session.id,
+        summary: { ...prefs, blocks: wantedBlocks, seen_blocks: newSeen },
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'user_id' }) as unknown as Promise<unknown>).catch(() => {});
+    }
 
     const blocks: Record<string, unknown> = {};
 
@@ -554,27 +775,53 @@ function buildRouter(): Router {
             blocks[code] = { count: 0 };
           }
         }
-        else if (code === 'birthdays' && can(session, 'crm.clients')) {
-          const { data } = await supabase.from('app_users')
+        else if (code === 'birthdays' && (session.role === 'admin' || can(session, 'feed.main'))) {
+          const { data, error } = await supabase.from('app_users')
             .select('id, display_name, birth_date').eq('is_active', true).is('fired_at', null);
+          if (error) { blocks[code] = { error: true }; return; }
+          // today and tomorrow
+          const tomorrowD = new Date(Date.now() + 5 * 3600_000 + 86400000);
+          const tmdd = `${p2(tomorrowD.getUTCMonth() + 1)}-${p2(tomorrowD.getUTCDate())}`;
           const items = ((data || []) as Record<string, unknown>[])
-            .filter(u => u.birth_date && String(u.birth_date).slice(5) === mmdd);
-          blocks[code] = { items: items.map(u => ({ id: u.id, name: u.display_name })) };
+            .filter(u => u.birth_date && (String(u.birth_date).slice(5) === mmdd || String(u.birth_date).slice(5) === tmdd));
+          blocks[code] = { items: items.map(u => ({ id: u.id, name: u.display_name, today: String(u.birth_date).slice(5) === mmdd })) };
         }
-        else if (code === 'plans_ending' && can(session, 'crm.clients')) {
+        else if (code === 'plans_ending' && (session.role === 'admin' || can(session, 'clients.list'))) {
           const in7 = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
-          const { data } = await supabase.from('crm_client_plans')
+          const { data, error } = await supabase.from('crm_client_plans')
             .select('id, client_id, valid_until, sessions_left, crm_clients!client_id(full_name)')
             .eq('branch_id', branchId).eq('status', 'active')
             .gte('valid_until', todayStr).lte('valid_until', in7)
             .order('valid_until').limit(10);
+          if (error) { blocks[code] = { error: true }; return; }
           const items = (data || []) as Record<string, unknown>[];
           blocks[code] = {
             count: items.length,
-            items: items.map(p => ({
-              id: p.id, client_name: (p.crm_clients as Record<string,unknown>)?.full_name, valid_until: p.valid_until, sessions_left: p.sessions_left,
+            items: items.slice(0, 5).map(p => ({
+              id: p.id, client_id: p.client_id, client_name: (p.crm_clients as Record<string,unknown>)?.full_name, valid_until: p.valid_until, sessions_left: p.sessions_left,
             })),
           };
+        }
+        else if (code === 'cash_not_closed' && (session.role === 'admin' || can(session, 'kassa.closings') || can(session, 'bp.z_report_approve'))) {
+          const allowedBranches = getAllowedBranches(session);
+          const bids = allowedBranches === 'all' ? [branchId] : (allowedBranches as string[]);
+          const ctrl = await getBranchControl(bids, tz);
+          if (ctrl.no_schedule.length) blocks['_no_schedule'] = ctrl.no_schedule;
+          const showAmounts = session.role === 'admin' || can(session, 'kassa.closings');
+          blocks[code] = { items: ctrl.cash_not_closed, show_amounts: showAmounts };
+        }
+        else if (code === 'shift_not_accepted' && (session.role === 'admin' || can(session, 'bp.shift_accept') || can(session, 'bp.shift_accept_approve'))) {
+          const allowedBranches = getAllowedBranches(session);
+          const bids = allowedBranches === 'all' ? [branchId] : (allowedBranches as string[]);
+          const ctrl = await getBranchControl(bids, tz);
+          blocks[code] = { items: ctrl.shift_not_accepted };
+        }
+        else if (code === 'cash_diff' && (session.role === 'admin' || can(session, 'kassa.closings') || can(session, 'bp.z_report_approve'))) {
+          const allowedBranches = getAllowedBranches(session);
+          const bids = allowedBranches === 'all' ? [branchId] : (allowedBranches as string[]);
+          const ctrl = await getBranchControl(bids, tz);
+          const showAmounts = session.role === 'admin' || can(session, 'kassa.closings');
+          blocks[code] = { items: ctrl.cash_diff, show_amounts: showAmounts };
         }
         else if (code === 'next_shift') {
           // Find next non-day-off entry in staff_schedule_days within 14 days
@@ -595,12 +842,12 @@ function buildRouter(): Router {
         }
       } catch (e) {
         console.error('[summary] block error', code, e);
-        blocks[code] = null; // "Нет данных" on client
+        blocks[code] = { error: true };
       }
     }));
 
     const greeting_name = session.display_name.split(' ')[0];
-    const weather = await fetchWeather();
+    const weather = await fetchWeather(branchId);
     const data = {
       greeting: getGreeting(), greeting_name,
       date: `${tz.getUTCDate()} ${['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'][tz.getUTCMonth()]}`,
@@ -608,7 +855,7 @@ function buildRouter(): Router {
       blocks,
       server_time: new Date().toISOString(),
     };
-    _summaryCache.set(session.id, { ts: now, data });
+    _summaryCache.set(cacheKey, { ts: now, data });
     res.json(data);
   });
 
@@ -719,7 +966,11 @@ function buildRouter(): Router {
     const ping = setInterval(() => { try { res.write(':ping\n\n'); } catch {} }, 25_000);
 
     const onEvent = (e: unknown) => {
-      try { res.write(`event: live\ndata: ${JSON.stringify(e)}\n\n`); } catch {}
+      const ev = e as import('../core/liveBus').LiveEvent;
+      if (ev.users && !ev.users.includes(sid)) return;
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { users: _u, ...payload } = ev;
+      try { res.write(`event: live\ndata: ${JSON.stringify(payload)}\n\n`); } catch {}
     };
     liveBus.on('live', onEvent);
 

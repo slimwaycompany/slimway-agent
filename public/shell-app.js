@@ -746,6 +746,7 @@
         bpNewCount = typeof data.refunds === 'number' ? data.refunds : 0;
         tasksBadgeCount = typeof data.tasks === 'number' ? data.tasks : 0;
         setBellBadge(typeof data.notifications === 'number' ? data.notifications : 0);
+        setSummaryAlertsBadge(typeof data.summary_alerts === 'number' ? data.summary_alerts : 0);
         updateBadges();
         if (typeof data.sw_enabled === 'boolean') applySw(data.sw_enabled);
       })
@@ -774,9 +775,16 @@
       es.addEventListener('live', function (ev) {
         try {
           var d = JSON.parse(ev.data);
-          broadcastLive({ type: 'live', topic: d.topic, id: d.id, action: d.action, by: d.by, date: d.date });
+          broadcastLive({ type: 'live', topic: d.topic, id: d.id, action: d.action, by: d.by, date: d.date, sound: d.sound });
           if (d.topic === 'chats' || d.topic === 'tasks') pollBadges();
           if (d.topic === 'important' && window._impLoad) window._impLoad();
+          if (d.topic === 'sound' && d.sound && window.ui && window.ui.playSound) window.ui.playSound(d.sound);
+          if (d.topic === 'sound.policy') {
+            fetch('/kviz/api/me/prefs/sounds', { credentials: 'include' })
+              .then(function(r) { return r.ok ? r.json() : {}; })
+              .then(function(sp) { if (window.ui && window.ui.updateSoundPrefs) window.ui.updateSoundPrefs(sp.effective || null, sp.policy || null); })
+              .catch(function() {});
+          }
         } catch (e) {}
       });
       es.onerror = function () {
@@ -2022,6 +2030,13 @@
     updateDrawerBadges();
   }
 
+  function setSummaryAlertsBadge(n) {
+    var el = $('rail-badge-summary');
+    if (!el) return;
+    if (n > 0) { el.textContent = String(n > 99 ? '99+' : n); el.style.display = 'inline-flex'; }
+    else el.style.display = 'none';
+  }
+
   function fetchBellCount() {
     fetch('/kviz/api/notifications/unread-count', { credentials: 'include' })
       .then(function (r) { return r.ok ? r.json() : {}; })
@@ -2752,6 +2767,50 @@
       renderItems(data);
     }
 
+    // Key tracking for sound detection on new important items
+    var IMP_KEYS_SK   = 'sw.imp.keys';
+    var IMP_KEYS_DATE = 'sw.imp.keys.d';
+    var _impFirstLoad = true;
+    var KIND_TO_SND   = { lead: 'new_lead', touch: 'touch_due', task: 'task_due', booking: 'booking_missed', no_show: 'booking_missed' };
+    var SND_PRIORITY  = ['booking_missed', 'new_lead', 'task_due', 'touch_due'];
+
+    function loadImpKeys() {
+      try {
+        var today = new Date(Date.now() + 5*3600000).toISOString().slice(0,10);
+        if (localStorage.getItem(IMP_KEYS_DATE) !== today) return null;
+        var raw = localStorage.getItem(IMP_KEYS_SK);
+        return raw ? JSON.parse(raw) : null;
+      } catch (e) { return null; }
+    }
+    function saveImpKeys(keys) {
+      try {
+        var today = new Date(Date.now() + 5*3600000).toISOString().slice(0,10);
+        localStorage.setItem(IMP_KEYS_SK, JSON.stringify(keys));
+        localStorage.setItem(IMP_KEYS_DATE, today);
+      } catch (e) {}
+    }
+
+    function detectAndPlayImpSound(d) {
+      var newKeys = d.keys || (d.items || []).map(function(i){ return i.id; });
+      var oldKeys = loadImpKeys();
+      saveImpKeys(newKeys);
+      if (!oldKeys) return; // first load — store silently
+      var oldSet = {};
+      for (var i = 0; i < oldKeys.length; i++) oldSet[oldKeys[i]] = true;
+      var newKinds = {};
+      (d.items || []).forEach(function(item) { if (!oldSet[item.id]) newKinds[item.kind] = true; });
+      if (!Object.keys(newKinds).length) return;
+      for (var p = 0; p < SND_PRIORITY.length; p++) {
+        var evt = SND_PRIORITY[p];
+        for (var kind in KIND_TO_SND) {
+          if (KIND_TO_SND[kind] === evt && newKinds[kind]) {
+            if (window.ui && window.ui.playSound) window.ui.playSound(evt);
+            return;
+          }
+        }
+      }
+    }
+
     function loadImportant() {
       if (impLoading) return;
       impLoading = true;
@@ -2760,6 +2819,8 @@
         .then(function(d) {
           impLoading = false;
           if (!d) return;
+          if (!_impFirstLoad) detectAndPlayImpSound(d);
+          _impFirstLoad = false;
           impData = d;
           setFabBadge(d.counts ? d.counts.total : 0);
           var rpImp = $('rp-important');
@@ -2789,6 +2850,7 @@
     fab.addEventListener('click', function(e) { e.stopPropagation(); openPanel(); });
 
     loadImportant();
+    setInterval(loadImportant, 60000); // poll even when panel is closed, for sound detection
   }());
 
   // ── Summary panel ─────────────────────────────────────────────────────────────
@@ -2801,11 +2863,13 @@
       my_bookings: 'Расписание', my_tasks: 'Мои задачи', my_sales_shift: 'Мои продажи',
       branch_plan: 'Продажи филиала', new_leads: 'Новые заявки', birthdays: 'Дни рождения',
       plans_ending: 'Абонементы заканчиваются', next_shift: 'Следующая смена',
+      cash_not_closed: 'Касса не закрыта', shift_not_accepted: 'Смена не принята', cash_diff: 'Расхождение кассы',
     };
     var BLOCK_SECTION = {
       my_bookings: 'schedule', my_tasks: 'tasks', my_sales_shift: 'cashier',
       branch_plan: 'reports', new_leads: 'funnel', birthdays: 'feed',
       plans_ending: 'clients', next_shift: null,
+      cash_not_closed: 'cashier', shift_not_accepted: 'bp', cash_diff: 'cashier',
     };
 
     function renderSummary(d) {
@@ -2867,6 +2931,21 @@
             content.innerHTML = names ? '<span style="font-size:13px">' + names + '</span>' : '<span style="color:var(--text-3)">Нет сегодня</span>';
           } else if (code === 'plans_ending') {
             content.innerHTML = '<b style="font-size:20px">' + (bdata.count||0) + '</b> истекают скоро';
+          } else if (code === 'cash_not_closed') {
+            var nc = (bdata.items||[]).length;
+            content.innerHTML = nc > 0
+              ? '<b style="font-size:20px;color:var(--red)">' + nc + '</b> <span style="color:var(--red)">не закрыт' + (nc===1?'а':'ы') + '</span>'
+              : '<span style="color:var(--text-3)">Всё в порядке</span>';
+          } else if (code === 'shift_not_accepted') {
+            var ns = (bdata.items||[]).length;
+            content.innerHTML = ns > 0
+              ? '<b style="font-size:20px;color:var(--orange,"#f97316")">' + ns + '</b> <span style="color:var(--orange,"#f97316")">не принят' + (ns===1?'а':'ы') + '</span>'
+              : '<span style="color:var(--text-3)">Всё принято</span>';
+          } else if (code === 'cash_diff') {
+            var nd = (bdata.items||[]).length;
+            content.innerHTML = nd > 0
+              ? '<b style="font-size:20px;color:var(--red)">' + nd + '</b> <span style="color:var(--red)">расхождени' + (nd===1?'е':'я') + '</span>'
+              : '<span style="color:var(--text-3)">Нет расхождений</span>';
           } else if (code === 'next_shift') {
             if (bdata && bdata.date) {
               content.innerHTML = '<b>' + bdata.date + '</b><br><span style="color:var(--text-2);font-size:12px">' + (bdata.time_from||'') + (bdata.time_to ? ' – '+bdata.time_to : '') + '</span>';

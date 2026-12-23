@@ -390,6 +390,9 @@ export function buildBpRouter(): Router {
       } catch { /* non-fatal */ }
 
       emitLive({ topic: 'bp.changed', id: String((card as Row).id) });
+      if (proc === 'checkin') {
+        emitLive({ topic: 'sound', sound: 'shift_start', users: [session.id] });
+      }
       res.json(card);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });

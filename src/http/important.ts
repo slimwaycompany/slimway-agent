@@ -365,11 +365,12 @@ export function buildImportantRouter(): Router {
       return new Date(b.at).getTime() - new Date(a.at).getTime();
     });
 
+    const keys = items.map(i => i.id);
     const sliced = items.slice(0, 200);
     const counts: Record<string, number> = { total: sliced.length };
     for (const kind of enabledKinds) counts[kind] = sliced.filter(i => i.kind === kind).length;
 
-    const data = { items: sliced, counts, available_kinds: enabledKinds, server_time: new Date().toISOString() };
+    const data = { items: sliced, counts, available_kinds: enabledKinds, keys, server_time: new Date().toISOString() };
     _cache.set(session.id, { ts: now, data });
     res.json(data);
   });

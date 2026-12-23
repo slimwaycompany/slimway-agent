@@ -60,6 +60,10 @@
 
 ## Сделано
 
+### 23.12.2026 · task 183 · Звук shift_start при создании checkin-карточки
+
+**`src/http/bp.ts`:** после успешного `idempotent('bp.card')` для процесса `checkin` — `emitLive({ topic: 'sound', sound: 'shift_start', users: [session.id] })`. Звук получает только создавший карточку сотрудник (targeted SSE по `users`).
+
 ### 21.12.2026 · ТЗ 175 · Статьи РКО/ПКО: kind, code, is_system (ожидает SQL-175)
 
 **`src/http/bp.ts`:** `GET /expense-items` — добавлены `kind,code,is_system` в select; параметр `?kind=expense|income`; fallback на базовые колонки при ошибке PGRST204 (SQL-175 ещё не выполнен). `POST /expense-items` — принимает `kind` (default 'expense'). `PATCH /expense-items/:id` — блокирует rename для `is_system=true` статей. **Ожидает SQL-175:** колонки `kind,code,is_system` в `bp_expense_items`.

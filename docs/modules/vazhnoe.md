@@ -46,6 +46,24 @@
 ## Сделано
 <!-- новые записи сверху -->
 
+### 23.12.2026 · task 183 · Сводка по филиалам, погода, звуки по событиям, запреты по отделам
+
+**Сводка — новые блоки** (`src/http/kviz.ts`, `src/core/branchControl.ts`): `GET /kviz/api/summary` добавил 3 блока через `getBranchControl(branchIds, now)`: `cash_not_closed` (незакрытые смены >1 ч после окончания работ), `shift_not_accepted` (приём смены не создан >1 ч после первой отметки), `cash_diff` (расхождение Z-отчёт ≠ смена). Суммы кассы `cash_diff` отдаются только при праве `kassa.closings`. Бейдж `rail-badge-summary` на кнопке «Сводка» — из `GET /kviz/api/badges` поле `summary_alerts`.
+
+**Погода** (`src/http/kviz.ts`): `fetchWeather` итерирует активные филиалы из `crm_branches` (не хардкод `FIRST_BRANCH_ID`); Map-кэш `_weatherCache` по `branchId`; логирует `resp.status` (не `resp.ok`).
+
+**Права** (`src/core/permissions.ts`): `settings.sounds` в PERM_CATALOG + ACCESS_CATALOG; `settings.important` в ACCESS_CATALOG. `birthdays` блок → право `feed.main`, `plans_ending` → `clients.list` (было `crm.clients`).
+
+**Звуки: 14 мелодий + новая архитектура** (`public/ui/sounds.js`): GainNode+DynamicsCompressor цепочка (`gain 0–1.5`); BroadcastChannel `sw-sounds` — играет только последнее сфокусированное окно; anti-spam 5 с глобально; `playSound(eventType)`, `testSound(type, code, vol)`, `updateSoundPrefs(prefs, policy)`, `initSounds()`.
+
+**Звуки: настройки** (`kviz/client/src/pages/crm/SettingsPage.tsx`): `SoundsSection` — master on/off + volume, таблица по событиям (on/off + мелодия + volume + ▶ + lock). `SoundsPolicySection` — `GET/PUT /kviz/api/settings/sounds/policy`, lock_enabled + min_volume + locked_events, право `settings.sounds`. `SoundPrefs` тип. 14 мелодий: rise/double/alert/knock/chord/ping/splash/calm/bell/marimba/gong/pip/chime/fanfare.
+
+**Звуки: события** (`public/shell-app.js`, `src/lib/notify.ts`, `src/http/bp.ts`, `src/core/liveBus.ts`): LiveEvent добавил `sound?` и `users?: string[]`; SSE-фильтрация по `users` на сервере (поле не утекает клиенту); `emitLive({ topic:'sound', sound:'shift_start', users:[id] })` при checkin; `detectAndPlayImpSound(d)` по delta ключей `/important` (ImpKind → мелодия, приоритет, localStorage daily cache `sw.imp.keys`); 60 с независимый интервал poll `/important`.
+
+**Тесты** (`src/core/branchControl.test.ts`): 13 тест-кейсов (shift_not_accepted, cash_not_closed, cash_diff, no_schedule, exception-day, 2 филиала, пусто). `tsconfig.json`: `src/**/*.test.ts` добавлен в exclude.
+
+**Tips** (`kviz/client/src/tips/tips.ts`): 10 новых ключей (`settings.sounds.*`, `settings.sounds-policy`, `summary.block.*`, `summary.alerts_badge`).
+
 ### 22.12.2026 · task 179 · Важное: настройки по сети (FIRST_BRANCH_ID)
 
 **`src/http/important.ts`:** `GET /kviz/api/important/kinds` и его PUT теперь читают/пишут `crm_settings` по `FIRST_BRANCH_ID` (не по активному филиалу пользователя) — настройка «Важного» сетевая.

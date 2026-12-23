@@ -696,7 +696,7 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
     </section>
     <aside id="rail">
       <button class="rail-btn" id="rail-btn-important" aria-label="Важное" style="display:none">${ICONS.important}<span class="rail-badge" id="rail-badge-important" style="display:none"></span></button>
-      <button class="rail-btn" id="rail-btn-summary" aria-label="Сводка" style="display:none">${ICONS.summary}</button>
+      <button class="rail-btn" id="rail-btn-summary" aria-label="Сводка" style="display:none">${ICONS.summary}<span class="rail-badge" id="rail-badge-summary" style="display:none"></span></button>
       <button class="rail-btn" id="bell-btn" aria-label="Уведомления">${ICONS.bell}<span class="rail-badge" id="bell-badge" style="display:none">0</span></button>
       <button class="rail-btn" id="rail-btn-kb" aria-label="База знаний"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></button>
       <button class="rail-btn" id="rail-btn-ideas" aria-label="Идеи" style="display:none">${ICONS.ideas}<span class="rail-badge" id="rail-badge-ideas" style="display:none"></span></button>
