@@ -190,6 +190,9 @@
 
 ## Сделано
 
+### 23.12.2026 · fb66e35/c8ae3ea/Commit3 · task 193 · Плавающие блоки, фоны, CheckinModal, карточка сотрудника, калькулятор
+Три новых токена: `--act #ffcb3d`, `--on-act #1d1600`, `--veil` (тёмный слой). Три фоновых варианта (`bg-lagoon/wave/dusk`) плюс `default` — CSS-градиенты без картинок; хранятся в `ui_prefs.app_bg`, выбор в «Настройки → Оформление»; переключаются `postMessage({type:'sw-app-bg'})`. `#app-bg-veil` — фиксированный слой контраста. Экран ожидания: логотип `max-width:min(880px,90vw)`, теглайн `clamp(18px,5vw,63px)`. React-iframe получает `embed` на `<html>` → тело прозрачное, фон шелла просвечивает через iframe; Лента сохраняет `background:var(--bg)` явно. MeasureLayout: убраны жёсткие `--bg` фоны. Новый компонент `PageToolbar.tsx` — заголовок+жёлтая кнопка+поиск+таблетки. CheckinModal (Part 2): диалог вокруг CheckinShiftBar с `embedded=true`; `sw-checkin-open` postMessage из ua-menu. Part 3: клик по аватару в правой панели → карточка сотрудника с кнопками «Профиль» / «Написать». Part 4: калькулятор на кнопке в рейле (floating, draggable, localStorage позиция), кнопка «Комната агента» в футере. Tips: `checkin.shift-btn`, `checkin.for-who`, `calculator`, `agent-room`, `settings.appearance.app-bg`.
+
 ### 23.12.2026 · task 192 · Новая навигация: левая панель, верхняя полоса раздела, три режима, оформление
 Три режима навигации: `tabs` (горизонтальная строка, как раньше), `panel` (левая панель 236px + верхняя полоса страниц раздела), `groups` (левая панель с раскрывающимися группами). Режим, мини-состояние и боковые кнопки хранятся в `app_users.ui_prefs` и инжектируются оболочкой в `window.SW_NAV_PREFS`.
 

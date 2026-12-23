@@ -1002,7 +1002,7 @@
               av.title = p.name + (p.position ? ' · ' + p.position : '');
               if (p.photo_url) { av.style.backgroundImage = 'url(' + p.photo_url + ')'; av.style.backgroundSize = 'cover'; }
               else av.textContent = (p.name || '?')[0].toUpperCase();
-              av.addEventListener('click', function () { window.openRailPanel('rp-people'); });
+              (function (person) { av.addEventListener('click', function () { openStaffCard(person); }); }(p));
               strip.appendChild(av);
             });
             if (people.length > MAX) {
@@ -1055,6 +1055,183 @@
     loadRailPeople(false);
     setInterval(function () { loadRailPeople(false); }, 60000);
     window._onRailOpen['rp-people'] = function () { loadRailPeople(true); };
+  }());
+
+  // ── Карточка сотрудника из правой панели ─────────────────────────────────────
+  function openStaffCard(person) {
+    var existing = document.getElementById('staff-card-popup');
+    if (existing) document.body.removeChild(existing);
+    var ov = document.createElement('div');
+    ov.id = 'staff-card-popup';
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:9500';
+    ov.onclick = function (e) { if (e.target === ov) document.body.removeChild(ov); };
+    var card = document.createElement('div');
+    card.style.cssText = 'background:var(--surface);border-radius:16px;padding:24px;width:min(340px,92vw);box-shadow:0 8px 40px rgba(0,0,0,.3);font-family:var(--font,Manrope,sans-serif)';
+    var closeBtn = document.createElement('button');
+    closeBtn.textContent = '✕';
+    closeBtn.style.cssText = 'position:absolute;top:14px;right:14px;background:none;border:none;cursor:pointer;font-size:18px;color:var(--text-2);line-height:1';
+    closeBtn.onclick = function () { document.body.removeChild(ov); };
+    card.style.position = 'relative';
+    card.appendChild(closeBtn);
+    var photoDiv = document.createElement('div');
+    photoDiv.style.cssText = 'width:72px;height:72px;border-radius:50%;margin:0 auto 12px;background:var(--surface-2);display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:700;color:var(--text);overflow:hidden;flex-shrink:0';
+    if (person.photo_url) { photoDiv.style.backgroundImage = 'url(' + person.photo_url + ')'; photoDiv.style.backgroundSize = 'cover'; }
+    else photoDiv.textContent = (person.name || '?')[0].toUpperCase();
+    card.appendChild(photoDiv);
+    var nameDiv = document.createElement('div');
+    nameDiv.style.cssText = 'font-size:17px;font-weight:700;color:var(--text);text-align:center;margin-bottom:4px';
+    nameDiv.textContent = person.name || '';
+    card.appendChild(nameDiv);
+    if (person.position || person.branch) {
+      var subDiv = document.createElement('div');
+      subDiv.style.cssText = 'font-size:13px;color:var(--text-2);text-align:center;margin-bottom:12px';
+      subDiv.textContent = [person.position, person.branch].filter(Boolean).join(' · ');
+      card.appendChild(subDiv);
+    }
+    var statusDiv = document.createElement('div');
+    statusDiv.style.cssText = 'font-size:13px;color:var(--success);text-align:center;font-weight:600;margin-bottom:16px';
+    statusDiv.textContent = '● На смене';
+    card.appendChild(statusDiv);
+    var btns = document.createElement('div');
+    btns.style.cssText = 'display:flex;gap:8px;justify-content:center';
+    var profileBtn = document.createElement('button');
+    profileBtn.textContent = 'Профиль';
+    profileBtn.style.cssText = 'flex:1;padding:9px 0;border-radius:9px;border:none;background:var(--primary);color:#fff;font-weight:700;font-size:13px;cursor:pointer;font-family:inherit';
+    profileBtn.onclick = function () {
+      document.body.removeChild(ov);
+      if (person.id) openProfileOverlay('/kviz/crm/profile/' + person.id);
+    };
+    var chatBtn = document.createElement('button');
+    chatBtn.title = 'Скоро';
+    chatBtn.textContent = 'Написать';
+    chatBtn.style.cssText = 'flex:1;padding:9px 0;border-radius:9px;border:1px solid var(--border);background:var(--surface-2);color:var(--text-3);font-weight:600;font-size:13px;cursor:default;font-family:inherit';
+    btns.appendChild(profileBtn); btns.appendChild(chatBtn);
+    card.appendChild(btns);
+    ov.appendChild(card);
+    document.body.appendChild(ov);
+  }
+
+  // ── Калькулятор ──────────────────────────────────────────────────────────────
+  (function () {
+    var calcBtn = $('rail-btn-calc');
+    if (!calcBtn) return;
+    var calcWin = null;
+    var calcExpr = '';
+    var calcDrag = null;
+    var calcPos = null;
+    try { calcPos = JSON.parse(localStorage.getItem('sw-calc-pos') || 'null'); } catch (e) {}
+
+    function buildCalc() {
+      if (calcWin) { calcWin.style.display = calcWin.style.display === 'none' ? 'flex' : 'none'; return; }
+      var win = document.createElement('div');
+      win.id = 'calc-win';
+      win.style.cssText = 'position:fixed;bottom:60px;right:68px;width:230px;background:var(--surface);border-radius:14px;box-shadow:0 8px 32px rgba(0,0,0,.3);z-index:9200;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--border);font-family:var(--font,Manrope,sans-serif);cursor:default';
+      if (calcPos) { win.style.left = calcPos.x + 'px'; win.style.top = calcPos.y + 'px'; win.style.right = 'auto'; win.style.bottom = 'auto'; }
+      var hdr = document.createElement('div');
+      hdr.style.cssText = 'background:var(--bar);color:var(--on-app);padding:8px 12px;font-weight:700;font-size:13px;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center';
+      hdr.textContent = 'Калькулятор';
+      var closeX = document.createElement('button');
+      closeX.textContent = '✕';
+      closeX.style.cssText = 'background:none;border:none;cursor:pointer;color:inherit;font-size:16px;line-height:1;padding:0 2px';
+      closeX.onclick = function () { win.style.display = 'none'; };
+      hdr.appendChild(closeX);
+      var display = document.createElement('div');
+      display.id = 'calc-display';
+      display.style.cssText = 'padding:12px 14px;text-align:right;font-size:22px;font-weight:700;color:var(--text);background:var(--surface-2);min-height:48px;word-break:break-all;cursor:text';
+      display.textContent = '0';
+      display.title = 'Нажмите для копирования';
+      display.onclick = function () { try { navigator.clipboard.writeText(display.textContent || '0'); showToast('Скопировано'); } catch (e) {} };
+      var grid = document.createElement('div');
+      grid.style.cssText = 'display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--border)';
+      var rows = [['C','±','%','÷'],['7','8','9','×'],['4','5','6','−'],['1','2','3','+'],['0','.',null,'=']];
+      rows.forEach(function (row) {
+        row.forEach(function (key, ci) {
+          if (key === null) { var sp = document.createElement('div'); sp.style.background = 'var(--surface)'; grid.appendChild(sp); return; }
+          var b = document.createElement('button');
+          b.textContent = key;
+          var isFn = ['C','±','%'].indexOf(key) >= 0;
+          var isOp = ['÷','×','−','+','='].indexOf(key) >= 0;
+          var isZero = key === '0';
+          if (isZero) { b.style.cssText = 'grid-column:span 2;padding:14px;border:none;cursor:pointer;font-size:16px;font-weight:700;background:var(--surface);color:var(--text);font-family:inherit;text-align:left;padding-left:18px'; }
+          else { b.style.cssText = 'padding:14px;border:none;cursor:pointer;font-size:16px;font-weight:700;font-family:inherit;'; }
+          if (isOp) { b.style.background = 'var(--primary)'; b.style.color = '#fff'; }
+          else if (isFn) { b.style.background = 'var(--surface-3)'; b.style.color = 'var(--text)'; }
+          else { b.style.background = 'var(--surface)'; b.style.color = 'var(--text)'; }
+          b.onmouseenter = function () { this.style.opacity = '0.8'; }; b.onmouseleave = function () { this.style.opacity = '1'; };
+          b.onclick = function () { calcPress(key, display); };
+          if (ci === 3 && rows.indexOf(row) === 4) b.style.gridRow = 'span 2'; // ensure = stretches if needed
+          grid.appendChild(b);
+        });
+      });
+      win.appendChild(hdr); win.appendChild(display); win.appendChild(grid);
+      document.body.appendChild(win);
+      calcWin = win;
+      // Drag
+      hdr.addEventListener('mousedown', function (e) {
+        if (e.target === closeX) return;
+        var r = win.getBoundingClientRect();
+        calcDrag = { ox: e.clientX - r.left, oy: e.clientY - r.top };
+      });
+      document.addEventListener('mousemove', function (e) {
+        if (!calcDrag) return;
+        win.style.left = (e.clientX - calcDrag.ox) + 'px'; win.style.top = (e.clientY - calcDrag.oy) + 'px';
+        win.style.right = 'auto'; win.style.bottom = 'auto';
+      });
+      document.addEventListener('mouseup', function () {
+        if (!calcDrag) return; calcDrag = null;
+        try { localStorage.setItem('sw-calc-pos', JSON.stringify({ x: parseInt(win.style.left), y: parseInt(win.style.top) })); } catch (e) {}
+      });
+    }
+
+    function calcPress(key, display) {
+      if (key === 'C') { calcExpr = ''; display.textContent = '0'; }
+      else if (key === '=') {
+        try {
+          var expr = calcExpr.replace(/÷/g,'/').replace(/×/g,'*').replace(/−/g,'-');
+          var result = Function('"use strict";return(' + expr + ')')();
+          display.textContent = isFinite(result) ? (+result.toFixed(10)).toString() : 'Ошибка';
+          calcExpr = isFinite(result) ? result.toString() : '';
+        } catch (e) { display.textContent = 'Ошибка'; calcExpr = ''; }
+      } else if (key === '±') {
+        if (calcExpr) { calcExpr = '(' + calcExpr + ')*-1'; try { var r2 = Function('"use strict";return(' + calcExpr + ')')(); display.textContent = r2.toString(); calcExpr = r2.toString(); } catch (e2) {} }
+      } else if (key === '%') {
+        if (calcExpr) { calcExpr = '(' + calcExpr + ')/100'; try { var r3 = Function('"use strict";return(' + calcExpr + ')')(); display.textContent = r3.toString(); calcExpr = r3.toString(); } catch (e3) {} }
+      } else {
+        calcExpr += key; display.textContent = calcExpr || '0';
+      }
+    }
+
+    calcBtn.addEventListener('click', buildCalc);
+  }());
+
+  // ── Комната агента (agent room overlay) ──────────────────────────────────────
+  (function () {
+    var agentRoomBtn = $('sf-agent-room-btn');
+    if (!agentRoomBtn) return;
+    // Show only if agent-room-wrap exists in the agent iframe
+    var agentFrame = document.getElementById('agent-iframe');
+    if (agentFrame) agentRoomBtn.style.display = '';
+    var agentRoomOverlay = null;
+
+    agentRoomBtn.addEventListener('click', function () {
+      if (agentRoomOverlay) { document.body.removeChild(agentRoomOverlay); agentRoomOverlay = null; return; }
+      var ov = document.createElement('div');
+      ov.style.cssText = 'position:fixed;bottom:52px;right:68px;width:380px;height:min(600px,80dvh);background:var(--surface);border-radius:14px;box-shadow:0 8px 32px rgba(0,0,0,.3);z-index:9200;overflow:hidden;border:1px solid var(--border);display:flex;flex-direction:column;';
+      var hdr = document.createElement('div');
+      hdr.style.cssText = 'background:var(--bar);color:var(--on-app);padding:8px 12px;font-weight:700;font-size:13px;display:flex;justify-content:space-between;align-items:center;flex-shrink:0';
+      hdr.textContent = 'Комната агента';
+      var closeX = document.createElement('button');
+      closeX.textContent = '✕';
+      closeX.style.cssText = 'background:none;border:none;cursor:pointer;color:inherit;font-size:16px;line-height:1;padding:0 2px';
+      closeX.onclick = function () { if (document.body.contains(ov)) { document.body.removeChild(ov); agentRoomOverlay = null; } };
+      hdr.appendChild(closeX);
+      var fr = document.createElement('iframe');
+      fr.src = '/window?room=1';
+      fr.style.cssText = 'flex:1;border:none';
+      ov.appendChild(hdr); ov.appendChild(fr);
+      document.body.appendChild(ov);
+      agentRoomOverlay = ov;
+    });
   }());
 
   var _S = 'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"';

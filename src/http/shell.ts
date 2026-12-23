@@ -823,6 +823,8 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
         <div id="rail-people-list"></div>
         <div class="rail-online-label" id="rail-online-label"></div>
       </div>
+      <div class="rail-sep"></div>
+      <button class="rail-btn" id="rail-btn-calc" aria-label="Калькулятор" title="Калькулятор"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="10" x2="10" y2="10"/><line x1="14" y1="10" x2="16" y2="10"/><line x1="8" y1="14" x2="10" y2="14"/><line x1="14" y1="14" x2="16" y2="14"/><line x1="8" y1="18" x2="10" y2="18"/><line x1="14" y1="18" x2="16" y2="18"/></svg></button>
     </aside>
   </div>
   <div id="shell-footer">
@@ -832,6 +834,7 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
     <div id="sf-tooltip" class="sf-tt" role="tooltip" aria-hidden="true"></div>
     <span id="sf-clock"></span>
     <button id="sf-idle-btn" title="Скрыть экран. Вернуться — любое действие"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></svg>Режим ожидания</button>
+    <button id="sf-agent-room-btn" title="Комната агента" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>Комната агента</button>
   </div>
 </div>
 

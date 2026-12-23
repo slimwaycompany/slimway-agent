@@ -60,6 +60,9 @@
 
 ## Сделано
 
+### 23.12.2026 · task 193 · Карточка сотрудника из правой панели
+Клик по кружку-аватару в правой панели (`.rail-av`) открывает `openStaffCard(person)` в `public/shell-app.js` вместо `openRailPanel('rp-people')`. Карточка: фото/инициалы, имя, должность·филиал, статус «На смене», кнопка «Профиль» (открывает `openProfileOverlay`) и «Написать» (неактивна, title=«Скоро»).
+
 ### 23.12.2026 · ТЗ 188 · Права сервиса (service.labels)
 `src/core/permissions.ts`: блок `service` в `PERM_CATALOG` (ключ `service`, иконка 🔧, 2 строки: `service.labels` row + `service.labels.status` action); блок `service` в `ACCESS_BLOCKS`; `service.labels` в `ACCESS_CATALOG` с actions view/edit/status. Пресеты: `branch_manager` → `e('service.labels'), e('service.labels.status')`; `hall_admin` → `v('service.labels')`.
 

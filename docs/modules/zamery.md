@@ -44,6 +44,9 @@
 
 ## Сделано
 
+### 23.12.2026 · task 193 · Прозрачный фон MeasureLayout
+`MeasureLayout.tsx`: удалены `background: 'var(--bg)'` из обоих корневых `<div>` (лендинг и страница с кнопкой «Назад»). Верхний nav-bar (`background:var(--surface)`) остался, тело страницы теперь прозрачное — шелл-градиент виден.
+
 ### 23.12.2026 · task 178 · branch_id в recalcStudioResultForClient
 **`src/http/measure.ts`:** `recalcStudioResultForClient()` — 3-й необязательный параметр `fallbackBranchId`; берёт `branch_id` из последнего замера (`body_measurements.branch_id` из SQL-176), при отсутствии — `fallbackBranchId`, при отсутствии — `FIRST_BRANCH_ID`. Пишет в upsert только если `checkSql178()`. Caller в `measure.ts` передаёт `branchId` из сессии.
 

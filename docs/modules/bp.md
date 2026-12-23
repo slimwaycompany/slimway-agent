@@ -60,6 +60,9 @@
 
 ## Сделано
 
+### 23.12.2026 · task 193 · CheckinShiftBar embedded-режим, CheckinModal
+`CheckinShiftBar` принял проп `embedded?: boolean` — при `true` убирает `background` и `borderBottom` внешнего контейнера. Создан `CheckinModal.tsx` — диалог 440px с заголовком «Отметка на смене» и `<CheckinShiftBar embedded />` внутри. Открывается через `App.tsx` при получении `sw-checkin-open` postMessage от оболочки.
+
 ### 23.12.2026 · task 190 · Кнопка «Изменить» в BpCardModal; «Пересчёт купюр»; BP_STAGE_EDITABLE
 
 **`kviz/client/src/pages/crm/bp/BpCardModal.tsx`:** кнопка «Изменить» (показывается при `rights.can_edit_fields`), открывает форму с полями из `editable_fields`; поля вне списка — показаны как readonly; сохранение через PATCH `/kviz/api/bp/cards/:id` с `expected_updated_at`; каждая правка фиксируется в событиях карточки. Кнопка «Исправить суммы» переименована в «Пересчёт купюр».
