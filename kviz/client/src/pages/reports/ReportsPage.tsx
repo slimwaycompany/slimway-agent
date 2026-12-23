@@ -5129,6 +5129,7 @@ function RefundsSection() {
                   'Причина': r.reason ?? '',
                   'Согласовал': r.decided_by_name ?? '',
                   'Провёл': r.done_by_name ?? '',
+                  'Заявление': r.statement_printed_at ? fmtRefundDate(r.statement_printed_at) + (r.statement_printed_by_name ? ` · ${r.statement_printed_by_name}` : '') : '',
                 })));
                 const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Возвраты');
                 XLSX.writeFile(wb, `refunds_${from}_${to}.xlsx`);
@@ -5147,6 +5148,7 @@ function RefundsSection() {
                   <th style={cs.th}>Статус</th>
                   <th style={cs.th}>Согласовал</th>
                   <th style={cs.th}>Провёл</th>
+                  <th style={cs.th}>Заявление</th>
                 </tr>
               </thead>
               <tbody>
@@ -5160,6 +5162,7 @@ function RefundsSection() {
                     <td style={cs.td}><span style={{ color: STATUS_COLOR[r.status] ?? 'var(--text)', fontWeight: 600, fontSize: 12 }}>{STATUS_LABEL[r.status] ?? r.status}</span></td>
                     <td style={cs.td}>{r.decided_by_name ?? '—'}</td>
                     <td style={cs.td}>{r.done_by_name ? `${r.done_by_name}, ${fmtRefundDate(r.done_at)}` : '—'}</td>
+                    <td style={cs.td}>{r.statement_printed_at ? fmtRefundDate(r.statement_printed_at) + (r.statement_printed_by_name ? ` · ${r.statement_printed_by_name}` : '') : '—'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -5167,7 +5170,7 @@ function RefundsSection() {
                 <tr>
                   <td colSpan={4} style={{ ...cs.td, fontWeight: 700, textAlign: 'right' }}>Итого:</td>
                   <td style={{ ...cs.td, fontWeight: 700 }}>{fmtM(totalAmt)}</td>
-                  <td colSpan={3} style={cs.td} />
+                  <td colSpan={4} style={cs.td} />
                 </tr>
               </tfoot>
             </table>

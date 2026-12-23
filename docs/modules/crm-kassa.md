@@ -27,6 +27,28 @@
 
 ## Сделано
 
+### 23.12.2026 · task 194 · SaleScreen 3-панели, заявление на возврат из карточки клиента
+
+**`kviz/client/src/pages/crm/KassaPage.tsx`:**
+- `SaleScreen` перестроен в 3-панельный вид: левая панель (240px) — смена (номер, кассир, баланс нал/безнал, список движений, кнопка «← Назад в смену»), кнопка-коллапс (20px), центральная панель (flex:1) — выбор клиента + вкладки + тайловая сетка каталога (`auto-fill minmax(160px,1fr)`), правая панель (460px) — корзина. На планшете (≤1280px) левая панель схлопывается по умолчанию. На телефоне — три таба «Товары / Корзина / Смена». Кнопка «Оплатить» — жёлтая (`var(--act)` / `var(--on-act)`). Добавлены состояния `shiftBalance`, `saleMovements`, `leftOpen`, `mobileTab`, `winW`; эффекты загрузки `/shifts/:id/balance` и `/shifts/:id/movements`.
+- Кнопка «Оплатить» стала жёлтой (`background: var(--act), color: var(--on-act)`).
+- `RefundExecuteModal`: убрано требование `statement_printed_at` из `allPrinted` (теперь только RKO + receipt); авто-привязка заявления после execute из `crm_audit_log`.
+
+**`src/http/crm.ts`:**
+- `POST /kviz/api/crm/refund-statement/print` — загружает клиента/план, формирует `refund_statement` templateValues, вызывает `renderDoc`, пишет `crm_audit_log {entity_type:'client', action:'refund_statement_print'}`, возвращает HTML. Право: `kassa.refund_statement` edit.
+- Execute endpoint: не требует `statement_printed_at`; после выполнения ищет в `crm_audit_log` последнее `refund_statement_print` за 30 дней для клиента и автоматически заполняет `statement_printed_at/by` в `crm_refund_requests`.
+- `ACTION_LABEL`: добавлен `refund_statement_print: 'Заявление на возврат напечатано'`.
+
+**`src/core/permissions.ts`:** добавлен `kassa.refund_statement` в PERM_CATALOG и пресеты `hall_admin`, `branch_manager`, `rop`.
+
+**`kviz/client/src/pages/crm/ClientsPage.tsx`:**
+- `ClientPopup`: `RefundStatementModal` с чекбоксами абонементов, кнопкой «Все», полями дата/причина/сумма/способ возврата; печатает через скрытый iframe POST→HTML→srcdoc→print.
+- Кнопка «📄 Возврат» в шапке карточки (право `kassa.refund_statement` edit, только свой филиал).
+
+**`kviz/client/src/pages/reports/ReportsPage.tsx`:** добавлена колонка «Заявление» в таблицу возвратов (дата + автор); колонка добавлена в Excel-экспорт.
+
+**`kviz/client/src/tips/tips.ts`:** добавлены `kassa.refund-statement`, `kassa.refund-statement.print`, `kassa.refund-statement.all`.
+
 ### 23.12.2026 · task 183 · Блоки cash_not_closed / cash_diff в сводке
 
 **`src/http/kviz.ts`:** `GET /kviz/api/summary` добавил блоки `cash_not_closed` (смены без Z-отчёта >1 ч по расписанию), `cash_diff` (расхождение Z-отчёта и смены) через `getBranchControl(branchIds, now)`. `cash_diff.amount` отдаётся только при праве `kassa.closings` (иначе поле скрыто). `renderSummary` в `public/shell-app.js` отображает оба блока.

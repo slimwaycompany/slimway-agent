@@ -228,6 +228,11 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
   const [bonusSaving, setBonusSaving] = useState(false);
+  const [shiftBalance, setShiftBalance] = useState<{ cash: number; noncash: number } | null>(null);
+  const [saleMovements, setSaleMovements] = useState<Movement[]>([]);
+  const [leftOpen, setLeftOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth > 1280);
+  const [mobileTab, setMobileTab] = useState<'catalog' | 'cart' | 'shift'>('catalog');
+  const [winW, setWinW] = useState(() => typeof window !== 'undefined' ? window.innerWidth : 1440);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const checkoutKeyRef = useRef<string>(crypto.randomUUID());
 
@@ -271,6 +276,19 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
     if (searchTimer.current) clearTimeout(searchTimer.current);
     searchTimer.current = setTimeout(() => doClientSearch(clientSearch), 250);
   }, [clientSearch, doClientSearch]);
+
+  useEffect(() => {
+    api('GET', `/kviz/api/crm/shifts/${shift.id}/balance`, undefined, kassaToken)
+      .then(({ data }) => { if (data?.cash !== undefined) setShiftBalance({ cash: Number(data.cash), noncash: Number(data.noncash ?? 0) }); });
+    api('GET', `/kviz/api/crm/shifts/${shift.id}/movements`, undefined, kassaToken)
+      .then(({ data }) => { if (Array.isArray(data)) setSaleMovements(data); });
+  }, [shift.id, kassaToken]);
+
+  useEffect(() => {
+    const h = () => setWinW(window.innerWidth);
+    window.addEventListener('resize', h);
+    return () => window.removeEventListener('resize', h);
+  }, []);
 
   // Cart totals
   const subtotal = cart.reduce((s, it) => s + cartItemTotal(it), 0);
@@ -407,6 +425,8 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
   const noClient = client === null;
   const showProfileWarn = client !== null && client !== 'guest' && !client.profile_complete;
 
+  const isMobile = winW <= 640;
+  const isTablet = winW <= 1280;
   const isSalesMode = kassaMode === 'sales';
   const TABS: { key: typeof tab; label: string; disabled: boolean }[] = [
     { key: 'abonement', label: 'Абонементы', disabled: isGuest },
@@ -417,287 +437,349 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
   ];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--surface-2)' }}>
-      {/* Header */}
-      <div style={{ padding: '8px 16px', background: 'var(--surface)', borderBottom: '1px solid var(--border)', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-        <button style={S.cancelBtn} onClick={onCancel}>← Назад</button>
-        <span style={{ fontSize: 14, fontWeight: 700 }}>Новая продажа</span>
-        {/* Client picker */}
-        <div style={{ position: 'relative', flex: 1, minWidth: 200, maxWidth: 320 }}>
-          {client === null || client === 'guest' ? (
-            <div style={{ display: 'flex', gap: 6 }}>
-              <input style={{ ...S.inp, flex: 1 }} placeholder="Поиск клиента..." value={clientSearch}
-                onChange={e => { setClientSearch(e.target.value); setClient(null); }}
-              />
-              {client !== 'guest' && <button type="button" style={S.outlineBtn} onClick={() => { setClient('guest'); setClientSearch('Гость'); setClientResults([]); }}>Гость</button>}
-            </div>
-          ) : (
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text)' }}>{client.full_name}</span>
-              <button type="button" style={S.linkBtn} onClick={() => { setClient(null); setClientSearch(''); }}>✕</button>
-            </div>
-          )}
-          {clientResults.length > 0 && client === null && (
-            <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, boxShadow: '0 4px 12px rgba(0,0,0,.1)', zIndex: 20 }}>
-              {clientResults.map(c => (
-                <div key={c.id} style={{ padding: '7px 12px', cursor: 'pointer', fontSize: 13, borderBottom: '1px solid var(--border)' }}
-                  onMouseDown={() => { setClient(c); setClientSearch(''); setClientResults([]); }}>
-                  {c.full_name} {c.phone && <span style={{ color: 'var(--text-2)' }}>{c.phone}</span>}
-                </div>
-              ))}
-            </div>
-          )}
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', height: '100dvh', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--surface-2)' }}>
+      {/* Mobile tab bar */}
+      {isMobile && (
+        <div style={{ display: 'flex', background: 'var(--surface)', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
+          {(['catalog', 'cart', 'shift'] as const).map(t => (
+            <button key={t} type="button"
+              style={{ flex: 1, padding: '10px 4px', fontSize: 13, fontWeight: mobileTab === t ? 700 : 400, border: 'none', borderBottom: mobileTab === t ? '2px solid var(--primary)' : '2px solid transparent', background: 'transparent', cursor: 'pointer', color: mobileTab === t ? 'var(--primary)' : 'var(--text-2)', fontFamily: 'inherit' }}
+              onClick={() => setMobileTab(t)}>
+              {t === 'catalog' ? 'Товары' : t === 'cart' ? 'Корзина' : 'Смена'}
+            </button>
+          ))}
         </div>
-        {/* Balance */}
-        {balanceInfo && (
-          <div style={{ display: 'flex', gap: 8, fontSize: 13 }}>
-            <span style={{ color: 'var(--text-2)' }}>Депозит: <b style={{ color: 'var(--primary)' }}>{fmtMoney(balanceInfo.deposit)}</b></span>
-            <span style={{ color: 'var(--text-2)' }}>Бонусы: <b style={{ color: 'var(--accent)' }}>{balanceInfo.bonus} б</b></span>
-          </div>
-        )}
-        {showProfileWarn && <span style={{ fontSize: 12, color: 'var(--warning)', background: 'var(--warning-soft)', padding: '2px 8px', borderRadius: 4 }}>⚠ Анкета не заполнена</span>}
-        {/* Manager */}
-        <select style={{ ...S.inp, width: 160 }} value={manager} onChange={e => setManager(e.target.value)}>
-          <option value="">— Менеджер не выбран —</option>
-          {users.map(u => <option key={u.display_name} value={u.display_name}>{u.display_name}</option>)}
-        </select>
-      </div>
+      )}
 
       <div className="kassa-sale-body" style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
-        {/* Left: catalog */}
-        <div className="kassa-sale-left" style={{ flex: 1, display: 'flex', flexDirection: 'column', borderRight: '1px solid var(--border)', overflow: 'hidden' }}>
-          <div style={{ display: 'flex', gap: 4, padding: '8px 12px', background: 'var(--surface)', borderBottom: '1px solid var(--border)', flexWrap: 'wrap', alignItems: 'center' }}>
-            {TABS.map(t => (
-              <button key={t.key} type="button" disabled={t.disabled}
-                style={{ ...S.tabBtn, ...(tab === t.key ? S.tabBtnActive : {}), opacity: t.disabled ? 0.4 : 1 }}
-                onClick={() => { if (!t.disabled) setTab(t.key); }}>
-                {t.label}
-              </button>
-            ))}
-            {(tab === 'abonement' || tab === 'service') && (
-              <input style={{ ...S.inp, marginLeft: 'auto', width: 160 }} placeholder="Поиск…"
-                value={planSearch} onChange={e => setPlanSearch(e.target.value)} />
-            )}
-          </div>
-          <div style={{ flex: 1, overflowY: 'auto', padding: 12 }}>
-            {(tab === 'abonement' || tab === 'service') && activePlans.map(p => {
-              const zeroPriceBanned = p.price === 0 && !p.is_free_booking;
-              return (
-                <div key={p.id} style={{ ...S.catalogCard, opacity: zeroPriceBanned ? 0.45 : 1, cursor: zeroPriceBanned ? 'not-allowed' : undefined }}
-                  onClick={() => { if (!zeroPriceBanned && !isGuest && client !== null) addPlan(p); }}>
-                  <div style={{ fontWeight: 600, fontSize: 14 }}>{p.name}</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>
-                    {p.validity_days ? `${p.validity_days} дн.` : '∞'} · {p.items.map(i => itemLabel(i, dtNameMap)).join(' · ')}
+        {/* Left: shift panel */}
+        {((!isMobile && leftOpen) || (isMobile && mobileTab === 'shift')) && (
+          <div style={{ width: isMobile ? '100%' : 240, display: 'flex', flexDirection: 'column', borderRight: isMobile ? 'none' : '1px solid var(--border)', background: 'var(--surface)', overflow: 'hidden', flexShrink: 0 }}>
+            <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)' }}>
+              <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>Смена #{(shift as any).number ?? (shift.id ?? '').slice(-4)}</div>
+              <div style={{ fontSize: 12, color: 'var(--text-2)' }}>Открыта: {new Date((shift as any).opened_at).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}</div>
+              {(shift as any).opened_by && <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>Кассир: {(shift as any).opened_by}</div>}
+              {shiftBalance && (
+                <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  <div style={{ fontSize: 13 }}>Нал: <b style={{ color: 'var(--primary)' }}>{fmtMoney(shiftBalance.cash)}</b></div>
+                  <div style={{ fontSize: 13 }}>Безнал: <b style={{ color: 'var(--primary)' }}>{fmtMoney(shiftBalance.noncash)}</b></div>
+                </div>
+              )}
+            </div>
+            <div style={{ flex: 1, overflowY: 'auto', padding: '8px 14px' }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-3)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: 0.5 }}>Движения</div>
+              {saleMovements.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-3)' }}>Нет движений</div>}
+              {saleMovements.map(m => (
+                <div key={m.id} style={{ marginBottom: 6, fontSize: 12 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: m.type === 'in' ? 'var(--success)' : 'var(--danger)' }}>{m.type === 'in' ? '+' : '−'}{fmtMoney(m.amount)}</span>
+                    <span style={{ color: 'var(--text-3)', fontSize: 11 }}>{new Date(m.created_at).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}</span>
                   </div>
-                  {formatPlanRestriction(p) && <div style={{ fontSize: 11, color: 'var(--warning)', marginTop: 1 }}>{formatPlanRestriction(p)}</div>}
-                  <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--primary)', marginTop: 4 }}>{fmtMoney(p.price)}</div>
-                  {zeroPriceBanned && <div style={{ fontSize: 11, color: 'var(--danger)', marginTop: 1 }}>Продажа за 0 ₸ запрещена</div>}
-                  {!zeroPriceBanned && (isGuest || client === null) && <div style={{ fontSize: 11, color: 'var(--text-3)' }}>Нужен клиент</div>}
+                  {m.comment && <div style={{ color: 'var(--text-2)', fontSize: 11 }}>{m.comment}</div>}
                 </div>
-              );
-            })}
-            {tab === 'product' && activeProducts.map(p => (
-              <div key={p.id} style={{ ...S.catalogCard, opacity: p.stock <= 0 ? 0.5 : 1 }}
-                onClick={() => { if (p.stock > 0) addProduct(p); }}>
-                <div style={{ fontWeight: 600, fontSize: 14 }}>{p.name}</div>
-                <div style={{ fontSize: 12, color: p.stock <= 0 ? 'var(--danger)' : 'var(--text-2)' }}>На складе: {p.stock}</div>
-                <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--primary)', marginTop: 4 }}>{p.retail_price !== null ? fmtMoney(p.retail_price) : '—'}</div>
-              </div>
-            ))}
-            {tab === 'deposit' && !isGuest && client !== null && (
-              <div style={S.catalogCard}>
-                <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 8 }}>Пополнение депозита</div>
-                <input style={S.inp} type="number" min="1" placeholder="Сумма, ₸"
-                  onKeyDown={e => {
-                    if (e.key === 'Enter') {
-                      const v = Number((e.target as HTMLInputElement).value);
-                      if (v > 0) { setCart(c => [...c.filter(it => it.type !== 'deposit'), { key: 'deposit', type: 'deposit', price: v }]); (e.target as HTMLInputElement).value = ''; }
-                    }
-                  }}
-                />
-                <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 4 }}>Нажмите Enter для добавления</div>
-              </div>
-            )}
-            {tab === 'bonus' && role === 'admin' && clientId && (
-              <div style={S.catalogCard}>
-                <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 8 }}>Бонусы клиента</div>
-                {balanceInfo && <div style={{ fontSize: 13, marginBottom: 8 }}>Остаток: <b>{balanceInfo.bonus} б.</b></div>}
-                <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
-                  <button type="button" style={{ ...S.tabBtn, ...(bonusWallet === 'bonus' ? S.tabBtnActive : {}) }} onClick={() => setBonusWallet('bonus')}>Бонусы</button>
-                  <button type="button" style={{ ...S.tabBtn, ...(bonusWallet === 'deposit' ? S.tabBtnActive : {}) }} onClick={() => setBonusWallet('deposit')}>Депозит</button>
-                  <button type="button" style={{ ...S.tabBtn, ...(bonusDir === 'in' ? S.tabBtnActive : {}) }} onClick={() => setBonusDir('in')}>+</button>
-                  <button type="button" style={{ ...S.tabBtn, ...(bonusDir === 'out' ? S.tabBtnActive : {}) }} onClick={() => setBonusDir('out')}>−</button>
-                </div>
-                <input style={S.inp} type="number" min="1" placeholder="Сумма" value={bonusAmt} onChange={e => setBonusAmt(e.target.value)} />
-                <input style={{ ...S.inp, marginTop: 6 }} placeholder="Причина *" value={bonusReason} onChange={e => setBonusReason(e.target.value)} />
-                <button type="button" style={{ ...S.saveBtn, marginTop: 8, width: '100%' }} disabled={bonusSaving || !bonusAmt || !bonusReason} onClick={submitBonusOp}>
-                  {bonusSaving ? '…' : 'Сохранить'}
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Right: cart + payments */}
-        <div className="kassa-sale-right" style={{ width: 380, display: 'flex', flexDirection: 'column', background: 'var(--surface)', overflow: 'hidden' }}>
-          <div style={{ flex: 1, overflowY: 'auto', padding: '10px 12px' }}>
-            <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Корзина</div>
-            {cart.length === 0 && <div style={{ color: 'var(--text-3)', fontSize: 13 }}>Добавьте товары или абонементы</div>}
-            {cart.map(item => (
-              <div key={item.key} style={{ marginBottom: 8, padding: 8, background: 'var(--surface-2)', borderRadius: 8 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                  <span style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>
-                    {item.type === 'plan' ? item.plan.name : item.type === 'product' ? item.product.name : 'Пополнение депозита'}
-                  </span>
-                  <button style={S.removeBtn} onClick={() => removeItem(item.key)}>✕</button>
-                </div>
-                {item.type === 'product' && (
-                  <div style={{ display: 'flex', gap: 6, marginTop: 4, alignItems: 'center' }}>
-                    <button style={S.qtyBtn} onClick={() => setProductQty(item.key, item.qty - 1)}>−</button>
-                    <span style={{ fontSize: 13, minWidth: 20, textAlign: 'center' }}>{item.qty}</span>
-                    <button style={S.qtyBtn} onClick={() => setProductQty(item.key, item.qty + 1)}>+</button>
-                    <span style={{ fontSize: 13, color: 'var(--text-2)', marginLeft: 4 }}>× {fmtMoney(item.price)}</span>
-                  </div>
-                )}
-                {item.type === 'plan' && (
-                  <div style={{ marginTop: 4 }}>
-                    <div style={{ display: 'flex', gap: 6, fontSize: 12 }}>
-                      <label style={{ display: 'flex', gap: 4, alignItems: 'center', cursor: 'pointer' }}>
-                        <input type="radio" checked={item.startMode === 'first_visit'} onChange={() => setStartMode(item.key, 'first_visit')} />
-                        С первого визита
-                      </label>
-                      <label style={{ display: 'flex', gap: 4, alignItems: 'center', cursor: 'pointer' }}>
-                        <input type="radio" checked={item.startMode === 'date'} onChange={() => setStartMode(item.key, 'date')} />
-                        С даты
-                      </label>
-                    </div>
-                    {item.startMode === 'date' && (
-                      <input style={{ ...S.inp, marginTop: 4 }} type="date" value={item.startDate} onChange={e => setStartDate(item.key, e.target.value)} />
-                    )}
-                  </div>
-                )}
-                <div style={{ textAlign: 'right', fontSize: 14, fontWeight: 700, color: 'var(--primary)', marginTop: 4 }}>
-                  {fmtMoney(cartItemTotal(item))}
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* Discount */}
-          <div style={{ padding: '8px 12px', borderTop: '1px solid var(--border)' }}>
-            <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Скидка</div>
-            <div style={{ display: 'flex', gap: 4, marginBottom: 4 }}>
-              {(['none', 'promo', ...(role === 'admin' ? ['admin'] : [])] as typeof discountKind[]).map(k => (
-                <button key={k} type="button" style={{ ...S.tabBtn, ...(discountKind === k ? S.tabBtnActive : {}) }}
-                  onClick={() => { setDiscountKind(k); setPromoData(null); setPromoErr(''); }}>
-                  {k === 'none' ? 'Нет' : k === 'promo' ? 'Промокод' : 'Скидка адм.'}
-                </button>
               ))}
             </div>
-            {discountKind === 'promo' && (
-              <div style={{ display: 'flex', gap: 4 }}>
-                <input style={{ ...S.inp, flex: 1 }} placeholder="ПРОМОКОД" value={promoCode}
-                  onChange={e => { setPromoCode(e.target.value.toUpperCase()); setPromoData(null); setPromoErr(''); }} />
-                <button type="button" style={S.saveBtn} onClick={validatePromo}>Проверить</button>
-              </div>
-            )}
-            {promoErr && <div style={{ fontSize: 12, color: 'var(--danger)', marginTop: 2 }}>{promoErr}</div>}
-            {promoData && <div style={{ fontSize: 12, color: 'var(--success)', marginTop: 2 }}>✓ {promoData.discount_type === 'percent' ? promoData.discount_value + '%' : fmtMoney(promoData.discount_value)}</div>}
-            {discountKind === 'admin' && (
-              <div style={{ display: 'flex', gap: 4 }}>
-                <select style={S.inp} value={adminDiscType} onChange={e => setAdminDiscType(e.target.value as 'percent' | 'fixed')}>
-                  <option value="percent">%</option>
-                  <option value="fixed">₸</option>
-                </select>
-                <input style={{ ...S.inp, flex: 1 }} type="number" min="0" placeholder="Размер" value={adminDiscVal} onChange={e => setAdminDiscVal(e.target.value)} />
-              </div>
-            )}
+            <div style={{ padding: '8px 14px', borderTop: '1px solid var(--border)' }}>
+              <button style={S.cancelBtn} onClick={onCancel}>← Назад в смену</button>
+            </div>
           </div>
+        )}
 
-          {/* Totals */}
-          <div style={{ padding: '6px 12px', borderTop: '1px solid var(--border)', fontSize: 13 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Итого:</span><span style={{ fontWeight: 700 }}>{fmtMoney(subtotal)}</span></div>
-            {discount > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--success)' }}><span>Скидка:</span><span>−{fmtMoney(discount)}</span></div>}
-            {depositItems.length > 0 && <div style={{ fontSize: 11, color: 'var(--text-2)' }}>* на депозит скидка не применяется</div>}
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: 15, marginTop: 4 }}><span>К оплате:</span><span style={{ color: 'var(--accent)' }}>{fmtMoney(total)}</span></div>
+        {/* Collapse toggle (desktop/tablet only) */}
+        {!isMobile && (
+          <button type="button"
+            style={{ width: 20, background: 'var(--surface-2)', border: 'none', borderRight: '1px solid var(--border)', cursor: 'pointer', color: 'var(--text-3)', fontSize: 16, padding: 0, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'inherit' }}
+            onClick={() => setLeftOpen(o => !o)}
+            title={leftOpen ? 'Скрыть панель смены' : 'Показать панель смены'}>
+            {leftOpen ? '‹' : '›'}
+          </button>
+        )}
+
+        {/* Center: client picker + catalog */}
+        {(!isMobile || mobileTab === 'catalog') && (
+          <div className="kassa-sale-left" style={{ flex: 1, display: 'flex', flexDirection: 'column', borderRight: '1px solid var(--border)', overflow: 'hidden', minWidth: 0 }}>
+            {/* Header */}
+            <div style={{ padding: '8px 16px', background: 'var(--surface)', borderBottom: '1px solid var(--border)', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+              {!isMobile && <button style={S.cancelBtn} onClick={onCancel}>← Назад</button>}
+              <span style={{ fontSize: 14, fontWeight: 700 }}>Новая продажа</span>
+              {/* Client picker */}
+              <div style={{ position: 'relative', flex: 1, minWidth: 200, maxWidth: 320 }}>
+                {client === null || client === 'guest' ? (
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <input style={{ ...S.inp, flex: 1, fontSize: 16 }} placeholder="Поиск клиента..." value={clientSearch}
+                      onChange={e => { setClientSearch(e.target.value); setClient(null); }}
+                    />
+                    {client !== 'guest' && <button type="button" style={S.outlineBtn} onClick={() => { setClient('guest'); setClientSearch('Гость'); setClientResults([]); }}>Гость</button>}
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text)' }}>{client.full_name}</span>
+                    <button type="button" style={S.linkBtn} onClick={() => { setClient(null); setClientSearch(''); }}>✕</button>
+                  </div>
+                )}
+                {clientResults.length > 0 && client === null && (
+                  <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, boxShadow: '0 4px 12px rgba(0,0,0,.1)', zIndex: 20 }}>
+                    {clientResults.map(c => (
+                      <div key={c.id} style={{ padding: '7px 12px', cursor: 'pointer', fontSize: 13, borderBottom: '1px solid var(--border)' }}
+                        onMouseDown={() => { setClient(c); setClientSearch(''); setClientResults([]); }}>
+                        {c.full_name} {c.phone && <span style={{ color: 'var(--text-2)' }}>{c.phone}</span>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {/* Balance */}
+              {balanceInfo && (
+                <div style={{ display: 'flex', gap: 8, fontSize: 13 }}>
+                  <span style={{ color: 'var(--text-2)' }}>Депозит: <b style={{ color: 'var(--primary)' }}>{fmtMoney(balanceInfo.deposit)}</b></span>
+                  <span style={{ color: 'var(--text-2)' }}>Бонусы: <b style={{ color: 'var(--accent)' }}>{balanceInfo.bonus} б</b></span>
+                </div>
+              )}
+              {showProfileWarn && <span style={{ fontSize: 12, color: 'var(--warning)', background: 'var(--warning-soft)', padding: '2px 8px', borderRadius: 4 }}>⚠ Анкета не заполнена</span>}
+              {/* Manager */}
+              <select style={{ ...S.inp, width: 160 }} value={manager} onChange={e => setManager(e.target.value)}>
+                <option value="">— Менеджер не выбран —</option>
+                {users.map(u => <option key={u.display_name} value={u.display_name}>{u.display_name}</option>)}
+              </select>
+            </div>
+            {/* Tabs */}
+            <div style={{ display: 'flex', gap: 4, padding: '8px 12px', background: 'var(--surface)', borderBottom: '1px solid var(--border)', flexWrap: 'wrap', alignItems: 'center' }}>
+              {TABS.map(t => (
+                <button key={t.key} type="button" disabled={t.disabled}
+                  style={{ ...S.tabBtn, ...(tab === t.key ? S.tabBtnActive : {}), opacity: t.disabled ? 0.4 : 1 }}
+                  onClick={() => { if (!t.disabled) setTab(t.key); }}>
+                  {t.label}
+                </button>
+              ))}
+              {(tab === 'abonement' || tab === 'service') && (
+                <input style={{ ...S.inp, marginLeft: 'auto', width: 160 }} placeholder="Поиск…"
+                  value={planSearch} onChange={e => setPlanSearch(e.target.value)} />
+              )}
+            </div>
+            {/* Catalog grid */}
+            <div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(160px,1fr))', gap: 10, alignContent: 'start' }}>
+              {(tab === 'abonement' || tab === 'service') && activePlans.map(p => {
+                const zeroPriceBanned = p.price === 0 && !p.is_free_booking;
+                return (
+                  <div key={p.id} style={{ ...S.catalogCard, marginBottom: 0, opacity: zeroPriceBanned ? 0.45 : 1, cursor: zeroPriceBanned ? 'not-allowed' : undefined }}
+                    onClick={() => { if (!zeroPriceBanned && !isGuest && client !== null) addPlan(p); }}>
+                    <div style={{ fontWeight: 600, fontSize: 14 }}>{p.name}</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>
+                      {p.validity_days ? `${p.validity_days} дн.` : '∞'} · {p.items.map(i => itemLabel(i, dtNameMap)).join(' · ')}
+                    </div>
+                    {formatPlanRestriction(p) && <div style={{ fontSize: 11, color: 'var(--warning)', marginTop: 1 }}>{formatPlanRestriction(p)}</div>}
+                    <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--primary)', marginTop: 4 }}>{fmtMoney(p.price)}</div>
+                    {zeroPriceBanned && <div style={{ fontSize: 11, color: 'var(--danger)', marginTop: 1 }}>Продажа за 0 ₸ запрещена</div>}
+                    {!zeroPriceBanned && (isGuest || client === null) && <div style={{ fontSize: 11, color: 'var(--text-3)' }}>Нужен клиент</div>}
+                  </div>
+                );
+              })}
+              {tab === 'product' && activeProducts.map(p => (
+                <div key={p.id} style={{ ...S.catalogCard, marginBottom: 0, opacity: p.stock <= 0 ? 0.5 : 1 }}
+                  onClick={() => { if (p.stock > 0) addProduct(p); }}>
+                  <div style={{ fontWeight: 600, fontSize: 14 }}>{p.name}</div>
+                  <div style={{ fontSize: 12, color: p.stock <= 0 ? 'var(--danger)' : 'var(--text-2)' }}>На складе: {p.stock}</div>
+                  <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--primary)', marginTop: 4 }}>{p.retail_price !== null ? fmtMoney(p.retail_price) : '—'}</div>
+                </div>
+              ))}
+              {tab === 'deposit' && !isGuest && client !== null && (
+                <div style={{ ...S.catalogCard, marginBottom: 0 }}>
+                  <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 8 }}>Пополнение депозита</div>
+                  <input style={{ ...S.inp, fontSize: 16 }} type="number" min="1" placeholder="Сумма, ₸"
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        const v = Number((e.target as HTMLInputElement).value);
+                        if (v > 0) { setCart(c => [...c.filter(it => it.type !== 'deposit'), { key: 'deposit', type: 'deposit', price: v }]); (e.target as HTMLInputElement).value = ''; }
+                      }
+                    }}
+                  />
+                  <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 4 }}>Нажмите Enter для добавления</div>
+                </div>
+              )}
+              {tab === 'bonus' && role === 'admin' && clientId && (
+                <div style={{ ...S.catalogCard, marginBottom: 0 }}>
+                  <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 8 }}>Бонусы клиента</div>
+                  {balanceInfo && <div style={{ fontSize: 13, marginBottom: 8 }}>Остаток: <b>{balanceInfo.bonus} б.</b></div>}
+                  <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+                    <button type="button" style={{ ...S.tabBtn, ...(bonusWallet === 'bonus' ? S.tabBtnActive : {}) }} onClick={() => setBonusWallet('bonus')}>Бонусы</button>
+                    <button type="button" style={{ ...S.tabBtn, ...(bonusWallet === 'deposit' ? S.tabBtnActive : {}) }} onClick={() => setBonusWallet('deposit')}>Депозит</button>
+                    <button type="button" style={{ ...S.tabBtn, ...(bonusDir === 'in' ? S.tabBtnActive : {}) }} onClick={() => setBonusDir('in')}>+</button>
+                    <button type="button" style={{ ...S.tabBtn, ...(bonusDir === 'out' ? S.tabBtnActive : {}) }} onClick={() => setBonusDir('out')}>−</button>
+                  </div>
+                  <input style={{ ...S.inp, fontSize: 16 }} type="number" min="1" placeholder="Сумма" value={bonusAmt} onChange={e => setBonusAmt(e.target.value)} />
+                  <input style={{ ...S.inp, marginTop: 6, fontSize: 16 }} placeholder="Причина *" value={bonusReason} onChange={e => setBonusReason(e.target.value)} />
+                  <button type="button" style={{ ...S.saveBtn, marginTop: 8, width: '100%' }} disabled={bonusSaving || !bonusAmt || !bonusReason} onClick={submitBonusOp}>
+                    {bonusSaving ? '…' : 'Сохранить'}
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
+        )}
 
-          {/* Pay mode switcher (plans only + client required) */}
-          {canSwitchPayMode && (
+        {/* Right: cart + payments */}
+        {(!isMobile || mobileTab === 'cart') && (
+          <div className="kassa-sale-right" style={{ width: isMobile ? '100%' : 460, display: 'flex', flexDirection: 'column', background: 'var(--surface)', overflow: 'hidden', flexShrink: 0 }}>
+            <div style={{ flex: 1, overflowY: 'auto', padding: '10px 12px' }}>
+              <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Корзина</div>
+              {cart.length === 0 && <div style={{ color: 'var(--text-3)', fontSize: 13 }}>Добавьте товары или абонементы</div>}
+              {cart.map(item => (
+                <div key={item.key} style={{ marginBottom: 8, padding: 8, background: 'var(--surface-2)', borderRadius: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                    <span style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>
+                      {item.type === 'plan' ? item.plan.name : item.type === 'product' ? item.product.name : 'Пополнение депозита'}
+                    </span>
+                    <button style={S.removeBtn} onClick={() => removeItem(item.key)}>✕</button>
+                  </div>
+                  {item.type === 'product' && (
+                    <div style={{ display: 'flex', gap: 6, marginTop: 4, alignItems: 'center' }}>
+                      <button style={S.qtyBtn} onClick={() => setProductQty(item.key, item.qty - 1)}>−</button>
+                      <span style={{ fontSize: 13, minWidth: 20, textAlign: 'center' }}>{item.qty}</span>
+                      <button style={S.qtyBtn} onClick={() => setProductQty(item.key, item.qty + 1)}>+</button>
+                      <span style={{ fontSize: 13, color: 'var(--text-2)', marginLeft: 4 }}>× {fmtMoney(item.price)}</span>
+                    </div>
+                  )}
+                  {item.type === 'plan' && (
+                    <div style={{ marginTop: 4 }}>
+                      <div style={{ display: 'flex', gap: 6, fontSize: 12 }}>
+                        <label style={{ display: 'flex', gap: 4, alignItems: 'center', cursor: 'pointer' }}>
+                          <input type="radio" checked={item.startMode === 'first_visit'} onChange={() => setStartMode(item.key, 'first_visit')} />
+                          С первого визита
+                        </label>
+                        <label style={{ display: 'flex', gap: 4, alignItems: 'center', cursor: 'pointer' }}>
+                          <input type="radio" checked={item.startMode === 'date'} onChange={() => setStartMode(item.key, 'date')} />
+                          С даты
+                        </label>
+                      </div>
+                      {item.startMode === 'date' && (
+                        <input style={{ ...S.inp, marginTop: 4, fontSize: 16 }} type="date" value={item.startDate} onChange={e => setStartDate(item.key, e.target.value)} />
+                      )}
+                    </div>
+                  )}
+                  <div style={{ textAlign: 'right', fontSize: 14, fontWeight: 700, color: 'var(--primary)', marginTop: 4 }}>
+                    {fmtMoney(cartItemTotal(item))}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Discount */}
             <div style={{ padding: '8px 12px', borderTop: '1px solid var(--border)' }}>
-              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Способ оплаты</div>
-              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                {(['full', 'prepay', 'installment'] as const).map(m => (
-                  <button key={m} type="button"
-                    style={{ ...S.tabBtn, ...(payMode === m ? S.tabBtnActive : {}), fontSize: 11 }}
-                    onClick={() => setPayMode(m)}>
-                    {m === 'full' ? 'Полная' : m === 'prepay' ? 'Предоплата' : 'Рассрочка'}
+              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Скидка</div>
+              <div style={{ display: 'flex', gap: 4, marginBottom: 4 }}>
+                {(['none', 'promo', ...(role === 'admin' ? ['admin'] : [])] as typeof discountKind[]).map(k => (
+                  <button key={k} type="button" style={{ ...S.tabBtn, ...(discountKind === k ? S.tabBtnActive : {}) }}
+                    onClick={() => { setDiscountKind(k); setPromoData(null); setPromoErr(''); }}>
+                    {k === 'none' ? 'Нет' : k === 'promo' ? 'Промокод' : 'Скидка адм.'}
                   </button>
                 ))}
               </div>
-              {payMode === 'prepay' && (
-                <div style={{ marginTop: 6, fontSize: 12, color: 'var(--text-2)' }}>
-                  Мин. первый взнос: <b>{fmtMoney(prepayMin)}</b>. Остаток — долг клиента.
+              {discountKind === 'promo' && (
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <input style={{ ...S.inp, flex: 1, fontSize: 16 }} placeholder="ПРОМОКОД" value={promoCode}
+                    onChange={e => { setPromoCode(e.target.value.toUpperCase()); setPromoData(null); setPromoErr(''); }} />
+                  <button type="button" style={S.saveBtn} onClick={validatePromo}>Проверить</button>
                 </div>
               )}
-              {payMode === 'installment' && (
-                <div style={{ marginTop: 6, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <label style={{ fontSize: 12 }}>Срок:
-                    <select style={{ ...S.inp, marginLeft: 4, width: 'auto', padding: '2px 6px', fontSize: 12 }} value={installmentMonths} onChange={e => setInstallmentMonths(Number(e.target.value))}>
-                      {[3, 6, 12, 24].map(m => <option key={m} value={m}>{m} мес.</option>)}
-                    </select>
-                  </label>
-                  <label style={{ fontSize: 12 }}>День:
-                    <input type="number" min="1" max="28" style={{ ...S.inp, marginLeft: 4, width: 60, padding: '2px 6px', fontSize: 12 }} value={installmentDay} onChange={e => setInstallmentDay(Math.min(28, Math.max(1, Number(e.target.value))))} />
-                  </label>
-                  <span style={{ fontSize: 11, color: 'var(--text-2)' }}>Первый взнос (или 0 ₸)</span>
+              {promoErr && <div style={{ fontSize: 12, color: 'var(--danger)', marginTop: 2 }}>{promoErr}</div>}
+              {promoData && <div style={{ fontSize: 12, color: 'var(--success)', marginTop: 2 }}>✓ {promoData.discount_type === 'percent' ? promoData.discount_value + '%' : fmtMoney(promoData.discount_value)}</div>}
+              {discountKind === 'admin' && (
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <select style={{ ...S.inp, width: 'auto', flexShrink: 0, minWidth: 68 }} value={adminDiscType} onChange={e => setAdminDiscType(e.target.value as 'percent' | 'fixed')}>
+                    <option value="percent">%</option>
+                    <option value="fixed">₸</option>
+                  </select>
+                  <input style={{ ...S.inp, flex: 1, minWidth: 60, fontSize: 16 }} type="number" min="0" placeholder="Размер" value={adminDiscVal} onChange={e => setAdminDiscVal(e.target.value)} />
                 </div>
               )}
             </div>
-          )}
 
-          {/* Payments */}
-          <div style={{ padding: '8px 12px', borderTop: '1px solid var(--border)' }}>
-            <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Оплата</div>
-            {payments.map((p, i) => (
-              <div key={i} style={{ display: 'flex', gap: 4, marginBottom: 4 }}>
-                <select style={{ ...S.inp, flex: 2 }} value={p.methodId}
-                  onChange={e => setPayments(ps => ps.map((x, j) => j === i ? { ...x, methodId: e.target.value } : x))}>
-                  <option value="">— способ —</option>
-                  {payMethods.filter(m => m.is_active).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-                </select>
-                <input style={{ ...S.inp, flex: 1 }} type="number" min="0" placeholder="₸"
-                  value={p.amount}
-                  onChange={e => setPayments(ps => ps.map((x, j) => j === i ? { ...x, amount: e.target.value } : x))} />
-                {payments.length > 1 && <button style={S.removeBtn} onClick={() => setPayments(ps => ps.filter((_, j) => j !== i))}>✕</button>}
+            {/* Totals */}
+            <div style={{ padding: '6px 12px', borderTop: '1px solid var(--border)', fontSize: 13 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Итого:</span><span style={{ fontWeight: 700 }}>{fmtMoney(subtotal)}</span></div>
+              {discount > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--success)' }}><span>Скидка:</span><span>−{fmtMoney(discount)}</span></div>}
+              {depositItems.length > 0 && <div style={{ fontSize: 11, color: 'var(--text-2)' }}>* на депозит скидка не применяется</div>}
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: 15, marginTop: 4 }}><span>К оплате:</span><span style={{ color: 'var(--accent)' }}>{fmtMoney(total)}</span></div>
+            </div>
+
+            {/* Pay mode switcher (plans only + client required) */}
+            {canSwitchPayMode && (
+              <div style={{ padding: '8px 12px', borderTop: '1px solid var(--border)' }}>
+                <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Способ оплаты</div>
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                  {(['full', 'prepay', 'installment'] as const).map(m => (
+                    <button key={m} type="button"
+                      style={{ ...S.tabBtn, ...(payMode === m ? S.tabBtnActive : {}), fontSize: 11 }}
+                      onClick={() => setPayMode(m)}>
+                      {m === 'full' ? 'Полная' : m === 'prepay' ? 'Предоплата' : 'Рассрочка'}
+                    </button>
+                  ))}
+                </div>
+                {payMode === 'prepay' && (
+                  <div style={{ marginTop: 6, fontSize: 12, color: 'var(--text-2)' }}>
+                    Мин. первый взнос: <b>{fmtMoney(prepayMin)}</b>. Остаток — долг клиента.
+                  </div>
+                )}
+                {payMode === 'installment' && (
+                  <div style={{ marginTop: 6, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <label style={{ fontSize: 12 }}>Срок:
+                      <select style={{ ...S.inp, marginLeft: 4, width: 'auto', padding: '2px 6px', fontSize: 12 }} value={installmentMonths} onChange={e => setInstallmentMonths(Number(e.target.value))}>
+                        {[3, 6, 12, 24].map(m => <option key={m} value={m}>{m} мес.</option>)}
+                      </select>
+                    </label>
+                    <label style={{ fontSize: 12 }}>День:
+                      <input type="number" min="1" max="28" style={{ ...S.inp, marginLeft: 4, width: 60, padding: '2px 6px', fontSize: 12 }} value={installmentDay} onChange={e => setInstallmentDay(Math.min(28, Math.max(1, Number(e.target.value))))} />
+                    </label>
+                    <span style={{ fontSize: 11, color: 'var(--text-2)' }}>Первый взнос (или 0 ₸)</span>
+                  </div>
+                )}
               </div>
-            ))}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <button type="button" style={S.linkBtn} onClick={() => setPayments(ps => [...ps, { methodId: '', amount: '' }])}>+ ещё</button>
-              {payMode === 'full' ? (
-                <span style={{ fontSize: 12, color: remaining === 0 ? 'var(--success)' : remaining > 0 ? 'var(--danger)' : 'var(--warning)' }}>
-                  {remaining > 0 ? `Осталось: ${fmtMoney(remaining)}` : remaining < 0 ? `Лишнее: ${fmtMoney(-remaining)}` : '✓ Сходится'}
-                </span>
-              ) : (
-                <span style={{ fontSize: 12, color: 'var(--text-2)' }}>
-                  Долг: <b style={{ color: paidTotal > 0 && paidTotal < total ? 'var(--warning)' : 'var(--danger)' }}>{fmtMoney(total - paidTotal)}</b>
-                </span>
-              )}
+            )}
+
+            {/* Payments */}
+            <div style={{ padding: '8px 12px', borderTop: '1px solid var(--border)' }}>
+              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Оплата</div>
+              {payments.map((p, i) => (
+                <div key={i} style={{ display: 'flex', gap: 4, marginBottom: 4 }}>
+                  <select style={{ ...S.inp, flex: 2 }} value={p.methodId}
+                    onChange={e => setPayments(ps => ps.map((x, j) => j === i ? { ...x, methodId: e.target.value } : x))}>
+                    <option value="">— способ —</option>
+                    {payMethods.filter(m => m.is_active).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                  </select>
+                  <input style={{ ...S.inp, flex: 1, fontSize: 16 }} type="number" min="0" placeholder="₸"
+                    value={p.amount}
+                    onChange={e => setPayments(ps => ps.map((x, j) => j === i ? { ...x, amount: e.target.value } : x))} />
+                  {payments.length > 1 && <button style={S.removeBtn} onClick={() => setPayments(ps => ps.filter((_, j) => j !== i))}>✕</button>}
+                </div>
+              ))}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <button type="button" style={S.linkBtn} onClick={() => setPayments(ps => [...ps, { methodId: '', amount: '' }])}>+ ещё</button>
+                {payMode === 'full' ? (
+                  <span style={{ fontSize: 12, color: remaining === 0 ? 'var(--success)' : remaining > 0 ? 'var(--danger)' : 'var(--warning)' }}>
+                    {remaining > 0 ? `Осталось: ${fmtMoney(remaining)}` : remaining < 0 ? `Лишнее: ${fmtMoney(-remaining)}` : '✓ Сходится'}
+                  </span>
+                ) : (
+                  <span style={{ fontSize: 12, color: 'var(--text-2)' }}>
+                    Долг: <b style={{ color: paidTotal > 0 && paidTotal < total ? 'var(--warning)' : 'var(--danger)' }}>{fmtMoney(total - paidTotal)}</b>
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {err && <div style={{ padding: '4px 12px' }}><div style={S.err}>{err}</div></div>}
+            <div className="kassa-sale-submit" style={{ padding: '8px 12px', borderTop: '1px solid var(--border)' }}>
+              <button type="button"
+                style={{ ...S.saveBtn, width: '100%', padding: '12px', fontSize: 15, background: 'var(--act)', color: 'var(--on-act)', border: 'none' }}
+                disabled={saving || cart.length === 0} onClick={submit}>
+                {saving ? '…' : payMode === 'full'
+                  ? `Оплатить${total > 0 ? ' · ' + fmtMoney(total) : ''}`
+                  : payMode === 'prepay'
+                    ? `Предоплата · ${fmtMoney(paidTotal || 0)}`
+                    : `Рассрочка · ${installmentMonths} мес.`}
+              </button>
             </div>
           </div>
-
-          {err && <div style={{ padding: '4px 12px' }}><div style={S.err}>{err}</div></div>}
-          <div className="kassa-sale-submit" style={{ padding: '8px 12px', borderTop: '1px solid var(--border)' }}>
-            <button type="button" style={{ ...S.saveBtn, width: '100%', padding: '12px', fontSize: 15 }}
-              disabled={saving || cart.length === 0} onClick={submit}>
-              {saving ? '…' : payMode === 'full'
-                ? `Оформить${total > 0 ? ' · ' + fmtMoney(total) : ''}`
-                : payMode === 'prepay'
-                  ? `Предоплата · ${fmtMoney(paidTotal || 0)}`
-                  : `Рассрочка · ${installmentMonths} мес.`}
-            </button>
-          </div>
-        </div>
+        )}
       </div>
     </div>
   );
@@ -764,7 +846,8 @@ function RefundExecuteModal({ rqId, onClose, onDone }: { rqId: string; onClose: 
   const rkoOk = !!(rq?.rko_printed_at);
   const stmOk = !!(rq?.statement_printed_at);
   const rcpOk = !!(rq?.receipt_printed_at);
-  const allPrinted = rkoOk && stmOk && rcpOk;
+  // ТЗ 194: statement no longer required before execute
+  const allPrinted = rkoOk && rcpOk;
 
   const fmtPrintedAt = (at: string | null, by: string | null) => at
     ? `✓ ${new Date(at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}${by ? `, ${by}` : ''}`
@@ -818,7 +901,7 @@ function RefundExecuteModal({ rqId, onClose, onDone }: { rqId: string; onClose: 
                   <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 8, fontWeight: 600 }}>2. ПРОВЕДИТЕ ВОЗВРАТ</div>
                   {!allPrinted && (
                     <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 8 }}>
-                      Осталось напечатать: {[!rkoOk && 'РКО', !stmOk && 'заявление', !rcpOk && 'возвратный чек'].filter(Boolean).join(', ')}
+                      Осталось напечатать: {[!rkoOk && 'РКО', !rcpOk && 'возвратный чек'].filter(Boolean).join(', ')}
                     </div>
                   )}
                   {cashNegErr && (

@@ -3992,6 +3992,7 @@ export function buildCrmRouter(): Router {
           checkout: 'Продажа', refund: 'Возврат', 'plan.freeze': 'Заморозка абонемента',
           'plan.unfreeze': 'Разморозка абонемента', 'plan.split': 'Распределение абонемента',
           'client.edit': 'Редактирование анкеты',
+          refund_statement_print: 'Заявление на возврат напечатано',
         };
         for (const l of (logs ?? []) as Record<string,unknown>[]) {
           const label = ACTION_LABEL[l.action as string] ?? (l.action as string);
@@ -7139,13 +7140,12 @@ export function buildCrmRouter(): Router {
       if (!rq) { res.status(404).json({ error: 'Заявка не найдена' }); return; }
       if ((rq as any).status !== 'approved') { res.status(400).json({ error: 'Возврат можно провести только по согласованной заявке' }); return; }
 
-      // ТЗ 155: all 3 docs must be printed before execute
+      // ТЗ 155: RKO and receipt required; statement no longer required (ТЗ 194 — auto-linked at execute)
       const sql155 = await checkSql155Available();
       if (sql155) {
         const missing: string[] = [];
-        if (!(rq as any).rko_printed_at)       missing.push('РКО');
-        if (!(rq as any).statement_printed_at)  missing.push('заявление');
-        if (!(rq as any).receipt_printed_at)    missing.push('возвратный чек');
+        if (!(rq as any).rko_printed_at)      missing.push('РКО');
+        if (!(rq as any).receipt_printed_at)  missing.push('возвратный чек');
         if (missing.length) {
           res.status(409).json({ code: 'DOCS_NOT_PRINTED', missing, error: `Сначала напечатайте: ${missing.join(', ')}` }); return;
         }
@@ -7227,6 +7227,19 @@ export function buildCrmRouter(): Router {
       const refund_id = (rpcResult as any)?.refund_id ?? null;
       await supabase.from('crm_refund_requests').update({ status: 'done', refund_id, done_by_name: session.display_name, done_at: new Date().toISOString() }).eq('id', req.params.id);
       await writeAudit('crm_refund_requests', req.params.id, 'done', session.display_name);
+      // ТЗ 194: auto-link statement if printed in last 30 days for this client
+      if ((rq as any).client_id && !(rq as any).statement_printed_at) {
+        const thirtyAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+        const { data: stmLog } = await supabase.from('crm_audit_log')
+          .select('actor,created_at').eq('entity_type', 'client').eq('entity_id', String((rq as any).client_id))
+          .eq('action', 'refund_statement_print').gte('created_at', thirtyAgo)
+          .order('created_at', { ascending: false }).limit(1).maybeSingle();
+        if (stmLog) {
+          await supabase.from('crm_refund_requests').update({
+            statement_printed_at: (stmLog as any).created_at, statement_printed_by_name: (stmLog as any).actor,
+          }).eq('id', req.params.id);
+        }
+      }
       if ((rq as any).client_id) runAutomation({ clientIds: [String((rq as any).client_id)] }).catch(console.error);
       res.json({ ok: true, refund_id });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -7249,6 +7262,68 @@ export function buildCrmRouter(): Router {
       }).eq('id', req.params.id);
       await writeAudit('crm_refund_requests', req.params.id, 'allow_negative', session.display_name);
       res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // POST /kviz/api/crm/refund-statement/print — print refund statement from client card (ТЗ 194)
+  r.post('/kviz/api/crm/refund-statement/print', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Не авторизован' }); return; }
+    if (!can(session, 'kassa.refund_statement', 'edit')) { res.status(403).json({ error: 'Нет прав на печать заявления на возврат' }); return; }
+    const branchId = getActiveBranchId(session);
+    const { client_id, plan_ids, reason, amount, return_method, date } = req.body as Record<string, unknown>;
+    if (!client_id) { res.status(400).json({ error: 'Не указан клиент' }); return; }
+    try {
+      const { data: client } = await supabase.from('crm_clients')
+        .select('id,full_name,phone,iin,address,branch_id').eq('id', String(client_id)).single();
+      if (!client) { res.status(404).json({ error: 'Клиент не найден' }); return; }
+      if ((client as any).branch_id !== branchId) { res.status(403).json({ error: 'Клиент из другого филиала' }); return; }
+
+      const { data: branch } = await supabase.from('crm_branches')
+        .select('legal_name').eq('id', branchId).single();
+
+      const planIdsArr = Array.isArray(plan_ids) ? (plan_ids as string[]) : [];
+      let planNames: string[] = [];
+      let saleNumber = '—'; let saleDate = ''; let salePrice = '';
+      if (planIdsArr.length > 0) {
+        const { data: cps } = await supabase.from('crm_client_plans')
+          .select('name,crm_sales(number,created_at,total)').in('id', planIdsArr);
+        if (cps && (cps as any[]).length > 0) {
+          planNames = (cps as any[]).map(p => String(p.name ?? '')).filter(Boolean);
+          const firstSale = (cps as any[])[0]?.crm_sales;
+          if (firstSale) {
+            saleNumber = String(firstSale.number ?? '—');
+            const sd = new Date(String(firstSale.created_at));
+            saleDate = `${String(sd.getDate()).padStart(2,'0')}.${String(sd.getMonth()+1).padStart(2,'0')}.${sd.getFullYear()}`;
+            salePrice = amount ? String(amount) : Number(firstSale.total ?? 0).toLocaleString('ru-KZ');
+          }
+        }
+      }
+      const docDate = date ? String(date) : (() => { const d = new Date(); return `${String(d.getDate()).padStart(2,'0')}.${String(d.getMonth()+1).padStart(2,'0')}.${d.getFullYear()}`; })();
+      const amtNum = amount ? Number(amount) : 0;
+      const values: Record<string, string> = {
+        org_name:            String((branch as any)?.legal_name ?? ''),
+        client_fio:          String((client as any).full_name ?? ''),
+        client_iin:          String((client as any).iin ?? ''),
+        client_address:      String((client as any).address ?? ''),
+        client_phone:        String((client as any).phone ?? ''),
+        sale_date:           saleDate,
+        plan_name:           planNames.join(', ') || '—',
+        sale_price:          salePrice,
+        sale_no:             saleNumber,
+        reason:              String(reason ?? ''),
+        refund_amount:       amtNum > 0 ? amtNum.toLocaleString('ru-KZ') : '',
+        refund_amount_words: amtNum > 0 ? amountInWords(amtNum) : '',
+        refund_method:       String(return_method ?? ''),
+        doc_date:            docDate,
+      };
+      const html = await renderDoc('refund_statement', values);
+      await supabase.from('crm_audit_log').insert({
+        entity_type: 'client', entity_id: String(client_id), action: 'refund_statement_print',
+        actor: session.display_name, details: { plan_ids: planIdsArr, reason: String(reason ?? '') },
+      });
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.send(html);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

@@ -37,6 +37,10 @@
 
 ## Сделано (верхние записи)
 
+### 23.12.2026 · task 194 · Колонка «Заявление» в таблице возвратов
+
+**`kviz/client/src/pages/reports/ReportsPage.tsx`:** `RefundsSection` — добавлена колонка «Заявление» (дата + автор из `statement_printed_at / statement_printed_by_name`); в tfoot colspan скорректирован 3→4; в Excel-экспорт добавлен столбец «Заявление».
+
 ### 23.12.2026 · ТЗ 187.1 этап 1 · Отбор доходит до сервера; Остатки на ReportShell
 
 **`src/core/reportFilter.ts`** (`resolveBranches`, `parseReportSettings`): город теперь сравнивается по `city_id` (или имени если нет id) — то же значение, что отдаёт `filter-options`. 403 только при явном филиале вне охвата; без отбора — все доступные.

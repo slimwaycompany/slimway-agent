@@ -62,6 +62,12 @@
 
 ## Сделано
 
+### 23.12.2026 · task 194 · Кнопка «Возврат» и заявление на возврат в карточке клиента
+
+**`kviz/client/src/pages/crm/ClientsPage.tsx`:**
+- `ClientPopup`: добавлен `RefundStatementModal` и кнопка «📄 Возврат» в шапке (право `kassa.refund_statement` edit, только свой филиал).
+- `RefundStatementModal`: чекбоксы абонементов (active/closed), кнопка «Все», поля дата/причина/сумма (опционально)/способ возврата; POST `/kviz/api/crm/refund-statement/print` → iframe.srcdoc → print(). Подсказки: `kassa.refund-statement`, `.print`, `.all`.
+
 ### 22.12.2026 · task 180 · Настройки абонементов: «Применить к проданным»
 
 **`kviz/client/src/pages/crm/SettingsPage.tsx` `PlansSection`:** добавлен state `applyToSold` (bool); чекбокс «Применить к проданным абонементам» появляется только при редактировании (не создании) плана, рядом с настройками дней/часов; при сохранении PATCH к `/kviz/api/crm/plans/:id` добавляет `apply_to_sold: true`. Сервер (`src/http/crm.ts`) при `apply_to_sold=true` обновляет `allowed_weekdays/time_from/time_to` во всех `crm_client_plans` с `source='crm'` и `status IN (active, not_activated, frozen)`.

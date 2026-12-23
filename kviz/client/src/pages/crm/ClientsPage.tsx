@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, Component } from 'react';
+import { useState, useEffect, useCallback, useRef, Component, type RefObject } from 'react';
 import { useOpenEntity } from '../../lib/useOpenEntity';
 import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -12,6 +12,7 @@ import { formatPlanRestriction } from '../../lib/planRestriction';
 import PlanWindow from './PlanWindow';
 import { useLive } from '../../lib/live';
 import { BirthdayBalloons } from '../../components/BirthdayBalloons';
+import { Tip } from '../../components/Tip';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -763,6 +764,9 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
   const [anketaFile, setAnketaFile] = useState<File | null>(null);
   const [anketaSaving, setAnketaSaving] = useState(false);
   const anketaPrintRef = useRef<HTMLIFrameElement>(null);
+  const refundPrintRef = useRef<HTMLIFrameElement>(null);
+  const [refundStatementOpen, setRefundStatementOpen] = useState(false);
+  const canRefundStatement = usePerm('kassa.refund_statement', 'edit');
 
   const canEdit = role === 'admin' || role === 'manager';
   const isOtherBranch = !!(activeBranchId && client?.branch_id && client.branch_id !== activeBranchId);
@@ -1152,6 +1156,11 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
                 )}
                 {canEdit && !isOtherBranch && <button className="cp-btn" style={{ fontSize: 12 }} onClick={onEdit}>✎ Редактировать</button>}
                 <button className="cp-btn" style={{ fontSize: 12 }} onClick={printAnketa}>📋 Анкета</button>
+                <Tip id="kassa.refund-statement">
+                  {canRefundStatement && !isOtherBranch && (
+                    <button className="cp-btn" style={{ fontSize: 12 }} onClick={() => setRefundStatementOpen(true)}>📄 Возврат</button>
+                  )}
+                </Tip>
               </div>
 
               {/* Anketa sign status */}
@@ -1171,6 +1180,7 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
                 )}
               </div>
               <iframe ref={anketaPrintRef} style={{ display: 'none' }} title="anketa-print" />
+              <iframe ref={refundPrintRef} style={{ display: 'none' }} title="refund-statement-print" />
 
               {/* Freeze status / button */}
               {canEdit && (() => {
@@ -1948,7 +1958,126 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
           />
         );
       })()}
+
+      {/* Refund statement modal */}
+      {refundStatementOpen && plans && (
+        <RefundStatementModal
+          clientId={clientId}
+          plans={plans}
+          printRef={refundPrintRef}
+          onClose={() => setRefundStatementOpen(false)}
+        />
+      )}
     </>
+  );
+}
+
+// ── RefundStatementModal ───────────────────────────────────────────────────────
+
+function RefundStatementModal({ clientId, plans, printRef, onClose }: {
+  clientId: string;
+  plans: ClientPlan[];
+  printRef: RefObject<HTMLIFrameElement>;
+  onClose: () => void;
+}) {
+  const activePlans = plans.filter(p => p.status === 'active' || p.status === 'closed');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [reason, setReason] = useState('');
+  const [amount, setAmount] = useState('');
+  const [returnMethod, setReturnMethod] = useState('');
+  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [printing, setPrinting] = useState(false);
+
+  function toggleAll() {
+    setSelectedIds(s => s.length === activePlans.length ? [] : activePlans.map(p => p.id));
+  }
+
+  async function printStatement() {
+    setPrinting(true);
+    try {
+      const r = await fetch('/kviz/api/crm/refund-statement/print', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_id: clientId, plan_ids: selectedIds, reason, amount: amount ? Number(amount) : undefined, return_method: returnMethod, date }),
+      });
+      if (!r.ok) { const d = await r.json().catch(() => ({})); toast.error((d as { error?: string }).error || 'Ошибка печати'); return; }
+      const html = await r.text();
+      const iframe = printRef.current;
+      if (!iframe) return;
+      iframe.srcdoc = html;
+      iframe.onload = () => { iframe.contentWindow?.print(); onClose(); };
+    } catch { toast.error('Не удалось загрузить документ'); }
+    finally { setPrinting(false); }
+  }
+
+  return (
+    <div className="cp-overlay" onClick={onClose}>
+      <div className="cp-popup" style={{ maxWidth: 480, padding: 24 }} onClick={e => e.stopPropagation()}>
+        <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 16 }}>Заявление на возврат</div>
+
+        {activePlans.length > 0 && (
+          <div style={{ marginBottom: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <label style={{ fontSize: 13, fontWeight: 600 }}>Абонементы</label>
+              <Tip id="kassa.refund-statement.all">
+                <button type="button" style={{ fontSize: 12, background: 'none', border: '1px solid var(--border)', borderRadius: 6, padding: '2px 10px', cursor: 'pointer', color: 'var(--text-2)', fontFamily: 'inherit' }}
+                  onClick={toggleAll}>
+                  {selectedIds.length === activePlans.length ? 'Снять все' : 'Все'}
+                </button>
+              </Tip>
+            </div>
+            {activePlans.map(p => (
+              <label key={p.id} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, padding: '4px 0', cursor: 'pointer' }}>
+                <input type="checkbox" checked={selectedIds.includes(p.id)}
+                  onChange={() => setSelectedIds(s => s.includes(p.id) ? s.filter(x => x !== p.id) : [...s, p.id])} />
+                <span>{p.name ?? p.plan?.name ?? '—'}</span>
+                {p.price != null && <span style={{ color: 'var(--text-2)', marginLeft: 'auto', flexShrink: 0 }}>{Number(p.price).toLocaleString('ru-KZ')} ₸</span>}
+              </label>
+            ))}
+          </div>
+        )}
+
+        <div style={{ marginBottom: 10 }}>
+          <label style={{ display: 'block', fontSize: 13, color: 'var(--text-2)', marginBottom: 4 }}>Дата документа</label>
+          <input type="date" value={date} onChange={e => setDate(e.target.value)}
+            style={{ width: '100%', padding: '6px 10px', borderRadius: 8, border: '1px solid var(--border)', fontSize: 14, background: 'var(--surface)', fontFamily: 'inherit' }} />
+        </div>
+
+        <div style={{ marginBottom: 10 }}>
+          <label style={{ display: 'block', fontSize: 13, color: 'var(--text-2)', marginBottom: 4 }}>Причина возврата</label>
+          <input value={reason} onChange={e => setReason(e.target.value)} placeholder="Укажите причину"
+            style={{ width: '100%', padding: '6px 10px', borderRadius: 8, border: '1px solid var(--border)', fontSize: 14, background: 'var(--surface)', fontFamily: 'inherit', boxSizing: 'border-box' }} />
+        </div>
+
+        <div style={{ display: 'flex', gap: 10, marginBottom: 10 }}>
+          <div style={{ flex: 1 }}>
+            <label style={{ display: 'block', fontSize: 13, color: 'var(--text-2)', marginBottom: 4 }}>Сумма возврата (₸)</label>
+            <input type="number" min="0" value={amount} onChange={e => setAmount(e.target.value)} placeholder="Не обязательно"
+              style={{ width: '100%', padding: '6px 10px', borderRadius: 8, border: '1px solid var(--border)', fontSize: 14, background: 'var(--surface)', fontFamily: 'inherit', boxSizing: 'border-box' }} />
+          </div>
+          <div style={{ flex: 1 }}>
+            <label style={{ display: 'block', fontSize: 13, color: 'var(--text-2)', marginBottom: 4 }}>Способ возврата</label>
+            <select value={returnMethod} onChange={e => setReturnMethod(e.target.value)}
+              style={{ width: '100%', padding: '6px 10px', borderRadius: 8, border: '1px solid var(--border)', fontSize: 14, background: 'var(--surface)', fontFamily: 'inherit' }}>
+              <option value="">— Выберите —</option>
+              <option value="Наличными">Наличными</option>
+              <option value="Картой">Картой</option>
+              <option value="На карту">На карту</option>
+            </select>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 16 }}>
+          <button className="cp-btn" onClick={onClose} disabled={printing}>Отмена</button>
+          <Tip id="kassa.refund-statement.print">
+            <button className="cp-btn cp-btn--primary" onClick={printStatement} disabled={printing}>
+              {printing ? 'Загрузка…' : '🖨 Напечатать'}
+            </button>
+          </Tip>
+        </div>
+      </div>
+    </div>
   );
 }
 
