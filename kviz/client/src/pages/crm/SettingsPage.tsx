@@ -26,14 +26,13 @@ import { migrateFreeLayoutToV2, TEMPLATE_KIND_LABELS, defaultSlideTemplates, def
 import { compressForUpload } from '../../lib/tvImage';
 import { useBreakpoint } from '../../lib/useBreakpoint';
 import { Tip } from '../../components/Tip';
-import { dcClear, dcSize } from '../../lib/dataCache';
 import type { SheetModel } from '../../lib/sheetModel';
 const SheetEditorLazy = lazy(() => import('./SheetEditor'));
 import type { LucideIcon } from 'lucide-react';
 import {
   Palette, Cpu, CalendarDays, Monitor, Ticket, Sparkles, Tag, Package, Truck,
   CreditCard, Banknote, Filter, Megaphone, XCircle, Hash, CheckSquare,
-  MessageSquare, Users, CalendarCheck, BarChart2, Layers, Laptop, Link, Phone, Activity, User, Building2, Lock, RefreshCw, Shield, Receipt, Wrench, MapPin, FileText,
+  MessageSquare, Users, CalendarCheck, BarChart2, Layers, Laptop, Link, Phone, Activity, Building2, Lock, RefreshCw, Shield, Receipt, Wrench, MapPin, FileText,
   Volume2, Sun, Bell,
 } from 'lucide-react';
 
@@ -52,7 +51,7 @@ interface PromoCode { id: string; code: string; discount_type: string; discount_
 interface PaymentMethod { id: string; name: string; kind: string; is_system: boolean; is_active: boolean; sort: number }
 interface AdSource { id: string; name: string; requires_referrer: boolean; is_active: boolean; sort: number }
 
-type Section = 'profile' | 'appearance' | 'sounds' | 'summary' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'branches' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'tasks' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs' | 'monitoring';
+type Section = 'appearance' |'sounds' | 'summary' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'branches' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'tasks' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs' | 'monitoring';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -5560,88 +5559,26 @@ function TvSection() {
   );
 }
 
-// ── ProfileSection (accessible to all users) ──────────────────────────────────
-
-function ProfileSection() {
-  const { display_name, role } = useContext(PermContext);
-  const { enabled: tipsOn, setEnabled: setTipsOn } = useTips();
-  const [busy, setBusy] = useState(false);
-  const [cacheBytes, setCacheBytes] = useState<number | null>(null);
-  const [clearing, setClearing] = useState(false);
-  const roleLabel = role === 'admin' ? 'Администратор' : 'Менеджер';
-
-  useEffect(() => { dcSize().then(setCacheBytes); }, []);
-
-  async function handleClearCache() {
-    setClearing(true);
-    await dcClear();
-    const n = await dcSize();
-    setCacheBytes(n);
-    setClearing(false);
-    toast.success('Сохранённые данные очищены');
-  }
-
-  async function handleLogout() {
-    const ok = await showConfirm('Выйти из учётки?');
-    if (!ok) return;
-    setBusy(true);
-    try { sessionStorage.removeItem('sw-session'); } catch {}
-    await dcClear();
-    await fetch('/api/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
-    try { window.parent.postMessage({ type: 'logout' }, window.location.origin); } catch {}
-    // fallback if opened outside iframe
-    if (window.parent === window) window.location.href = '/login';
-  }
-
-  return (
-    <div style={S.section}>
-      <div style={S.subheader}><div style={S.subTitle}>Профиль</div></div>
-      <div style={{ display: 'flex', flexDirection: 'column' as const, gap: 16, maxWidth: 360 }}>
-        <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
-          <div style={{ width: 48, height: 48, borderRadius: '50%', background: 'linear-gradient(135deg,var(--primary),var(--accent))', color: 'var(--on-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20, fontWeight: 700, flexShrink: 0 }}>
-            {(display_name || '?')[0].toUpperCase()}
-          </div>
-          <div>
-            <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--text)' }}>{display_name || '—'}</div>
-            <div style={{ fontSize: 13, color: 'var(--text-2)' }}>{roleLabel}</div>
-          </div>
-        </div>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', userSelect: 'none' }}>
-          <input
-            type="checkbox"
-            checked={tipsOn}
-            onChange={e => setTipsOn(e.target.checked)}
-            style={{ width: 16, height: 16, cursor: 'pointer', accentColor: 'var(--primary)' }}
-          />
-          <span style={{ fontSize: 14, color: 'var(--text)' }}>Показывать подсказки</span>
-        </label>
-        <Tip id="settings.my.clear-cache">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <span style={{ fontSize: 13, color: 'var(--text-2)' }}>
-              {cacheBytes !== null ? `Занято: ${(cacheBytes / 1024 / 1024).toFixed(1)} МБ` : 'Кэш данных'}
-            </span>
-            <button onClick={handleClearCache} disabled={clearing} style={{ padding: '6px 14px', borderRadius: 'var(--r-md)', border: '1px solid var(--border)', background: 'var(--surface-2)', color: 'var(--text)', fontSize: 13, cursor: clearing ? 'wait' : 'pointer', fontFamily: 'inherit' }}>
-              {clearing ? 'Очистка…' : 'Очистить сохранённые данные'}
-            </button>
-          </div>
-        </Tip>
-        <button onClick={handleLogout} disabled={busy} style={{ padding: '11px 18px', borderRadius: 'var(--r-md)', border: '1.5px solid var(--danger)', background: 'var(--danger-soft)', color: 'var(--danger)', fontSize: 14, fontWeight: 700, cursor: busy ? 'wait' : 'pointer', fontFamily: 'inherit', transition: 'opacity var(--dur-fast)' }}>
-          {busy ? 'Выходим…' : 'Выйти из учётки'}
-        </button>
-      </div>
-    </div>
-  );
-}
-
 // ── AppearanceSection (accessible to all users) ───────────────────────────────
 
 function AppearanceSection() {
+  const { enabled: tipsOn, setEnabled: setTipsOn } = useTips();
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
     document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'
   );
+  const [navMode, setNavMode] = useState<'tabs' | 'panel' | 'groups'>(() => {
+    try { const p = JSON.parse((window as Window & { SW_NAV_PREFS?: string }).SW_NAV_PREFS || '{}'); return (['tabs','panel','groups'].includes(p.nav_mode) ? p.nav_mode : 'panel') as 'tabs'|'panel'|'groups'; } catch { return 'panel'; }
+  });
+  const [navMini, setNavMini] = useState<boolean>(() => {
+    try { return !!(JSON.parse((window as Window & { SW_NAV_PREFS?: string }).SW_NAV_PREFS || '{}')).nav_mini; } catch { return false; }
+  });
+  const [sideButtons, setSideButtons] = useState<boolean>(() => {
+    try { return !!(JSON.parse((window as Window & { SW_NAV_PREFS?: string }).SW_NAV_PREFS || '{}')).side_buttons; } catch { return false; }
+  });
   const [saving, setSaving] = useState(false);
+  const [savingNav, setSavingNav] = useState(false);
 
-  async function choose(val: 'light' | 'dark') {
+  async function chooseTheme(val: 'light' | 'dark') {
     if (saving || val === theme) return;
     setSaving(true);
     const prev = theme;
@@ -5668,40 +5605,135 @@ function AppearanceSection() {
     }
   }
 
+  async function saveNavPrefs(nm: string, mini: boolean, sb: boolean) {
+    setSavingNav(true);
+    try {
+      await fetch('/kviz/api/me/ui-prefs', {
+        method: 'PUT', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nav_mode: nm, nav_mini: mini, side_buttons: sb }),
+      });
+      try { window.parent.postMessage({ type: 'sw-nav-mode', nav_mode: nm, nav_mini: mini, side_buttons: sb }, window.location.origin); } catch {}
+    } catch { toast.error('Не удалось сохранить настройки меню.'); }
+    finally { setSavingNav(false); }
+  }
+
+  const NAV_MODES: { id: 'tabs' | 'panel' | 'groups'; label: string; preview: React.ReactNode }[] = [
+    {
+      id: 'tabs', label: 'Вкладки',
+      preview: (
+        <svg viewBox="0 0 80 54" width={80} height={54} style={{ display: 'block' }}>
+          <rect width={80} height={54} rx={5} fill="var(--surface-2,#f2f4f7)" />
+          <rect y={4} width={80} height={14} fill="var(--border,#e0e4ea)" />
+          {[4,16,28,40,52].map((x, i) => <rect key={i} x={x} y={6} width={9} height={10} rx={2} fill={i===0 ? 'var(--primary)' : 'transparent'} />)}
+          <rect x={4} y={22} width={72} height={6} rx={2} fill="var(--border,#e0e4ea)" />
+          <rect x={4} y={30} width={50} height={5} rx={2} fill="var(--border,#e0e4ea)" />
+        </svg>
+      ),
+    },
+    {
+      id: 'panel', label: 'Боковое',
+      preview: (
+        <svg viewBox="0 0 80 54" width={80} height={54} style={{ display: 'block' }}>
+          <rect width={80} height={54} rx={5} fill="var(--surface-2,#f2f4f7)" />
+          <rect width={18} height={54} fill="var(--border,#e0e4ea)" />
+          <rect x={18} width={62} height={10} fill="var(--border,#e0e4ea)" />
+          {[2,12,22,32,42].map((y, i) => <rect key={i} x={2} y={y+2} width={14} height={7} rx={2} fill={i===0 ? 'var(--primary)' : 'transparent'} />)}
+          <rect x={22} y={1} width={12} height={8} rx={2} fill="var(--primary)" />
+          <rect x={22} y={14} width={52} height={5} rx={2} fill="var(--border,#e0e4ea)" />
+          <rect x={22} y={22} width={36} height={4} rx={2} fill="var(--border,#e0e4ea)" />
+        </svg>
+      ),
+    },
+    {
+      id: 'groups', label: 'Группы',
+      preview: (
+        <svg viewBox="0 0 80 54" width={80} height={54} style={{ display: 'block' }}>
+          <rect width={80} height={54} rx={5} fill="var(--surface-2,#f2f4f7)" />
+          <rect width={22} height={54} fill="var(--border,#e0e4ea)" />
+          <rect x={2} y={3} width={18} height={5} rx={2} fill="var(--text-3,#bbb)" />
+          {[10,16,22].map((y, i) => <rect key={i} x={4} y={y} width={14} height={5} rx={2} fill={i===0 ? 'var(--primary)' : 'transparent'} />)}
+          <rect x={2} y={30} width={18} height={5} rx={2} fill="var(--text-3,#bbb)" />
+          {[37,43].map((y, i) => <rect key={i} x={4} y={y} width={14} height={5} rx={2} fill="transparent" />)}
+          <rect x={26} y={4} width={48} height={5} rx={2} fill="var(--border,#e0e4ea)" />
+          <rect x={26} y={12} width={34} height={4} rx={2} fill="var(--border,#e0e4ea)" />
+        </svg>
+      ),
+    },
+  ];
+
   return (
     <div style={S.section}>
       <div style={S.subheader}><div style={S.subTitle}>Оформление</div></div>
-      <p style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 20 }}>
-        Тема сохраняется в профиле и работает на всех устройствах.
-      </p>
-      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' as const }}>
-        {(['light', 'dark'] as const).map(t => (
-          <button key={t} onClick={() => choose(t)} disabled={saving} style={{
-            width: 160, padding: '12px 12px 14px',
-            borderRadius: 'var(--r-lg)',
-            border: `2px solid ${theme === t ? 'var(--primary)' : 'var(--border)'}`,
-            background: theme === t ? 'var(--primary-soft)' : 'var(--surface)',
-            cursor: saving ? 'wait' : 'pointer', textAlign: 'left' as const,
-            transition: 'border-color var(--dur-fast), background var(--dur-fast)',
-            fontFamily: 'inherit',
-          }}>
-            <div style={{
-              borderRadius: 'var(--r-sm)', overflow: 'hidden', marginBottom: 10,
-              background: t === 'dark' ? '#0b0f14' : '#f2f4f7',
-              border: `1px solid ${t === 'dark' ? '#2a313b' : '#e5e8ec'}`,
-              height: 80, padding: 8,
+
+      <div style={{ marginBottom: 24 }}>
+        <Tip id="settings.appearance.tips">
+          <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', userSelect: 'none' as const }}>
+            <input type="checkbox" checked={tipsOn} onChange={e => setTipsOn(e.target.checked)} style={{ width: 16, height: 16, cursor: 'pointer', accentColor: 'var(--primary)' }} />
+            <span style={{ fontSize: 14, color: 'var(--text)' }}>Показывать подсказки</span>
+          </label>
+        </Tip>
+      </div>
+
+      <div style={{ marginBottom: 28 }}>
+        <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', textTransform: 'uppercase' as const, letterSpacing: '0.07em', marginBottom: 12 }}>Тема</div>
+        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' as const }}>
+          {(['light', 'dark'] as const).map(t => (
+            <button key={t} onClick={() => chooseTheme(t)} disabled={saving} style={{
+              width: 160, padding: '12px 12px 14px', borderRadius: 'var(--r-lg)',
+              border: `2px solid ${theme === t ? 'var(--primary)' : 'var(--border)'}`,
+              background: theme === t ? 'var(--primary-soft)' : 'var(--surface)',
+              cursor: saving ? 'wait' : 'pointer', textAlign: 'left' as const,
+              transition: 'border-color var(--dur-fast), background var(--dur-fast)', fontFamily: 'inherit',
             }}>
-              <div style={{ height: 10, width: '60%', borderRadius: 4, background: t === 'dark' ? '#151a21' : '#fff', marginBottom: 6 }} />
-              <div style={{ height: 7, width: '80%', borderRadius: 3, background: t === 'dark' ? '#1c222b' : '#f1f5f9', marginBottom: 4 }} />
-              <div style={{ height: 7, width: '50%', borderRadius: 3, background: t === 'dark' ? '#1c222b' : '#f1f5f9', marginBottom: 8 }} />
-              <div style={{ height: 18, width: 56, borderRadius: 5, background: 'var(--primary)' }} />
-            </div>
-            <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)', marginBottom: 2 }}>
-              {t === 'light' ? 'Светлая' : 'Тёмная'}
-            </div>
-            {theme === t && <div style={{ fontSize: 11, color: 'var(--primary)', fontWeight: 600 }}>Выбрана ✓</div>}
-          </button>
-        ))}
+              <div style={{ borderRadius: 'var(--r-sm)', overflow: 'hidden', marginBottom: 10, background: t === 'dark' ? '#0b0f14' : '#f2f4f7', border: `1px solid ${t === 'dark' ? '#2a313b' : '#e5e8ec'}`, height: 80, padding: 8 }}>
+                <div style={{ height: 10, width: '60%', borderRadius: 4, background: t === 'dark' ? '#151a21' : '#fff', marginBottom: 6 }} />
+                <div style={{ height: 7, width: '80%', borderRadius: 3, background: t === 'dark' ? '#1c222b' : '#f1f5f9', marginBottom: 4 }} />
+                <div style={{ height: 7, width: '50%', borderRadius: 3, background: t === 'dark' ? '#1c222b' : '#f1f5f9', marginBottom: 8 }} />
+                <div style={{ height: 18, width: 56, borderRadius: 5, background: 'var(--primary)' }} />
+              </div>
+              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)', marginBottom: 2 }}>{t === 'light' ? 'Светлая' : 'Тёмная'}</div>
+              {theme === t && <div style={{ fontSize: 11, color: 'var(--primary)', fontWeight: 600 }}>Выбрана ✓</div>}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div>
+        <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', textTransform: 'uppercase' as const, letterSpacing: '0.07em', marginBottom: 12 }}>Меню</div>
+        <Tip id="settings.appearance.nav-mode">
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' as const, marginBottom: 16 }}>
+            {NAV_MODES.map(m => (
+              <button key={m.id} onClick={async () => { if (savingNav || m.id === navMode) return; setNavMode(m.id); await saveNavPrefs(m.id, navMini, sideButtons); }} disabled={savingNav}
+                style={{
+                  width: 100, padding: '10px 10px 12px', borderRadius: 'var(--r-lg)',
+                  border: `2px solid ${navMode === m.id ? 'var(--primary)' : 'var(--border)'}`,
+                  background: navMode === m.id ? 'var(--primary-soft)' : 'var(--surface)',
+                  cursor: savingNav ? 'wait' : 'pointer', fontFamily: 'inherit',
+                  display: 'flex', flexDirection: 'column' as const, alignItems: 'center', gap: 8,
+                  transition: 'border-color var(--dur-fast), background var(--dur-fast)',
+                }}>
+                {m.preview}
+                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text)' }}>{m.label}</div>
+                {navMode === m.id && <div style={{ fontSize: 10, color: 'var(--primary)', fontWeight: 600 }}>Выбрано ✓</div>}
+              </button>
+            ))}
+          </div>
+        </Tip>
+        {navMode !== 'tabs' && (
+          <Tip id="settings.appearance.nav-mini">
+            <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', userSelect: 'none' as const, marginBottom: 10 }}>
+              <input type="checkbox" checked={navMini} onChange={async e => { const v = e.target.checked; setNavMini(v); await saveNavPrefs(navMode, v, sideButtons); }} style={{ width: 16, height: 16, cursor: 'pointer', accentColor: 'var(--primary)' }} />
+              <span style={{ fontSize: 14, color: 'var(--text)' }}>Компактное меню</span>
+            </label>
+          </Tip>
+        )}
+        <Tip id="settings.appearance.side-buttons">
+          <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', userSelect: 'none' as const }}>
+            <input type="checkbox" checked={sideButtons} onChange={async e => { const v = e.target.checked; setSideButtons(v); await saveNavPrefs(navMode, navMini, v); }} style={{ width: 16, height: 16, cursor: 'pointer', accentColor: 'var(--primary)' }} />
+            <span style={{ fontSize: 14, color: 'var(--text)' }}>Боковые кнопки (только на экране ≥1025px)</span>
+          </label>
+        </Tip>
       </div>
     </div>
   );
@@ -7313,7 +7345,6 @@ function MonitorSection() {
 
 const NAV_GROUPS_DEF: NavGroupDef[] = [
   { id: 'mine',   label: 'Моё',           sections: [
-    { id: 'profile',    label: 'Профиль',      Icon: User },
     { id: 'appearance', label: 'Оформление',   Icon: Palette },
     { id: 'sounds',     label: 'Звуки',        Icon: Volume2 },
     { id: 'summary',    label: 'Сводка',       Icon: Sun },
@@ -8610,7 +8641,6 @@ export default function SettingsPage() {
             onClick={() => setMobileContent(false)}>← Назад</button>
           {activeLabel}
         </div>
-        {section === 'profile'    && <ProfileSection />}
         {section === 'appearance' && <AppearanceSection />}
         {section === 'sounds'     && <SoundsSection />}
         {section === 'summary'    && <SummaryPrefsSection />}

@@ -190,6 +190,23 @@
 
 ## Сделано
 
+### 23.12.2026 · task 192 · Новая навигация: левая панель, верхняя полоса раздела, три режима, оформление
+Три режима навигации: `tabs` (горизонтальная строка, как раньше), `panel` (левая панель 236px + верхняя полоса страниц раздела), `groups` (левая панель с раскрывающимися группами). Режим, мини-состояние и боковые кнопки хранятся в `app_users.ui_prefs` и инжектируются оболочкой в `window.SW_NAV_PREFS`.
+
+**`src/http/shell.ts`:** читает `ui_prefs` из сессии; инжектирует `window.SW_NAV_PREFS`; добавлен блок CSS (`#left-panel`, `#section-bar`, `.sb-chip`, `.sb-menu`, `.lp-hover-pop`, `sw-side-buttons`, `bar-hidden`); HTML: `<div id="section-bar">` в шапке, `<div id="left-panel">` в `#main-row`, `#lp-hover-pop`, `#sb-menu-box`; убран переключатель темы из ua-menu и мобильного drawer; добавлен `#ua-cache-row` (размер кэша + «Очистить» в ua-menu).
+
+**`public/shell-app.js`:** IIFE колесо мыши на `.tabs-row` с авто-прокруткой к краям; «Закрыть все» в win-bar с проверкой `hasUnsaved`; ua-menu: кэш размер/очистка через `navigator.storage.estimate` + IndexedDB; большой IIFE навигации — `SECTS`/`TAB_TO_SECT`, `applyMode()`, `renderLP()`, `renderSectionBar()`, `openSbMenu()`, hover-popover; postMessage-обработчики `scroll-dir` (скрыть шапку) и `sw-nav-mode` (переключить режим без перезагрузки); интервальный трекинг активной вкладки.
+
+**`src/http/kviz.ts`:** ключи `nav_mode`, `nav_mini`, `side_buttons`, `nav_open` добавлены в allowed-список `/kviz/api/me/ui-prefs`.
+
+**`kviz/client/src/lib/settingsSections.ts`:** раздел «Профиль» удалён; синонимы `профиль`/`выйти` → `appearance`.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`:** `ProfileSection` удалена; `AppearanceSection` расширена — переключатель подсказок, три режима меню (SVG-превью), «Компактное меню», «Боковые кнопки»; сохраняет в `/kviz/api/me/ui-prefs` + postMessage `sw-nav-mode`.
+
+**`kviz/client/src/App.tsx`:** `useEffect` — `window.scroll` → throttled postMessage `{ type: 'scroll-dir', dir }` к родителю.
+
+**`kviz/client/src/tips/tips.ts`:** 4 новые записи `settings.appearance.*`.
+<!-- новые записи сверху -->
 ### 23.12.2026 · task 190 · Мониторинг: правильные имена полей; showConfirm принимает объект
 
 **`kviz/client/src/lib/confirm.ts`:** `showConfirm` теперь принимает `string | ConfirmMsgObj` — объект с `title`/`message`/`confirmText`/`okText`/`danger`; вызовы с объектами в `ClientsPage`, `FbSyncSettings`, `SettingsPage` работают без React error #31.

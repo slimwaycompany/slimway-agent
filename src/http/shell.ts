@@ -594,6 +594,102 @@ body.sw-lite #top-bar,body.sw-lite #shell-footer,body.sw-lite #win-bar{backdrop-
 body.sw-lite #rail-panel{backdrop-filter:none;-webkit-backdrop-filter:none}
 body.sw-lite .choice-card{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--surface)}
 body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:none}
+
+/* Left panel (panel / groups nav modes) */
+#left-panel{width:236px;flex-shrink:0;background:var(--bar);backdrop-filter:blur(18px) saturate(140%);
+  -webkit-backdrop-filter:blur(18px) saturate(140%);border-right:1px solid rgba(255,255,255,.12);
+  display:none;flex-direction:column;overflow:hidden;z-index:10;transition:width .18s ease}
+.nav-panel #left-panel,.nav-groups #left-panel{display:flex}
+@media(max-width:1024px){.nav-panel #left-panel,.nav-groups #left-panel{display:none!important}}
+.lp-head{height:56px;display:flex;align-items:center;gap:8px;padding:0 10px 0 14px;flex-shrink:0;
+  border-bottom:1px solid rgba(255,255,255,.1)}
+.lp-logo{width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,var(--brand),var(--accent));
+  display:flex;align-items:center;justify-content:center;color:var(--on-primary);font-weight:700;font-size:12px;flex-shrink:0}
+#lp-toggle{background:none;border:none;cursor:pointer;width:32px;height:32px;border-radius:8px;
+  display:flex;align-items:center;justify-content:center;color:var(--on-app);opacity:.7;
+  flex-shrink:0;margin-left:auto;transition:background .15s,opacity .15s}
+#lp-toggle:hover{background:var(--bar-hover);opacity:1}
+#lp-toggle svg{width:18px;height:18px}
+.lp-items{flex:1;overflow-y:auto;padding:6px 8px;scrollbar-width:none;display:flex;flex-direction:column}
+.lp-items::-webkit-scrollbar{display:none}
+.lp-item{min-height:44px;border-radius:11px;display:flex;align-items:center;gap:10px;padding:0 12px;
+  cursor:pointer;border:none;background:none;width:100%;font-family:inherit;font-size:14px;
+  font-weight:600;color:rgba(255,255,255,.8);transition:background .12s,color .12s;text-align:left}
+.lp-item:hover{background:rgba(255,255,255,.12);color:var(--on-app)}
+.lp-item.active{background:rgba(255,255,255,.26);color:var(--on-app)}
+.lp-item svg{width:18px;height:18px;flex-shrink:0;opacity:.8;stroke-width:1.75}
+.lp-item.active svg{opacity:1}
+.lp-item-label{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.lp-badge{min-width:18px;height:18px;border-radius:9px;background:var(--red);color:#fff;
+  font-size:11px;font-weight:700;display:none;align-items:center;justify-content:center;padding:0 4px;flex-shrink:0}
+.lp-spacer{flex:1}
+.lp-mini #left-panel{width:64px}
+.lp-mini .lp-item{justify-content:center;padding:0 12px}
+.lp-mini .lp-item-label,.lp-mini .lp-badge,.lp-mini .lp-expand,.lp-mini .lp-logo-text{display:none}
+.lp-mini .lp-sublist{display:none}
+/* Groups sub-items */
+.lp-sublist{padding:4px 0 4px 4px}
+.lp-sub{min-height:38px;border-radius:9px;display:flex;align-items:center;padding:0 12px 0 32px;
+  cursor:pointer;border:none;background:none;width:100%;font-family:inherit;font-size:13px;
+  font-weight:600;color:rgba(255,255,255,.65);transition:background .12s,color .12s;text-align:left}
+.lp-sub:hover{background:rgba(255,255,255,.1);color:var(--on-app)}
+.lp-sub.active{color:var(--on-app);font-weight:700}
+.lp-expand{margin-left:auto;opacity:.5;font-size:10px;flex-shrink:0;transition:transform .15s}
+/* Mini hover popover */
+.lp-hover-pop{position:fixed;left:72px;background:var(--surface);border:1px solid var(--border);
+  border-radius:12px;padding:6px;min-width:180px;z-index:5100;box-shadow:0 4px 20px rgba(4,16,34,.2);
+  display:none}
+.lp-hover-pop.open{display:block}
+.lp-hover-item{width:100%;background:none;border:none;cursor:pointer;font-family:inherit;
+  font-size:13px;font-weight:600;color:var(--text);padding:0 12px;height:38px;border-radius:8px;
+  display:flex;align-items:center;text-align:left;transition:background .1s;white-space:nowrap}
+.lp-hover-item:hover{background:var(--row-hover)}
+.lp-hover-item.active{color:var(--primary)}
+
+/* Section bar in top-bar (panel mode) */
+#section-bar{display:none;align-items:center;gap:2px;flex:1;min-width:0;overflow-x:auto;
+  scrollbar-width:none;padding-bottom:1px}
+#section-bar::-webkit-scrollbar{display:none}
+.nav-panel .tabs{display:none!important}
+.nav-groups .tabs{display:none!important}
+.nav-panel #section-bar{display:flex!important}
+.sb-chip{background:none;border:none;cursor:pointer;padding:7px 12px;border-radius:8px;
+  font-size:13px;font-weight:600;font-family:inherit;color:rgba(255,255,255,.75);
+  display:inline-flex;align-items:center;gap:5px;transition:background .15s,color .15s;
+  flex-shrink:0;min-height:36px;white-space:nowrap;position:relative}
+.sb-chip:hover{background:var(--bar-hover);color:var(--on-app)}
+.sb-chip.active{background:rgba(255,255,255,.22);color:var(--on-app);font-weight:700}
+.sb-chip svg{width:15px;height:15px;flex-shrink:0}
+.sb-chip .sb-arr{font-size:10px;opacity:.6;margin-left:1px}
+/* Dropdown menu */
+.sb-menu{position:fixed;background:var(--surface);border:1px solid var(--border);
+  border-radius:16px;box-shadow:0 8px 32px rgba(4,16,34,.22);min-width:212px;z-index:5000;
+  padding:6px;display:none}
+.sb-menu.open{display:block}
+.sb-menu-hd{font-size:11px;font-weight:700;color:var(--text-3);padding:8px 12px 2px;
+  text-transform:uppercase;letter-spacing:.05em}
+.sb-menu-item{width:100%;background:none;border:none;cursor:pointer;font-family:inherit;
+  font-size:13px;font-weight:600;color:var(--text);padding:0 12px;height:40px;border-radius:9px;
+  display:flex;align-items:center;gap:10px;text-align:left;transition:background .1s;white-space:nowrap}
+.sb-menu-item:hover{background:var(--row-hover)}
+.sb-menu-item.active{color:var(--primary)}
+
+/* Scroll-hide top bar */
+#top-bar{transition:transform .18s ease,opacity .18s ease}
+#top-bar.bar-hidden{transform:translateY(-100%);opacity:0;pointer-events:none}
+
+/* Side buttons: visible only when sw-side-buttons class set AND ≥1025px */
+.side-btn{display:none}
+@media(max-width:1024px){.side-btn{display:none!important}}
+@media(min-width:1025px){body.sw-side-buttons .side-btn{display:flex!important}}
+
+/* Win-bar: close-all button */
+#win-bar{position:relative}
+.wb-close-all{margin-left:auto;height:22px;padding:0 10px;border-radius:11px;
+  background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);font-size:11px;
+  font-weight:700;color:rgba(255,255,255,.75);cursor:pointer;font-family:inherit;flex-shrink:0;
+  white-space:nowrap;transition:background .12s}
+.wb-close-all:hover{background:rgba(255,255,255,.2);color:var(--on-app)}
 </style>
 </head>
 <body>
@@ -624,6 +720,7 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
       <!--METRICS_TAB_BTN-->
       <!--SETTINGS_TAB_BTN-->
     </div>
+    <div id="section-bar"></div>
     <div class="srch-rel" id="srch-wrap">
       <span id="srch-lupe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
       <input type="search" id="srch-field" placeholder="Поиск  Ctrl+K" autocomplete="off" spellcheck="false" aria-label="Поиск">
@@ -636,16 +733,22 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
         <div class="ua-menu-name"><!--DNAME--></div>
         <div id="ua-branch"></div>
         <button id="ua-my-profile" style="width:100%;background:none;border:none;text-align:left;padding:7px 0;font-size:13px;font-weight:600;color:var(--primary);cursor:pointer;font-family:inherit;margin-bottom:4px;border-bottom:1px solid var(--border)">Мой профиль</button>
-        <div class="ua-theme" role="group" aria-label="Тема">
-          <button class="ua-theme-btn" data-theme-val="light">Светлая</button>
-          <button class="ua-theme-btn" data-theme-val="dark">Тёмная</button>
-        </div>
+        <div id="ua-cache-row" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 0;font-size:12px;color:var(--text-2);border-bottom:1px solid var(--border);margin-bottom:6px"><span id="ua-cache-size">Кэш данных</span><button id="ua-cache-clear" style="padding:3px 9px;border-radius:6px;border:1px solid var(--border);background:var(--surface-2);color:var(--text);font-size:12px;cursor:pointer;font-family:inherit">Очистить</button></div>
         <button class="ua-menu-exit" id="ua-menu-exit">Выйти</button>
       </div>
     </div>
   </div>
   <div id="win-bar"></div>
   <div id="main-row">
+    <div id="left-panel">
+      <div class="lp-head">
+        <div class="lp-logo lp-logo-text">SW</div>
+        <button id="lp-toggle" aria-label="Свернуть меню" title="Свернуть меню"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>
+      </div>
+      <div class="lp-items" id="lp-items"></div>
+    </div>
+    <div id="lp-hover-pop" class="lp-hover-pop"></div>
+    <div id="sb-menu-box" class="sb-menu"></div>
     <div id="panes">
       <!--FEED_PANE-->
       <div class="pane hidden" id="manager-pane"></div>
@@ -736,10 +839,6 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
     <div id="drawer-status" style="font-size:11px;color:var(--text-2);margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--border)">
       <div id="sf-version-drawer" style="margin-bottom:3px"></div>
       <div>Сервер: <span class="sf-dot gray" id="sf-dot-drawer">●</span> <span id="sf-status-drawer">—</span></div>
-    </div>
-    <div class="ua-theme" role="group" aria-label="Тема" style="margin-bottom:10px">
-      <button class="ua-theme-btn" data-theme-val="light">Светлая</button>
-      <button class="ua-theme-btn" data-theme-val="dark">Тёмная</button>
     </div>
     <button class="drawer-exit-btn" id="drawer-exit">Выйти</button>
   </div>
@@ -942,7 +1041,7 @@ export function mountShellRoutes(app: Application): void {
     const isAdmin = session.role === 'admin';
 
     // Fetch user theme + profile for ua-menu
-    const { data: themeRow } = await supabase.from('app_users').select('ui_theme, full_name, position_id, ui_tabs_collapsed, ui_tips_enabled, photo_path').eq('id', session.id).maybeSingle();
+    const { data: themeRow } = await supabase.from('app_users').select('ui_theme, full_name, position_id, ui_tabs_collapsed, ui_tips_enabled, photo_path, ui_prefs').eq('id', session.id).maybeSingle();
     const userTheme = (themeRow?.ui_theme as string) || 'light';
     // Build ua-menu identity block
     let positionName = '';
@@ -999,6 +1098,11 @@ export function mountShellRoutes(app: Application): void {
     const settingsCh     = `<button class="choice-btn" id="choice-settings"><span class="choice-icon">${ICONS.settings}</span><span class="choice-label">Настройки</span></button>`;
     const tabsCollapsed  = !!(themeRow?.ui_tabs_collapsed);
     const tipsEnabled    = themeRow?.ui_tips_enabled !== false;
+    const uiPrefs        = (themeRow?.ui_prefs as Record<string, unknown>) ?? {};
+    const navMode        = (['tabs','panel','groups'].includes(uiPrefs.nav_mode as string) ? uiPrefs.nav_mode : 'panel') as string;
+    const navMini        = !!(uiPrefs.nav_mini);
+    const sideButtons    = !!(uiPrefs.side_buttons);
+    const swNavPrefs     = JSON.stringify({ nav_mode: navMode, nav_mini: navMini, side_buttons: sideButtons });
     const collapseIcon   = tabsCollapsed
       ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M11 17l-5-5 5-5"/><path d="M18 17l-5-5 5-5"/></svg>`
       : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M13 17l5-5-5-5"/><path d="M6 17l5-5-5-5"/></svg>`;
@@ -1029,7 +1133,6 @@ export function mountShellRoutes(app: Application): void {
 
     // Settings sections visible to this user (filtered by permKey)
     const ALL_SETTINGS_SECTIONS = [
-      { id: 'profile',    label: 'Профиль',          group: 'mine',     groupLabel: 'Моё' },
       { id: 'appearance', label: 'Оформление',        group: 'mine',     groupLabel: 'Моё' },
       { id: 'sounds',     label: 'Звуки',             group: 'mine',     groupLabel: 'Моё' },
       { id: 'summary',    label: 'Сводка',            group: 'mine',     groupLabel: 'Моё' },
@@ -1085,7 +1188,7 @@ export function mountShellRoutes(app: Application): void {
 
     const hasFeed  = isAdmin || can(session, 'feed.main', 'view');
     const hasIdeas = isAdmin || can(session, 'ideas.main', 'view');
-    const permsScript    = `<script>window.SW_PERMS=${swPerms};window.SW_ACCESS=${swAccess};window.SW_USER_ID=${JSON.stringify(session.id)};window.SW_TABS_COLLAPSED=${tabsCollapsed};window.SW_TIPS_ENABLED=${tipsEnabled};window.SW_HAS_IMPORTANT=${hasImportant};window.SW_HAS_SUMMARY=${hasSummary};window.SW_HAS_IDEAS=${hasIdeas};window.SW_BRANCH=${swBranch};window.SW_SETTINGS_SECTIONS=${swSections};</script>`;
+    const permsScript    = `<script>window.SW_PERMS=${swPerms};window.SW_ACCESS=${swAccess};window.SW_USER_ID=${JSON.stringify(session.id)};window.SW_TABS_COLLAPSED=${tabsCollapsed};window.SW_TIPS_ENABLED=${tipsEnabled};window.SW_HAS_IMPORTANT=${hasImportant};window.SW_HAS_SUMMARY=${hasSummary};window.SW_HAS_IDEAS=${hasIdeas};window.SW_BRANCH=${swBranch};window.SW_SETTINGS_SECTIONS=${swSections};window.SW_NAV_PREFS=${swNavPrefs};</script>`;
     const hasCash  = isAdmin || canDo(session, 'kassa.window', 'view');
 
     const feedTabBtn    = hasFeed ? `<button class="tab-btn" id="tab-btn-feed">${ICONS.feed}<span class="tab-label"> Лента</span></button>` : '';

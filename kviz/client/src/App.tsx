@@ -255,6 +255,24 @@ export default function App() {
     return () => { window.removeEventListener('message', onMsg); window.removeEventListener('keydown', onKey); };
   }, [navigate]);
 
+  // Scroll-hide top bar: notify parent shell of scroll direction
+  useEffect(() => {
+    let lastY = window.scrollY, ticking = false, lastDir = '';
+    function onScroll() {
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(() => {
+        const y = window.scrollY;
+        const dir = y > lastY ? 'down' : 'up';
+        if (dir !== lastDir) { lastDir = dir; try { window.parent.postMessage({ type: 'scroll-dir', dir }, '*'); } catch {} }
+        lastY = y;
+        ticking = false;
+      });
+    }
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
   return (
     <ConfirmProvider>
     <VersionBanner />

@@ -1235,6 +1235,56 @@
 
   renderBranchLine();
 
+  // ── ua-menu: cache info ────────────────────────────────────────────────────
+  (function () {
+    var sizeEl = $('ua-cache-size');
+    var clearBtn = $('ua-cache-clear');
+    if (!sizeEl || !clearBtn) return;
+
+    function estimateCacheSize(cb) {
+      if (navigator.storage && navigator.storage.estimate) {
+        navigator.storage.estimate().then(function (est) {
+          cb((est.usage || 0) / 1024 / 1024);
+        }).catch(function () { cb(0); });
+      } else { cb(0); }
+    }
+
+    function updateCacheSize() {
+      estimateCacheSize(function (mb) {
+        sizeEl.textContent = mb > 0 ? 'Кэш: ' + mb.toFixed(1) + ' МБ' : 'Кэш данных';
+      });
+    }
+
+    function clearIDB(cb) {
+      var DB = 'sw-data-cache';
+      var req = indexedDB.deleteDatabase(DB);
+      req.onsuccess = req.onerror = function () {
+        // Also clear caches API
+        if ('caches' in window) {
+          caches.keys().then(function (ks) {
+            return Promise.all(ks.map(function (k) { return caches.delete(k); }));
+          }).then(cb).catch(cb);
+        } else { cb(); }
+      };
+    }
+
+    // Load size when menu opens
+    if (uaBtn) {
+      uaBtn.addEventListener('click', function () { updateCacheSize(); });
+    }
+    updateCacheSize();
+
+    clearBtn.addEventListener('click', function () {
+      clearBtn.disabled = true;
+      clearBtn.textContent = 'Очистка…';
+      clearIDB(function () {
+        clearBtn.textContent = 'Очищено';
+        setTimeout(function () { clearBtn.disabled = false; clearBtn.textContent = 'Очистить'; updateCacheSize(); }, 1500);
+        if (window.ui && window.ui.toast) window.ui.toast('Сохранённые данные очищены', 'success');
+      });
+    });
+  }());
+
   // ── Theme toggle ────────────────────────────────────────────────────────────
   function applyTheme(val, opts) {
     var save = !opts || opts.save !== false;
@@ -2418,6 +2468,31 @@
     });
   }());
 
+  // ── Tab wheel scroll ─────────────────────────────────────────────────────────
+  (function () {
+    var tabsRow = $('tabs-row');
+    if (!tabsRow) return;
+    tabsRow.addEventListener('wheel', function (e) {
+      if (Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
+      e.preventDefault();
+      tabsRow.scrollLeft += e.deltaY;
+    }, { passive: false });
+    // Edge auto-scroll: when mouse near edge, scroll
+    var edgeTimer = null;
+    tabsRow.addEventListener('mousemove', function (e) {
+      clearInterval(edgeTimer);
+      var rect = tabsRow.getBoundingClientRect();
+      var zone = 40;
+      var speed = 4;
+      if (e.clientX - rect.left < zone) {
+        edgeTimer = setInterval(function () { tabsRow.scrollLeft -= speed; }, 16);
+      } else if (rect.right - e.clientX < zone) {
+        edgeTimer = setInterval(function () { tabsRow.scrollLeft += speed; }, 16);
+      }
+    });
+    tabsRow.addEventListener('mouseleave', function () { clearInterval(edgeTimer); });
+  }());
+
   // ── Open Windows (like 1С 8) ─────────────────────────────────────────────────
   (function () {
     var winBar = $('win-bar');
@@ -2447,6 +2522,7 @@
         (function (win) {
           var chip = document.createElement('button');
           chip.className = 'wb-chip' + (win.id === activeWinId ? ' active' : '');
+          if (window.ui && window.ui.tip) window.ui.tip(chip, 'Открытое окно: ' + (win.title || ''));
           chip.title = win.subtitle ? win.title + ' — ' + win.subtitle : win.title;
           var txt = document.createElement('span');
           txt.textContent = win.title;
@@ -2468,6 +2544,38 @@
           chip.addEventListener('auxclick', function (e) { if (e.button === 1) { e.preventDefault(); closeWin(win.id); } });
           winBar.appendChild(chip);
         })(wins[i]);
+      }
+      // Close-all button
+      if (wins.length > 1) {
+        var closeAll = document.createElement('button');
+        closeAll.className = 'wb-close-all';
+        closeAll.textContent = 'Закрыть все';
+        if (window.ui && window.ui.tip) window.ui.tip(closeAll, 'Закрыть все открытые окна (кроме несохранённых)');
+        closeAll.addEventListener('click', function () {
+          var toClose = wins.filter(function (w) { return w.kind !== 'section'; });
+          if (!toClose.length) return;
+          // Check for unsaved
+          var unsavedCount = 0;
+          for (var ci = 0; ci < toClose.length; ci++) {
+            var frameId = (toClose[ci].section || 'unknown') + '-iframe';
+            var fr = document.getElementById(frameId);
+            if (fr && fr.dataset && fr.dataset.hasUnsaved === '1') unsavedCount++;
+          }
+          function doCloseAll() {
+            var ids = toClose.map(function (w) { return w.id; });
+            ids.forEach(function (id) { closeWin(id); });
+          }
+          if (unsavedCount > 0) {
+            if (window.ui && window.ui.confirm) {
+              window.ui.confirm({ title: 'Закрыть все окна?', message: 'Есть окна с несохранёнными данными (' + unsavedCount + '). Закрыть всё равно?' }, function (ok) { if (ok) doCloseAll(); });
+            } else if (confirm('Есть несохранённые данные. Закрыть всё?')) {
+              doCloseAll();
+            }
+          } else {
+            doCloseAll();
+          }
+        });
+        winBar.appendChild(closeAll);
       }
     }
 
@@ -3061,7 +3169,7 @@
     // ── Settings sections search (client-side) ───────────────────────────────
     var SECTIONS = window.SW_SETTINGS_SECTIONS || [];
     var SETTINGS_SYNONYMS = [
-      ['профиль','profile'],['выйти','profile'],['inbody','service'],['пароль','staff'],
+      ['профиль','appearance'],['выйти','appearance'],['inbody','service'],['пароль','staff'],
       ['логин','staff'],['easychat','scriptolog'],['скрипт','scriptolog'],['звонки','pbx'],
       ['телефония','pbx'],['тема','appearance'],['тёмная','appearance'],['темная','appearance'],
       ['fitbase','fb-users'],['смены','control-schedule'],['занятия','classes'],
@@ -3276,6 +3384,479 @@
         else openSearch('');
       }
     });
+  }());
+
+  // ── Navigation mode system (panel / groups / tabs) ────────────────────────────
+  (function () {
+    var NAV = window.SW_NAV_PREFS || {};
+    var mode = NAV.nav_mode || 'panel';
+    var mini = !!NAV.nav_mini;
+    var sideBtn = !!NAV.side_buttons;
+
+    // Sections: id, label, tabs (in display order)
+    // Settings is bottom-pinned
+    var SECTS = [
+      { id:'feed',     label:'Лента',      tabs:['feed'] },
+      { id:'schedule', label:'Расписание', tabs:['schedule'] },
+      { id:'crm',      label:'CRM',        tabs:['funnel','clients','chats'] },
+      { id:'kassa',    label:'Касса',       tabs:['cashier'] },
+      { id:'ops',      label:'Операции',   tabs:['measure','sklad','service'] },
+      { id:'work',     label:'Работа',     tabs:['tasks','bp','manager','agent'] },
+      { id:'reports',  label:'Отчёты',     tabs:['reports'] },
+    ];
+    var SECTS_BOTTOM = [
+      { id:'settings', label:'Настройки',  tabs:['settings'] },
+    ];
+    var TAB_LABEL_NAV = {
+      feed:'Лента', schedule:'Расписание', funnel:'Воронка', clients:'Клиенты', chats:'Чаты',
+      cashier:'Касса', measure:'Замеры', sklad:'Склад', service:'Сервис',
+      tasks:'Задачи', bp:'Бизнес-процессы', manager:'Менеджер', agent:'Агент',
+      reports:'Отчёты', settings:'Настройки', kviz:'Квалификация',
+    };
+    var TAB_TO_SECT = {};
+    SECTS.concat(SECTS_BOTTOM).forEach(function(s) {
+      s.tabs.forEach(function(t) { TAB_TO_SECT[t] = s.id; });
+    });
+
+    var sectionLastTab = {};
+    var openSects = {}; // groups mode: sectionId → expanded
+
+    try {
+      var savedOpen = JSON.parse(localStorage.getItem('sw-nav-open') || '[]');
+      savedOpen.forEach(function(id) { openSects[id] = true; });
+    } catch(e) {}
+
+    function saveOpenSects() {
+      var open = Object.keys(openSects).filter(function(k) { return openSects[k]; });
+      try { localStorage.setItem('sw-nav-open', JSON.stringify(open)); } catch(e2) {}
+      fetch('/kviz/api/me/ui-prefs', {
+        method:'PUT', credentials:'include',
+        headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ nav_open: open }),
+      }).catch(function() {});
+    }
+
+    function getAvailTabs(sect) {
+      return sect.tabs.filter(function(t) {
+        var btn = document.getElementById('tab-btn-' + t);
+        return btn && btn.style.display !== 'none';
+      });
+    }
+
+    function getTabSvg(tabName) {
+      var btn = document.getElementById('tab-btn-' + tabName);
+      if (!btn) return '';
+      var svg = btn.querySelector('svg');
+      return svg ? svg.cloneNode(true).outerHTML : '';
+    }
+
+    function getSectionBadgeCount(sect) {
+      var n = 0;
+      sect.tabs.forEach(function(t) {
+        var b = document.getElementById('badge-tab-' + t);
+        if (b && b.style.display !== 'none') n += parseInt(b.textContent || '0', 10) || 0;
+      });
+      return n;
+    }
+
+    function activeSectId() {
+      return currentTab ? (TAB_TO_SECT[currentTab] || null) : null;
+    }
+
+    // ── Apply body classes ───────────────────────────────────────────────────
+    function applyMode() {
+      var body = document.body;
+      body.classList.remove('nav-tabs','nav-panel','nav-groups');
+      body.classList.add('nav-' + mode);
+      if (mini) body.classList.add('lp-mini'); else body.classList.remove('lp-mini');
+      if (sideBtn && window.innerWidth > 1024) body.classList.add('sw-side-buttons');
+      else body.classList.remove('sw-side-buttons');
+    }
+
+    // ── Render left panel ────────────────────────────────────────────────────
+    function renderLP() {
+      var container = document.getElementById('lp-items');
+      if (!container) return;
+      container.innerHTML = '';
+      var asSectId = activeSectId();
+
+      function makeItem(sect, avail, bottom) {
+        var isActive = sect.id === asSectId;
+        var badge = getSectionBadgeCount(sect);
+        var btn = document.createElement('button');
+        btn.className = 'lp-item' + (isActive ? ' active' : '');
+        btn.setAttribute('data-lp-sect', sect.id);
+        var iconSvg = getTabSvg(avail[0]) || '';
+        var badgeHtml = badge > 0 ? '<span class="lp-badge" style="display:inline-flex">' + badge + '</span>' : '<span class="lp-badge"></span>';
+        var expandHtml = (mode === 'groups' && avail.length > 1) ? '<span class="lp-expand">' + (openSects[sect.id] ? '▴' : '▾') + '</span>' : '';
+        btn.innerHTML = iconSvg + '<span class="lp-item-label">' + sect.label + '</span>' + badgeHtml + expandHtml;
+        if (window.ui && window.ui.tip) window.ui.tip(btn, sect.label);
+
+        btn.addEventListener('click', function() {
+          if (mode === 'groups' && avail.length > 1) {
+            openSects[sect.id] = !openSects[sect.id];
+            saveOpenSects();
+            renderLP();
+            return;
+          }
+          var target = (sectionLastTab[sect.id] && avail.indexOf(sectionLastTab[sect.id]) >= 0)
+            ? sectionLastTab[sect.id] : avail[0];
+          showTab(target);
+          closeMobileDrawerIfOpen();
+        });
+
+        // Mini hover popover
+        if (avail.length > 1) {
+          btn.addEventListener('mouseenter', function(e) { showHoverPop(sect, avail, btn); });
+          btn.addEventListener('mouseleave', function() { scheduleHidePop(); });
+        }
+        return btn;
+      }
+
+      SECTS.forEach(function(sect) {
+        var avail = getAvailTabs(sect);
+        if (!avail.length) return;
+        var btn = makeItem(sect, avail, false);
+        container.appendChild(btn);
+        if (mode === 'groups' && openSects[sect.id]) {
+          var subList = document.createElement('div');
+          subList.className = 'lp-sublist';
+          avail.forEach(function(tabName) {
+            var sub = document.createElement('button');
+            sub.className = 'lp-sub' + (currentTab === tabName ? ' active' : '');
+            sub.setAttribute('data-lp-tab', tabName);
+            sub.textContent = TAB_LABEL_NAV[tabName] || tabName;
+            sub.addEventListener('click', function() { showTab(tabName); closeMobileDrawerIfOpen(); });
+            subList.appendChild(sub);
+          });
+          container.appendChild(subList);
+        }
+      });
+
+      var spacer = document.createElement('div');
+      spacer.className = 'lp-spacer';
+      container.appendChild(spacer);
+
+      SECTS_BOTTOM.forEach(function(sect) {
+        var avail = getAvailTabs(sect);
+        if (!avail.length) return;
+        var btn = makeItem(sect, avail, true);
+        container.appendChild(btn);
+        if (mode === 'groups' && openSects[sect.id]) {
+          var subList2 = document.createElement('div');
+          subList2.className = 'lp-sublist';
+          avail.forEach(function(tabName) {
+            var sub = document.createElement('button');
+            sub.className = 'lp-sub' + (currentTab === tabName ? ' active' : '');
+            sub.setAttribute('data-lp-tab', tabName);
+            sub.textContent = TAB_LABEL_NAV[tabName] || tabName;
+            sub.addEventListener('click', function() { showTab(tabName); closeMobileDrawerIfOpen(); });
+            subList2.appendChild(sub);
+          });
+          container.appendChild(subList2);
+        }
+      });
+    }
+
+    function closeMobileDrawerIfOpen() {
+      var dr = document.getElementById('drawer');
+      if (dr) dr.classList.remove('open');
+      var bd = document.getElementById('drawer-backdrop');
+      if (bd) bd.classList.remove('open');
+    }
+
+    // ── Mini hover popover ───────────────────────────────────────────────────
+    var popEl = document.getElementById('lp-hover-pop');
+    var popHideTimer = null;
+
+    function showHoverPop(sect, avail, refBtn) {
+      if (!mini || !popEl) return;
+      clearTimeout(popHideTimer);
+      var rect = refBtn.getBoundingClientRect();
+      popEl.style.top = rect.top + 'px';
+      popEl.innerHTML = '<div style="font-size:11px;font-weight:700;color:var(--text-3);padding:4px 12px 2px;text-transform:uppercase;letter-spacing:.05em">' + sect.label + '</div>';
+      avail.forEach(function(tabName) {
+        var item = document.createElement('button');
+        item.className = 'lp-hover-item' + (currentTab === tabName ? ' active' : '');
+        item.textContent = TAB_LABEL_NAV[tabName] || tabName;
+        item.addEventListener('click', function() { showTab(tabName); hidePop(); });
+        popEl.appendChild(item);
+      });
+      popEl.classList.add('open');
+      popEl.addEventListener('mouseenter', function() { clearTimeout(popHideTimer); });
+      popEl.addEventListener('mouseleave', function() { scheduleHidePop(); });
+    }
+
+    function scheduleHidePop() {
+      popHideTimer = setTimeout(hidePop, 300);
+    }
+
+    function hidePop() {
+      clearTimeout(popHideTimer);
+      if (popEl) popEl.classList.remove('open');
+    }
+
+    // ── Render section bar (panel mode pages) ────────────────────────────────
+    var sbMenuBox = document.getElementById('sb-menu-box');
+    var sbMenuTimeout = null;
+    var sbMenuOpen = false;
+    var sbMenuForTab = null;
+
+    // Tabs with sub-page dropdowns
+    var DROPDOWN_TABS = { bp:true, sklad:true, measure:true, reports:true, settings:true };
+
+    function renderSectionBar() {
+      var bar = document.getElementById('section-bar');
+      if (!bar) return;
+      bar.innerHTML = '';
+      if (mode !== 'panel') return;
+      var asSectId = activeSectId();
+      if (!asSectId) return;
+      var allSects = SECTS.concat(SECTS_BOTTOM);
+      var sect = null;
+      for (var si = 0; si < allSects.length; si++) {
+        if (allSects[si].id === asSectId) { sect = allSects[si]; break; }
+      }
+      if (!sect) return;
+      var avail = getAvailTabs(sect);
+      avail.forEach(function(tabName) {
+        var chip = document.createElement('button');
+        var isActive = currentTab === tabName;
+        chip.className = 'sb-chip' + (isActive ? ' active' : '');
+        chip.setAttribute('data-sb-tab', tabName);
+        var iconSvg = getTabSvg(tabName);
+        var label = TAB_LABEL_NAV[tabName] || tabName;
+        var badge = document.getElementById('badge-tab-' + tabName);
+        var badgeN = badge && badge.style.display !== 'none' ? (parseInt(badge.textContent || '0',10)||0) : 0;
+        var arrHtml = DROPDOWN_TABS[tabName] ? '<span class="sb-arr">▾</span>' : '';
+        chip.innerHTML = iconSvg + '<span>' + label + '</span>' +
+          (badgeN > 0 ? '<span class="tbadge" style="display:inline-flex;margin-left:3px">' + badgeN + '</span>' : '') + arrHtml;
+
+        chip.addEventListener('click', function() {
+          if (DROPDOWN_TABS[tabName]) { openSbMenu(chip, tabName); return; }
+          showTab(tabName);
+        });
+        chip.addEventListener('mouseenter', function() {
+          if (!DROPDOWN_TABS[tabName]) return;
+          clearTimeout(sbMenuTimeout);
+          sbMenuTimeout = setTimeout(function() { openSbMenu(chip, tabName); }, 140);
+        });
+        chip.addEventListener('mouseleave', function() { clearTimeout(sbMenuTimeout); });
+        bar.appendChild(chip);
+      });
+    }
+
+    function openSbMenu(chip, tabName) {
+      if (!sbMenuBox) return;
+      // If same menu already open, close it
+      if (sbMenuOpen && sbMenuForTab === tabName) { closeSbMenu(); return; }
+      var items = getSbMenuItems(tabName);
+      if (!items || !items.length) { showTab(tabName); return; }
+      sbMenuOpen = true;
+      sbMenuForTab = tabName;
+      sbMenuBox.innerHTML = '';
+      items.forEach(function(group) {
+        if (group.label) {
+          var hd = document.createElement('div');
+          hd.className = 'sb-menu-hd';
+          hd.textContent = group.label;
+          sbMenuBox.appendChild(hd);
+        }
+        (group.items || [group]).forEach(function(item) {
+          if (item.label === undefined) return; // skip group wrappers
+          var mi = document.createElement('button');
+          mi.className = 'sb-menu-item' + (location.hash === '#' + tabName && item.path && item.path.indexOf(location.hash) >= 0 ? ' active' : '');
+          mi.textContent = item.label;
+          mi.addEventListener('click', function() {
+            closeSbMenu();
+            if (item.path) {
+              showTab(tabName);
+              var fr = document.getElementById(tabName + '-iframe');
+              if (fr && fr.contentWindow) {
+                try { fr.contentWindow.postMessage({ type: 'sw-navigate', path: item.path }, origin); } catch(e2) {}
+              }
+            } else {
+              showTab(tabName);
+            }
+          });
+          sbMenuBox.appendChild(mi);
+        });
+      });
+      var rect = chip.getBoundingClientRect();
+      sbMenuBox.style.left = rect.left + 'px';
+      sbMenuBox.style.top = (rect.bottom + 4) + 'px';
+      // Flip left if near right edge
+      sbMenuBox.style.visibility = 'hidden';
+      sbMenuBox.classList.add('open');
+      requestAnimationFrame(function() {
+        var mw = sbMenuBox.offsetWidth;
+        if (rect.left + mw > window.innerWidth - 8) {
+          sbMenuBox.style.left = Math.max(4, window.innerWidth - mw - 8) + 'px';
+        }
+        sbMenuBox.style.visibility = '';
+      });
+    }
+
+    function closeSbMenu() {
+      sbMenuOpen = false;
+      sbMenuForTab = null;
+      if (sbMenuBox) sbMenuBox.classList.remove('open');
+    }
+
+    function getSbMenuItems(tabName) {
+      if (tabName === 'bp') {
+        return window.BP_ITEMS ? [{ items: window.BP_ITEMS }] : null;
+      }
+      if (tabName === 'sklad') {
+        return window.SKLAD_ITEMS ? [{ items: window.SKLAD_ITEMS }] : null;
+      }
+      if (tabName === 'measure') {
+        return window.MEASURE_ITEMS ? [{ items: window.MEASURE_ITEMS }] : null;
+      }
+      if (tabName === 'reports') {
+        return [
+          { label: '', items: [
+            { label: 'Все отчёты', path: '/kviz/reports' },
+          ]},
+        ];
+      }
+      if (tabName === 'settings') {
+        // Build groups from SW_SETTINGS_SECTIONS
+        var secs = window.SW_SETTINGS_SECTIONS || [];
+        if (!secs.length) return null;
+        var groups = {};
+        var order = [];
+        secs.forEach(function(s) {
+          if (!groups[s.group]) { groups[s.group] = { label: s.groupLabel, items: [] }; order.push(s.group); }
+          groups[s.group].items.push({ label: s.label, path: null, section: s.id });
+        });
+        return order.map(function(gid) { return groups[gid]; });
+      }
+      return null;
+    }
+
+    // Close menu on outside click / Esc
+    document.addEventListener('click', function(e) {
+      if (sbMenuOpen && sbMenuBox && !sbMenuBox.contains(e.target)) closeSbMenu();
+      hidePop();
+    });
+    document.addEventListener('keydown', function(e) { if (e.key === 'Escape') { closeSbMenu(); hidePop(); } });
+    // Also close sb-menu on mouseleave (delayed)
+    if (sbMenuBox) {
+      sbMenuBox.addEventListener('mouseleave', function() {
+        sbMenuTimeout = setTimeout(closeSbMenu, 300);
+      });
+      sbMenuBox.addEventListener('mouseenter', function() { clearTimeout(sbMenuTimeout); });
+      sbMenuBox.addEventListener('click', function(e) { e.stopPropagation(); });
+    }
+
+    // Settings menu items click handler (navigate inside settings iframe)
+    window.addEventListener('message', function(e) {
+      // iframe sends scroll direction for top-bar scroll-hide
+      if (e.origin !== origin) return;
+      var d = e.data;
+      if (!d || !d.type) return;
+      if (d.type === 'scroll-dir') {
+        var topBar = document.getElementById('top-bar');
+        if (!topBar) return;
+        // Don't hide on feed/schedule tabs
+        if (currentTab === 'feed' || currentTab === 'schedule') return;
+        if (d.dir === 'down') topBar.classList.add('bar-hidden');
+        else topBar.classList.remove('bar-hidden');
+      }
+      // Nav mode change from settings page
+      if (d.type === 'sw-nav-mode') {
+        if (d.nav_mode) { mode = d.nav_mode; applyMode(); renderLP(); renderSectionBar(); }
+        if (d.nav_mini !== undefined) { mini = !!d.nav_mini; applyMode(); renderLP(); }
+        if (d.side_buttons !== undefined) { sideBtn = !!d.side_buttons; applyMode(); }
+      }
+      // iframe menu click closes sb-menu
+      if (d.type === 'sb-menu-close') closeSbMenu();
+    });
+
+    // ── Left panel toggle (mini ↔ full) ─────────────────────────────────────
+    var lpToggle = document.getElementById('lp-toggle');
+    if (lpToggle) {
+      if (window.ui && window.ui.tip) window.ui.tip(lpToggle, 'Свернуть / развернуть панель');
+      lpToggle.addEventListener('click', function() {
+        mini = !mini;
+        applyMode();
+        renderLP();
+        // Save
+        fetch('/kviz/api/me/ui-prefs', {
+          method:'PUT', credentials:'include',
+          headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({ nav_mini: mini }),
+        }).catch(function() {});
+      });
+    }
+
+    // ── Update active highlights when tab changes ─────────────────────────────
+    var _navPrevTab = null;
+    var _navPrevSect = null;
+    setInterval(function() {
+      if (currentTab === _navPrevTab) return;
+      _navPrevTab = currentTab;
+      if (!currentTab) return;
+
+      var sectId = TAB_TO_SECT[currentTab] || null;
+      if (sectId) sectionLastTab[sectId] = currentTab;
+
+      // LP items
+      var items = document.querySelectorAll('[data-lp-sect]');
+      for (var i = 0; i < items.length; i++) {
+        items[i].classList.toggle('active', items[i].getAttribute('data-lp-sect') === sectId);
+      }
+      var subs = document.querySelectorAll('[data-lp-tab]');
+      for (var j = 0; j < subs.length; j++) {
+        subs[j].classList.toggle('active', subs[j].getAttribute('data-lp-tab') === currentTab);
+      }
+
+      // Section bar: re-render when section changes
+      if (sectId !== _navPrevSect) {
+        _navPrevSect = sectId;
+        if (mode === 'panel') renderSectionBar();
+      } else {
+        // Update chip active state
+        var chips = document.querySelectorAll('[data-sb-tab]');
+        for (var k = 0; k < chips.length; k++) {
+          chips[k].classList.toggle('active', chips[k].getAttribute('data-sb-tab') === currentTab);
+        }
+      }
+
+      // Always remove bar-hidden on tab switch
+      var topBar = document.getElementById('top-bar');
+      if (topBar) topBar.classList.remove('bar-hidden');
+    }, 150);
+
+    // ── Badge refresh for LP ─────────────────────────────────────────────────
+    setInterval(function() {
+      var items = document.querySelectorAll('[data-lp-sect]');
+      for (var i = 0; i < items.length; i++) {
+        var sId = items[i].getAttribute('data-lp-sect');
+        var allS = SECTS.concat(SECTS_BOTTOM);
+        var found = null;
+        for (var si = 0; si < allS.length; si++) { if (allS[si].id === sId) { found = allS[si]; break; } }
+        if (!found) continue;
+        var n = getSectionBadgeCount(found);
+        var badge = items[i].querySelector('.lp-badge');
+        if (badge) {
+          if (n > 0) { badge.textContent = n; badge.style.display = 'inline-flex'; }
+          else { badge.style.display = 'none'; }
+        }
+      }
+    }, 2000);
+
+    // ── Resize: update side buttons ──────────────────────────────────────────
+    window.addEventListener('resize', function() {
+      if (sideBtn && window.innerWidth > 1024) document.body.classList.add('sw-side-buttons');
+      else document.body.classList.remove('sw-side-buttons');
+    });
+
+    // ── Init ─────────────────────────────────────────────────────────────────
+    applyMode();
+    renderLP();
+    // renderSectionBar() will be triggered by the setInterval above on first tab show
   }());
 
 })();

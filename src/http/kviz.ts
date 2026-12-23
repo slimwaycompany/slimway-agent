@@ -402,7 +402,7 @@ function buildRouter(): Router {
   router.put('/kviz/api/me/ui-prefs', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    const allowed = ['schedule_view', 'card_style', 'progress_pos', 'show_plan'] as const;
+    const allowed = ['schedule_view', 'card_style', 'progress_pos', 'show_plan', 'nav_mode', 'nav_mini', 'side_buttons', 'nav_open'] as const;
     const patch: Record<string, unknown> = {};
     for (const k of allowed) { if ((req.body as Record<string, unknown>)[k] !== undefined) patch[k] = (req.body as Record<string, unknown>)[k]; }
     if (!Object.keys(patch).length) { res.status(400).json({ error: 'Нет допустимых полей' }); return; }

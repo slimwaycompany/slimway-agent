@@ -10,7 +10,6 @@ export interface SectionDef {
 
 export const SETTINGS_SECTIONS: SectionDef[] = [
   // Моё
-  { id: 'profile',    label: 'Профиль',          group: 'mine', groupLabel: 'Моё' },
   { id: 'appearance', label: 'Оформление',        group: 'mine', groupLabel: 'Моё' },
   { id: 'sounds',     label: 'Звуки',             group: 'mine', groupLabel: 'Моё' },
   { id: 'summary',    label: 'Сводка',            group: 'mine', groupLabel: 'Моё' },
@@ -67,7 +66,7 @@ export const SETTINGS_SECTIONS: SectionDef[] = [
 ];
 
 export const SETTINGS_SYNONYMS: [string, string][] = [
-  ['профиль',     'profile'],      ['выйти',     'profile'],
+  ['профиль',     'appearance'],   ['выйти',     'appearance'],
   ['inbody',      'service'],      ['пароль',    'staff'],
   ['логин',       'staff'],        ['easychat',  'scriptolog'],
   ['скрипт',      'scriptolog'],   ['звонки',    'pbx'],

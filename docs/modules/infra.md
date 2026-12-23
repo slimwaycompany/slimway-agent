@@ -39,6 +39,9 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 23.12.2026 · task 192 · Оболочка: левая панель, раздел-бар, три режима навигации
+**`src/http/shell.ts`:** `ui_prefs` из сессии → `window.SW_NAV_PREFS`; новые CSS-блоки и HTML-элементы оболочки (`#left-panel`, `#section-bar`, `#lp-hover-pop`, `#sb-menu-box`); ua-menu: убран переключатель темы, добавлен блок кэша.
+<!-- новые записи сверху -->
 ### 23.12.2026 · task 191 · Скорость и кэш: Server-Timing DB, бейджи 20s, state 60s, hidden-guard, IndexedDB воронки
 
 **`src/core/monitor.ts`:** `pingDb()` — лёгкий запрос к `crm_settings` раз в 5 мин, результат в `dbPingMs`; `currentSnapshot()` включает `db_ping_ms`.
