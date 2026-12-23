@@ -1,12 +1,14 @@
 import { Router, Request, Response } from 'express';
-import { randomUUID } from 'crypto';
+import { randomUUID, randomBytes, timingSafeEqual } from 'crypto';
 import { supabase } from '../db/supabase';
 import { getSession } from './auth';
+import { FIRST_BRANCH_ID, checkSql178 } from '../core/branch';
 
 const BUCKET = 'tv-media';
 const sseClients = new Set<Response>();
 
 export function tvNotify(): void {
+  countersCache = null; // invalidate so next /api/tv/data fetch gets fresh data
   if (!sseClients.size) return;
   const msg = 'event: changed\ndata: {}\n\n';
   for (const c of sseClients) {
@@ -14,9 +16,61 @@ export function tvNotify(): void {
   }
 }
 
-function checkKey(req: Request): boolean {
-  const exp = process.env.RESULTS_DISPLAY_KEY;
-  return !!exp && req.query.key === exp;
+// ── Branch key resolution (5-min cache) ──────────────────────────────────────
+
+const tvBranchCache = new Map<string, { branchId: string; expiresAt: number }>();
+
+export async function resolveTvBranch(key: string): Promise<string | null> {
+  if (!key) return null;
+  const envKey = process.env.RESULTS_DISPLAY_KEY;
+  if (envKey) {
+    try {
+      const a = Buffer.from(envKey);
+      const b = Buffer.from(key);
+      if (a.length === b.length && timingSafeEqual(a, b)) return FIRST_BRANCH_ID;
+    } catch { /* length mismatch */ }
+  }
+  const now = Date.now();
+  const cached = tvBranchCache.get(key);
+  if (cached && cached.expiresAt > now) return cached.branchId;
+  const { data } = await supabase.from('crm_branches').select('id').eq('tv_key', key).maybeSingle();
+  if (!data) return null;
+  tvBranchCache.set(key, { branchId: (data as Record<string,unknown>).id as string, expiresAt: now + 5 * 60 * 1000 });
+  return (data as Record<string,unknown>).id as string;
+}
+
+// ── Counters cache (30s) ──────────────────────────────────────────────────────
+
+interface CountersCache {
+  byBranch: Map<string, { cm_lost: number; kg_lost: number; fat_kg_lost: number }>;
+  network: { cm_lost: number; kg_lost: number; fat_kg_lost: number };
+  expiresAt: number;
+}
+let countersCache: CountersCache | null = null;
+
+async function getCounters(sql178: boolean): Promise<CountersCache> {
+  const now = Date.now();
+  if (countersCache && countersCache.expiresAt > now) return countersCache;
+  const { data } = await (supabase.from('studio_results') as any)
+    .select(sql178 ? 'branch_id,cm_lost,kg_lost,fat_kg_lost' : 'cm_lost,kg_lost,fat_kg_lost');
+  const rows = ((data as unknown) || []) as Record<string, unknown>[];
+  const byBranch = new Map<string, { cm_lost: number; kg_lost: number; fat_kg_lost: number }>();
+  const network = { cm_lost: 0, kg_lost: 0, fat_kg_lost: 0 };
+  for (const row of rows) {
+    const cm = Number(row.cm_lost || 0);
+    const kg = Number(row.kg_lost || 0);
+    const fat = Number(row.fat_kg_lost || 0);
+    network.cm_lost += cm; network.kg_lost += kg; network.fat_kg_lost += fat;
+    if (sql178) {
+      const bid = (row.branch_id as string | null) || FIRST_BRANCH_ID;
+      const ex = byBranch.get(bid) ?? { cm_lost: 0, kg_lost: 0, fat_kg_lost: 0 };
+      ex.cm_lost += cm; ex.kg_lost += kg; ex.fat_kg_lost += fat;
+      byBranch.set(bid, ex);
+    }
+  }
+  if (!sql178) byBranch.set(FIRST_BRANCH_ID, { ...network });
+  countersCache = { byBranch, network, expiresAt: now + 30_000 };
+  return countersCache;
 }
 
 function isAdmin(req: Request): boolean {
@@ -509,22 +563,25 @@ export function buildTvRouter(): Router {
   // ── Public endpoints (key-protected) ──────────────────────────────────────
 
   r.get('/api/tv/data', async (req, res) => {
-    if (!checkKey(req)) { res.status(404).end(); return; }
+    const branchId = await resolveTvBranch(String(req.query.key || ''));
+    if (!branchId) { res.status(404).end(); return; }
     try {
-      const [settingsRes, countersRes, slidesRes, missionRes] = await Promise.all([
-        supabase.from('tv_settings').select('screen_layout,main_label_cm,main_label_kg,main_label_fat,slide_templates').eq('id', 1).maybeSingle(),
-        supabase.from('studio_results').select('cm_lost,kg_lost,fat_kg_lost'),
+      const sql178 = await checkSql178();
+      const [settingsRes, ctrs, slidesRes, missionRes, branchRes] = await Promise.all([
+        supabase.from('tv_settings').select('screen_layout,main_label_cm,main_label_kg,main_label_fat,slide_templates,rotate_sec,network_label').eq('id', 1).maybeSingle(),
+        getCounters(sql178),
         supabase.from('tv_slides').select('*').order('position'),
         supabase.from('studio_settings').select('value').eq('key', 'mission').maybeSingle(),
+        supabase.from('crm_branches').select('name').eq('id', branchId).maybeSingle(),
       ]);
-      const totals = ((countersRes.data ?? []) as Record<string, unknown>[]).reduce((a: Record<string, number>, row) => ({
-        cm_lost:     a.cm_lost     + Number(row.cm_lost     || 0),
-        kg_lost:     a.kg_lost     + Number(row.kg_lost     || 0),
-        fat_kg_lost: a.fat_kg_lost + Number(row.fat_kg_lost || 0),
-      }), { cm_lost: 0, kg_lost: 0, fat_kg_lost: 0 });
+      const counters_branch = ctrs.byBranch.get(branchId) ?? { cm_lost: 0, kg_lost: 0, fat_kg_lost: 0 };
+      const counters_network = ctrs.network;
 
       const settings = settingsRes.data as Record<string, unknown> | null;
       const mission  = String((missionRes.data as Record<string, unknown> | null)?.value || '');
+      const branch_name = String((branchRes.data as Record<string, unknown> | null)?.name || '');
+      const rotate_sec = Math.max(5, Math.min(60, Number(settings?.rotate_sec || 10)));
+      const network_label = String(settings?.network_label || 'Вся сеть SlimWay');
       const seed: V1Seed = {
         label_cm:  String(settings?.main_label_cm  || ''),
         label_kg:  String(settings?.main_label_kg  || ''),
@@ -566,7 +623,12 @@ export function buildTvRouter(): Router {
       res.setHeader('Cache-Control', 'no-store');
       res.json({
         screen_layout: screenLayout,
-        counters: totals,
+        counters: counters_branch, // backward compat
+        counters_branch,
+        counters_network,
+        branch_name,
+        network_label,
+        rotate_sec,
         mission,
         slides: enriched,
         slide_templates: slideTemplates,
@@ -576,8 +638,9 @@ export function buildTvRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
-  r.get('/api/tv/stream', (req, res) => {
-    if (!checkKey(req)) { res.status(404).end(); return; }
+  r.get('/api/tv/stream', async (req, res) => {
+    const branchId = await resolveTvBranch(String(req.query.key || ''));
+    if (!branchId) { res.status(404).end(); return; }
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
@@ -589,7 +652,8 @@ export function buildTvRouter(): Router {
 
   // Public media proxy: immutable cache — URL always changes on upload
   r.get('/api/tv/media', async (req, res) => {
-    if (!checkKey(req)) { res.status(404).end(); return; }
+    const branchId = await resolveTvBranch(String(req.query.key || ''));
+    if (!branchId) { res.status(404).end(); return; }
     await proxyMedia(String(req.query.path || ''), res, true);
   });
 
@@ -617,13 +681,51 @@ export function buildTvRouter(): Router {
     if ('main_seconds'   in b) upd.main_seconds  = Math.max(1, Math.min(300, Number(b.main_seconds) || 5));
     if ('results_enabled' in b) upd.results_enabled = b.results_enabled === true || b.results_enabled === 'true';
     if ('results_seconds' in b) upd.results_seconds = Math.max(1, Math.min(300, Number(b.results_seconds) || 5));
+    if ('rotate_sec'     in b) upd.rotate_sec     = Math.max(5, Math.min(60, Number(b.rotate_sec) || 10));
+    if ('network_label'  in b) upd.network_label  = String(b.network_label || '').trim().slice(0, 100) || 'Вся сеть SlimWay';
     if (!Object.keys(upd).some(k => !['id', 'updated_at'].includes(k))) {
       res.status(400).json({ error: 'Нет допустимых полей для обновления. Текст экрана редактируется в редакторе экрана.' }); return;
     }
     const { data, error } = await supabase.from('tv_settings').upsert(upd, { onConflict: 'id' }).select('*').single();
     if (error) { res.status(500).json({ error: error.message }); return; }
+    countersCache = null; // network_label change invalidates cache
     tvNotify();
     res.json(data);
+  });
+
+  // ── Branch TV links ────────────────────────────────────────────────────────
+
+  r.get('/kviz/api/tv/links', async (req, res) => {
+    if (!isAdmin(req)) { res.status(403).json({ error: 'Только для администратора' }); return; }
+    const { data, error } = await supabase.from('crm_branches').select('id,name,tv_key').order('name');
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    const envKey = process.env.RESULTS_DISPLAY_KEY || '';
+    const links = ((data || []) as Record<string, unknown>[]).map(b => {
+      const isAstana = b.id === FIRST_BRANCH_ID;
+      const key = isAstana ? envKey : (b.tv_key as string | null);
+      return {
+        id: b.id,
+        name: b.name,
+        key,
+        url: key ? `/results?key=${encodeURIComponent(key as string)}` : null,
+        is_env: isAstana,
+      };
+    });
+    res.json(links);
+  });
+
+  r.post('/kviz/api/tv/branch-key/:branchId', async (req, res) => {
+    if (!isAdmin(req)) { res.status(403).json({ error: 'Только для администратора' }); return; }
+    const { branchId } = req.params;
+    if (branchId === FIRST_BRANCH_ID) { res.status(400).json({ error: 'Ключ Астаны хранится в переменной окружения RESULTS_DISPLAY_KEY' }); return; }
+    const newKey = randomBytes(16).toString('hex');
+    const { error } = await supabase.from('crm_branches').update({ tv_key: newKey }).eq('id', branchId);
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    // invalidate cache for old key(s) of this branch
+    for (const [k, v] of tvBranchCache) {
+      if (v.branchId === branchId) tvBranchCache.delete(k);
+    }
+    res.json({ key: newKey, url: `/results?key=${encodeURIComponent(newKey)}` });
   });
 
   // ── Screen layout ──────────────────────────────────────────────────────────

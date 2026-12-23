@@ -383,12 +383,13 @@ function StudioSection({ isAdmin }: { isAdmin: boolean }) {
       fetch('/kviz/api/reports/studio', { credentials: 'include' }).then(r => r.ok ? r.json() : []),
       fetch('/kviz/api/results/summary', { credentials: 'include' }).then(r => r.ok ? r.json() : null).catch(() => null),
       isAdmin
-        ? fetch('/kviz/api/results/mission', { credentials: 'include' }).then(r => r.ok ? r.json() : {}).catch(() => ({}))
-        : Promise.resolve({}),
-    ]).then(([rows, summary, mission]) => {
+        ? fetch('/kviz/api/tv/links', { credentials: 'include' }).then(r => r.ok ? r.json() : []).catch(() => [])
+        : Promise.resolve([]),
+    ]).then(([rows, summary, links]) => {
       setStudio(rows);
       if (summary) setTotals(summary);
-      if (mission?.display_url) setTvUrl(window.location.origin + mission.display_url);
+      const astana = (links as Array<{ url: string | null; is_env: boolean }>).find(l => l.is_env) ?? (links as Array<{ url: string | null }>)[0];
+      if (astana?.url) setTvUrl(window.location.origin + astana.url);
     }).catch(() => {}).finally(() => setLoading(false));
   }, [isAdmin]);
 

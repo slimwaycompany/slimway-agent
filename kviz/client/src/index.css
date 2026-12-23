@@ -641,6 +641,7 @@ img, video, svg, iframe { max-width: 100%; }
 /* Public results display */
 .tv-page { height: 100%; width: 100%; overflow: hidden; }
 .tv-screen { position: fixed; inset: 0; overflow: hidden; display: flex; flex-direction: column; color: #17234b; font-family: Manrope,system-ui,sans-serif; }
+.tv-source-badge { position: absolute; top: clamp(8px,1.2vh,18px); right: clamp(12px,2vw,32px); z-index: 10; background: rgba(255,255,255,.72); backdrop-filter: blur(8px); border: 1px solid rgba(38,60,217,.18); border-radius: 20px; padding: clamp(3px,0.5vh,6px) clamp(10px,1.5vw,20px); font-size: clamp(11px,1.1vw,16px); font-weight: 700; color: #263CD9; letter-spacing: .02em; pointer-events: none; transition: opacity .4s; }
 /* Keep legacy glow for editor preview (opacity overridden inline) */
 .tv-glow { position: absolute; width: 44vw; height: 44vw; border-radius: 50%; filter: blur(100px); opacity: .18; pointer-events: none; }
 .tv-glow-a { top: -23vw; left: -9vw; background: #02BDB6; }

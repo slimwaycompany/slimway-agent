@@ -44,6 +44,9 @@
 
 ## Сделано
 
+### 23.12.2026 · task 178 · branch_id в recalcStudioResultForClient
+**`src/http/measure.ts`:** `recalcStudioResultForClient()` — 3-й необязательный параметр `fallbackBranchId`; берёт `branch_id` из последнего замера (`body_measurements.branch_id` из SQL-176), при отсутствии — `fallbackBranchId`, при отсутствии — `FIRST_BRANCH_ID`. Пишет в upsert только если `checkSql178()`. Caller в `measure.ts` передаёт `branchId` из сессии.
+
 ### 22.12.2026 · task 179 · Парсинг InBody Score (байты 112–115)
 
 **`src/core/inbodyQr.ts`:** `parseInBodyQr()` — `inbody_score = parseInt(data.slice(112,115),10)`, принимается в диапазоне 1–150, иначе `null`.

@@ -14,24 +14,25 @@
 - `kviz/client/src/components/tv/ImageBox.tsx` — рендер картинки FreeSlide
 - `kviz/client/src/components/tv/FreeSlide.tsx` — общий компонент free-слайда: устанавливает `--screen-h`, использует TextBox/ImageBox
 - `kviz/client/src/components/tv/SlideTemplate.tsx` — рендер шаблона слайда: ResizeObserver → `--screen-h`, 6 типов элементов (text/image/shape/slot_client/slot_image/slot_text), sample-плейсхолдеры, клики для редактора
-- `src/http/tv.ts` — TV-роутер: SSE, прокси медиа, CRUD tv_settings/tv_results/tv_slides, `GET/PUT /kviz/api/tv/screen`, `POST /kviz/api/tv/screen/image`, `GET /api/tv/data` v5, `GET/PUT /kviz/api/tv/templates/:kind`
-- `kviz/client/src/pages/crm/SettingsPage.tsx` → `TvSection` — кнопка «Редактор экрана», карточки «До/После», слайды
-- `kviz/client/src/pages/reports/ReportsPage.tsx` → `StudioSection` — ссылка для ТВ, счётчики, кнопка «Выгрузить все результаты»
+- `src/http/tv.ts` — TV-роутер: SSE, прокси медиа, CRUD tv_settings/tv_results/tv_slides, `GET/PUT /kviz/api/tv/screen`, `POST /kviz/api/tv/screen/image`, `GET /api/tv/data` v5, `GET/PUT /kviz/api/tv/templates/:kind`, `GET /kviz/api/tv/links`, `POST /kviz/api/tv/branch-key/:branchId`
+- `kviz/client/src/pages/crm/SettingsPage.tsx` → `TvSection` — таблица ссылок ТВ по филиалам, настройки чередования (rotate_sec, network_label), кнопка «Редактор экрана», карточки «До/После», слайды
+- `kviz/client/src/pages/reports/ReportsPage.tsx` → `StudioSection` — ссылка ТВ Астаны, счётчики, кнопка «Выгрузить все результаты»
 - `kviz/client/src/pages/measure/ClientPage.tsx` — кнопка «Отправить в результаты студии» (внутри карточки клиента)
 - `src/http/measure.ts` — `POST /kviz/api/measure/clients/:id/results` и `bulk-results`; вызывает `tvNotify()` после upsert
 
 > Старый `/api/results/summary?key=...` и `/kviz/api/results/summary` (сессия) сохранены для совместимости в `src/http/kviz.ts`.
 
 ## Таблицы
-- `studio_results` — результаты клиентов для ТВ: `client_id`, `cm_lost`, `kg_lost`, `fat_kg_lost`, `from_measure_no`, `to_measure_no` (оба nullable), `sent_by`, `sent_at`
+- `studio_results` — результаты клиентов для ТВ: `client_id`, `cm_lost`, `kg_lost`, `fat_kg_lost`, `from_measure_no`, `to_measure_no` (оба nullable), `sent_by`, `sent_at`, `branch_id` (SQL-178, FK crm_branches)
 - `studio_settings` — ключ-значение (миссия студии)
-- `tv_settings` — одна строка (id=1): `main_label_cm`, `main_label_kg`, `main_label_fat`, `intro_text` (вступительный текст, max 120 симв.), `screen_layout` (jsonb, task 49 — полное описание экрана; если NULL, генерируется `defaultScreenLayoutServer()` с подстановкой текущих значений)
+- `tv_settings` — одна строка (id=1): `main_label_cm`, `main_label_kg`, `main_label_fat`, `intro_text` (вступительный текст, max 120 симв.), `screen_layout` (jsonb), `rotate_sec` (SQL-178, default 10, 5–60), `network_label` (SQL-178, текст подписи «Вся сеть SlimWay»)
 - `tv_results` — карточки «До/После» (библиотека): `id`, `title`, `before_path`, `after_path`, `position`
 - `tv_slides` — слайды карусели: `id`, `position` (NOT NULL, unique), `kind` (result1|result2|promo|usp|**free**), `result_a` (uuid FK tv_results, nullable), `result_b` (uuid FK tv_results, nullable), `image_path` (nullable), `duration_sec` (default 8), `enabled` (default true), `layout` (jsonb, только для free), `slide_text` (text, до 300 симв., для promo/usp), `created_at`
 - `tv_settings.slide_templates` — jsonb `{ result1: SlideTemplate, result2: SlideTemplate, image: SlideTemplate }` (task 52); NULL → генерируется `defaultSlideTemplatesServer()`
 
 ## env
-- `RESULTS_DISPLAY_KEY` — ключ защиты `/results?key=…`; URL открывается без входа в систему
+- `RESULTS_DISPLAY_KEY` — ключ Астаны (FIRST_BRANCH_ID); `crypto.timingSafeEqual` при сравнении
+- `crm_branches.tv_key` — ключ каждого другого филиала (32 hex, `crypto.randomBytes(16).toString('hex')`); 5-мин кэш в `tvBranchCache`; обновляется через `POST /kviz/api/tv/branch-key/:branchId`
 
 ## layout (kind = 'free')
 JSON-схема v2: `{ v: 2, frame: boolean, elements: ScreenEl[] }` (до 30 элементов; только типы text/image/shape).
@@ -82,6 +83,16 @@ JSON-схема **v2**: `{ v: 2, elements: ScreenEl[] }` хранится в `tv
 (нет отдельных задач; ResultsPage оптимизирована под большой экран ТВ)
 
 ## Сделано
+### 23.12.2026 · task 178 · ТВ — студия/сеть по очереди, своя ссылка у каждого филиала
+- **`src/core/branch.ts`**: `checkSql178()` — ленивая проба studio_results.branch_id.
+- **`src/http/tv.ts`**: `resolveTvBranch(key)` (экспорт) — `timingSafeEqual` для env-ключа → FIRST_BRANCH_ID, иначе ищет `crm_branches.tv_key` с 5-мин кэшем. Счётчики — `getCounters()` с 30-с кэшем (byBranch + network). `/api/tv/data` v5 → `counters_branch`, `counters_network`, `counters` (= branch, совместимость), `branch_name`, `network_label`, `rotate_sec`. `GET /kviz/api/tv/links`, `POST /kviz/api/tv/branch-key/:branchId`. `PUT /kviz/api/tv/settings` принимает `rotate_sec` (5–60) и `network_label`. `tvNotify()` сбрасывает `countersCache`.
+- **`src/http/kviz.ts`**: `/results` стал async, использует `resolveTvBranch`.
+- **`src/http/measure.ts`**: `recalcStudioResultForClient` — 3-й параметр `fallbackBranchId`, пишет `branch_id` в upsert если `checkSql178()`.
+- **`kviz/client/src/pages/ResultsPage.tsx`**: `TvData.counters_branch/.counters_network/.branch_name/.network_label/.rotate_sec`; rotation-таймер (независимый от SSE, рестартует при смене `rotate_sec`); badge `.tv-source-badge` с именем студии/сети.
+- **`kviz/client/src/pages/crm/SettingsPage.tsx`** → `TvSection`: таблица ссылок ТВ по филиалам (десктоп) / карточки (мобайл), кнопка «Новый ключ» (через showConfirm), поля `rotate_sec` и `network_label`.
+- **`kviz/client/src/index.css`**: `.tv-source-badge` — glass-бейдж в правом верхнем углу.
+- Ждёт: **SQL-178** (crm_branches.tv_key, studio_results.branch_id, tv_settings.rotate_sec/.network_label) — выполнить в Supabase SQL Editor.
+
 ### 17.11.2026 · 8251bc5 · task 64 — живой фон, тени/стекло/покачивание, переходы слайдов, эффекты в конструкторе
 - **`kviz/client/src/lib/tvScreenLayout.ts`**: добавлены `ElFx` (shadow/blur/glass/float/textShadow на элемент), `ScreenFx` (bg/slide/counters/quality), `DEFAULT_FX`, `resolveScreenFx(layout)`, `resolveElFx()`; `ElFx` добавлен в `ElBase` и `SlotChildBase`; `ScreenLayout` расширен полем `fx?: ScreenFx`.
 - **`kviz/client/src/components/tv/TvBackground.tsx`** (новый): 3 радиальных blob-градиента с анимацией через transform (не filter:blur), SVG-зерно через data-URI. `staticOnly` — статичный вариант для превью. Eco-режим и `prefers-reduced-motion` → статика.

@@ -17,7 +17,7 @@ import { buildCrmRouter } from './crm';
 import { buildCrmLeadsRouter } from './crmLeads';
 import { buildCrmAutomationRouter } from './crmAutomation';
 import { buildControlRouter } from './control';
-import { buildTvRouter } from './tv';
+import { buildTvRouter, resolveTvBranch } from './tv';
 import { addLeadNote } from './fitbase';
 import { buildChatsRouter } from './chats';
 import { buildKbRouter } from './kb';
@@ -208,9 +208,10 @@ function buildRouter(): Router {
     } catch (e) { res.status(500).json({ error: 'Не удалось загрузить результаты' }); }
   });
 
-  router.get('/results', (req, res) => {
-    const displayKey = process.env.RESULTS_DISPLAY_KEY;
-    if (!displayKey || typeof req.query.key !== 'string' || req.query.key !== displayKey) { res.status(404).end(); return; }
+  router.get('/results', async (req, res) => {
+    const key = typeof req.query.key === 'string' ? req.query.key : '';
+    const branchId = await resolveTvBranch(key);
+    if (!branchId) { res.status(404).end(); return; }
     if (!fs.existsSync(CLIENT_DIST)) { res.status(404).end(); return; }
     res.sendFile(path.join(CLIENT_DIST, 'index.html'));
   });

@@ -10,6 +10,15 @@ export async function checkSql176(): Promise<boolean> {
   return _sql176;
 }
 
+let _sql178: boolean | null = null;
+/** Returns true once SQL-178 has been run (studio_results.branch_id column exists). */
+export async function checkSql178(): Promise<boolean> {
+  if (_sql178 !== null) return _sql178;
+  const { error } = await (supabase.from('studio_results') as any).select('branch_id').limit(1);
+  _sql178 = !error;
+  return _sql178;
+}
+
 export const FIRST_BRANCH_ID = '00000000-0000-0000-0000-000000000001';
 
 /** Returns allowed branch IDs from the session. */

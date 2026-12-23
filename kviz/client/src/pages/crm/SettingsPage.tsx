@@ -4928,20 +4928,23 @@ function TvSection() {
   const [screenEditorOpen, setScreenEditorOpen] = useState(false);
   const [screenLayout, setScreenLayout] = useState<ScreenLayout | null>(null);
   const [screenMission, setScreenMission] = useState('');
-  const [tvUrl, setTvUrl] = useState('');
-  const [copied, setCopied] = useState(false);
   const [slideTemplates, setSlideTemplates] = useState<SlideTemplates>(defaultSlideTemplates());
   const [templateEditor, setTemplateEditor] = useState<{ kind: TemplateKind } | null>(null);
+  interface TvLink { id: string; name: string; url: string | null; is_env: boolean }
+  const [tvLinks, setTvLinks] = useState<TvLink[]>([]);
+  const [tvLinkCopied, setTvLinkCopied] = useState<string | null>(null);
+  const [tvLinkNewKey, setTvLinkNewKey] = useState<string | null>(null);
+  const [rotateSec, setRotateSec] = useState(10);
+  const [networkLabel, setNetworkLabel] = useState('Вся сеть SlimWay');
+  const [tvSettingsSaving, setTvSettingsSaving] = useState(false);
 
   useEffect(() => {
     api('GET', '/kviz/api/tv/screen').then(r => { if (r.ok) { setScreenLayout(r.data.layout); setScreenMission(r.data.mission ?? ''); } });
     api('GET', '/kviz/api/tv/slides').then(r => { if (r.ok) setSlides(r.data); });
     api('GET', '/kviz/api/tv/results').then(r => { if (r.ok) setResults(r.data); });
     api('GET', '/kviz/api/tv/templates').then(r => { if (r.ok) setSlideTemplates(r.data); });
-    fetch('/kviz/api/results/mission', { credentials: 'include' })
-      .then(r => r.ok ? r.json() : {})
-      .then((d: { display_url?: string }) => { if (d.display_url) setTvUrl(window.location.origin + d.display_url); })
-      .catch(() => {});
+    api('GET', '/kviz/api/tv/links').then(r => { if (r.ok) setTvLinks(r.data); });
+    api('GET', '/kviz/api/tv/settings').then(r => { if (r.ok) { setRotateSec(r.data.rotate_sec ?? 10); setNetworkLabel(r.data.network_label ?? 'Вся сеть SlimWay'); } });
   }, []);
 
   async function saveScreenLayout(layout: ScreenLayout, mission: string) {
@@ -4954,6 +4957,25 @@ function TvSection() {
     const r = await api('PUT', `/kviz/api/tv/templates/${kind}`, template);
     if (!r.ok) throw new Error(r.data?.error || 'Ошибка сохранения шаблона');
     setSlideTemplates(prev => ({ ...prev, [kind]: template }));
+  }
+
+  async function rotateKey(branchId: string) {
+    const ok = await showConfirm('Создать новый ключ? Старая ссылка этого филиала перестанет работать.');
+    if (!ok) return;
+    setTvLinkNewKey(branchId);
+    const r = await api('POST', `/kviz/api/tv/branch-key/${branchId}`);
+    setTvLinkNewKey(null);
+    if (r.ok) {
+      setTvLinks(prev => prev.map(l => l.id === branchId ? { ...l, url: r.data.url } : l));
+      toast.success('Новый ключ создан');
+    } else toast.error(r.data?.error || 'Ошибка');
+  }
+
+  async function saveTvSettings() {
+    setTvSettingsSaving(true);
+    const r = await api('PUT', '/kviz/api/tv/settings', { rotate_sec: rotateSec, network_label: networkLabel });
+    setTvSettingsSaving(false);
+    if (r.ok) toast.success('Сохранено'); else toast.error(r.data?.error || 'Ошибка');
   }
 
   async function refreshSlides() {
@@ -5027,15 +5049,81 @@ function TvSection() {
 
   return (
     <div style={S.section}>
-      {/* Header: title + screen editor + TV URL */}
+      {/* Header: title + screen editor */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
         <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text)', flex: 1 }}>ТВ-экран — настройки</div>
         <button style={S.addBtn} onClick={() => setScreenEditorOpen(true)}>✏️ Редактор экрана</button>
-        {tvUrl && (
-          <button style={S.csvBtn} onClick={async () => { await navigator.clipboard.writeText(tvUrl); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>
-            {copied ? '✓ Скопировано' : 'Ссылка ТВ'}
-          </button>
-        )}
+      </div>
+
+      {/* Ссылки ТВ по филиалам */}
+      <div style={SEC}>
+        <Tip id="tv.links.table"><div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10 }}>Ссылки ТВ по филиалам</div></Tip>
+        {/* Desktop table */}
+        <div style={{ display: 'none' }} className="tv-links-desktop">
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+            <thead><tr style={{ background: 'var(--surface)', borderBottom: '1px solid var(--border)' }}>
+              <th style={{ padding: '6px 10px', textAlign: 'left', color: 'var(--text-2)', fontWeight: 600 }}>Филиал</th>
+              <th style={{ padding: '6px 10px', textAlign: 'left', color: 'var(--text-2)', fontWeight: 600 }}>Ссылка</th>
+              <th style={{ padding: '6px 10px', width: 120 }}></th>
+            </tr></thead>
+            <tbody>{tvLinks.map(l => (
+              <tr key={l.id} style={{ borderBottom: '1px solid var(--border)' }}>
+                <td style={{ padding: '8px 10px', color: 'var(--text)', fontWeight: 600 }}>{String(l.name)}</td>
+                <td style={{ padding: '8px 10px', color: 'var(--text-3)', fontSize: 11, fontFamily: 'monospace', maxWidth: 300, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {l.url ? window.location.origin + l.url : <span style={{ color: 'var(--danger)' }}>нет ключа</span>}
+                </td>
+                <td style={{ padding: '8px 10px' }}>
+                  <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                    {l.url && <button style={S.csvBtn} onClick={async () => { await navigator.clipboard.writeText(window.location.origin + l.url!); setTvLinkCopied(l.id); setTimeout(() => setTvLinkCopied(null), 2000); }}>{tvLinkCopied === l.id ? '✓' : 'Копировать'}</button>}
+                    {l.url && <a href={l.url} target="_blank" rel="noreferrer" style={{ ...S.csvBtn, textDecoration: 'none', display: 'inline-block' }}>Открыть</a>}
+                    {!l.is_env
+                      ? <button style={{ ...S.iconBtn, fontSize: 12, padding: '4px 8px', color: 'var(--accent)' }} disabled={tvLinkNewKey === l.id} onClick={() => rotateKey(l.id)}>{tvLinkNewKey === l.id ? '…' : l.url ? 'Новый ключ' : 'Создать ссылку'}</button>
+                      : <Tip id="tv.links.env"><span style={{ fontSize: 11, color: 'var(--text-3)' }}>ключ в env</span></Tip>
+                    }
+                  </div>
+                </td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+        {/* Mobile cards */}
+        <div className="tv-links-mobile">
+          {tvLinks.map(l => (
+            <div key={l.id} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: '10px 12px', marginBottom: 8 }}>
+              <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>{String(l.name)}</div>
+              <div style={{ fontSize: 11, color: 'var(--text-3)', fontFamily: 'monospace', marginBottom: 8, wordBreak: 'break-all' }}>
+                {l.url ? window.location.origin + l.url : <span style={{ color: 'var(--danger)' }}>нет ключа</span>}
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {l.url && <button style={S.csvBtn} onClick={async () => { await navigator.clipboard.writeText(window.location.origin + l.url!); setTvLinkCopied(l.id); setTimeout(() => setTvLinkCopied(null), 2000); }}>{tvLinkCopied === l.id ? '✓ Скопировано' : 'Копировать'}</button>}
+                {l.url && <a href={l.url} target="_blank" rel="noreferrer" style={{ ...S.csvBtn, textDecoration: 'none', display: 'inline-block' }}>Открыть</a>}
+                {!l.is_env
+                  ? <button style={{ ...S.iconBtn, fontSize: 12, padding: '4px 8px', color: 'var(--accent)' }} disabled={tvLinkNewKey === l.id} onClick={() => rotateKey(l.id)}>{tvLinkNewKey === l.id ? '…' : l.url ? 'Новый ключ' : 'Создать ссылку'}</button>
+                  : <span style={{ fontSize: 11, color: 'var(--text-3)' }}>ключ в env</span>
+                }
+              </div>
+            </div>
+          ))}
+        </div>
+        <style>{`.tv-links-desktop { display: block; } .tv-links-mobile { display: none; } @media (max-width: 640px) { .tv-links-desktop { display: none !important; } .tv-links-mobile { display: block !important; } }`}</style>
+      </div>
+
+      {/* Настройки чередования */}
+      <div style={SEC}>
+        <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10 }}>Чередование студия / сеть</div>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+            <Tip id="tv.rotate_sec">Смена студия/сеть, сек</Tip>
+            <input type="number" min={5} max={60} value={rotateSec} onChange={e => setRotateSec(Math.max(5, Math.min(60, +e.target.value)))}
+              style={{ ...INP, width: 80 }} />
+          </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, flex: 1, minWidth: 160 }}>
+            <Tip id="tv.network_label">Подпись сети</Tip>
+            <input value={networkLabel} onChange={e => setNetworkLabel(e.target.value)} maxLength={100}
+              style={INP} placeholder="Вся сеть SlimWay" />
+          </label>
+          <button style={S.saveBtn} onClick={saveTvSettings} disabled={tvSettingsSaving}>{tvSettingsSaving ? '…' : 'Сохранить'}</button>
+        </div>
       </div>
 
       {/* Слайды */}

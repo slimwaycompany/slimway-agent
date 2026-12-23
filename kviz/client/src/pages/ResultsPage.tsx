@@ -18,7 +18,12 @@ interface TvSlide {
 }
 interface TvData {
   screen_layout: ScreenLayout;
-  counters: TvCounters;
+  counters: TvCounters;           // = counters_branch (backward compat)
+  counters_branch?: TvCounters;
+  counters_network?: TvCounters;
+  branch_name?: string;
+  network_label?: string;
+  rotate_sec?: number;
   mission: string;
   slides: TvSlide[];
   slide_templates?: SlideTemplates;
@@ -58,6 +63,7 @@ export default function ResultsPage() {
   const [datetime, setDatetime] = useState(() => formatAlmaty(new Date()));
   const [failedIds, setFailedIds] = useState<Set<string>>(new Set());
   const [flashKeys, setFlashKeys] = useState([0, 0, 0]);
+  const [showBranch, setShowBranch] = useState(true);
 
   const valuesRef     = useRef([0, 0, 0]);
   const prevTargetRef = useRef([0, 0, 0]);
@@ -66,6 +72,8 @@ export default function ResultsPage() {
   const slideIdxRef   = useRef(0);
   const progressKeyRef = useRef(0);
   const [progressKey, setProgressKey] = useState(0);
+  const showBranchRef = useRef(true);
+  showBranchRef.current = showBranch;
 
   // Public TV display — always light regardless of user theme
   useEffect(() => {
@@ -125,7 +133,10 @@ export default function ResultsPage() {
       setData(d);
       setInvalid(false);
       const fx = resolveScreenFx(d.screen_layout ?? defaultScreenLayout());
-      animateCounters(d.counters, fx.counters.flash ?? true);
+      const c = showBranchRef.current
+        ? (d.counters_branch ?? d.counters)
+        : (d.counters_network ?? d.counters);
+      animateCounters(c, fx.counters.flash ?? true);
     } catch { /* retry on next SSE / poll */ }
   }, [tvKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -142,6 +153,25 @@ export default function ResultsPage() {
     const id = setInterval(loadData, 60_000);
     return () => clearInterval(id);
   }, [loadData]);
+
+  // Rotation timer — independent of SSE, restarts only when rotate_sec changes
+  useEffect(() => {
+    if (!data) return;
+    const branch = data.counters_branch ?? data.counters;
+    const network = data.counters_network ?? data.counters;
+    const same = branch.cm_lost === network.cm_lost && branch.kg_lost === network.kg_lost && branch.fat_kg_lost === network.fat_kg_lost;
+    if (same) { setShowBranch(true); return; }
+    const sec = Math.max(5, Math.min(60, data.rotate_sec ?? 10));
+    const id = setInterval(() => setShowBranch(prev => !prev), sec * 1000);
+    return () => clearInterval(id);
+  }, [data?.rotate_sec]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Animate counters on showBranch toggle (without flash)
+  useEffect(() => {
+    if (!data) return;
+    const c = showBranch ? (data.counters_branch ?? data.counters) : (data.counters_network ?? data.counters);
+    animateCounters(c, false);
+  }, [showBranch]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const slides = (data?.slides ?? []).filter(s => s.enabled && !failedIds.has(s.id));
 
@@ -286,9 +316,18 @@ export default function ResultsPage() {
     </div>
   );
 
+  // Badge label: show branch or network name when rotation is active
+  const branchC = data.counters_branch ?? data.counters;
+  const networkC = data.counters_network ?? data.counters;
+  const isSingle = branchC.cm_lost === networkC.cm_lost && branchC.kg_lost === networkC.kg_lost && branchC.fat_kg_lost === networkC.fat_kg_lost;
+  const badgeLabel = isSingle ? null : showBranch
+    ? (data.branch_name || 'Студия')
+    : (data.network_label || 'Вся сеть SlimWay');
+
   return (
     <main className="tv-screen">
       <TvBackground fx={fxEff} />
+      {badgeLabel && <div className="tv-source-badge">{badgeLabel}</div>}
       <TvScreen
         layout={screenLayout}
         values={{ value_cm: values[0], value_kg: values[1], value_fat: values[2] }}

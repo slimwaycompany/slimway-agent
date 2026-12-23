@@ -18,9 +18,9 @@
 | Бизнес-процессы (BP) | `modules/bp.md` | CRM: касса | 🟢 | 23.12.2026 | task 184: bpCardRights, z-fix эндпоинт, is_deleted, branch_id из смены, CashCounter |
 | Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 05.12.2026 | task 131: кнопки смены удалены из ManagerPage, ссылка на /crm/bp/checkin |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
-| Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 22.12.2026 | task 179: InBody Score байты 112–115, диапазон 1–150 |
+| Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 23.12.2026 | task 178: recalcStudioResultForClient пишет branch_id в studio_results (после SQL-178) |
 | Отчёты | `modules/reports.md` | Отчёты | 🟢 | 21.12.2026 | ТЗ 175: computeOpening для cash — counted_cash из crm_cash_shifts (вместо ручного остатка); строка «Расхождение со сменой» в ответе ведомости |
-| ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 17.11.2026 | task 64: живой фон (blob-анимация), тени/стекло/покачивание, переходы слайдов, точки, прогресс, блик, вспышка, эффекты в редакторе |
+| ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 23.12.2026 | task 178: своя ссылка ТВ у каждого филиала, чередование студия/сеть каждые rotate_sec сек; ждёт SQL-178 |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
 | CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 22.12.2026 | task 180: apply_to_sold — применить дни/часы абонемента к уже проданным |
 | CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 21.12.2026 | ТЗ 175: Сейф (crm_safe_movements), Инкассация/Из сейфа, филиал в РКО/ПКО, промокод без ограничений, атомарное «Провести»; ждёт SQL-175 |

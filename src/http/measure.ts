@@ -5,7 +5,7 @@ import { getSession, getSessionWithPerms, requirePerm } from './auth';
 import { tvNotify } from './tv';
 import { addClientNote, paginateGet, rawGet, FITBASE_PAGE_SIZE } from './fitbase';
 import { fetchAll } from './metrics';
-import { FIRST_BRANCH_ID, getActiveBranchId, checkSql176 } from '../core/branch';
+import { FIRST_BRANCH_ID, getActiveBranchId, checkSql176, checkSql178 } from '../core/branch';
 
 const CIRC_FIELDS = ['neck','chest','arm_l','arm_r','waist','belly','glutes','thigh_l','thigh_r','shin_l','shin_r'] as const;
 
@@ -343,14 +343,16 @@ export function calcLosses(
 export async function recalcStudioResultForClient(
   clientId: string,
   sentBy: string,
+  fallbackBranchId?: string,
 ): Promise<{ action: 'upserted' | 'deleted' | 'none'; error?: string }> {
   try {
-    const [{ data: ms }, { data: clientRow }] = await Promise.all([
+    const [{ data: ms }, { data: clientRow }, sql178] = await Promise.all([
       supabase.from('body_measurements')
-        .select('measure_no,total_cm,measured_at')
+        .select('measure_no,total_cm,measured_at,branch_id')
         .eq('client_id', clientId)
         .order('measure_no', { ascending: true }),
       supabase.from('body_clients').select('phone_digits').eq('id', clientId).maybeSingle(),
+      checkSql178(),
     ]);
 
     let ibTests: IbRow[] = [];
@@ -380,12 +382,15 @@ export async function recalcStudioResultForClient(
 
     const firstM = (ms || [])[0] as MeasRow | undefined;
     const lastM  = (ms || []).length ? ((ms || []) as MeasRow[])[(ms || []).length - 1] : undefined;
+    const branchId = (lastM as unknown as Record<string, unknown>)?.branch_id as string | undefined
+      || fallbackBranchId || FIRST_BRANCH_ID;
     const { error } = await supabase.from('studio_results').upsert({
       client_id: clientId,
       from_measure_no: firstM?.measure_no ?? null,
       to_measure_no: lastM?.measure_no ?? null,
       cm_lost: cmLost, kg_lost: kgLost, fat_kg_lost: fatKgLost,
       sent_by: sentBy, sent_at: new Date().toISOString(),
+      ...(sql178 ? { branch_id: branchId } : {}),
     }, { onConflict: 'client_id' });
     if (error) return { action: 'none', error: `Результаты студии: ${error.message}` };
     tvNotify();
@@ -660,7 +665,7 @@ export function buildMeasureRouter(): Router {
       .select('*').single();
     if (error) { res.status(500).json({ error: error.message }); return; }
 
-    const sr = await recalcStudioResultForClient(client_id, consultant);
+    const sr = await recalcStudioResultForClient(client_id, consultant, branchId);
     res.json({ ...(m as Record<string, unknown>), ...(sr.error ? { studioWarning: sr.error } : {}) });
   });
 
