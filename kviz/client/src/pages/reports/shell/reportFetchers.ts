@@ -7,9 +7,12 @@ function periodFrom(s: ReportSettingsValue): { from: string; to: string } | null
   return null;
 }
 
-function firstFilter(s: ReportSettingsValue, field: string): string | null {
-  const f = s.filters.find(x => x.field === field && x.enabled && x.values.length > 0);
-  return f ? f.values[0] : null;
+/** Encode enabled filters as `s` query param for all report endpoints. */
+export function settingsToParam(s: ReportSettingsValue): string {
+  const filters = s.filters
+    .filter(f => f.enabled && f.values.length > 0)
+    .map(f => ({ field: f.field, op: f.op, values: f.values }));
+  return JSON.stringify({ period: s.period, filters, group: s.group, detail: s.detail });
 }
 
 async function getJson(url: string): Promise<unknown> {
@@ -26,7 +29,8 @@ interface BcRow { id: string; name: string; city: string | null; revenue: number
 export async function fetchBranchCompare(settings: ReportSettingsValue): Promise<ReportData> {
   const p = periodFrom(settings);
   if (!p) throw new Error('Укажите период');
-  const data = await getJson(`/kviz/api/metrics/branch-compare?from=${p.from}&to=${p.to}`) as BcRow[];
+  const qs = new URLSearchParams({ from: p.from, to: p.to, s: settingsToParam(settings) });
+  const data = await getJson(`/kviz/api/metrics/branch-compare?${qs}`) as BcRow[];
   if (!Array.isArray(data)) throw new Error('Неверный формат ответа');
 
   const rows: ReportRow[] = [];
@@ -59,9 +63,7 @@ interface CsResp { accounts: CsAccount[]; total: { opening: number; income: numb
 export async function fetchCashStatement(settings: ReportSettingsValue): Promise<ReportData> {
   const p = periodFrom(settings);
   if (!p) throw new Error('Укажите период');
-  const qs = new URLSearchParams({ from: p.from, to: p.to });
-  const acc = firstFilter(settings, 'account');
-  if (acc) qs.set('account', acc);
+  const qs = new URLSearchParams({ from: p.from, to: p.to, s: settingsToParam(settings) });
   const data = await getJson(`/kviz/api/cash-reports/statement?${qs}`) as CsResp;
 
   const rows: ReportRow[] = [];
@@ -91,9 +93,7 @@ interface CfResp { opening: number; closing: number; totals: { income: number; e
 export async function fetchCashFlow(settings: ReportSettingsValue): Promise<ReportData> {
   const p = periodFrom(settings);
   if (!p) throw new Error('Укажите период');
-  const qs = new URLSearchParams({ from: p.from, to: p.to });
-  const acc = firstFilter(settings, 'account');
-  if (acc) qs.set('account', acc);
+  const qs = new URLSearchParams({ from: p.from, to: p.to, s: settingsToParam(settings) });
   const data = await getJson(`/kviz/api/cash-reports/flow?${qs}`) as CfResp;
 
   const rows: ReportRow[] = [];
@@ -131,9 +131,7 @@ interface SmRow { line_id: string; doc_id: string; doc_kind: string; kind_label:
 export async function fetchSkladMoves(settings: ReportSettingsValue): Promise<ReportData> {
   const p = periodFrom(settings);
   if (!p) throw new Error('Укажите период');
-  const qs = new URLSearchParams({ from: p.from, to: p.to });
-  const kind = firstFilter(settings, 'kind');
-  if (kind) qs.set('kind', kind);
+  const qs = new URLSearchParams({ from: p.from, to: p.to, s: settingsToParam(settings) });
   const resp = await getJson(`/kviz/api/sklad/moves?${qs}`) as { rows: SmRow[]; truncated: boolean };
   const { rows: flat, truncated } = resp;
 
@@ -161,4 +159,32 @@ export async function fetchSkladMoves(settings: ReportSettingsValue): Promise<Re
   const gt_in = flat.reduce((s, r) => s + r.qty_in, 0), gt_out = flat.reduce((s, r) => s + r.qty_out, 0), gt_amt = flat.reduce((s, r) => s + r.amount, 0);
   rows.push({ _key: '_gt', _kind: 'grand-total', _level: 0, _parents: [], cells: { ts: '', kind: '', number: '', product: 'Итого', from: '', to: '', qty_in: gt_in, qty_out: gt_out, amount: gt_amt, status: '' } });
   return { rows, truncated };
+}
+
+// ── Stock ──────────────────────────────────────────────────────────────────────
+
+export interface StockRaw {
+  rows: StockRawRow[];
+  warehouses: StockRawWh[];
+  discrepancy: { count: number } | null;
+  org: { legal_name: string | null; bin: string | null; address: string | null; city: string | null; short_code: string | null } | null;
+}
+
+export interface StockRawRow {
+  product_id: string; branch_id: string; warehouse_id: string;
+  wh_code: string; wh_name: string; wh_label: string;
+  name: string; barcode: string | null; nomenclature: string | null; unit: string | null;
+  purchase_price: number | null; retail_price: number; qty: number;
+}
+
+export interface StockRawWh {
+  id: string; code: string; name: string; label: string;
+  branch_id: string; branch_name: string;
+}
+
+export async function fetchStock(settings: ReportSettingsValue): Promise<ReportData> {
+  const qs = new URLSearchParams({ s: settingsToParam(settings) });
+  const resp = await getJson(`/kviz/api/sklad/stock-at?${qs}`) as StockRaw;
+  // Store raw response for custom renderData; rows array is unused by ReportTable
+  return { rows: [], raw: resp };
 }

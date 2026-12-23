@@ -14,6 +14,8 @@ interface Props {
   onPrint?: (settings: ReportSettingsValue, data: ReportData) => void;
   /** Override default Excel. If omitted, internal XLSX export is used. */
   onExcel?: (settings: ReportSettingsValue, data: ReportData) => void;
+  /** Custom body renderer — replaces ReportTable when provided. */
+  renderData?: (data: ReportData, settings: ReportSettingsValue, faded: boolean) => React.ReactNode;
   /** Extra buttons rendered between «Настройки» and «Варианты» */
   extraActions?: React.ReactNode;
   onVariants?: () => void;
@@ -32,7 +34,7 @@ function loadFromLS(id: string): ReportSettingsValue | null {
   } catch { return null; }
 }
 
-export function ReportShell({ config, onFetch, onPrint, onExcel, extraActions, onVariants }: Props) {
+export function ReportShell({ config, onFetch, onPrint, onExcel, renderData, extraActions, onVariants }: Props) {
   const [settings, setSettings]         = useState<ReportSettingsValue>(() => loadFromLS(config.id) ?? defaultSettings(config));
   const [applied, setApplied]           = useState<ReportSettingsValue | null>(null);
   const [data, setData]                 = useState<ReportData | null>(null);
@@ -172,7 +174,9 @@ export function ReportShell({ config, onFetch, onPrint, onExcel, extraActions, o
         )}
 
         {data && !loading && (
-          <ReportTable columns={config.columns} data={data} faded={dirty} />
+          renderData
+            ? renderData(data, applied ?? settings, dirty)
+            : <ReportTable columns={config.columns} data={data} faded={dirty} />
         )}
       </div>
 

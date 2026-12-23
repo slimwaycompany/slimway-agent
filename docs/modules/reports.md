@@ -37,6 +37,24 @@
 
 ## Сделано (верхние записи)
 
+### 23.12.2026 · ТЗ 187.1 этап 1 · Отбор доходит до сервера; Остатки на ReportShell
+
+**`src/core/reportFilter.ts`** (`resolveBranches`, `parseReportSettings`): город теперь сравнивается по `city_id` (или имени если нет id) — то же значение, что отдаёт `filter-options`. 403 только при явном филиале вне охвата; без отбора — все доступные.
+
+**`src/http/cashReports.ts`** (`filter-options`): к складам добавлено поле `branch_id` (для сужения в окне настроек). Ветки `statement` и `flow` убрали обход `req.query.branch_id` — используют только `resolveBranches`.
+
+**`src/http/sklad.ts`** (`stock-at`, `moves`): убраны `.enabled` на `FilterItem` (сервер видит только включённые фильтры). `stock-at` принимает `s=JSON`, циклит по всем filialам, постранично (1000), возвращает `warehouses[].branch_id/branch_name`. `moves` читает филиалы через `resolveBranches`.
+
+**`kviz/client/src/pages/reports/shell/reportFetchers.ts`**: добавлен `settingsToParam()` — все enabled фильтры без labels в JSON. Все fetcher'ы шлют `s=settingsToParam(settings)`. `fetchStock` возвращает `{ rows:[], raw: StockRaw }`.
+
+**`kviz/client/src/pages/reports/shell/ReportSettings.tsx`**: `ActiveFilter.labels?` — имена для строки «Отбор». `formatFilterSummary` показывает labels вместо ids. `FilterOption.meta?` для `city_id`/`branch_id`. Город сужает список филиалов, филиал сужает склады; устаревшие значения удаляются. «Варианты» открывается и при первом заходе (fallback на `defaultSettings(config)`).
+
+**`kviz/client/src/pages/reports/shell/ReportShell.tsx`**: добавлен `renderData` prop.
+
+**`kviz/client/src/pages/reports/ReportsPage.tsx`**: `StockShellSection` на ReportShell с `renderData=StockPivotTable`; `StockPivotTable` — pivot по штрихкоду/имени, многофилиальный вид, итоги по филиалу, `showPrices` через `sklad.money`; печать через `printViaIframe`; Excel через `buildStockExcel`.
+
+**`scripts/check-report-filters.ts`** (новый): 22 теста без БД. Результат: 22/22 passed.
+
 ### 23.12.2026 · ТЗ 187 commit 3 · Печать и Excel из ReportShell, мобильный вид, подсказки
 
 **`kviz/client/src/pages/reports/shell/ReportShell.tsx`**: внутренние `handlePrint` и `handleExcel`; `buildPrintHtml()` — HTML A4 (альбом при ≥7 колонок), экранирование HTML, `thead { display: table-header-group }`, подпись «Напечатано: …»; `exportReportExcel()` — XLSX, числа числами, escape `=+−@`, outline grouping через `!rows`; кнопки Печать/Excel всегда при наличии данных. Исправлен bug: `{settingsOpen && <ReportSettings>}` (ранее Dialog.Root open={true} всегда).
@@ -427,6 +445,9 @@
 - Renewals: `type='returned'` — «вопрос открытый», показывается как отдельный тип.
 
 ## Следующее
+- 23.12, Сергей, к доделке 187 (ТЗ 187.1, не собрано):
+  - «Остатки товаров» — одно из самых главных: то же окно настроек, что в остальных отчётах. Делать первым этапом.
+  - В каждом поле можно выбрать несколько значений: два вида оплаты, два склада, 2 города из 5. Сервер должен получать все выбранные значения, а не первое.
 - **22.12.2026 — список Сергея (24 пункта), записано, ТЗ не собирать до «собирай».** План: `docs/plan-2026-12-22-tz.md`.
   - 22.12 новое (ТЗ 187): окно «Настройки» как в 1С во всех отчётах по кассе, деньгам, остаткам и перемещениям: город, филиал, касса, склад; Равно / В списке / Кроме; группировка город → филиал → касса; варианты. План: §7.
 - **19.12.2026 — список Сергея (43 пункта), записано, ТЗ не собирать до «собирай».** План и ответы: `docs/plan-2026-12-19-tz.md`.

@@ -133,9 +133,13 @@ export async function resolveBranches(
   if (cityFilter && cityFilter.values.length > 0) {
     const vals = cityFilter.values.map(v => v.toLowerCase());
     if (cityFilter.op === 'eq' || cityFilter.op === 'in') {
-      filtered = filtered.filter(b => b.city && vals.includes(b.city.toLowerCase()));
+      filtered = filtered.filter(b =>
+        (b.city_id != null && vals.includes(String(b.city_id).toLowerCase())) ||
+        (b.city != null && vals.includes(b.city.toLowerCase())));
     } else if (cityFilter.op === 'not_in') {
-      filtered = filtered.filter(b => !b.city || !vals.includes(b.city.toLowerCase()));
+      filtered = filtered.filter(b =>
+        !(b.city_id != null && vals.includes(String(b.city_id).toLowerCase())) &&
+        !(b.city != null && vals.includes(b.city.toLowerCase())));
     }
   }
 
@@ -164,6 +168,37 @@ export async function resolveBranches(
 
   const result = [...requestedIds].filter(id => (sessionBranches as string[]).includes(id));
   return { branches: result, error: undefined };
+}
+
+/** Parse and validate the `s` query param (JSON-encoded ReportSettings).
+ *  Returns parsed settings or an error object with status 400. */
+export function parseReportSettings(sParam: string | undefined, report: string): ReportSettings | { error: string; status: 400 } {
+  if (!sParam) return {};
+  let parsed: unknown;
+  try { parsed = JSON.parse(sParam); }
+  catch { return { error: 'Неверный JSON в параметре s', status: 400 }; }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return { error: 'Неверный формат параметра s', status: 400 };
+  }
+  const obj = parsed as Record<string, unknown>;
+  const settings: ReportSettings = {};
+  if (obj.period !== undefined) settings.period = obj.period as ReportPeriod;
+  if (Array.isArray(obj.filters)) settings.filters = obj.filters as FilterItem[];
+  if (Array.isArray(obj.group))   settings.group   = obj.group as string[];
+  if (obj.detail !== undefined)   settings.detail  = Boolean(obj.detail);
+
+  const allowedFields = REPORT_ALLOWED_FIELDS[report];
+  if (allowedFields && settings.filters) {
+    for (const f of settings.filters) {
+      if (!allowedFields.includes(f.field)) {
+        return { error: `Поле «${f.field}» не поддерживается в этом отчёте`, status: 400 };
+      }
+      if (!Array.isArray(f.values) || f.values.length > 200) {
+        return { error: 'Слишком много значений в условии (максимум 200)', status: 400 };
+      }
+    }
+  }
+  return settings;
 }
 
 /** Validate and parse period from request query. Returns null if invalid. */

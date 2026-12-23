@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { supabase } from '../db/supabase';
 import { getSessionWithPerms, canDo, allow } from './auth';
 import { getActiveBranchId } from '../core/branch';
-import { resolveBranches, REPORT_PERM } from '../core/reportFilter';
+import { resolveBranches, parseReportSettings, REPORT_PERM } from '../core/reportFilter';
 import { shiftBalance } from './crm';
 
 type Row = Record<string, unknown>;
@@ -247,9 +247,10 @@ export function buildCashReportsRouter(): Router {
 
       // Accounts (payment methods) for these branches
       const brIds = (branches ?? []).map((b: unknown) => (b as Row).id as string);
+      // Accounts: id = name (deduplicated), 'cash'/'safe' kept as named IDs
       let accounts: Row[] = [
-        { id: 'cash', name: 'Наличная касса', kind: 'cash' },
-        { id: 'safe', name: 'Сейф', kind: 'safe' },
+        { id: 'Наличная касса', name: 'Наличная касса', kind: 'cash' },
+        { id: 'Сейф', name: 'Сейф', kind: 'safe' },
       ];
       if (brIds.length > 0) {
         for (const batch of chunks(brIds, 200)) {
@@ -257,20 +258,28 @@ export function buildCashReportsRouter(): Router {
             .select('id, name, kind').in('branch_id', batch)
             .neq('kind', 'deposit').neq('kind', 'bonus');
           for (const m of (methods ?? []) as Row[]) {
-            if (m.kind !== 'cash' && !accounts.find(a => a.name === m.name)) {
-              accounts.push({ id: String(m.id), name: String(m.name), kind: String(m.kind) });
+            const accName = String(m.name);
+            if (m.kind !== 'cash' && !accounts.find(a => a.id === accName)) {
+              accounts.push({ id: accName, name: accName, kind: String(m.kind) });
             }
           }
         }
       }
 
-      // Warehouses (for sklad reports)
+      // Warehouses (for sklad reports): label includes branch short_code
       let warehouses: Row[] = [];
       if (['stock', 'sklad_moves'].includes(report) && brIds.length > 0) {
+        const { data: brData } = await supabase.from('crm_branches').select('id, short_code').in('id', brIds);
+        const brShort = new Map<string, string>();
+        for (const b of (brData ?? []) as Row[]) brShort.set(String(b.id), String(b.short_code ?? ''));
         for (const batch of chunks(brIds, 200)) {
           const { data: wh } = await supabase.from('sklad_warehouses')
-            .select('id, name, branch_id').in('branch_id', batch);
-          warehouses.push(...((wh ?? []) as Row[]));
+            .select('id, name, code, branch_id').in('branch_id', batch).eq('is_deleted', false);
+          for (const w of (wh ?? []) as Row[]) {
+            const sc = brShort.get(String(w.branch_id)) ?? '';
+            const prefix = sc ? `${sc}_` : '';
+            warehouses.push({ id: String(w.id), name: `${prefix}${w.code ?? ''} · ${w.name}`, branch_id: String(w.branch_id) });
+          }
         }
       }
 
@@ -294,18 +303,51 @@ export function buildCashReportsRouter(): Router {
     if (!await checkSql166(res)) return;
     if (!await checkSql187(res)) return;
 
-    const branchId = (req.query.branch_id as string) || getActiveBranchId(session);
     const yek = isoToYek5(new Date().toISOString());
-    const fromDate = String(req.query.from || `${yek.date.slice(0, 7)}-01`);
-    const toDate   = String(req.query.to   || yek.date);
-    const accountFilter = req.query.account ? String(req.query.account) : null;
+
+    // Parse s param (new unified settings) or fall back to legacy query params
+    const sParam = req.query.s as string | undefined;
+    const settings = sParam ? parseReportSettings(sParam, 'cash_statement') : {};
+    if ('error' in settings) { res.status((settings as any).status).json({ error: (settings as any).error }); return; }
+
+    const resolved = await resolveBranches(session, 'cash_statement', settings);
+    if (resolved.branches === null) { res.status(resolved.status).json({ error: resolved.error }); return; }
+
+    const effectiveBranches = resolved.branches === 'all'
+      ? [getActiveBranchId(session)]
+      : resolved.branches as string[];
+    if (effectiveBranches.length === 0) {
+      res.json({ accounts: [], total: { opening: 0, income: 0, expense: 0, closing: 0 } }); return;
+    }
+    const branchId = effectiveBranches[0];
+
+    const p = settings.period as Record<string, string> | undefined;
+    const fromDate = p?.from || String(req.query.from || `${yek.date.slice(0, 7)}-01`);
+    const toDate   = p?.to   || String(req.query.to   || yek.date);
+
+    // Account filter from settings (name-based); map names → account keys
+    const accFilterItem = settings.filters?.find(f => f.field === 'account');
+    let accountKeys: string[] | null = null;
+    if (accFilterItem && accFilterItem.values.length > 0) {
+      const nameToKey: Record<string, string> = { 'Наличная касса': 'cash', 'Сейф': 'safe' };
+      const { data: methods2 } = await supabase.from('crm_payment_methods')
+        .select('id, name, kind').eq('branch_id', branchId);
+      for (const m of (methods2 ?? []) as Row[]) {
+        const key = m.kind === 'cash' ? 'cash' : String(m.id);
+        nameToKey[String(m.name)] = key;
+      }
+      accountKeys = [...new Set(accFilterItem.values.map(n => nameToKey[n] ?? n))];
+    }
 
     try {
       // Load lines from view for the period
       let linesQuery = supabase.from('report_money_lines')
         .select('*').eq('branch_id', branchId)
         .gte('ts', utcFrom(fromDate)).lt('ts', utcFrom(nextDay(toDate)));
-      if (accountFilter) linesQuery = linesQuery.eq('account', accountFilter);
+      if (accountKeys) {
+        if (accountKeys.length === 1) linesQuery = linesQuery.eq('account', accountKeys[0]);
+        else linesQuery = linesQuery.in('account', accountKeys);
+      }
       const { data: linesData, error: lineErr } = await linesQuery.order('ts');
       if (lineErr) { res.status(500).json({ error: `Ошибка чтения данных: ${lineErr.message}` }); return; }
       const lines = (linesData ?? []) as Row[];
@@ -333,8 +375,8 @@ export function buildCashReportsRouter(): Router {
       const clientNames = await loadClientNames(clientIds);
 
       // For each account, compute opening and build result
-      const accountList = accountFilter
-        ? [[accountFilter, accountMap.get(accountFilter) ?? accountFilter]]
+      const accountList = accountKeys
+        ? accountKeys.map(k => [k, accountMap.get(k) ?? k])
         : [...accountMap.entries()];
 
       const results = await Promise.all(accountList.map(async ([acct, acctName]) => {
@@ -372,7 +414,7 @@ export function buildCashReportsRouter(): Router {
       }));
 
       // Drop accounts with no movement and no balance (unless explicitly filtered)
-      const nonEmpty = accountFilter
+      const nonEmpty = accountKeys
         ? results
         : results.filter(r =>
             r.income > 0 || r.expense > 0 ||
@@ -421,21 +463,55 @@ export function buildCashReportsRouter(): Router {
     if (!await checkSql166(res)) return;
     if (!await checkSql187(res)) return;
 
-    const branchId = (req.query.branch_id as string) || getActiveBranchId(session);
     const yek = isoToYek5(new Date().toISOString());
-    const fromDate = String(req.query.from || `${yek.date.slice(0, 7)}-01`);
-    const toDate   = String(req.query.to   || yek.date);
-    const accountFilter = req.query.account ? String(req.query.account) : null;
-    const kindFilter    = req.query.kind    ? String(req.query.kind)    : null;
-    const q             = req.query.q       ? String(req.query.q).toLowerCase() : null;
+
+    const sParam = req.query.s as string | undefined;
+    const settings = sParam ? parseReportSettings(sParam, 'cash_flow') : {};
+    if ('error' in settings) { res.status((settings as any).status).json({ error: (settings as any).error }); return; }
+
+    const resolved = await resolveBranches(session, 'cash_flow', settings);
+    if (resolved.branches === null) { res.status(resolved.status).json({ error: resolved.error }); return; }
+
+    const effectiveBranchesCf = resolved.branches === 'all'
+      ? [getActiveBranchId(session)]
+      : resolved.branches as string[];
+    if (effectiveBranchesCf.length === 0) {
+      res.json({ opening: null, rows: [], closing: null, totals: { income: 0, expense: 0 } }); return;
+    }
+    const branchId = effectiveBranchesCf[0];
+
+    const p = settings.period as Record<string, string> | undefined;
+    const fromDate = p?.from || String(req.query.from || `${yek.date.slice(0, 7)}-01`);
+    const toDate   = p?.to   || String(req.query.to   || yek.date);
+
+    // Account filter: name → db key mapping
+    const accFilterItem = settings.filters?.find(f => f.field === 'account');
+    let accountKeys: string[] | null = null;
+    if (accFilterItem && accFilterItem.values.length > 0) {
+      const nameToKey: Record<string, string> = { 'Наличная касса': 'cash', 'Сейф': 'safe' };
+      const { data: methods2 } = await supabase.from('crm_payment_methods')
+        .select('id, name, kind').eq('branch_id', branchId);
+      for (const m of (methods2 ?? []) as Row[]) {
+        const key = m.kind === 'cash' ? 'cash' : String(m.id);
+        nameToKey[String(m.name)] = key;
+      }
+      accountKeys = [...new Set(accFilterItem.values.map(n => nameToKey[n] ?? n))];
+    }
+
+    const kindFilterItem = settings.filters?.find(f => f.field === 'kind');
+    const kindFilter = kindFilterItem && kindFilterItem.values.length > 0 ? kindFilterItem.values[0] : null;
+    const q = req.query.q ? String(req.query.q).toLowerCase() : null;
     const hasKindOrSearch = !!(kindFilter || q);
 
     try {
       let linesQuery = supabase.from('report_money_lines')
         .select('*').eq('branch_id', branchId)
         .gte('ts', utcFrom(fromDate)).lt('ts', utcFrom(nextDay(toDate)));
-      if (accountFilter) linesQuery = linesQuery.eq('account', accountFilter);
-      if (kindFilter)    linesQuery = linesQuery.eq('line_kind', kindFilter);
+      if (accountKeys) {
+        if (accountKeys.length === 1) linesQuery = linesQuery.eq('account', accountKeys[0]);
+        else linesQuery = linesQuery.in('account', accountKeys);
+      }
+      if (kindFilter) linesQuery = linesQuery.eq('line_kind', kindFilter);
 
       const { data: linesData, error: lineErr } = await linesQuery.order('ts');
       if (lineErr) { res.status(500).json({ error: `Ошибка чтения данных: ${lineErr.message}` }); return; }
@@ -465,9 +541,14 @@ export function buildCashReportsRouter(): Router {
       // Opening balance — only show when no kind/search filter (otherwise balance is meaningless)
       let opening = 0;
       if (!hasKindOrSearch) {
-        if (accountFilter) {
-          const { amount } = await computeOpening(branchId, accountFilter, fromDate);
+        if (accountKeys && accountKeys.length === 1) {
+          const { amount } = await computeOpening(branchId, accountKeys[0], fromDate);
           opening = amount;
+        } else if (accountKeys && accountKeys.length > 1) {
+          const openings = await Promise.all(
+            accountKeys.map(a => computeOpening(branchId, a, fromDate).then(r => r.amount)),
+          );
+          opening = openings.reduce((s, v) => s + v, 0);
         } else {
           // Load all accounts then sum openings
           const { data: methods } = await supabase.from('crm_payment_methods')

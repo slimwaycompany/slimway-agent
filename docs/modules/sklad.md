@@ -86,6 +86,12 @@
 
 ## Сделано
 
+### 23.12.2026 · ТЗ 187.1 этап 1 · Остатки: resolveBranches, многофилиальность, sklad.money
+
+**`src/http/sklad.ts`** `GET /kviz/api/sklad/stock-at`: переведён на `parseReportSettings` + `resolveBranches('stock')`; циклит по каждому `branchId`, постраничный RPC-вызов `sklad_stock_at` (1000/page); `crm_products` и `sklad_warehouses` тоже постранично; ответ включает `StockRawRow[]` с `branch_id/branch_name/wh_code/wh_name/wh_label`; без права `sklad.money` — `purchase_price: null`; `discrepancy` только при одном филиале и `at ≈ now`; org-объект с `short_code`.
+
+**`src/http/sklad.ts`** `GET /kviz/api/sklad/moves`: добавлены `parseReportSettings` + `resolveBranches`; отбор по складу через `FilterItem` вместо `req.query`; `effectiveBranches`.
+
 ### 21.12.2026 · ТЗ 176 · Склад: межфилиальное перемещение, статус «В пути», приёмка
 
 **`kviz/client/src/pages/crm/SkladPage.tsx`:**

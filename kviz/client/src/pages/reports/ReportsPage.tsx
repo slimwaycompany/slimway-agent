@@ -13,10 +13,10 @@ import { parseLookinBodyCSV } from '../../utils/parseLookinBodyCSV';
 import { closingDocHtml } from '../../lib/closingDocHtml';
 import { ReportShell } from './shell/ReportShell';
 import { CONFIG_BY_ID } from './shell/reportConfigs';
-import { ReportSettingsValue } from './shell/ReportSettings';
+import { ReportSettingsValue, defaultSettings } from './shell/ReportSettings';
 import { ReportData } from './shell/ReportTable';
 import { VariantsPanel } from './shell/VariantsPanel';
-import { fetchBranchCompare, fetchCashStatement, fetchCashFlow, fetchSkladMoves } from './shell/reportFetchers';
+import { fetchBranchCompare, fetchCashStatement, fetchCashFlow, fetchSkladMoves, fetchStock, settingsToParam, StockRaw, StockRawRow, StockRawWh } from './shell/reportFetchers';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -284,7 +284,7 @@ export default function ReportsPage() {
       {section === 'bp-shift-accept'     && <BpReportSection process="shift_accept" />}
       {section === 'bp-expense'          && <BpReportSection process="expense" />}
       {section === 'bp-client-statement' && <BpReportSection process="client_statement" />}
-      {section === 'stock'               && <StockSection />}
+      {section === 'stock'               && <StockShellSection />}
       {section === 'sklad_moves'         && <SkladMovesShellSection />}
       {section === 'shift-plan-fact'     && <ShiftPlanFactSection />}
       {section === 'rko'                 && <div style={{ ...s.section, padding: 0, overflow: 'hidden' }}><CashDocsJournal kind="rko" /></div>}
@@ -5376,311 +5376,319 @@ function InstallmentsSection() {
   );
 }
 
-// ── Stock section ─────────────────────────────────────────────────────────────
+// ── Stock shell section ───────────────────────────────────────────────────────
 
-interface StockRow {
-  product_id: string; warehouse_id: string; wh_code: string; wh_name: string; wh_label: string;
-  name: string; barcode: string | null; nomenclature: string | null; unit: string | null;
-  purchase_price: number; retail_price: number; qty: number;
-}
-interface StockWh { id: string; code: string; name: string; label: string }
-
-function yekNow(): { date: string; time: string } {
-  const d = new Date(Date.now() + 5 * 3600_000);
-  return {
-    date: d.toISOString().slice(0, 10),
-    time: `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`,
-  };
+interface StockPivotRow {
+  key: string; name: string; barcode: string | null; nomenclature: string | null; unit: string | null;
+  qty_by_wh: Record<string, number>;
+  pp_by_wh: Record<string, number | null>; // purchase_price per wh
+  rp_by_wh: Record<string, number>;        // retail_price per wh
+  total_qty: number; total_cost: number; total_retail: number;
 }
 
-function StockSection() {
-  const now = yekNow();
-  const [atDate, setAtDate] = useState(now.date);
-  const [atTime, setAtTime] = useState(now.time);
-  const [warehouses, setWarehouses] = useState<StockWh[]>([]);
-  const [selWh, setSelWh] = useState<Set<string>>(new Set());
-  const [productQ, setProductQ] = useState('');
-  const [withZero, setWithZero] = useState(false);
-  const [rows, setRows] = useState<StockRow[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [err, setErr] = useState('');
-  const [discrepancy, setDiscrepancy] = useState<{ count: number } | null>(null);
-  const [orgData, setOrgData] = useState<{ legal_name: string | null; bin: string | null; address: string | null; city: string | null; short_code: string | null } | null>(null);
+interface StockBranchGroup { branch_id: string; branch_name: string; warehouses: StockRawWh[] }
 
-  useEffect(() => {
-    fetch('/kviz/api/sklad/warehouses', { credentials: 'include' })
-      .then(r => r.ok ? r.json() : [])
-      .then((data: StockWh[]) => {
-        if (!Array.isArray(data)) return;
-        setWarehouses(data);
-        setSelWh(new Set(data.map(w => w.id)));
-      }).catch(() => {});
-  }, []);
+function printViaIframe(html: string) {
+  const iframe = document.createElement('iframe');
+  iframe.style.cssText = 'position:fixed;top:-9999px;left:-9999px;width:1px;height:1px';
+  document.body.appendChild(iframe);
+  const doc = iframe.contentDocument!;
+  doc.open(); doc.write(html); doc.close();
+  setTimeout(() => {
+    try { iframe.contentWindow!.print(); } catch {}
+    setTimeout(() => document.body.removeChild(iframe), 1000);
+  }, 300);
+}
 
-  async function load() {
-    setLoading(true); setErr(''); setDiscrepancy(null);
-    try {
-      const at = new Date(`${atDate}T${atTime}:00+05:00`).toISOString();
-      const whIds = [...selWh].join(',');
-      const params = new URLSearchParams({ at, warehouse_ids: whIds, product_q: productQ, with_zero: withZero ? '1' : '0' });
-      const r = await fetch(`/kviz/api/sklad/stock-at?${params}`, { credentials: 'include' });
-      const d = await r.json();
-      if (!r.ok) { setErr(d.error ?? 'Ошибка'); setRows(null); return; }
-      setRows(d.rows ?? []);
-      setDiscrepancy(d.discrepancy ?? null);
-      setOrgData(d.org ?? null);
-    } catch (e) { setErr(String(e)); }
-    finally { setLoading(false); }
+function buildStockExcel(resp: StockRaw, settings: ReportSettingsValue, showPrices: boolean, forRecount: boolean) {
+  const { warehouses: whs, rows } = resp;
+  const p = settings.period as any;
+  const dateLabel = p?.at ? `${p.at.split('-').reverse().join('.')} ${p.time ?? '23:59'}:00` : '';
+
+  // Pivot by barcode || name
+  const map = new Map<string, StockPivotRow>();
+  for (const r of rows) {
+    const key = r.barcode?.trim() || r.name;
+    if (!map.has(key)) map.set(key, { key, name: r.name, barcode: r.barcode, nomenclature: r.nomenclature, unit: r.unit, qty_by_wh: {}, pp_by_wh: {}, rp_by_wh: {}, total_qty: 0, total_cost: 0, total_retail: 0 });
+    const pv = map.get(key)!;
+    pv.qty_by_wh[r.warehouse_id] = (pv.qty_by_wh[r.warehouse_id] ?? 0) + r.qty;
+    if (!pv.pp_by_wh[r.warehouse_id]) pv.pp_by_wh[r.warehouse_id] = r.purchase_price;
+    if (!pv.rp_by_wh[r.warehouse_id]) pv.rp_by_wh[r.warehouse_id] = r.retail_price;
+    pv.total_qty += r.qty;
+    pv.total_cost += r.qty * (r.purchase_price ?? 0);
+    pv.total_retail += r.qty * r.retail_price;
+  }
+  const pivoted = [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+
+  const nCols = showPrices ? 4 : 2;
+  const wb = XLSX.utils.book_new();
+
+  if (forRecount) {
+    const header = ['Номенклатура, Код', ...whs.flatMap(w => [`${w.label} Учёт`, 'Факт', 'Разница'])];
+    const data: (string | number | null)[][] = [header];
+    for (const pv of pivoted) {
+      data.push([`${pv.name}${pv.barcode ? ', ' + pv.barcode : ''}`, ...whs.flatMap(w => [pv.qty_by_wh[w.id] ?? 0, null, null])]);
+    }
+    data.push([]);
+    data.push(['Пересчитал: ____________________', ...whs.flatMap(() => ['', '', '']), 'Дата: ____________']);
+    const ws = XLSX.utils.aoa_to_sheet(data);
+    ws['!cols'] = [{ wch: 40 }, ...whs.flatMap(() => [{ wch: 12 }, { wch: 10 }, { wch: 10 }])];
+    ws['!pageSetup'] = { orientation: 'landscape', paperSize: 9, fitToWidth: 1, fitToHeight: 0 };
+    XLSX.utils.book_append_sheet(wb, ws, 'Остатки');
+    XLSX.writeFile(wb, `Остатки_пересчёт_${p?.at ?? ''}.xlsx`);
+    return;
   }
 
-  // Pivot: group rows by product, columns = selected warehouses
-  const selWhList = warehouses.filter(w => selWh.has(w.id));
-  interface PivotRow { product_id: string; name: string; barcode: string | null; nomenclature: string | null; unit: string | null; purchase_price: number; retail_price: number; qty_by_wh: Record<string, number>; total_qty: number; total_cost: number; total_retail: number }
-  const pivoted = useMemo<PivotRow[]>(() => {
-    if (!rows) return [];
-    const map = new Map<string, PivotRow>();
+  const colLabels = showPrices ? ['кол.', 'Закуп', '%', 'Розница'] : ['кол.', 'Розница'];
+  const h1 = ['Организация', ...whs.flatMap(w => [w.label, ...Array(nCols - 1).fill('')]), 'Итого', ...Array(nCols - 1).fill('')];
+  const h2 = ['Филиал', ...whs.flatMap(() => colLabels), ...colLabels];
+  const h3 = ['Номенклатура, Код', ...Array(whs.length * nCols + nCols).fill('')];
+  const data: (string | number | null)[][] = [h1, h2, h3];
+  for (const pv of pivoted) {
+    const cells: (string | number | null)[] = [`${pv.name}${pv.barcode ? ', ' + pv.barcode : ''}`];
+    for (const w of whs) {
+      const q = pv.qty_by_wh[w.id] ?? 0;
+      const c = q * (pv.pp_by_wh[w.id] ?? 0); const r2 = q * (pv.rp_by_wh[w.id] ?? 0);
+      cells.push(q);
+      if (showPrices) { cells.push(c); cells.push(c > 0 ? parseFloat(((r2 - c) / c * 100).toFixed(2)) : null); }
+      cells.push(r2);
+    }
+    cells.push(pv.total_qty);
+    if (showPrices) { cells.push(pv.total_cost); cells.push(pv.total_cost > 0 ? parseFloat(((pv.total_retail - pv.total_cost) / pv.total_cost * 100).toFixed(2)) : null); }
+    cells.push(pv.total_retail);
+    data.push(cells);
+  }
+  const ws = XLSX.utils.aoa_to_sheet(data);
+  const merges: XLSX.Range[] = [
+    { s: { r: 0, c: 0 }, e: { r: 0, c: whs.length * nCols + nCols } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: 0 } },
+  ];
+  for (let i = 0; i < whs.length; i++) merges.push({ s: { r: 0, c: 1 + i * nCols }, e: { r: 0, c: 1 + i * nCols + nCols - 1 } });
+  merges.push({ s: { r: 0, c: 1 + whs.length * nCols }, e: { r: 0, c: 1 + whs.length * nCols + nCols - 1 } });
+  ws['!merges'] = merges;
+  ws['!cols'] = [{ wch: 40 }, ...Array(whs.length * nCols + nCols).fill({ wch: 11 })];
+  ws['!pageSetup'] = { orientation: 'landscape', paperSize: 9, fitToWidth: 1, fitToHeight: 0 };
+  XLSX.utils.book_append_sheet(wb, ws, 'Остатки');
+  XLSX.writeFile(wb, `Остатки_${p?.at ?? ''}.xlsx`);
+}
+
+function StockPivotTable({ resp, settings, faded, showPrices }: { resp: StockRaw; settings: ReportSettingsValue; faded: boolean; showPrices: boolean }) {
+  const { rows, warehouses: rawWhs, discrepancy, org } = resp;
+  const p = settings.period as any;
+  const dateLabel = p?.at ? `${(p.at as string).split('-').reverse().join('.')} ${p.time ?? '23:59'}:00` : '';
+
+  // Pivot: merge by barcode || name
+  const pivoted = useMemo<StockPivotRow[]>(() => {
+    const map = new Map<string, StockPivotRow>();
     for (const r of rows) {
-      if (!map.has(r.product_id)) map.set(r.product_id, { product_id: r.product_id, name: r.name, barcode: r.barcode, nomenclature: r.nomenclature, unit: r.unit, purchase_price: r.purchase_price, retail_price: r.retail_price, qty_by_wh: {}, total_qty: 0, total_cost: 0, total_retail: 0 });
-      const p = map.get(r.product_id)!;
-      p.qty_by_wh[r.warehouse_id] = (p.qty_by_wh[r.warehouse_id] ?? 0) + r.qty;
-      p.total_qty += r.qty;
-      p.total_cost   += r.qty * r.purchase_price;
-      p.total_retail += r.qty * r.retail_price;
+      const key = r.barcode?.trim() || r.name;
+      if (!map.has(key)) map.set(key, { key, name: r.name, barcode: r.barcode, nomenclature: r.nomenclature, unit: r.unit, qty_by_wh: {}, pp_by_wh: {}, rp_by_wh: {}, total_qty: 0, total_cost: 0, total_retail: 0 });
+      const pv = map.get(key)!;
+      pv.qty_by_wh[r.warehouse_id] = (pv.qty_by_wh[r.warehouse_id] ?? 0) + r.qty;
+      if (!pv.pp_by_wh[r.warehouse_id]) pv.pp_by_wh[r.warehouse_id] = r.purchase_price;
+      if (!pv.rp_by_wh[r.warehouse_id]) pv.rp_by_wh[r.warehouse_id] = r.retail_price;
+      pv.total_qty += r.qty;
+      pv.total_cost += r.qty * (r.purchase_price ?? 0);
+      pv.total_retail += r.qty * r.retail_price;
     }
     return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
   }, [rows]);
 
+  // Branch groups
+  const branchGroups = useMemo<StockBranchGroup[]>(() => {
+    const gmap = new Map<string, StockBranchGroup>();
+    for (const w of rawWhs) {
+      if (!gmap.has(w.branch_id)) gmap.set(w.branch_id, { branch_id: w.branch_id, branch_name: w.branch_name, warehouses: [] });
+      gmap.get(w.branch_id)!.warehouses.push(w);
+    }
+    return [...gmap.values()];
+  }, [rawWhs]);
+
+  const isMultiBranch = branchGroups.length > 1;
   const totals = useMemo(() => ({ qty: pivoted.reduce((s, r) => s + r.total_qty, 0), cost: pivoted.reduce((s, r) => s + r.total_cost, 0), retail: pivoted.reduce((s, r) => s + r.total_retail, 0) }), [pivoted]);
 
   function fmtQ(n: number)   { return n.toLocaleString('ru', { maximumFractionDigits: 3 }); }
   function fmtMon(n: number) { return n.toLocaleString('ru', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
   function fmtPct(cost: number, retail: number) { return cost === 0 ? '' : ((retail - cost) / cost * 100).toFixed(2); }
 
-  const dateLabel = `${atDate.split('-').reverse().join('.')} ${atTime}:00`;
-  const orgName   = orgData?.legal_name ?? '';
-  const orgBin    = orgData?.bin ?? '';
-  const orgAddr   = orgData?.address ?? '';
-  const shortCode = orgData?.short_code ?? '';
-  const branchLabel = shortCode ? `${shortCode}` : '';
-  const whListStr = selWhList.map(w => w.label).join('; ');
-
-  function downloadExcel(forRecount: boolean) {
-    const wb = XLSX.utils.book_new();
-    const nWh = selWhList.length;
-    // Per-wh: 4 cols each (кол./Закуп/%/Розница), Итого: 4 cols, plus 1 name col
-    // For recount: per-wh 3 cols (Учёт/Факт/Разница), Итого omitted
-    if (forRecount) {
-      const header = ['Номенклатура, Код', ...selWhList.flatMap(w => [`${w.label} Учёт`, 'Факт', 'Разница'])];
-      const data: (string | number | null)[][] = [header];
-      for (const p of pivoted) {
-        data.push([
-          `${p.name}${p.barcode ? ', ' + p.barcode : ''}`,
-          ...selWhList.flatMap(w => [p.qty_by_wh[w.id] ?? 0, null, null]),
-        ]);
-      }
-      data.push([]);
-      data.push(['Пересчитал: ____________________', ...selWhList.flatMap(() => ['', '', '']), 'Дата: ____________']);
-      const ws = XLSX.utils.aoa_to_sheet(data);
-      ws['!cols'] = [{ wch: 40 }, ...selWhList.flatMap(() => [{ wch: 12 }, { wch: 10 }, { wch: 10 }])];
-      ws['!pageSetup'] = { orientation: 'landscape', paperSize: 9, fitToWidth: 1, fitToHeight: 0 };
-      XLSX.utils.book_append_sheet(wb, ws, 'Остатки');
-      XLSX.writeFile(wb, `Остатки_пересчёт_${atDate.split('-').reverse().join('.')}.xlsx`);
-      return;
-    }
-    // Main report with 3-row header
-    const titleRow = [`Остатки товаров на ${dateLabel}`];
-    const paramRow = [`Параметры: Период: ${dateLabel}`];
-    const filterRow = [`Отбор: Организация Равно "${orgName}" И Склад В списке "${whListStr}"`];
-    const h1 = ['Организация', ...selWhList.flatMap(w => [w.label, '', '', '']), 'Итого', '', '', ''];
-    const h2 = ['Филиал',      ...selWhList.flatMap(() => ['кол.', 'Закуп', '%', 'Розница']), 'кол.', 'Закуп', '%', 'Розница'];
-    const h3 = ['Номенклатура, Код', ...Array(nWh * 4 + 4).fill('')];
-    const data: (string | number | null)[][] = [titleRow, paramRow, filterRow, h1, h2, h3];
-    for (const p of pivoted) {
-      data.push([
-        `${p.name}${p.barcode ? ', ' + p.barcode : ''}`,
-        ...selWhList.flatMap(w => {
-          const q = p.qty_by_wh[w.id] ?? 0;
-          const c = q * p.purchase_price; const r2 = q * p.retail_price;
-          return [q, c, p.purchase_price > 0 ? parseFloat(fmtPct(c, r2)) : null, r2];
-        }),
-        p.total_qty, p.total_cost,
-        p.purchase_price > 0 ? parseFloat(fmtPct(p.total_cost, p.total_retail)) : null,
-        p.total_retail,
-      ]);
-    }
-    data.push(['Итого', ...selWhList.flatMap(w => {
-      const q = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0), 0);
-      const c = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0) * p.purchase_price, 0);
-      const r2 = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0) * p.retail_price, 0);
-      return [q, c, c > 0 ? parseFloat(fmtPct(c, r2)) : null, r2];
-    }), totals.qty, totals.cost, totals.cost > 0 ? parseFloat(fmtPct(totals.cost, totals.retail)) : null, totals.retail]);
-
-    const ws = XLSX.utils.aoa_to_sheet(data);
-    // Merged cells for header
-    const merges: XLSX.Range[] = [
-      { s: { r: 0, c: 0 }, e: { r: 0, c: nWh * 4 + 4 } }, // title spans all
-      { s: { r: 1, c: 0 }, e: { r: 1, c: nWh * 4 + 4 } }, // params
-      { s: { r: 2, c: 0 }, e: { r: 2, c: nWh * 4 + 4 } }, // filter
-    ];
-    // wh group merges in row 3 (index 3)
-    for (let i = 0; i < nWh; i++) {
-      merges.push({ s: { r: 3, c: 1 + i * 4 }, e: { r: 3, c: 1 + i * 4 + 3 } });
-    }
-    merges.push({ s: { r: 3, c: 1 + nWh * 4 }, e: { r: 3, c: 1 + nWh * 4 + 3 } }); // Итого
-    ws['!merges'] = merges;
-    ws['!cols'] = [{ wch: 40 }, ...Array(nWh * 4 + 4).fill({ wch: 11 })];
-    ws['!pageSetup'] = { orientation: 'landscape', paperSize: 9, fitToWidth: 1, fitToHeight: 0 };
-    XLSX.utils.book_append_sheet(wb, ws, 'Остатки');
-    XLSX.writeFile(wb, `Остатки_${atDate}.xlsx`);
-  }
+  const nCols = showPrices ? 4 : 2; // cols per warehouse column group
+  const totalWhs = rawWhs.length;
 
   const thSt: React.CSSProperties = { ...s.th8, textAlign: 'center', border: '1px solid var(--border)', whiteSpace: 'nowrap' };
   const tdR: React.CSSProperties  = { ...s.td8, textAlign: 'right', border: '1px solid var(--border)' };
   const tdL: React.CSSProperties  = { ...s.td8, border: '1px solid var(--border)' };
 
+  function whSubCols(w: StockRawWh, pv: StockPivotRow) {
+    const q = pv.qty_by_wh[w.id] ?? 0;
+    const pp = pv.pp_by_wh[w.id] ?? null;
+    const rp = pv.rp_by_wh[w.id] ?? 0;
+    const c = q * (pp ?? 0); const r2 = q * rp;
+    return [
+      <td key={`q-${w.id}`} style={tdR}>{fmtQ(q)}</td>,
+      ...(showPrices ? [
+        <td key={`c-${w.id}`} style={tdR}>{c > 0 ? fmtMon(c) : ''}</td>,
+        <td key={`p-${w.id}`} style={tdR}>{fmtPct(c, r2)}</td>,
+      ] : []),
+      <td key={`r-${w.id}`} style={tdR}>{r2 > 0 ? fmtMon(r2) : ''}</td>,
+    ];
+  }
+
+  function branchSubtotalCells(bg: StockBranchGroup, pv: StockPivotRow) {
+    const bq = bg.warehouses.reduce((s, w) => s + (pv.qty_by_wh[w.id] ?? 0), 0);
+    const bc = bg.warehouses.reduce((s, w) => s + (pv.qty_by_wh[w.id] ?? 0) * (pv.pp_by_wh[w.id] ?? 0), 0);
+    const br2 = bg.warehouses.reduce((s, w) => s + (pv.qty_by_wh[w.id] ?? 0) * (pv.rp_by_wh[w.id] ?? 0), 0);
+    return [
+      <td key={`bq-${bg.branch_id}`} style={{ ...tdR, fontWeight: 600 }}>{fmtQ(bq)}</td>,
+      ...(showPrices ? [
+        <td key={`bc-${bg.branch_id}`} style={tdR}>{bc > 0 ? fmtMon(bc) : ''}</td>,
+        <td key={`bp-${bg.branch_id}`} style={tdR}>{fmtPct(bc, br2)}</td>,
+      ] : []),
+      <td key={`br-${bg.branch_id}`} style={tdR}>{br2 > 0 ? fmtMon(br2) : ''}</td>,
+    ];
+  }
+
+  const totalSpanWhs = totalWhs * nCols + (isMultiBranch ? branchGroups.length * nCols : 0) + nCols;
+
+  const orgName  = org?.legal_name ?? '';
+  const orgBin   = org?.bin ?? '';
+  const shortCode = org?.short_code ?? '';
+
   return (
-    <div style={s.section}>
-      {/* Filters */}
-      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text-2)' }}>На дату и время
-          <div style={{ display: 'flex', gap: 4 }}>
-            <input type="date" value={atDate} onChange={e => setAtDate(e.target.value)} style={s.dateInp} />
-            <input type="time" value={atTime} onChange={e => setAtTime(e.target.value)} style={{ ...s.dateInp, width: 90 }} />
-          </div>
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text-2)' }}>Склады
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {warehouses.map(w => (
-              <label key={w.id} style={{ display: 'flex', gap: 3, alignItems: 'center', fontSize: 12, cursor: 'pointer' }}>
-                <input type="checkbox" checked={selWh.has(w.id)} onChange={e => setSelWh(prev => { const n = new Set(prev); e.target.checked ? n.add(w.id) : n.delete(w.id); return n; })} />
-                {w.code}
-              </label>
-            ))}
-          </div>
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text-2)' }}>Номенклатура
-          <input placeholder="Поиск" value={productQ} onChange={e => setProductQ(e.target.value)} style={{ ...s.dateInp, width: 160 }} />
-        </label>
-        <label style={{ display: 'flex', gap: 4, alignItems: 'center', fontSize: 12, color: 'var(--text-2)', cursor: 'pointer' }}>
-          <input type="checkbox" checked={withZero} onChange={e => setWithZero(e.target.checked)} /> Нулевые
-        </label>
-        <button style={s.loadBtn} onClick={load} disabled={loading}>{loading ? '...' : 'Сформировать'}</button>
-      </div>
-
-      {err && <div style={{ background: 'var(--danger-soft)', border: '1px solid var(--danger)', borderRadius: 8, padding: '8px 12px', color: 'var(--danger)', fontSize: 13, marginBottom: 10 }}>{err}</div>}
-
+    <div style={{ ...s.section, opacity: faded ? 0.5 : 1 }}>
       {discrepancy && discrepancy.count > 0 && (
         <div style={{ background: '#FEF3C7', border: '1px solid #F59E0B', borderRadius: 8, padding: '8px 12px', fontSize: 13, marginBottom: 10, color: '#92400E' }}>
           ⚠️ История движения не сходится с текущим остатком по {discrepancy.count} позициям. Смотрите лог сервера.
         </div>
       )}
-
-      {rows !== null && rows.length === 0 && !loading && (
-        <div style={s.empty}>Нет данных за выбранный период</div>
+      {pivoted.length === 0 && (
+        <div style={s.empty}>Нет данных</div>
       )}
-
-      {rows !== null && pivoted.length > 0 && (
+      {pivoted.length > 0 && (
         <>
-          {/* Excel buttons */}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
-            <button style={s.csvBtn} onClick={() => downloadExcel(true)}>📄 Документ для пересчёта (Excel)</button>
-            <button style={s.csvBtn} onClick={() => downloadExcel(false)}>Excel (как на экране)</button>
+            <button style={s.csvBtn} onClick={() => buildStockExcel(resp, settings, showPrices, true)}>📄 Документ для пересчёта (Excel)</button>
           </div>
-
-          {/* 1С-style header block */}
           <div style={{ marginBottom: 10, fontSize: 12 }}>
             <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 4 }}>Остатки товаров</div>
             <div style={{ color: 'var(--text-2)' }}>Параметры: Период: {dateLabel}</div>
-            <div style={{ color: 'var(--text-2)', marginTop: 2 }}>
-              Отбор: {orgName && <>Организация Равно «{orgName}»{orgBin ? ` БИН ${orgBin}` : ''}{orgAddr ? ` · ${orgAddr}` : ''}</>}
-              {branchLabel && <> · Филиал {branchLabel}</>}
-              {selWhList.length > 0 && <> · Склад В списке «{whListStr}»</>}
-            </div>
+            {(orgName || shortCode) && (
+              <div style={{ color: 'var(--text-2)', marginTop: 2 }}>
+                Отбор: {orgName && <>Организация «{orgName}»{orgBin ? ` БИН ${orgBin}` : ''}</>}
+                {shortCode && <> · Филиал {shortCode}</>}
+              </div>
+            )}
           </div>
-
-          {/* Table with horizontal scroll on mobile */}
           <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11, minWidth: selWhList.length * 300 + 300 }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11, minWidth: totalWhs * 120 + 240 }}>
               <thead style={{ position: 'sticky', top: 0, zIndex: 2, background: 'var(--surface)' }}>
-                {/* Row 1: Организация + wh group headers + Итого */}
+                {/* Row 1: org / branch groups */}
                 <tr style={{ background: 'var(--surface-2)' }}>
                   <th style={{ ...thSt, textAlign: 'left' }}>Организация</th>
-                  {selWhList.map(w => <th key={w.id} colSpan={4} style={thSt}>{w.label}</th>)}
-                  <th colSpan={4} style={thSt}>Итого</th>
+                  {isMultiBranch
+                    ? branchGroups.map(bg => (
+                        <th key={bg.branch_id} colSpan={bg.warehouses.length * nCols + nCols} style={thSt}>{bg.branch_name}</th>
+                      ))
+                    : rawWhs.map(w => <th key={w.id} colSpan={nCols} style={thSt}>{w.label}</th>)
+                  }
+                  <th colSpan={nCols} style={thSt}>Итого</th>
                 </tr>
-                {/* Row 2: Филиал + sub-cols */}
+                {/* Row 2: wh / sub-headers */}
                 <tr style={{ background: 'var(--surface-2)' }}>
-                  <th style={{ ...thSt, textAlign: 'left' }}>Филиал</th>
-                  {selWhList.flatMap(w => ['кол.', 'Закуп', '%', 'Розница'].map(h => <th key={`${w.id}-${h}`} style={thSt}>{h}</th>))}
-                  {['кол.', 'Закуп', '%', 'Розница'].map(h => <th key={`tot-${h}`} style={thSt}>{h}</th>)}
+                  <th style={{ ...thSt, textAlign: 'left' }}>{isMultiBranch ? 'Филиал' : 'Филиал'}</th>
+                  {isMultiBranch
+                    ? branchGroups.flatMap(bg => [
+                        ...bg.warehouses.flatMap(w => [
+                          <th key={`wh-${w.id}`} colSpan={nCols} style={thSt}>{w.label}</th>
+                        ]),
+                        <th key={`sub-${bg.branch_id}`} colSpan={nCols} style={{ ...thSt, fontStyle: 'italic' }}>Итого {bg.branch_name}</th>,
+                      ])
+                    : rawWhs.flatMap(w => (showPrices
+                        ? ['кол.', 'Закуп', '%', 'Розница'].map(h => <th key={`${w.id}-${h}`} style={thSt}>{h}</th>)
+                        : ['кол.', 'Розница'].map(h => <th key={`${w.id}-${h}`} style={thSt}>{h}</th>)))
+                  }
+                  {(showPrices ? ['кол.', 'Закуп', '%', 'Розница'] : ['кол.', 'Розница']).map(h => <th key={`tot-${h}`} style={thSt}>{h}</th>)}
                 </tr>
-                {/* Row 3: Номенклатура, Код */}
-                <tr style={{ background: 'var(--surface-2)' }}>
-                  <th style={{ ...thSt, textAlign: 'left', minWidth: 240 }}>Номенклатура, Код</th>
-                  {selWhList.flatMap((w, i) => Array(4).fill(null).map((_, j) => <th key={`${w.id}-e${j}`} style={thSt} />))}
-                  {Array(4).fill(null).map((_, j) => <th key={`tot-e${j}`} style={thSt} />)}
-                </tr>
-              </thead>
-              <tbody>
-                {/* Org grouping row */}
-                {orgName && (
-                  <tr style={{ background: 'var(--surface-2)', fontWeight: 700 }}>
-                    <td style={tdL}>{orgName}{orgBin ? ` (БИН ${orgBin})` : ''}</td>
-                    {selWhList.flatMap(w => {
-                      const q = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0), 0);
-                      const c = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0) * p.purchase_price, 0);
-                      const r2 = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0) * p.retail_price, 0);
-                      return [<td key={`og-q-${w.id}`} style={tdR}>{fmtQ(q)}</td>, <td key={`og-c-${w.id}`} style={tdR}>{fmtMon(c)}</td>, <td key={`og-pct-${w.id}`} style={tdR}>{fmtPct(c, r2)}</td>, <td key={`og-r-${w.id}`} style={tdR}>{fmtMon(r2)}</td>];
-                    })}
-                    <td style={tdR}>{fmtQ(totals.qty)}</td>
-                    <td style={tdR}>{fmtMon(totals.cost)}</td>
-                    <td style={tdR}>{fmtPct(totals.cost, totals.retail)}</td>
-                    <td style={tdR}>{fmtMon(totals.retail)}</td>
+                {/* Row 3 for multi-branch: wh sub-headers */}
+                {isMultiBranch && (
+                  <tr style={{ background: 'var(--surface-2)' }}>
+                    <th style={{ ...thSt, textAlign: 'left', minWidth: 240 }}>Номенклатура, Код</th>
+                    {branchGroups.flatMap(bg => [
+                      ...bg.warehouses.flatMap(w =>
+                        (showPrices ? ['кол.', 'Закуп', '%', 'Розница'] : ['кол.', 'Розница']).map(h => <th key={`${w.id}-${h}`} style={thSt}>{h}</th>)
+                      ),
+                      ...(showPrices ? ['кол.', 'Закуп', '%', 'Розница'] : ['кол.', 'Розница']).map(h => <th key={`sub-${bg.branch_id}-${h}`} style={thSt}>{h}</th>),
+                    ])}
+                    {Array(nCols).fill(null).map((_, i) => <th key={`gt-e${i}`} style={thSt} />)}
                   </tr>
                 )}
-                {/* Branch grouping row */}
-                {branchLabel && (
-                  <tr style={{ background: 'rgba(2,189,182,0.06)', fontWeight: 600 }}>
-                    <td style={{ ...tdL, paddingLeft: 16 }}>{orgName} / {branchLabel}</td>
-                    {selWhList.flatMap(w => {
-                      const q = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0), 0);
-                      const c = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0) * p.purchase_price, 0);
-                      const r2 = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0) * p.retail_price, 0);
-                      return [<td key={`br-q-${w.id}`} style={tdR}>{fmtQ(q)}</td>, <td key={`br-c-${w.id}`} style={tdR}>{fmtMon(c)}</td>, <td key={`br-pct-${w.id}`} style={tdR}>{fmtPct(c, r2)}</td>, <td key={`br-r-${w.id}`} style={tdR}>{fmtMon(r2)}</td>];
+                {!isMultiBranch && (
+                  <tr style={{ background: 'var(--surface-2)' }}>
+                    <th style={{ ...thSt, textAlign: 'left', minWidth: 240 }}>Номенклатура, Код</th>
+                    {rawWhs.flatMap((_, i) => Array(nCols).fill(null).map((__, j) => <th key={`e${i}-${j}`} style={thSt} />))}
+                    {Array(nCols).fill(null).map((_, i) => <th key={`gt-e${i}`} style={thSt} />)}
+                  </tr>
+                )}
+              </thead>
+              <tbody>
+                {/* Org / branch summary rows */}
+                {orgName && !isMultiBranch && (
+                  <tr style={{ background: 'var(--surface-2)', fontWeight: 700 }}>
+                    <td style={tdL}>{orgName}{orgBin ? ` (БИН ${orgBin})` : ''}</td>
+                    {rawWhs.flatMap(w => {
+                      const q = pivoted.reduce((sm, pv) => sm + (pv.qty_by_wh[w.id] ?? 0), 0);
+                      const c = pivoted.reduce((sm, pv) => sm + (pv.qty_by_wh[w.id] ?? 0) * (pv.pp_by_wh[w.id] ?? 0), 0);
+                      const r2 = pivoted.reduce((sm, pv) => sm + (pv.qty_by_wh[w.id] ?? 0) * (pv.rp_by_wh[w.id] ?? 0), 0);
+                      return [<td key={`og-q-${w.id}`} style={tdR}>{fmtQ(q)}</td>, ...(showPrices ? [<td key={`og-c-${w.id}`} style={tdR}>{fmtMon(c)}</td>, <td key={`og-pct-${w.id}`} style={tdR}>{fmtPct(c, r2)}</td>] : []), <td key={`og-r-${w.id}`} style={tdR}>{fmtMon(r2)}</td>];
                     })}
                     <td style={tdR}>{fmtQ(totals.qty)}</td>
-                    <td style={tdR}>{fmtMon(totals.cost)}</td>
-                    <td style={tdR}>{fmtPct(totals.cost, totals.retail)}</td>
+                    {showPrices && <><td style={tdR}>{fmtMon(totals.cost)}</td><td style={tdR}>{fmtPct(totals.cost, totals.retail)}</td></>}
                     <td style={tdR}>{fmtMon(totals.retail)}</td>
                   </tr>
                 )}
                 {/* Product rows */}
-                {pivoted.map((p) => (
-                  <tr key={p.product_id} style={{ borderBottom: '1px solid var(--border)' }}>
-                    <td style={{ ...tdL, paddingLeft: 24 }}>{p.name}{p.barcode ? <span style={{ color: 'var(--text-3)' }}>, {p.barcode}</span> : null}{p.nomenclature ? <span style={{ color: 'var(--text-3)', fontSize: 10 }}> ({p.nomenclature})</span> : null}</td>
-                    {selWhList.flatMap(w => {
-                      const q = p.qty_by_wh[w.id] ?? 0;
-                      const c = q * p.purchase_price; const r2 = q * p.retail_price;
-                      return [<td key={`p-q-${w.id}`} style={tdR}>{fmtQ(q)}</td>, <td key={`p-c-${w.id}`} style={tdR}>{c > 0 ? fmtMon(c) : ''}</td>, <td key={`p-pct-${w.id}`} style={tdR}>{fmtPct(c, r2)}</td>, <td key={`p-r-${w.id}`} style={tdR}>{r2 > 0 ? fmtMon(r2) : ''}</td>];
-                    })}
-                    <td style={{ ...tdR, fontWeight: 600 }}>{fmtQ(p.total_qty)}</td>
-                    <td style={tdR}>{p.total_cost > 0 ? fmtMon(p.total_cost) : ''}</td>
-                    <td style={tdR}>{fmtPct(p.total_cost, p.total_retail)}</td>
-                    <td style={tdR}>{p.total_retail > 0 ? fmtMon(p.total_retail) : ''}</td>
+                {pivoted.map(pv => (
+                  <tr key={pv.key} style={{ borderBottom: '1px solid var(--border)' }}>
+                    <td style={{ ...tdL, paddingLeft: 24 }}>
+                      {pv.name}
+                      {pv.barcode ? <span style={{ color: 'var(--text-3)' }}>, {pv.barcode}</span> : null}
+                      {pv.nomenclature ? <span style={{ color: 'var(--text-3)', fontSize: 10 }}> ({pv.nomenclature})</span> : null}
+                    </td>
+                    {isMultiBranch
+                      ? branchGroups.flatMap(bg => [...bg.warehouses.flatMap(w => whSubCols(w, pv)), ...branchSubtotalCells(bg, pv)])
+                      : rawWhs.flatMap(w => whSubCols(w, pv))
+                    }
+                    <td style={{ ...tdR, fontWeight: 600 }}>{fmtQ(pv.total_qty)}</td>
+                    {showPrices && <><td style={tdR}>{pv.total_cost > 0 ? fmtMon(pv.total_cost) : ''}</td><td style={tdR}>{fmtPct(pv.total_cost, pv.total_retail)}</td></>}
+                    <td style={tdR}>{pv.total_retail > 0 ? fmtMon(pv.total_retail) : ''}</td>
                   </tr>
                 ))}
                 {/* Totals row */}
                 <tr style={{ borderTop: '2px solid var(--border)', fontWeight: 700, background: 'var(--surface-2)' }}>
                   <td style={tdL}>Итого</td>
-                  {selWhList.flatMap(w => {
-                    const q = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0), 0);
-                    const c = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0) * p.purchase_price, 0);
-                    const r2 = pivoted.reduce((sm, p) => sm + (p.qty_by_wh[w.id] ?? 0) * p.retail_price, 0);
-                    return [<td key={`t-q-${w.id}`} style={tdR}>{fmtQ(q)}</td>, <td key={`t-c-${w.id}`} style={tdR}>{fmtMon(c)}</td>, <td key={`t-pct-${w.id}`} style={tdR}>{fmtPct(c, r2)}</td>, <td key={`t-r-${w.id}`} style={tdR}>{fmtMon(r2)}</td>];
-                  })}
+                  {isMultiBranch
+                    ? branchGroups.flatMap(bg => [
+                        ...bg.warehouses.flatMap(w => {
+                          const q = pivoted.reduce((sm, pv) => sm + (pv.qty_by_wh[w.id] ?? 0), 0);
+                          const c = pivoted.reduce((sm, pv) => sm + (pv.qty_by_wh[w.id] ?? 0) * (pv.pp_by_wh[w.id] ?? 0), 0);
+                          const r2 = pivoted.reduce((sm, pv) => sm + (pv.qty_by_wh[w.id] ?? 0) * (pv.rp_by_wh[w.id] ?? 0), 0);
+                          return [<td key={`t-q-${w.id}`} style={tdR}>{fmtQ(q)}</td>, ...(showPrices ? [<td key={`t-c-${w.id}`} style={tdR}>{fmtMon(c)}</td>, <td key={`t-pct-${w.id}`} style={tdR}>{fmtPct(c, r2)}</td>] : []), <td key={`t-r-${w.id}`} style={tdR}>{fmtMon(r2)}</td>];
+                        }),
+                        ...(() => {
+                          const bq = bg.warehouses.reduce((s, w) => s + pivoted.reduce((sm, pv) => sm + (pv.qty_by_wh[w.id] ?? 0), 0), 0);
+                          const bc = bg.warehouses.reduce((s, w) => s + pivoted.reduce((sm, pv) => sm + (pv.qty_by_wh[w.id] ?? 0) * (pv.pp_by_wh[w.id] ?? 0), 0), 0);
+                          const br2 = bg.warehouses.reduce((s, w) => s + pivoted.reduce((sm, pv) => sm + (pv.qty_by_wh[w.id] ?? 0) * (pv.rp_by_wh[w.id] ?? 0), 0), 0);
+                          return [<td key={`tbq-${bg.branch_id}`} style={tdR}>{fmtQ(bq)}</td>, ...(showPrices ? [<td key={`tbc-${bg.branch_id}`} style={tdR}>{fmtMon(bc)}</td>, <td key={`tbp-${bg.branch_id}`} style={tdR}>{fmtPct(bc, br2)}</td>] : []), <td key={`tbr-${bg.branch_id}`} style={tdR}>{fmtMon(br2)}</td>];
+                        })(),
+                      ])
+                    : rawWhs.flatMap(w => {
+                        const q = pivoted.reduce((sm, pv) => sm + (pv.qty_by_wh[w.id] ?? 0), 0);
+                        const c = pivoted.reduce((sm, pv) => sm + (pv.qty_by_wh[w.id] ?? 0) * (pv.pp_by_wh[w.id] ?? 0), 0);
+                        const r2 = pivoted.reduce((sm, pv) => sm + (pv.qty_by_wh[w.id] ?? 0) * (pv.rp_by_wh[w.id] ?? 0), 0);
+                        return [<td key={`t-q-${w.id}`} style={tdR}>{fmtQ(q)}</td>, ...(showPrices ? [<td key={`t-c-${w.id}`} style={tdR}>{fmtMon(c)}</td>, <td key={`t-pct-${w.id}`} style={tdR}>{fmtPct(c, r2)}</td>] : []), <td key={`t-r-${w.id}`} style={tdR}>{fmtMon(r2)}</td>];
+                      })
+                  }
                   <td style={tdR}>{fmtQ(totals.qty)}</td>
-                  <td style={tdR}>{fmtMon(totals.cost)}</td>
-                  <td style={tdR}>{fmtPct(totals.cost, totals.retail)}</td>
+                  {showPrices && <><td style={tdR}>{fmtMon(totals.cost)}</td><td style={tdR}>{fmtPct(totals.cost, totals.retail)}</td></>}
                   <td style={tdR}>{fmtMon(totals.retail)}</td>
                 </tr>
               </tbody>
@@ -5691,6 +5699,102 @@ function StockSection() {
     </div>
   );
 }
+
+function StockShellSection() {
+  const showPrices = useCan('sklad.money', 'view') || useRole() === 'admin';
+  const isAdmin = useRole() === 'admin';
+  const [variantsOpen, setVariantsOpen] = useState(false);
+  const [settingsKey, setSettingsKey]   = useState(0);
+  const config = CONFIG_BY_ID['stock']!;
+
+  function applyVariant(sv: ReportSettingsValue) {
+    try { localStorage.setItem(lsKey('stock'), JSON.stringify(sv)); } catch {}
+    setSettingsKey(k => k + 1);
+    setVariantsOpen(false);
+  }
+
+  let currentSettings: ReportSettingsValue;
+  try { const raw = localStorage.getItem(lsKey('stock')); currentSettings = raw ? JSON.parse(raw) : defaultSettings(config); } catch { currentSettings = defaultSettings(config); }
+
+  const renderFn = useCallback((data: ReportData, sv: ReportSettingsValue, faded: boolean) => {
+    const resp = data.raw as StockRaw | null;
+    if (!resp) return null;
+    return <StockPivotTable resp={resp} settings={sv} faded={faded} showPrices={showPrices} />;
+  }, [showPrices]);
+
+  const onExcelFn = useCallback((_sv: ReportSettingsValue, data: ReportData) => {
+    const resp = data.raw as StockRaw | null;
+    if (resp) buildStockExcel(resp, _sv, showPrices, false);
+  }, [showPrices]);
+
+  const onPrintFn = useCallback((_sv: ReportSettingsValue, data: ReportData) => {
+    const resp = data.raw as StockRaw | null;
+    if (!resp) return;
+    const { rows, warehouses: whs, org } = resp;
+    const p = _sv.period as Record<string, string>;
+    const dateLabel = p?.at ? `${p.at.split('-').reverse().join('.')} ${p.time ?? '23:59'}:00` : '';
+    const orgName = org?.legal_name ?? '';
+    // pivot
+    const map = new Map<string, StockPivotRow>();
+    for (const r of rows) {
+      const key = r.barcode?.trim() || r.name;
+      if (!map.has(key)) map.set(key, { key, name: r.name, barcode: r.barcode, nomenclature: r.nomenclature, unit: r.unit, qty_by_wh: {}, pp_by_wh: {}, rp_by_wh: {}, total_qty: 0, total_cost: 0, total_retail: 0 });
+      const pv = map.get(key)!;
+      pv.qty_by_wh[r.warehouse_id] = (pv.qty_by_wh[r.warehouse_id] ?? 0) + r.qty;
+      if (!pv.pp_by_wh[r.warehouse_id]) pv.pp_by_wh[r.warehouse_id] = r.purchase_price;
+      if (!pv.rp_by_wh[r.warehouse_id]) pv.rp_by_wh[r.warehouse_id] = r.retail_price;
+      pv.total_qty += r.qty;
+      pv.total_cost += r.qty * (r.purchase_price ?? 0);
+      pv.total_retail += r.qty * r.retail_price;
+    }
+    const pvd = [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+    const fQ = (n: number) => n.toLocaleString('ru', { maximumFractionDigits: 3 });
+    const fM = (n: number) => n.toLocaleString('ru', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const fP = (c: number, r2: number) => c > 0 ? ((r2 - c) / c * 100).toFixed(2) : '';
+    const nC = showPrices ? 4 : 2;
+    const colLabels = showPrices ? ['кол.', 'Закуп', '%', 'Розница'] : ['кол.', 'Розница'];
+    const th = 'border:1px solid #aaa;padding:2px 4px;font-size:9pt;background:#f5f5f5;text-align:center';
+    const tdR = 'border:1px solid #aaa;padding:2px 4px;font-size:9pt;text-align:right';
+    const tdL = 'border:1px solid #aaa;padding:2px 4px;font-size:9pt';
+    const h1 = `<tr><th style="${th};text-align:left">Организация</th>${whs.map(w => `<th colspan="${nC}" style="${th}">${w.label}</th>`).join('')}<th colspan="${nC}" style="${th}">Итого</th></tr>`;
+    const h2 = `<tr><th style="${th};text-align:left">Номенклатура, Код</th>${whs.flatMap(() => colLabels.map(h => `<th style="${th}">${h}</th>`)).join('')}${colLabels.map(h => `<th style="${th}">${h}</th>`).join('')}</tr>`;
+    const bodyRows = pvd.map(pv => {
+      const whCells = whs.flatMap(w => {
+        const q = pv.qty_by_wh[w.id] ?? 0;
+        const c = q * (pv.pp_by_wh[w.id] ?? 0); const r2 = q * (pv.rp_by_wh[w.id] ?? 0);
+        return [`<td style="${tdR}">${fQ(q)}</td>`, ...(showPrices ? [`<td style="${tdR}">${c > 0 ? fM(c) : ''}</td>`, `<td style="${tdR}">${fP(c, r2)}</td>`] : []), `<td style="${tdR}">${r2 > 0 ? fM(r2) : ''}</td>`];
+      }).join('');
+      const totCells = [`<td style="${tdR}">${fQ(pv.total_qty)}</td>`, ...(showPrices ? [`<td style="${tdR}">${pv.total_cost > 0 ? fM(pv.total_cost) : ''}</td>`, `<td style="${tdR}">${fP(pv.total_cost, pv.total_retail)}</td>`] : []), `<td style="${tdR}">${pv.total_retail > 0 ? fM(pv.total_retail) : ''}</td>`].join('');
+      return `<tr><td style="${tdL}">${pv.name}${pv.barcode ? ', ' + pv.barcode : ''}</td>${whCells}${totCells}</tr>`;
+    }).join('');
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Остатки товаров</title><style>body{font-family:Arial,sans-serif;font-size:9pt}table{border-collapse:collapse;width:100%}@media print{@page{size:landscape;margin:10mm}}</style></head><body><div style="margin-bottom:8px"><b style="font-size:11pt">Остатки товаров</b><br><span style="color:#555">Период: ${dateLabel}</span>${orgName ? `<br><span style="color:#555">Организация: ${orgName}</span>` : ''}</div><table>${h1}${h2}${bodyRows}</table></body></html>`;
+    printViaIframe(html);
+  }, [showPrices]);
+
+  return (
+    <>
+      <ReportShell
+        key={settingsKey}
+        config={config}
+        onFetch={fetchStock}
+        onVariants={() => setVariantsOpen(true)}
+        onExcel={onExcelFn}
+        onPrint={onPrintFn}
+        renderData={renderFn}
+      />
+      {variantsOpen && (
+        <VariantsPanel
+          report="stock"
+          currentSettings={currentSettings}
+          onApply={applyVariant}
+          onClose={() => setVariantsOpen(false)}
+          isAdmin={isAdmin}
+        />
+      )}
+    </>
+  );
+}
+
 
 // ── BP Reports section ─────────────────────────────────────────────────────────
 
@@ -6740,12 +6844,12 @@ function ReportShellSection({ configId, fetcher, extraActions }: {
     setVariantsOpen(false);
   }
 
-  // Current settings for VariantsPanel — read from LS (best effort)
-  let currentSettings: ReportSettingsValue | null = null;
+  // Current settings for VariantsPanel — read from LS, fall back to config defaults
+  let currentSettings: ReportSettingsValue;
   try {
     const raw = localStorage.getItem(lsKey(configId));
-    if (raw) currentSettings = JSON.parse(raw);
-  } catch {}
+    currentSettings = raw ? JSON.parse(raw) : defaultSettings(config);
+  } catch { currentSettings = defaultSettings(config); }
 
   return (
     <>
@@ -6756,7 +6860,7 @@ function ReportShellSection({ configId, fetcher, extraActions }: {
         onVariants={() => setVariantsOpen(true)}
         extraActions={extraActions ? extraActions(applyVariant) : undefined}
       />
-      {variantsOpen && currentSettings && (
+      {variantsOpen && (
         <VariantsPanel
           report={configId}
           currentSettings={currentSettings}

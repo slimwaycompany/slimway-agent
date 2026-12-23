@@ -9,6 +9,8 @@ export interface ActiveFilter {
   enabled: boolean;
   op: FilterOp;
   values: string[];
+  /** Display names matching values[i] — used in Отбор summary instead of raw IDs */
+  labels?: string[];
 }
 
 export interface ReportSettingsValue {
@@ -18,7 +20,7 @@ export interface ReportSettingsValue {
   detail: boolean;
 }
 
-interface FilterOption { id: string; name: string }
+interface FilterOption { id: string; name: string; meta?: Record<string, string> }
 
 interface Props {
   config: ReportConfig;
@@ -58,7 +60,7 @@ export function formatFilterSummary(config: ReportConfig, v: ReportSettingsValue
     const def = config.filters.find(d => d.field === f.field);
     if (!def) continue;
     const op = OP_LABELS[f.op] ?? f.op;
-    parts.push(`${def.label} ${op.toLowerCase()}: ${f.values.join('; ')}`);
+    parts.push(`${def.label} ${op.toLowerCase()}: ${(f.labels ?? f.values).join('; ')}`);
   }
   return parts.join('. ');
 }
@@ -87,18 +89,45 @@ export function ReportSettings({ config, value, onChange, onApply, onClose, onSa
 
   // Load filter options when modal mounts
   useEffect(() => {
-    apiGet<{ branches: FilterOption[]; cities: FilterOption[]; accounts: FilterOption[]; warehouses: FilterOption[] }>(
+    apiGet<{ branches: (FilterOption & { city_id?: string })[]; cities: FilterOption[]; accounts: FilterOption[]; warehouses: (FilterOption & { branch_id?: string })[] }>(
       `/kviz/api/reports/filter-options?report=${config.id}`,
     ).then(data => {
       if (!data) return;
       setFilterOptions({
         city:      data.cities,
-        branch:    data.branches,
+        branch:    data.branches.map(b => ({ id: b.id, name: b.name, meta: b.city_id ? { city_id: b.city_id } : undefined })),
         account:   data.accounts,
-        warehouse: data.warehouses,
+        warehouse: data.warehouses.map(w => ({ id: w.id, name: w.name, meta: w.branch_id ? { branch_id: w.branch_id } : undefined })),
       });
     }).catch(() => {});
   }, [config.id]);
+
+  // Strip branch/warehouse values that no longer match after city/branch filter change
+  useEffect(() => {
+    const cityF = local.filters.find(f => f.field === 'city' && f.enabled && f.values.length > 0);
+    if (!cityF) return;
+    const cityVals = new Set(cityF.values);
+    const allBranches = filterOptions['branch'] ?? [];
+    const validBranchIds = new Set(allBranches.filter(o => !o.meta?.city_id || cityVals.has(o.meta.city_id)).map(o => o.id));
+    const branchF = local.filters.find(f => f.field === 'branch' && f.enabled);
+    if (branchF && branchF.values.some(v => !validBranchIds.has(v))) {
+      const newVals = branchF.values.filter(v => validBranchIds.has(v));
+      setLocal(l => ({ ...l, filters: l.filters.map(f => f.field === 'branch' ? { ...f, values: newVals, labels: branchF.labels?.filter((_, i) => validBranchIds.has(branchF.values[i])) } : f) }));
+    }
+  }, [local.filters.find(f => f.field === 'city')?.values?.join(',')]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const branchF = local.filters.find(f => f.field === 'branch' && f.enabled && f.values.length > 0);
+    if (!branchF) return;
+    const brVals = new Set(branchF.values);
+    const allWarehouses = filterOptions['warehouse'] ?? [];
+    const validWhIds = new Set(allWarehouses.filter(o => !o.meta?.branch_id || brVals.has(o.meta.branch_id)).map(o => o.id));
+    const whF = local.filters.find(f => f.field === 'warehouse' && f.enabled);
+    if (whF && whF.values.some(v => !validWhIds.has(v))) {
+      const newVals = whF.values.filter(v => validWhIds.has(v));
+      setLocal(l => ({ ...l, filters: l.filters.map(f => f.field === 'warehouse' ? { ...f, values: newVals, labels: whF.labels?.filter((_, i) => validWhIds.has(whF.values[i])) } : f) }));
+    }
+  }, [local.filters.find(f => f.field === 'branch')?.values?.join(',')]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   const setPeriod = useCallback((patch: Partial<any>) => {
     setLocal(l => ({ ...l, period: { ...l.period, ...patch } as any }));
@@ -151,6 +180,22 @@ export function ReportSettings({ config, value, onChange, onApply, onClose, onSa
   const isAt = config.periodType === 'at';
   const p = local.period as any;
   const hasInvalidFilter = local.filters.some(f => f.enabled && f.values.length === 0);
+
+  // Narrow branch options by selected city; narrow warehouse options by selected branch
+  const cityFilter  = local.filters.find(f => f.field === 'city'  && f.enabled && f.values.length > 0);
+  const branchFilter = local.filters.find(f => f.field === 'branch' && f.enabled && f.values.length > 0);
+  const narrowedOptions = useCallback((def: FilterDef): FilterOption[] => {
+    const opts = filterOptions[def.kind] ?? [];
+    if (def.field === 'branch' && cityFilter) {
+      const cityVals = new Set(cityFilter.values);
+      return opts.filter(o => !o.meta?.city_id || cityVals.has(o.meta.city_id));
+    }
+    if (def.field === 'warehouse' && branchFilter) {
+      const brVals = new Set(branchFilter.values);
+      return opts.filter(o => !o.meta?.branch_id || brVals.has(o.meta.branch_id));
+    }
+    return opts;
+  }, [filterOptions, cityFilter, branchFilter]);
 
   const btn: React.CSSProperties = {
     padding: '8px 16px', borderRadius: 'var(--r-sm)', border: 'none',
@@ -238,10 +283,10 @@ export function ReportSettings({ config, value, onChange, onApply, onClose, onSa
               const hasError = active.enabled && active.values.length === 0;
               return (
                 <FilterRow key={def.field} def={def} active={active}
-                  options={filterOptions[def.kind] ?? []}
+                  options={narrowedOptions(def)}
                   onToggle={en => setFilter(def.field, { enabled: en })}
                   onOp={op => setFilter(def.field, { op })}
-                  onValues={vals => setFilter(def.field, { values: vals })}
+                  onValues={(vals, labels) => setFilter(def.field, { values: vals, labels })}
                   error={hasError} />
               );
             })}
@@ -298,7 +343,7 @@ interface FilterRowProps {
   options: FilterOption[];
   onToggle: (en: boolean) => void;
   onOp: (op: FilterOp) => void;
-  onValues: (vals: string[]) => void;
+  onValues: (vals: string[], labels?: string[]) => void;
   error: boolean;
 }
 
@@ -333,7 +378,11 @@ function FilterRow({ def, active, options, onToggle, onOp, onValues, error }: Fi
           </Tip>
           {isSingle && options.length > 0 && active.enabled && (
             <select value={active.values[0] ?? ''}
-              onChange={e => onValues(e.target.value ? [e.target.value] : [])}
+              onChange={e => {
+                const id = e.target.value;
+                const name = options.find(o => o.id === id)?.name;
+                onValues(id ? [id] : [], id && name ? [name] : undefined);
+              }}
               style={sel}>
               <option value="">— не задано —</option>
               {options.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
@@ -341,14 +390,14 @@ function FilterRow({ def, active, options, onToggle, onOp, onValues, error }: Fi
           )}
           {isSingle && options.length === 0 && active.enabled && def.kind !== 'boolean' && (
             <input type="text" value={active.values[0] ?? ''}
-              onChange={e => onValues(e.target.value ? [e.target.value] : [])}
+              onChange={e => onValues(e.target.value ? [e.target.value] : [], undefined)}
               placeholder="Значение…"
               style={{ ...sel, minWidth: 120 }} />
           )}
           {def.kind === 'boolean' && active.enabled && (
             <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 13, cursor: 'pointer' }}>
               <input type="checkbox" checked={active.values[0] === 'true'}
-                onChange={e => onValues([e.target.checked ? 'true' : 'false'])} />
+                onChange={e => onValues([e.target.checked ? 'true' : 'false'], undefined)} />
               Да
             </label>
           )}
@@ -358,7 +407,8 @@ function FilterRow({ def, active, options, onToggle, onOp, onValues, error }: Fi
         {(active.op === 'in' || active.op === 'not_in') && active.enabled && options.length > 0 && (
           <MultiPicker
             options={options} selected={active.values}
-            onChange={onValues} search={search} onSearch={setSearch} />
+            onChange={(vals, labels) => onValues(vals, labels)}
+            search={search} onSearch={setSearch} />
         )}
       </div>
     </div>
@@ -367,13 +417,16 @@ function FilterRow({ def, active, options, onToggle, onOp, onValues, error }: Fi
 
 function MultiPicker({ options, selected, onChange, search, onSearch }: {
   options: FilterOption[]; selected: string[];
-  onChange: (vals: string[]) => void;
+  onChange: (vals: string[], labels: string[]) => void;
   search: string; onSearch: (s: string) => void;
 }) {
   const filtered = options.filter(o => !search || o.name.toLowerCase().includes(search.toLowerCase()));
 
+  const withLabels = (ids: string[]) => ids.map(id => options.find(o => o.id === id)?.name ?? id);
+
   const toggle = (id: string) => {
-    onChange(selected.includes(id) ? selected.filter(x => x !== id) : [...selected, id]);
+    const next = selected.includes(id) ? selected.filter(x => x !== id) : [...selected, id];
+    onChange(next, withLabels(next));
   };
 
   return (
@@ -381,11 +434,11 @@ function MultiPicker({ options, selected, onChange, search, onSearch }: {
       <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '4px 8px', borderBottom: '1px solid var(--border)' }}>
         <input type="text" value={search} onChange={e => onSearch(e.target.value)}
           placeholder="Поиск…" style={{ flex: 1, border: 'none', outline: 'none', background: 'transparent', fontSize: 13, color: 'var(--text)' }} />
-        <button onClick={() => onChange(filtered.map(o => o.id))}
+        <button onClick={() => { const ids = filtered.map(o => o.id); onChange(ids, filtered.map(o => o.name)); }}
           style={{ fontSize: 11, padding: '2px 6px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 'var(--r-sm)', cursor: 'pointer', color: 'var(--text-2)' }}>
           Все
         </button>
-        <button onClick={() => onChange([])}
+        <button onClick={() => onChange([], [])}
           style={{ fontSize: 11, padding: '2px 6px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 'var(--r-sm)', cursor: 'pointer', color: 'var(--text-2)' }}>
           Сбросить
         </button>

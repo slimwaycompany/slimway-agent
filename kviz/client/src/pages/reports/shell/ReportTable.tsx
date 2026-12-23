@@ -23,6 +23,8 @@ export interface ReportData {
   rows: ReportRow[];
   /** True when >5 000 detail rows were omitted; server sent group totals only */
   truncated?: boolean;
+  /** Arbitrary raw response for custom renderers (e.g. stock pivot) */
+  raw?: unknown;
 }
 
 interface Props {
