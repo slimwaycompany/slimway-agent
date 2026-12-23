@@ -4,7 +4,7 @@
 
 ## Сделано
 
-### 23.12.2026 · (commit 2 ТЗ 186) · Лента по макету: раскладка, мой день, студия, фильтры, важное, фото авторов, виджеты
+### 23.12.2026 · 5ca766d · Лента по макету: раскладка, мой день, студия, фильтры, важное, фото авторов, виджеты
 - **FeedPage.tsx** — полный перевод: 1fr/3fr/1fr сетка (desktop), showSides toggle, FilterRow с быстрыми кнопками (Все/Важные/Мне/События/Опросы) + поиск 300 мс + GearDropdown; section=top/list загрузка; ImportantBlock (warning-soft, кнопка «Прочитано»); NewBanner («Новых сообщений: N ↑»); compound cursor пагинация; `<MyDay />` без пропсов.
 - **MyDay.tsx** — полная перезапись: новые интерфейсы ShiftInfo/PlanItem/StudioToday; параллельная загрузка `/feed/my-day` + `/feed/studio-today`; план 5 строк + раскрытие; шкала выручки; useLive throttle 5 с; cooldown ref.
 - **PostCard.tsx** — Avatar 40px для автора и 28px для комментариев; click → open-profile через postMessage; `author_photo_url`/`user_photo_url` от сервера.
