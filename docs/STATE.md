@@ -6,7 +6,7 @@
 
 | Модуль | Файл | Чат в claude.ai | Статус | Обновлено | Последнее изменение |
 |---|---|---|---|---|---|
-| Лента, уведомления, идеи | `modules/feed.md` | Агент и овчарка | 🟢 | 22.12.2026 | task 179: виджет онлайн с именами/фото, branch_id в staff_shifts, weather TTL 2/30 мин |
+| Лента, уведомления, идеи | `modules/feed.md` | Агент и овчарка | 🟢 | 23.12.2026 | task 184: is_archived → is_deleted в фильтрах bp_cards |
 | Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 23.12.2026 | task 182 commit 3: service worker /sw.js, IndexedDB dataCache, useCachedApi на IndexedDB, sw_enabled toggle, кэш в профиле |
 | Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 21.12.2026 | task 171: ProfilePage, Avatar, photo_url в staff list, staff.profile_view/admin, StaffDetail кнопка «Профиль» |
 | Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 22.12.2026 | task 179: writeAuditLog, audit log columns actor/details, friendly storage errors |
@@ -15,7 +15,7 @@
 | Склад | `modules/sklad.md` | Спроектировать модуль Склад | 🟡 | 21.12.2026 | ТЗ 176: «В пути» status, приёмка sklad_accept, Откуда/Куда в журнале, убрано «Межфилиальное»; ждёт SQL-176 |
 | Агент воронки Fitbase | `modules/agent.md` | Агент и овчарка | 🟢 | 01.12.2026 | task 119: fitbase.disabled — все Fitbase-задачи уважают флаг; fitbaseSalesMirror — зеркало продаж каждые 15 мин |
 | Овчарка (окно уведомлений) | `modules/ovcharka.md` | Агент и овчарка | 🟢 | 19.11.2026 | task 72: sw.js не перехватывает navigate-запросы — FetchEvent network error исправлен |
-| Бизнес-процессы (BP) | `modules/bp.md` | CRM: касса | 🟢 | 23.12.2026 | task 183: звук shift_start при создании checkin-карточки (targeted SSE) |
+| Бизнес-процессы (BP) | `modules/bp.md` | CRM: касса | 🟢 | 23.12.2026 | task 184: bpCardRights, z-fix эндпоинт, is_deleted, branch_id из смены, CashCounter |
 | Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 05.12.2026 | task 131: кнопки смены удалены из ManagerPage, ссылка на /crm/bp/checkin |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 22.12.2026 | task 179: InBody Score байты 112–115, диапазон 1–150 |

@@ -803,7 +803,7 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
     for (const [stage, stageName] of (BP_STAGES[proc] ?? [])) {
       ACCESS_CATALOG[`bp.${proc}.${stage}`] = {
         label: `Этап «${stageName}»`, block: 'bp', parent: `bp.${proc}`,
-        actions: { view: 'Видеть колонку', edit: 'Работать в этапе', status: 'Переводить в этот этап' },
+        actions: { view: 'Видеть колонку', edit: 'Работать в этапе: файлы, поля, отправка дальше', status: 'Переводить в этот этап' },
       };
     }
   }

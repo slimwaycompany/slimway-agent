@@ -7,6 +7,7 @@ import { receiptHtml } from '../../lib/receiptHtml';
 import { usePerm, useCan } from '../../lib/permContext';
 import CashDocsJournal from '../finance/CashDocsJournal';
 import { Tip } from '../../components/Tip';
+import CashCounter from '../../components/CashCounter';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -112,9 +113,6 @@ function cartItemTotal(item: CartItem): number {
 
 // ── CloseShiftWithDoc ─────────────────────────────────────────────────────────
 
-const NOTES = [20000, 10000, 5000, 2000, 1000, 500];
-const COINS = [200, 100, 50, 20, 10, 5, 2, 1];
-
 function CloseShiftWithDoc({ shift, kassaToken, onDone, onClose }: { shift: Shift; kassaToken: string; onDone: () => void; onClose: () => void }) {
   const [closingData, setClosingData] = useState<Record<string,number> | null>(null);
   const [counts, setCounts] = useState<Record<number, string>>({});
@@ -129,13 +127,12 @@ function CloseShiftWithDoc({ shift, kassaToken, onDone, onClose }: { shift: Shif
       .then(({ data }) => { if (data && data.expected_cash !== undefined) setClosingData(data); });
   }, [shift.id, kassaToken]);
 
-  const countedCash = [...NOTES, ...COINS].reduce((s, d) => s + d * (Number(counts[d]) || 0), 0);
-  const diff = closingData ? countedCash - Number(closingData.expected_cash) : null;
+  const countedCash = Object.entries(counts).reduce((s, [d, q]) => s + Number(d) * (Number(q) || 0), 0);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setErr(''); setSaving(true);
     const cashCount: Record<string, number> = {};
-    [...NOTES, ...COINS].forEach(d => { if (Number(counts[d]) > 0) cashCount[String(d)] = Number(counts[d]); });
+    Object.entries(counts).forEach(([d, q]) => { if (Number(q) > 0) cashCount[d] = Number(q); });
     const { ok, data } = await api('PATCH', `/kviz/api/crm/shifts/${shift.id}/close-with-doc`, {
       counted_cash: countedCash, cash_count: cashCount, comment: comment || null,
     }, kassaToken);
@@ -177,29 +174,7 @@ function CloseShiftWithDoc({ shift, kassaToken, onDone, onClose }: { shift: Shif
             <div style={S.infoRow}><span style={S.infoKey}>Открыл</span><span>{shift.opened_by}, {fmtDT(shift.opened_at)}</span></div>
             <div style={S.infoRow}><span style={S.infoKey}>Ожидаемые наличные</span><span style={{ fontWeight: 700 }}>{fmtMoney(closingData.expected_cash)}</span></div>
             <div style={{ fontSize: 13, fontWeight: 700, marginTop: 14, marginBottom: 6 }}>Покупюрная ведомость</div>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-              <thead><tr><th style={{ textAlign: 'left', padding: '3px 6px', borderBottom: '1px solid var(--border)', color: 'var(--text-2)', fontWeight: 600 }}>Номинал</th><th style={{ width: 90, padding: '3px 6px', borderBottom: '1px solid var(--border)', color: 'var(--text-2)', fontWeight: 600 }}>Кол-во</th><th style={{ width: 110, textAlign: 'right', padding: '3px 6px', borderBottom: '1px solid var(--border)', color: 'var(--text-2)', fontWeight: 600 }}>Сумма</th></tr></thead>
-              <tbody>
-                {[...NOTES, ...COINS].map(d => (
-                  <tr key={d}>
-                    <td style={{ padding: '3px 6px', color: 'var(--text)' }}>{d >= 1000 ? d.toLocaleString('ru-RU') + ' ₸' : d + ' ₸'}</td>
-                    <td style={{ padding: '3px 6px' }}>
-                      <input style={{ ...S.inp, padding: '3px 6px', fontSize: 13, width: 80 }} type="number" min="0" value={counts[d] ?? ''} onChange={e => setCounts(c => ({ ...c, [d]: e.target.value }))} placeholder="0" />
-                    </td>
-                    <td style={{ padding: '3px 6px', textAlign: 'right', fontWeight: 500 }}>{d * (Number(counts[d]) || 0) > 0 ? fmtMoney(d * (Number(counts[d]) || 0)) : '—'}</td>
-                  </tr>
-                ))}
-                <tr>
-                  <td colSpan={2} style={{ padding: '6px 6px', fontWeight: 700 }}>Итого подсчитано</td>
-                  <td style={{ padding: '6px 6px', textAlign: 'right', fontWeight: 700, fontSize: 15, color: 'var(--accent)' }}>{fmtMoney(countedCash)}</td>
-                </tr>
-              </tbody>
-            </table>
-            {diff !== null && countedCash > 0 && (
-              <div style={{ fontSize: 13, marginTop: 6, color: diff >= 0 ? 'var(--success)' : 'var(--danger)', fontWeight: 600 }}>
-                {diff >= 0 ? `Излишек +${fmtMoney(diff)}` : `Недостача ${fmtMoney(-diff)}`}
-              </div>
-            )}
+            <CashCounter counts={counts} onChange={setCounts} expectedCash={closingData ? Number(closingData.expected_cash) : undefined} />
             <label style={S.label}>Комментарий</label>
             <input style={S.inp} value={comment} onChange={e => setComment(e.target.value)} />
           </>

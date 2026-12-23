@@ -895,7 +895,7 @@ export function mountFeedRoutes(app: Application): void {
           const { count } = await supabase.from('bp_cards')
             .select('id', { count: 'exact', head: true })
             .in('process', approveProcesses)
-            .eq('is_archived', false)
+            .eq('is_deleted', false)
             .not('stage', 'in', '(success,rejected)')
             .is('decided_at', null);
           waiting = count || 0;
@@ -904,6 +904,7 @@ export function mountFeedRoutes(app: Application): void {
         const { count: mine } = await supabase.from('bp_cards')
           .select('id', { count: 'exact', head: true })
           .eq('author_user_id', session.id)
+          .eq('is_deleted', false)
           .not('stage', 'in', '(success,rejected)');
 
         bp = { waiting, mine: mine || 0 };

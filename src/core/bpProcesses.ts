@@ -166,6 +166,33 @@ export const BP_PROCESS_MAP = new Map<BpProcess, BpProcessConfig>(
 
 export const DENOMINATIONS = [20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50, 20, 10, 5, 2, 1];
 
+/** What a "worker" may do on a given process+stage.
+ *  editableFields: top-level columns or 'data.<key>'.
+ *  canFilesAdd: workers may add files.
+ *  approverFilesAdd: approvers may add files even when workers cannot. */
+export type StagePerm = {
+  editableFields: string[];
+  canFilesAdd: boolean;
+  approverFilesAdd?: boolean;
+};
+
+export const BP_STAGE_EDITABLE: Partial<Record<string, StagePerm>> = {
+  'z_report.new':              { editableFields: [], canFilesAdd: true },
+  'z_report.rework':           { editableFields: [], canFilesAdd: true },
+  'z_report.review':           { editableFields: [], canFilesAdd: false, approverFilesAdd: true },
+  'shift_accept.new':          { editableFields: ['data.denominations', 'data.comment'], canFilesAdd: true },
+  'shift_accept.rework':       { editableFields: ['data.denominations', 'data.comment'], canFilesAdd: true },
+  'shift_accept.review':       { editableFields: [], canFilesAdd: false, approverFilesAdd: true },
+  'expense.new':               { editableFields: ['amount', 'subject_user_id', 'subject_name', 'title', 'data.purpose', 'data.expense_item_id', 'data.pay_kind', 'data.note'], canFilesAdd: true },
+  'expense.wait_docs':         { editableFields: ['data.note'], canFilesAdd: true },
+  'expense.clarify':           { editableFields: ['data.note'], canFilesAdd: true },
+  'expense.considering':       { editableFields: [], canFilesAdd: false, approverFilesAdd: true },
+  'expense.approved':          { editableFields: [], canFilesAdd: false, approverFilesAdd: true },
+  'expense.review':            { editableFields: [], canFilesAdd: false, approverFilesAdd: true },
+  'client_statement.new':      { editableFields: ['data.note', 'data.freeze_from', 'data.freeze_days'], canFilesAdd: true },
+  'client_statement.in_work':  { editableFields: ['data.note'], canFilesAdd: true },
+};
+
 const STATEMENT_PREFIXES: Record<string, string> = {
   'Возврат средств': 'Возврат',
   'Перенос занятий': 'Передача',

@@ -87,6 +87,14 @@ _Нет_
 
 ## Сделано
 
+### 23.12.2026 · task 184 · Баг is_deleted в фильтрах bp_cards
+
+**`src/http/feed.ts`:** `is_archived` → `is_deleted` в фильтре карточек БП (mine count + union count); добавлен `.eq('is_deleted', false)` в счётчик mine.
+
+**`src/http/important.ts`:** `is_archived` → `is_deleted` в фильтре `bp_cards`.
+
+(Таблица `bp_cards` использует `is_deleted`, поля `is_archived` нет.)
+
 ### 22.12.2026 · task 179 · Виджет «Онлайн» с именами и фотографиями; ветка branch_id
 
 **`src/http/feed.ts`:** виджет `GET /kviz/api/feed/widget` — `online` теперь возвращает `{count, people: [{id,name,photo_url}]}` вместо `{count}`. Фотоурлы — через `getPhotoUrl` из `profile.ts`. Фильтр `staff_shifts` переведён с хардкода `FIRST_BRANCH_ID` на динамический `activeBranchId` из сессии (с `OR branch_id IS NULL`).

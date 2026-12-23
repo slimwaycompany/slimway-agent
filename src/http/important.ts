@@ -317,7 +317,7 @@ export function buildImportantRouter(): Router {
           if (!enabledKinds.includes('bp_waiting')) return;
           const { data: cards } = await supabase.from('bp_cards')
             .select('id, title, process, stage, created_at')
-            .eq('branch_id', branchId).eq('is_archived', false)
+            .eq('branch_id', branchId).eq('is_deleted', false)
             .in('stage', ['review', 'considering'])
             .order('created_at').limit(50);
           for (const c of (cards || []) as Record<string, unknown>[]) {

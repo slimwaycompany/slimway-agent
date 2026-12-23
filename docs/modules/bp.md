@@ -60,6 +60,37 @@
 
 ## Сделано
 
+### 23.12.2026 · task 184 · Правка карточки по этапам и правам, z-fix, is_deleted, branch_id из смены
+
+**`src/core/bpProcesses.ts`:** экспортирован `BP_STAGE_EDITABLE` — map `${proc}.${stage}` → `{editableFields, canFilesAdd, approverFilesAdd?}`; добавлены конфиги для всех этапов 5 процессов.
+
+**`src/http/bp.ts`:**
+- `bpCardRights(session, card)` → `{can_view, can_edit_fields, can_files_add, can_files_delete, moves, editable_fields}` — единое место расчёта прав на карточку; возвращается в `GET /cards/:id` как `card.rights`.
+- `bpIsWorkerOnStage(session, card, cfg)` — проверяет, является ли пользователь «рабочим» этапа (автор/субъект карточки ИЛИ право `bp.proc.stage.edit` с охватом `branch_id`).
+- Upload/delete файлов: `bpCardRights().can_files_add / .can_files_delete` вместо хардкоженных условий; branch_id для имени файла берётся из `card.branch_id` (не из сессии).
+- Move: `bpIsWorkerOnStage` вместо `isAuthor`; developer добавлен в исключение «нельзя одобрить свою карточку»; проверка `last_fix.by` (кто последним фиксил Z, не может сам одобрить); анти-дубль: `.eq('stage', fromStage).select('id')` → 409 если пусто.
+- Новый эндпоинт `POST /kviz/api/bp/cards/:id/z-fix` (idempotent 'bp.z_fix'): вызывает RPC `bp_z_fix`, переводит коды ошибок в русский текст.
+- `createZReportCard`: `branch_id` теперь из `crm_cash_shifts.branch_id` (не хардкод `FIRST_BRANCH_ID`).
+- `createCheckinCard`: `branch_id` и `photo_in_path` из одного запроса `staff_shifts`.
+
+**`src/http/feed.ts`, `src/http/important.ts`:** `is_archived` → `is_deleted` на фильтрах `bp_cards` (баг — в таблице только `is_deleted`); добавлен `.eq('is_deleted', false)` в счётчик mine.
+
+**`kviz/client/src/pages/crm/bp/BpCreateModal.tsx`:** `kind: 'z_report'` → `kind: 'z'` в двух местах (file upload).
+
+**`kviz/client/src/components/CashCounter.tsx`** (новый): покупюрный счётчик с diff-строкой «Излишек/Недостача»; используется в KassaPage и BpCardModal.
+
+**`kviz/client/src/pages/crm/KassaPage.tsx`:** `CloseShiftWithDoc` использует `<CashCounter>` вместо инлайн-таблицы.
+
+**`kviz/client/src/pages/crm/bp/BpCardModal.tsx`:** права из `card.rights`; баннер «Возвращено на доработку» (last rework comment); кнопка «Исправить суммы» для z_report; z-fix модал с `CashCounter` + терминал + комментарий; `canFilesAdd/Delete` из прав; min-height 44 на кнопках переходов.
+
+**`kviz/client/src/tips/tips.ts`:** 5 новых ключей (`bp.z_fix.btn`, `bp.z_fix.counter`, `bp.rework.banner`, `bp.files.kind`, `bp.card.rights`).
+
+**`src/core/permissions.ts`:** описание действия `edit` → «Работать в этапе: файлы, поля, отправка дальше».
+
+**`src/core/bpCardRights.test.ts`** (новый): 13 тестов на `BP_STAGE_EDITABLE` и `BP_PROCESS_MAP`, все проходят.
+
+**⚠️ Ожидает SQL-184:** функция `bp_z_fix` (исправляет суммы Z-отчёта в `bp_cards.data` и `crm_cash_shifts.counted_cash/difference`).
+
 ### 23.12.2026 · task 183 · Звук shift_start при создании checkin-карточки
 
 **`src/http/bp.ts`:** после успешного `idempotent('bp.card')` для процесса `checkin` — `emitLive({ topic: 'sound', sound: 'shift_start', users: [session.id] })`. Звук получает только создавший карточку сотрудник (targeted SSE по `users`).

@@ -129,7 +129,7 @@ function ZReportForm({ onSubmit, sending }: { onSubmit: SubmitFn; sending: boole
         cashless_diff_reason: cashlessDiffReason.trim() || null,
       },
     }, [
-      { file: fileZReport, kind: 'z_report' },
+      { file: fileZReport, kind: 'z' },
       { file: fileTerminal, kind: 'terminal' },
     ]);
   }
@@ -272,7 +272,7 @@ function ShiftAcceptForm({ onSubmit, sending }: { onSubmit: SubmitFn; sending: b
         denominations: counts,
         comment: comment.trim() || null,
       },
-    }, [{ file: fileZReport, kind: 'z_report' }]);
+    }, [{ file: fileZReport, kind: 'z' }]);
   }
 
   const readonlyField: React.CSSProperties = { ...inputStyle, background: 'var(--bg)', color: 'var(--text-2)' };

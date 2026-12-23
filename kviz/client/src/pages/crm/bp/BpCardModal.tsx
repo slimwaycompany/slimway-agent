@@ -7,6 +7,13 @@ import { type BpProcessConfig, type BpStage, type BpTransition, BP_STAGE_LABELS,
 import { compressImage } from '../../../lib/compressImage';
 import FileThumbs, { type FileEntry } from '../../../components/FileThumbs';
 import CashDocsJournal from '../../finance/CashDocsJournal';
+import CashCounter from '../../../components/CashCounter';
+
+interface BpRights {
+  can_view: boolean; can_edit_fields: boolean;
+  can_files_add: boolean; can_files_delete: boolean;
+  moves: BpStage[]; editable_fields: string[];
+}
 
 type Card = Record<string, unknown>;
 type Evt  = Record<string, unknown>;
@@ -53,6 +60,11 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
   const [showRko, setShowRko] = useState(false);
   const [fileKind, setFileKind] = useState<'z' | 'terminal' | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [showZFix, setShowZFix] = useState(false);
+  const [zCounts, setZCounts] = useState<Record<number, string>>({});
+  const [zCashlessTerm, setZCashlessTerm] = useState('');
+  const [zComment, setZComment] = useState('');
+  const [zFixSaving, setZFixSaving] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -113,16 +125,34 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
     await load(); onRefresh();
   }
 
+  async function submitZFix() {
+    setZFixSaving(true);
+    const cashCount: Record<string, number> = {};
+    Object.entries(zCounts).forEach(([d, q]) => { if (Number(q) > 0) cashCount[d] = Number(q); });
+    const counted = Object.entries(zCounts).reduce((s, [d, q]) => s + Number(d) * (Number(q) || 0), 0);
+    const expectedCash = Number((card?.data as Record<string,unknown>)?.expected_cash ?? 0);
+    const r = await apiPost(`/api/bp/cards/${cardId}/z-fix`, {
+      cash_count: cashCount,
+      counted_cash: counted,
+      difference: counted - expectedCash,
+      cashless_terminal: zCashlessTerm ? Number(zCashlessTerm) : null,
+      comment: zComment.trim() || null,
+    });
+    setZFixSaving(false);
+    if (r?.error) { toast.error(r.error); return; }
+    toast.success('Суммы обновлены');
+    setShowZFix(false); setZCounts({}); setZCashlessTerm(''); setZComment('');
+    await load(); onRefresh();
+  }
+
   const stage = String(card?.stage ?? 'new') as BpStage;
   const transitions = cfg.transitions[stage] ?? [];
-  const canEdit = ['new','rework','wait_docs','clarify'].includes(stage);
-
-  // Transitions available to current user
-  const myTransitions = transitions.filter(tx => {
-    if (tx.who === 'approver') return canApprove || role === 'admin';
-    if (tx.who === 'author') return true; // server validates
-    return false;
-  });
+  const rights = (card?.rights as BpRights | undefined) ?? null;
+  const myMoveTargets = new Set<BpStage>(rights?.moves ?? []);
+  const myTransitions = transitions.filter(tx => myMoveTargets.has(tx.to));
+  const canFilesAdd = rights ? rights.can_files_add : ['new','rework','wait_docs','clarify'].includes(stage);
+  const canFilesDelete = rights ? rights.can_files_delete : ['new','rework','wait_docs','clarify'].includes(stage);
+  const showZFixBtn = cfg.key === 'z_report' && (canApprove || role === 'admin') && !cfg.terminalStages.includes(stage);
 
   const files = (card?.files as Record<string, unknown>[] ?? []);
   const fileEntries: FileEntry[] = files.map(f => ({
@@ -170,6 +200,16 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
           ? <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-2)' }}>Загрузка…</div>
           : (
             <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
+              {/* Rework comment banner */}
+              {stage === 'rework' && (() => {
+                const reworkEvt = [...events].reverse().find(e => String(e.to_stage) === 'rework' && e.text);
+                return reworkEvt ? (
+                  <div style={{ margin: '12px 20px 0', padding: '10px 14px', background: 'var(--warn-soft, #FEF3C7)', border: '1px solid #FCD34D', borderRadius: 8, fontSize: 13, color: '#92400E' }}>
+                    <span style={{ fontWeight: 700 }}>На доработке: </span>{String(reworkEvt.text)}
+                  </div>
+                ) : null;
+              })()}
+
               {/* Fields */}
               <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 8, borderBottom: '1px solid var(--border)' }}>
                 <Field label="Процесс" value={cfg.label} />
@@ -189,6 +229,14 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
                     </button>
                   </div>
                 )}
+                {showZFixBtn && (
+                  <div style={{ marginTop: 8 }}>
+                    <button onClick={() => setShowZFix(true)}
+                      style={{ background: 'var(--warn, #F59E0B)', color: '#fff', border: 'none', borderRadius: 8, padding: '8px 16px', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
+                      Исправить суммы
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Files */}
@@ -197,15 +245,15 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
                 {isZReport ? (
                   <>
                     <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', marginBottom: 4 }}>Z-отчёт</div>
-                    <FileThumbs files={zFiles} canDelete={canEdit} onDelete={i => deleteFile(files.indexOf(files.filter(f => !f.kind || f.kind === 'z')[i]))} />
+                    <FileThumbs files={zFiles} canDelete={canFilesDelete} onDelete={i => deleteFile(files.indexOf(files.filter(f => !f.kind || f.kind === 'z')[i]))} />
                     <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', marginTop: 8, marginBottom: 4 }}>Терминал</div>
-                    <FileThumbs files={termFiles} canDelete={canEdit} onDelete={i => deleteFile(files.indexOf(files.filter(f => f.kind === 'terminal')[i]))} />
+                    <FileThumbs files={termFiles} canDelete={canFilesDelete} onDelete={i => deleteFile(files.indexOf(files.filter(f => f.kind === 'terminal')[i]))} />
                     {cashlessIsZero && <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 6, fontStyle: 'italic' }}>Терминал не нужен — безналичных операций в смене не было</div>}
                   </>
                 ) : (
-                  <FileThumbs files={fileEntries} canDelete={canEdit} onDelete={deleteFile} />
+                  <FileThumbs files={fileEntries} canDelete={canFilesDelete} onDelete={deleteFile} />
                 )}
-                {canEdit && (
+                {canFilesAdd && (
                   <>
                     {isZReport && (
                       <div style={{ display: 'flex', gap: 8, marginTop: 10, marginBottom: 4 }}>
@@ -264,6 +312,7 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
                         style={{
                           background: BP_STAGE_COLORS[tx.to], color: '#fff', border: 'none',
                           borderRadius: 8, padding: '8px 14px', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit',
+                          minHeight: 44,
                         }}>
                         → {BP_STAGE_LABELS[tx.to]}
                         {tx.requireComment && ' *'}
@@ -283,6 +332,46 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
           .bp-card-panel { max-width: 100% !important; }
         }
       `}</style>
+
+      {showZFix && card && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.7)', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+          onClick={e => { if (e.target === e.currentTarget) setShowZFix(false); }}>
+          <div style={{ width: '100%', maxWidth: 440, background: 'var(--surface)', borderRadius: 12, padding: '20px', boxShadow: '0 8px 32px rgba(0,0,0,.3)', maxHeight: '90vh', overflowY: 'auto' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+              <h3 style={{ margin: 0, fontSize: 16, color: 'var(--text)' }}>Исправить суммы Z-отчёта</h3>
+              <button onClick={() => setShowZFix(false)} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', color: 'var(--text-2)', lineHeight: 1 }}>×</button>
+            </div>
+            {(card.data as Record<string,unknown>)?.expected_cash !== undefined && (
+              <div style={{ marginBottom: 12, fontSize: 13, color: 'var(--text-2)' }}>
+                Ожидаемые наличные: <strong style={{ color: 'var(--text)' }}>{formatMoney(Number((card.data as Record<string,unknown>).expected_cash))}</strong>
+              </div>
+            )}
+            <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8, color: 'var(--text)' }}>Покупюрная ведомость</div>
+            <CashCounter counts={zCounts} onChange={setZCounts} expectedCash={Number((card.data as Record<string,unknown>)?.expected_cash ?? 0)} />
+            {(card.data as Record<string,unknown>)?.cashless_report !== undefined && Number((card.data as Record<string,unknown>).cashless_report) > 0 && (
+              <div style={{ marginTop: 12 }}>
+                <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: 'var(--text)', marginBottom: 4 }}>
+                  Безнал по терминалу (₸)
+                </label>
+                <input type="number" min="0" value={zCashlessTerm} onChange={e => setZCashlessTerm(e.target.value)}
+                  style={{ width: '100%', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 10px', fontSize: 14, background: 'var(--surface)', color: 'var(--text)', fontFamily: 'inherit', boxSizing: 'border-box' }} />
+              </div>
+            )}
+            <div style={{ marginTop: 12 }}>
+              <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: 'var(--text)', marginBottom: 4 }}>Комментарий</label>
+              <input value={zComment} onChange={e => setZComment(e.target.value)} placeholder="Причина правки…"
+                style={{ width: '100%', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 10px', fontSize: 14, background: 'var(--surface)', color: 'var(--text)', fontFamily: 'inherit', boxSizing: 'border-box' }} />
+            </div>
+            <div style={{ marginTop: 16, display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button onClick={() => setShowZFix(false)} style={{ padding: '9px 18px', background: 'var(--border)', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer', color: 'var(--text)', fontFamily: 'inherit' }}>Отмена</button>
+              <button onClick={submitZFix} disabled={zFixSaving}
+                style={{ padding: '9px 18px', background: 'var(--warn, #F59E0B)', color: '#fff', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', minHeight: 44 }}>
+                {zFixSaving ? '…' : 'Сохранить'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showRko && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', zIndex: 1100, display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end' }}

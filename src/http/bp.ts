@@ -2,10 +2,11 @@ import { Router } from 'express';
 import multer from 'multer';
 import { randomUUID } from 'crypto';
 import { supabase } from '../db/supabase';
-import { getSessionWithPerms, can, canDo, seeAll, allow, isV3User, scopeOfAction } from './auth';
+import { getSessionWithPerms, can, canDo, seeAll, allow, isV3User, scopeOfAction, scopeCoversDoc } from './auth';
 import { emitLive } from '../core/liveBus';
 import { notify } from '../lib/notify';
-import { BP_PROCESS_MAP, type BpProcess, type BpStage, bpFileName } from '../core/bpProcesses';
+import { BP_PROCESS_MAP, BP_STAGE_EDITABLE, DENOMINATIONS, type BpProcess, type BpStage, bpFileName } from '../core/bpProcesses';
+import { LEGACY_TO_V3 } from '../core/permissions';
 import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
 import { idempotent } from '../core/idempotency';
 import { renderDoc } from './docs';
@@ -38,14 +39,32 @@ async function signFiles(files: Row[]): Promise<Row[]> {
   }));
 }
 
-// Collect user IDs with a specific perm key (edit level) for a branch
+// Find users with a v3 access item+action (for notifications)
+async function findUsersWithV3Action(itemKey: string, action: string): Promise<string[]> {
+  const [unitRes, userRes] = await Promise.all([
+    supabase.from('app_org_unit_access')
+      .select('unit_id').eq('item_key', itemKey).eq('action', action).neq('scope', 'none'),
+    supabase.from('app_user_access')
+      .select('user_id').eq('item_key', itemKey).eq('action', action).neq('scope', 'none'),
+  ]);
+  const unitIds = (unitRes.data ?? []).map((r: Row) => String(r.unit_id));
+  const personalIds = (userRes.data ?? []).map((r: Row) => String(r.user_id));
+  if (!unitIds.length) return [...new Set(personalIds)];
+  const { data: members } = await supabase.from('app_org_unit_members')
+    .select('user_id').in('unit_id', unitIds);
+  return [...new Set([...(members ?? []).map((r: Row) => String(r.user_id)), ...personalIds])];
+}
+
+// Collect user IDs with a specific legacy perm key (edit level), also covers v3 users
 async function usersWithPerm(permKey: string): Promise<string[]> {
   const { data } = await supabase.from('app_user_permissions')
     .select('user_id').eq('perm_key', permKey).eq('level', 'edit');
-  if (!data?.length) return [];
-  const ids = (data as Row[]).map(r => String(r.user_id));
-  // Also get users whose position_id has this perm
-  return ids;
+  const legacyIds = (data ?? []).map((r: Row) => String(r.user_id));
+  const v3Map = LEGACY_TO_V3[permKey];
+  if (!v3Map) return legacyIds;
+  const v3Action = v3Map.editActions[0] ?? 'edit';
+  const v3Ids = await findUsersWithV3Action(v3Map.item, v3Action).catch(() => []);
+  return [...new Set([...legacyIds, ...v3Ids])];
 }
 
 // ── BP access helpers (task 140.4.2) ────────────────────────────────────────
@@ -111,6 +130,70 @@ function bpIsAnyStageApprover(session: any, cfg: any): boolean {
     if (canDo(session, `bp.${cfg.key}.${st.key}`, 'status')) return true;
   }
   return false;
+}
+
+interface BpRights {
+  can_view: boolean;
+  can_edit_fields: boolean;
+  can_files_add: boolean;
+  can_files_delete: boolean;
+  moves: BpStage[];
+  editable_fields: string[];
+}
+
+/** Is this session a "worker" on the given stage of a card? (author/subject or has stage.edit scope covering card branch) */
+function bpIsWorkerOnStage(session: any, proc: string, stage: string, cardBranchId: string, cardAuthorId: string | null, cardSubjectId: string | null): boolean {
+  if (!session) return false;
+  if (session.role === 'admin') return true;
+  const isAuthorSubject = session.id === cardAuthorId || session.id === cardSubjectId;
+  if (isAuthorSubject) return true;
+  const cfg = BP_PROCESS_MAP.get(proc as BpProcess);
+  if (!cfg) return false;
+  if (isV3User(session)) {
+    return scopeCoversDoc(session, `bp.${proc}.${stage}`, 'edit', { branch_id: cardBranchId, created_by_id: cardAuthorId ?? undefined });
+  }
+  // Legacy: has base perm edit
+  return can(session, cfg.basePerm, 'edit');
+}
+
+/** Compute what the given session may do on a card. Returns rights object attached to GET /cards/:id response. */
+function bpCardRights(session: any, card: Row): BpRights {
+  const none: BpRights = { can_view: false, can_edit_fields: false, can_files_add: false, can_files_delete: false, moves: [], editable_fields: [] };
+  if (!session) return none;
+  const proc = String(card.process ?? '') as BpProcess;
+  const stage = String(card.stage ?? '') as BpStage;
+  const cfg = BP_PROCESS_MAP.get(proc);
+  if (!cfg) return none;
+  const cardBranchId = String(card.branch_id ?? '');
+  const authorId = card.author_user_id ? String(card.author_user_id) : null;
+  const subjectId = card.subject_user_id ? String(card.subject_user_id) : null;
+  const isAdmin = session.role === 'admin';
+
+  // view
+  const viewScope = bpStageViewScope(session, proc, stage);
+  const can_view = isAdmin || viewScope !== 'none';
+
+  const isTerminal = cfg.terminalStages.includes(stage);
+  const isApprover = isAdmin || bpIsAnyStageApprover(session, cfg);
+  const isWorker = bpIsWorkerOnStage(session, proc, stage, cardBranchId, authorId, subjectId);
+  const stagePerm = BP_STAGE_EDITABLE[`${proc}.${stage}`];
+
+  const can_edit_fields = !isTerminal && isWorker && (stagePerm?.editableFields?.length ?? 0) > 0;
+  const can_files_add = !isTerminal && (
+    (isWorker && (stagePerm?.canFilesAdd ?? false)) ||
+    (isApprover && (stagePerm?.approverFilesAdd ?? false))
+  );
+  const can_files_delete = !isTerminal && isWorker && (stagePerm?.canFilesAdd ?? false);
+
+  // available moves
+  const transitions = cfg.transitions[stage] ?? [];
+  const moves: BpStage[] = [];
+  for (const tx of transitions) {
+    if (tx.who === 'author' && isWorker) moves.push(tx.to);
+    else if (tx.who === 'approver' && (isAdmin || bpCanMoveToStage(session, cfg, tx.to))) moves.push(tx.to);
+  }
+
+  return { can_view, can_edit_fields, can_files_add, can_files_delete, moves, editable_fields: stagePerm?.editableFields ?? [] };
 }
 
 export function buildBpRouter(): Router {
@@ -294,9 +377,16 @@ export function buildBpRouter(): Router {
       if (!bpViewOfProcess(session, String((card as Row).process ?? ''))) {
         res.status(403).json({ error: 'Нет прав' }); return;
       }
+      // Branch access check: own-scope users cannot see other people's cards from other branches
+      const cardViewScope = bpMaxViewScope(session, String((card as Row).process ?? ''));
+      if (cardViewScope === 'own') {
+        const isOwn = String((card as Row).author_user_id) === session.id || String((card as Row).subject_user_id) === session.id;
+        if (!isOwn) { res.status(404).json({ error: 'Карточка не найдена' }); return; }
+      }
       const { data: events } = await supabase.from('bp_card_events')
         .select('*').eq('card_id', req.params.id).order('created_at');
-      let signedCard: Row = { ...card, files: await signFiles((card as Row).files as Row[] ?? []) };
+      const rights = bpCardRights(session, card as Row);
+      let signedCard: Row = { ...card, files: await signFiles((card as Row).files as Row[] ?? []), rights };
       // Enrich checkin card with shift photo URL
       if ((card as Row).process === 'checkin' && (card as Row).staff_shift_id) {
         const { data: sh } = await supabase.from('staff_shifts')
@@ -405,37 +495,98 @@ export function buildBpRouter(): Router {
     try {
       const { data: card, error: ce } = await supabase.from('bp_cards').select('*').eq('id', req.params.id).single();
       if (ce || !card) { res.status(404).json({ error: 'Карточка не найдена' }); return; }
-      const cfg = BP_PROCESS_MAP.get((card as Row).process as BpProcess)!;
-      const isAuthor = (card as Row).author_user_id === session.id || (card as Row).subject_user_id === session.id;
-      const isApprover = can(session, cfg.approvePerm, 'edit') || session.role === 'admin';
-      if (!isAuthor && !isApprover) { res.status(403).json({ error: 'Нет прав' }); return; }
+
+      const rights = bpCardRights(session, card as Row);
+      if (!rights.can_edit_fields) {
+        const stage = String((card as Row).stage);
+        const hint = ['review', 'considering', 'approved'].includes(stage)
+          ? 'На проверке суммы не меняются. Попросите вернуть на доработку.'
+          : 'Редактирование недоступно на этой стадии';
+        res.status(403).json({ error: hint }); return;
+      }
 
       const b = req.body as Row;
-      const allowed: Row = {};
-      const editableStages = ['new', 'rework', 'wait_docs', 'clarify'];
-      const canEdit = editableStages.includes(String((card as Row).stage)) && isAuthor;
-      if (!canEdit && !isApprover) { res.status(403).json({ error: 'Редактирование недоступно на этой стадии' }); return; }
 
+      // Optimistic concurrency
+      const expectedUA = String(b.expected_updated_at ?? '').trim();
+      if (expectedUA && expectedUA !== String((card as Row).updated_at ?? '')) {
+        res.status(409).json({ error: 'Карточку изменил другой сотрудник, обновите' }); return;
+      }
+
+      // Reject forbidden fields
+      const FORBIDDEN = new Set(['has_discrepancy', 'result', 'applied_at', 'last_fix', 'author_user_id', 'author_name', 'branch_id', 'cash_shift_id', 'process', 'stage']);
+      for (const f of Object.keys(b)) {
+        if (FORBIDDEN.has(f) && b[f] !== undefined) {
+          res.status(400).json({ error: `Поле ${f} нельзя изменить через это действие` }); return;
+        }
+      }
+      // Z-report cash fields go through /z-fix only
+      const ZFX = new Set(['cash_count', 'counted_cash', 'difference', 'cashless_terminal', 'cash_in_kassa', 'cash_terminal']);
+      for (const f of Object.keys(b)) {
+        if (ZFX.has(f)) { res.status(400).json({ error: 'Суммы Z-отчёта меняются только через «Исправить суммы»' }); return; }
+      }
+
+      const allowed: Row = {};
       const diff: Row = {};
-      const editFields = ['data', 'title', 'amount', 'has_discrepancy', 'subject_user_id', 'subject_name', 'manager_user_id', 'cash_shift_id'];
+      const editFields = rights.editable_fields;
+
       for (const f of editFields) {
+        if (f.startsWith('data.')) {
+          // handled below as merged data
+          continue;
+        }
         if (b[f] !== undefined && JSON.stringify(b[f]) !== JSON.stringify((card as Row)[f])) {
           diff[f] = { from: (card as Row)[f], to: b[f] };
           allowed[f] = b[f];
         }
       }
-      if (!Object.keys(allowed).length) { res.json(card); return; }
+
+      // Merge data fields
+      const dataFields = editFields.filter(f => f.startsWith('data.'));
+      if (dataFields.length && b.data !== undefined) {
+        const curData = ((card as Row).data as Row) ?? {};
+        const incoming = (b.data as Row) ?? {};
+        const mergedData: Row = { ...curData };
+        for (const f of dataFields) {
+          const key = f.slice(5); // strip 'data.'
+          if (incoming[key] !== undefined && JSON.stringify(incoming[key]) !== JSON.stringify(curData[key])) {
+            diff[f] = { from: curData[key], to: incoming[key] };
+            mergedData[key] = incoming[key];
+          }
+        }
+        if (JSON.stringify(mergedData) !== JSON.stringify(curData)) {
+          allowed.data = mergedData;
+        }
+      }
+
+      // shift_accept: recalculate server-side
+      if ((card as Row).process === 'shift_accept' && (allowed.data as Row | undefined)?.denominations !== undefined) {
+        const denoms = ((allowed.data as Row).denominations as Record<string,number>) ?? {};
+        const counted = DENOMINATIONS.reduce((s, d) => s + d * (Number(denoms[d]) || 0), 0);
+        const cashReport = Number(((card as Row).data as Row)?.cash_report ?? 0);
+        const cashDiff = counted - cashReport;
+        if (cashDiff !== 0 && !((allowed.data as Row)?.comment as string)?.trim() && !((card as Row).data as Row)?.comment) {
+          res.status(400).json({ error: 'При расхождении укажите комментарий' }); return;
+        }
+        (allowed.data as Row) = { ...((allowed.data as Row) ?? {}), counted, diff: cashDiff };
+        allowed.amount = counted;
+        allowed.has_discrepancy = cashDiff !== 0;
+      }
+
+      if (!Object.keys(allowed).length) { res.json({ ok: true }); return; }
 
       allowed.updated_at = new Date().toISOString();
-      await supabase.from('bp_cards').update(allowed).eq('id', req.params.id);
+      const { error: ue } = await supabase.from('bp_cards').update(allowed).eq('id', req.params.id);
+      if (ue) { res.status(500).json({ error: ue.message }); return; }
 
       await supabase.from('bp_card_events').insert({
         card_id: req.params.id, kind: 'edited',
-        user_id: session.id, user_name: session.display_name, diff,
+        user_id: session.id, user_name: session.display_name,
+        text: Object.keys(diff).map(k => `${k}: ${JSON.stringify((diff[k] as Row).from)} → ${JSON.stringify((diff[k] as Row).to)}`).join('; '),
       });
 
       emitLive({ topic: 'bp.changed', id: req.params.id });
-      res.json({ ok: true });
+      res.json({ ok: true, updated_at: allowed.updated_at });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -460,18 +611,29 @@ export function buildBpRouter(): Router {
       }
 
       const proc = String((card as Row).process);
+      const moveBranchId = String((card as Row).branch_id ?? '');
+      const moveAuthorId = (card as Row).author_user_id ? String((card as Row).author_user_id) : null;
+      const moveSubjectId = (card as Row).subject_user_id ? String((card as Row).subject_user_id) : null;
       const isApprover = canDo(session, `bp.${proc}.${toStage}`, 'status') || can(session, cfg.approvePerm, 'edit') || session.role === 'admin';
-      const isAuthorSubject = (card as Row).author_user_id === session.id || (card as Row).subject_user_id === session.id;
+      const isWorker = bpIsWorkerOnStage(session, proc, fromStage, moveBranchId, moveAuthorId, moveSubjectId);
+      const isAuthorSubject = session.id === moveAuthorId || session.id === moveSubjectId;
 
       if (tx.who === 'approver' && !isApprover) {
         res.status(403).json({ error: 'Только проверяющий' }); return;
       }
-      if (tx.who === 'author' && !isAuthorSubject) {
+      if (tx.who === 'author' && !isWorker) {
         res.status(403).json({ error: 'Только автор или исполнитель' }); return;
       }
-      // Cannot approve own card (unless admin)
-      if (tx.who === 'approver' && isAuthorSubject && session.role !== 'admin') {
+      // Cannot approve own card (unless admin or developer)
+      if (tx.who === 'approver' && isAuthorSubject && session.role !== 'admin' && session.role !== 'developer') {
         res.status(403).json({ error: 'Нельзя проверять свою заявку' }); return;
+      }
+      // Cannot approve if you last fixed the sums (z_report/shift_accept)
+      const moveCardData = (card as Row).data as Row ?? {};
+      if (tx.who === 'approver' && toStage === 'success'
+          && moveCardData.last_fix && (moveCardData.last_fix as Row).by === session.id
+          && session.role !== 'admin' && session.role !== 'developer') {
+        res.status(403).json({ error: 'Нельзя утверждать: вы последний раз изменяли суммы' }); return;
       }
       if (tx.requireComment && !b.comment?.trim()) {
         res.status(400).json({ error: 'Необходим комментарий' }); return;
@@ -682,7 +844,11 @@ export function buildBpRouter(): Router {
         }
       }
 
-      await supabase.from('bp_cards').update(updateFields).eq('id', req.params.id);
+      const { data: moveData, error: moveErr } = await supabase.from('bp_cards')
+        .update(updateFields).eq('id', req.params.id).eq('stage', fromStage)
+        .select('id');
+      if (moveErr) { res.status(500).json({ error: moveErr.message }); return; }
+      if (!moveData?.length) { res.status(409).json({ error: 'Карточку уже перевели' }); return; }
 
       const eventText: string | null = tx.requireResult && b.result
         ? (b.result === 'even' ? 'Итог: ровно' : `Итог: не ровно — ${b.comment ?? ''}`)
@@ -718,6 +884,50 @@ export function buildBpRouter(): Router {
         }
       } catch { /* non-fatal */ }
 
+      emitLive({ topic: 'bp.changed', id: req.params.id });
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Z-fix (correct cash amounts, writes to card + cash shift) ───────────────
+
+  r.post('/kviz/api/bp/cards/:id/z-fix', idempotent('bp.z_fix'), async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      const { data: card, error: ce } = await supabase.from('bp_cards').select('process,stage,branch_id').eq('id', req.params.id).single();
+      if (ce || !card) { res.status(404).json({ error: 'Карточка не найдена' }); return; }
+      const cfg = BP_PROCESS_MAP.get((card as Row).process as BpProcess);
+      if (!cfg || !bpIsAnyStageApprover(session, cfg)) {
+        res.status(403).json({ error: 'Только проверяющий' }); return;
+      }
+      const b = req.body as { cash_count?: Record<string, number>; counted_cash?: number; difference?: number; cashless_terminal?: number; comment?: string };
+      const { error: rpcErr } = await supabase.rpc('bp_z_fix', {
+        p_card_id: req.params.id,
+        p_cash_count: b.cash_count ?? {},
+        p_counted_cash: Number(b.counted_cash ?? 0),
+        p_difference: Number(b.difference ?? 0),
+        p_cashless_terminal: b.cashless_terminal ?? null,
+        p_comment: b.comment ?? null,
+        p_fixed_by: session.id,
+        p_fixed_by_name: session.display_name,
+      });
+      if (rpcErr) {
+        const CODE_MSG: Record<string, string> = {
+          BP_NOT_FOUND: 'Карточка не найдена',
+          BP_NOT_Z: 'Это не Z-отчёт',
+          BP_STAGE_LOCKED: 'Правка недоступна на этой стадии',
+          BP_NEED_COMMENT: 'При расхождении укажите комментарий',
+          BP_CONFLICT: 'Данные изменились, обновите страницу',
+          BP_SHIFT_OPEN: 'Смена ещё открыта',
+          BP_NEED_CASH_COUNT: 'Укажите купюры',
+          BP_BAD_CASH_COUNT: 'Неверный формат купюр',
+          BP_BAD_AMOUNT: 'Неверная сумма',
+          PGRST202: 'Не выполнен SQL-184 (функция bp_z_fix)',
+        };
+        const msg = CODE_MSG[rpcErr.message] ?? CODE_MSG[rpcErr.code ?? ''] ?? rpcErr.message;
+        res.status(400).json({ error: msg }); return;
+      }
       emitLive({ topic: 'bp.changed', id: req.params.id });
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -779,14 +989,11 @@ export function buildBpRouter(): Router {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     if (!req.file) { res.status(400).json({ error: 'Файл не прикреплён' }); return; }
-    const branchId = getActiveBranchId(session);
     try {
       const { data: card, error: ce } = await supabase.from('bp_cards').select('*').eq('id', req.params.id).single();
       if (ce || !card) { res.status(404).json({ error: 'Карточка не найдена' }); return; }
-      const cfg = BP_PROCESS_MAP.get((card as Row).process as BpProcess)!;
-      const isAuthor = (card as Row).author_user_id === session.id || (card as Row).subject_user_id === session.id;
-      const isApprover = can(session, cfg.approvePerm, 'edit') || session.role === 'admin';
-      if (!isAuthor && !isApprover) { res.status(403).json({ error: 'Нет прав' }); return; }
+      const rights = bpCardRights(session, card as Row);
+      if (!rights.can_files_add) { res.status(403).json({ error: 'Нет прав добавлять файлы' }); return; }
 
       const { originalname, mimetype, buffer } = req.file;
       const ext = originalname.split('.').pop()?.toLowerCase() || 'bin';
@@ -811,7 +1018,8 @@ export function buildBpRouter(): Router {
         }
       }
       const existingNames = ((card as Row).files as Row[] ?? []).map(f => String(f.name ?? ''));
-      const { data: branchRow } = await supabase.from('crm_branches').select('short_code').eq('id', branchId).maybeSingle();
+      const cardBranchId = String((card as Row).branch_id ?? getActiveBranchId(session));
+      const { data: branchRow } = await supabase.from('crm_branches').select('short_code').eq('id', cardBranchId).maybeSingle();
       const branchCode = String((branchRow as Row | null)?.short_code ?? 'Б');
       const cardData = (card as Row).data as Row ?? {};
       const autoName = bpFileName({
@@ -854,14 +1062,8 @@ export function buildBpRouter(): Router {
     try {
       const { data: card, error: ce } = await supabase.from('bp_cards').select('*').eq('id', req.params.id).single();
       if (ce || !card) { res.status(404).json({ error: 'Карточка не найдена' }); return; }
-      const cfg = BP_PROCESS_MAP.get((card as Row).process as BpProcess)!;
-      const isAuthor = (card as Row).author_user_id === session.id || (card as Row).subject_user_id === session.id;
-      const isApprover = can(session, cfg.approvePerm, 'edit') || session.role === 'admin';
-      const editableStages: BpStage[] = ['new', 'rework', 'wait_docs', 'clarify'];
-      if (!editableStages.includes((card as Row).stage as BpStage) && !isApprover) {
-        res.status(403).json({ error: 'Нельзя удалять файлы на этой стадии' }); return;
-      }
-      if (!isAuthor && !isApprover) { res.status(403).json({ error: 'Нет прав' }); return; }
+      const rights = bpCardRights(session, card as Row);
+      if (!rights.can_files_delete) { res.status(403).json({ error: 'Нельзя удалять файлы на этой стадии' }); return; }
 
       const idx = Number(req.params.idx);
       const files = [...((card as Row).files as Row[] ?? [])];
@@ -1117,8 +1319,10 @@ const BP_STAGE_LABELS_MAP: Record<string, string> = {
 // Called from shifts.ts after shift start to auto-create checkin card
 export async function createCheckinCard(shiftId: string, userId: string, userName: string, shiftDate: string): Promise<void> {
   try {
+    const { data: sh } = await supabase.from('staff_shifts').select('branch_id,photo_in_path').eq('id', shiftId).maybeSingle();
+    const branchId = String((sh as Row | null)?.branch_id ?? FIRST_BRANCH_ID);
     const { data: card, error } = await supabase.from('bp_cards').insert({
-      process: 'checkin', stage: 'new', branch_id: FIRST_BRANCH_ID, // ASTANA-ONLY: called without session context
+      process: 'checkin', stage: 'new', branch_id: branchId,
       author_user_id: userId, author_name: userName,
       subject_user_id: userId, subject_name: userName,
       staff_shift_id: shiftId, card_date: shiftDate,
@@ -1128,7 +1332,6 @@ export async function createCheckinCard(shiftId: string, userId: string, userNam
 
     // Copy checkin photo from shift-photos to bp-files
     try {
-      const { data: sh } = await supabase.from('staff_shifts').select('photo_in_path').eq('id', shiftId).maybeSingle();
       if ((sh as Row | null)?.photo_in_path) {
         const srcPath = String((sh as Row).photo_in_path);
         const { data: srcData } = await supabase.storage.from('shift-photos').download(srcPath);
@@ -1137,7 +1340,7 @@ export async function createCheckinCard(shiftId: string, userId: string, userNam
           const destPath = `checkin/${cardId}/${randomUUID()}.jpg`;
           const { error: upErr } = await supabase.storage.from('bp-files').upload(destPath, srcData, { contentType: 'image/jpeg' });
           if (!upErr) {
-            const { data: branchRow } = await supabase.from('crm_branches').select('short_code').eq('id', FIRST_BRANCH_ID /* ASTANA-ONLY */).maybeSingle();
+            const { data: branchRow } = await supabase.from('crm_branches').select('short_code').eq('id', branchId).maybeSingle();
             const branchCode = String((branchRow as Row | null)?.short_code ?? 'Б');
             const autoName = bpFileName({ process: 'checkin', cardDate: shiftDate, subjectName: userName, branchCode, ext: 'jpg', existingNames: [] });
             const fileEntry: Row = {
@@ -1181,9 +1384,11 @@ export async function createZReportCard(
       .select('id').eq('process', 'z_report').eq('cash_shift_id', cashShiftId).eq('is_deleted', false).maybeSingle();
     if (existing) return;
 
+    const { data: shift } = await supabase.from('crm_cash_shifts').select('branch_id').eq('id', cashShiftId).maybeSingle();
+    const branchId = String((shift as Row | null)?.branch_id ?? FIRST_BRANCH_ID);
     const shiftDate = String(closingDoc.shift_date ?? '');
     const { error } = await supabase.from('bp_cards').insert({
-      process: 'z_report', stage: 'new', branch_id: FIRST_BRANCH_ID, // ASTANA-ONLY: called without session context
+      process: 'z_report', stage: 'new', branch_id: branchId,
       author_name: closedBy, subject_name: closedBy,
       author_user_id: closedByUserId ?? null,
       subject_user_id: closedByUserId ?? null,
