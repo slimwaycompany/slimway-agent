@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useOpenEntity } from '../../../lib/useOpenEntity';
 import {
   DndContext, DragOverlay, useDraggable, useDroppable,
   type DragEndEvent, type DragStartEvent, type DragOverEvent,
@@ -238,6 +239,7 @@ export default function TasksPage() {
   const [activeCard, setActiveCard]   = useState<Card | null>(null);
   const [overColId, setOverColId]     = useState<string | null>(null);
   const [openCard, setOpenCard]     = useState<Card | null>(null);
+  useOpenEntity((kind, id) => { if (kind === 'task') setOpenCard({ id } as Card); });
   const [addColId, setAddColId]     = useState<string | null>(null);
   const [addTitle, setAddTitle]     = useState('');
   const [addSaving, setAddSaving]   = useState(false);

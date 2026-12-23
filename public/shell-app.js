@@ -516,8 +516,9 @@
   });
 
   // ── openEntity: open a tab and send sw-open to its iframe ───────────────────
-  var _swOpenQueues = {}; // tabName → [{kind,id}]
-  var KIND_TAB = { client: 'clients', lead: 'funnel', sale: 'cashier', task: 'tasks', bp: 'bp' };
+  var _swOpenQueues = {}; // tabName → [{kind,id}] — pending while frame not ready
+  var _swPending    = {}; // tabName → {kind,id}   — sent but not yet sw-opened
+  var KIND_TAB = { client: 'clients', lead: 'funnel', sale: 'cashier', task: 'tasks', bp: 'bp', booking: 'schedule' };
 
   function openEntity(kind, id) {
     var tabName = KIND_TAB[kind] || kind;
@@ -529,16 +530,15 @@
       var home = TAB_HOME[tabName] || ('/kviz/crm/' + tabName);
       lazyIframe(tabName + '-pane', frameId, home);
     }
-    // Queue until sw-ready, then flush
-    if (!_swOpenQueues[tabName]) _swOpenQueues[tabName] = [];
-    _swOpenQueues[tabName].push({ kind: kind, id: id });
-    // If frame already loaded try to send immediately (ready came before)
     var f = $(frameId);
     if (f && f.dataset.swReady === '1') {
-      var q = _swOpenQueues[tabName]; _swOpenQueues[tabName] = [];
-      for (var qi = 0; qi < q.length; qi++) {
-        try { f.contentWindow.postMessage({ type: 'sw-open', kind: q[qi].kind, id: q[qi].id }, origin); } catch (e) {}
-      }
+      // Frame ready — send immediately and track as pending until sw-opened
+      _swPending[tabName] = { kind: kind, id: id };
+      try { f.contentWindow.postMessage({ type: 'sw-open', kind: kind, id: id }, origin); } catch (e) {}
+    } else {
+      // Frame not ready yet — queue
+      if (!_swOpenQueues[tabName]) _swOpenQueues[tabName] = [];
+      _swOpenQueues[tabName].push({ kind: kind, id: id });
     }
   }
   window.openEntity = openEntity;
@@ -557,17 +557,44 @@
           if (frames[rfi].contentWindow === e.source) {
             frames[rfi].dataset.swReady = '1';
             var tabId = frames[rfi].id.replace('-iframe', '');
+            // Flush queued items
             var q = _swOpenQueues[tabId];
             if (q && q.length) {
               _swOpenQueues[tabId] = [];
               for (var qi = 0; qi < q.length; qi++) {
+                _swPending[tabId] = q[qi];
                 try { frames[rfi].contentWindow.postMessage({ type: 'sw-open', kind: q[qi].kind, id: q[qi].id }, origin); } catch (ee) {}
               }
+            }
+            // Re-send any still-pending item (page re-mounted before sw-opened)
+            if (_swPending[tabId]) {
+              var pnd = _swPending[tabId];
+              try { frames[rfi].contentWindow.postMessage({ type: 'sw-open', kind: pnd.kind, id: pnd.id }, origin); } catch (ee) {}
             }
             break;
           }
         } catch (e2) {}
       }
+    }
+    if (d.type === 'sw-opened') {
+      // Page confirmed it opened the entity — clear pending
+      var frames2 = document.querySelectorAll('iframe.frame');
+      for (var rfi2 = 0; rfi2 < frames2.length; rfi2++) {
+        try {
+          if (frames2[rfi2].contentWindow === e.source) {
+            var tabId2 = frames2[rfi2].id.replace('-iframe', '');
+            if (_swPending[tabId2] && _swPending[tabId2].id === d.id) delete _swPending[tabId2];
+            break;
+          }
+        } catch (e3) {}
+      }
+    }
+    if (d.type === 'open-entity') {
+      var okKinds = Object.keys(KIND_TAB);
+      if (!d.kind || !d.id || !okKinds.includes(String(d.kind))) return;
+      var etTab = KIND_TAB[d.kind];
+      if (!canTab(etTab)) { showToast('Нет доступа к разделу'); return; }
+      openEntity(String(d.kind), String(d.id));
     }
 
     if (d.type === 'agent:alerts') {

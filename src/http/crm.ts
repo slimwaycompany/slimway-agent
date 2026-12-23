@@ -4355,6 +4355,16 @@ export function buildCrmRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
+  // ── Booking date lookup (for navigation) ────────────────────────────────────
+
+  r.get('/kviz/api/crm/bookings/:id/date', async (req, res) => {
+    if (!requireAuth(req, res)) return;
+    const { data, error } = await supabase.from('crm_bookings')
+      .select('id, starts_at, booking_date').eq('id', req.params.id).maybeSingle();
+    if (error || !data) { res.status(404).json({ error: 'Запись не найдена' }); return; }
+    res.json(data as Record<string, unknown>);
+  });
+
   // ── Schedule: day view ────────────────────────────────────────────────────────
 
   r.get('/kviz/api/crm/schedule/day', async (req, res) => {

@@ -36,6 +36,7 @@ import { almatyNow } from '../core/almatyNow';
 import { getActiveBranchId, getAllowedBranches, FIRST_BRANCH_ID, checkSql176 } from '../core/branch';
 import { getBranchControl } from '../core/branchControl';
 import { checkSql167Available, invalidateUserCache } from './auth';
+import { studioToday } from '../core/studioToday';
 
 const CLIENT_DIST = path.resolve(process.cwd(), 'kviz', 'client', 'dist');
 
@@ -753,15 +754,8 @@ function buildRouter(): Router {
           blocks[code] = { count: items.length, total };
         }
         else if (code === 'branch_plan' && can(session, 'reports.sales')) {
-          const dayStart = `${todayStr}T00:00:00+05:00`;
-          const dayEnd   = `${todayStr}T23:59:59+05:00`;
-          const { data } = await supabase.from('crm_sales')
-            .select('id, total')
-            .eq('branch_id', branchId).eq('status', 'completed')
-            .gte('paid_at', dayStart).lte('paid_at', dayEnd);
-          const items = (data || []) as Record<string, unknown>[];
-          const total = items.reduce((s, r) => s + (Number(r.total) || 0), 0);
-          blocks[code] = { count: items.length, total };
+          const studio = await studioToday(branchId, todayStr, { canSales: true, canSchedule: false });
+          blocks[code] = { count: studio.sales_count ?? 0, total: studio.sales_total ?? 0 };
         }
         else if (code === 'new_leads' && can(session, 'funnel.leads')) {
           const { data: stage } = await supabase.from('crm_funnel_stages')

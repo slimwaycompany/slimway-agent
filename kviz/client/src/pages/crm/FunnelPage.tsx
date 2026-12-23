@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useContext } from 'react';
+import { useOpenEntity } from '../../lib/useOpenEntity';
 import {
   DndContext, DragEndEvent, DragOverlay, DragStartEvent,
   PointerSensor, TouchSensor, useSensor, useSensors,
@@ -627,6 +628,7 @@ export default function FunnelPage() {
   const [loading, setLoading]           = useState(false);
   const [dragging, setDragging]         = useState<Lead | null>(null);
   const [openLead, setOpenLead]         = useState<Lead | null>(null);
+  useOpenEntity((kind, id) => { if (kind === 'lead') setOpenLead({ id } as Lead); });
   const [pendingMove, setPendingMove]   = useState<{ lead: Lead; stage: Stage } | null>(null);
   const [showCreate, setShowCreate]     = useState(false);
   const [showFilterPanel, setShowFilterPanel] = useState(false);

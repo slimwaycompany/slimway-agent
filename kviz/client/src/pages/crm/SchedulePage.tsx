@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useContext, useRef, useMemo } from 'react';
+import { useOpenEntity } from '../../lib/useOpenEntity';
 import { CalendarPlus, SlidersHorizontal } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import * as ContextMenu from '@radix-ui/react-context-menu';
@@ -1529,6 +1530,28 @@ export default function SchedulePage() {
   const [smsBlock, setSmsBlock]   = useState<string | null>(null);
   const [formCtx, setFormCtx]     = useState<{ type_code: string; slot?: string; device_id?: string; freeTime?: boolean; isVirtualDevice?: boolean } | null>(null);
   const [detail, setDetail]       = useState<BookingData | null>(null);
+  const pendingBookingRef = useRef<string | null>(null);
+  useOpenEntity((kind, id) => {
+    if (kind !== 'booking') return;
+    if (dayData) {
+      const b = dayData.bookings.find(bk => bk.id === id);
+      if (b) { setDetail(b); return; }
+    }
+    pendingBookingRef.current = id;
+    // Fetch booking date and navigate there
+    fetch(`/kviz/api/crm/bookings/${encodeURIComponent(id)}/date`, { credentials: 'include' })
+      .then(r => r.ok ? r.json() : null)
+      .then((d: { starts_at?: string } | null) => {
+        if (d?.starts_at) setDate(d.starts_at.slice(0, 10));
+      })
+      .catch(() => {});
+  });
+  // Open pending booking once dayData loads
+  useEffect(() => {
+    if (!pendingBookingRef.current || !dayData) return;
+    const b = dayData.bookings.find(bk => bk.id === pendingBookingRef.current);
+    if (b) { pendingBookingRef.current = null; setDetail(b); }
+  }, [dayData]);
   const [searchQ, setSearchQ]         = useState('');
   const [labelFilter, setLabelFilter] = useState<Set<string>>(() => {
     try { const s = localStorage.getItem('sched-label-filter'); return s ? new Set(JSON.parse(s) as string[]) : new Set(); } catch { return new Set(); }

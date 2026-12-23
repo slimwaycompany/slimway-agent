@@ -6,6 +6,9 @@ import { almatyNow } from '../core/almatyNow';
 import { emitLive } from '../core/liveBus';
 import { notify } from '../lib/notify';
 import { onlineIds } from '../core/presence';
+import { getActiveBranchId } from '../core/branch';
+import { effectiveDay } from '../core/staffSchedule';
+import { studioToday } from '../core/studioToday';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
@@ -15,6 +18,8 @@ type Row = Record<string, unknown>;
 
 // 30-second widget cache per user
 const widgetCache = new Map<string, { ts: number; data: unknown }>();
+// 20-second my-day cache keyed userId:branchId
+const myDayCache = new Map<string, { ts: number; data: unknown }>();
 
 export function mountFeedRoutes(app: Application): void {
 
@@ -703,131 +708,190 @@ export function mountFeedRoutes(app: Application): void {
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     if (!can(session, 'feed.main', 'view')) { res.status(403).json({ error: 'Нет прав' }); return; }
 
-    const userId = session.id;
+    const userId   = session.id;
+    const branchId = getActiveBranchId(session);
+    const cacheKey = `${userId}:${branchId}`;
+    const hit = myDayCache.get(cacheKey);
+    if (hit && Date.now() - hit.ts < 20_000) { res.json(hit.data); return; }
+
     const now = almatyNow();
+    const p2  = (n: number) => String(n).padStart(2, '0');
     const yyyy = now.getUTCFullYear();
-    const mm   = String(now.getUTCMonth() + 1).padStart(2, '0');
-    const dd   = String(now.getUTCDate()).padStart(2, '0');
-    const todayStart   = new Date(`${yyyy}-${mm}-${dd}T00:00:00+05:00`).toISOString();
-    const todayEnd     = new Date(`${yyyy}-${mm}-${dd}T23:59:59+05:00`).toISOString();
-    const todayDateStr = `${yyyy}-${mm}-${dd}`;
+    const mm   = p2(now.getUTCMonth() + 1);
+    const dd   = p2(now.getUTCDate());
+    const todayStr   = `${yyyy}-${mm}-${dd}`;
+    const todayStart = new Date(`${todayStr}T00:00:00+05:00`).toISOString();
+    const todayEnd   = new Date(`${todayStr}T23:59:59+05:00`).toISOString();
+    // Open shifts from yesterday start (catch overnight shifts)
+    const yestStr   = new Date(Date.now() + 5 * 3600_000 - 86_400_000).toISOString().slice(0, 10);
+    const yestStart = new Date(`${yestStr}T00:00:00+05:00`).toISOString();
 
-    const [shiftR, tasksR, bookingsR, touchesR, birthdaysR] = await Promise.allSettled([
-      supabase.from('staff_shifts')
-        .select('status, started_at')
-        .eq('user_id', userId)
-        .gte('started_at', todayStart)
-        .eq('status', 'open')
-        .order('started_at', { ascending: false })
-        .limit(1),
+    const canSchedule = can(session, 'schedule.main', 'view');
+    const canLeads    = can(session, 'funnel.leads', 'view');
+    const canTasks    = can(session, 'tasks.cards');
 
-      supabase.from('staff_cards')
-        .select('id, title, priority, due_at')
-        .eq('is_archived', false)
-        .eq('is_done', false)
-        .neq('is_template', true)
-        .contains('assignee_ids', [userId])
-        .lte('due_at', todayDateStr)
-        .order('due_at', { ascending: true })
-        .limit(6),
+    // Fetch user photo
+    const { data: userRow } = await supabase.from('app_users')
+      .select('photo_path').eq('id', userId).maybeSingle();
+    const photoPath = (userRow as Row | null)?.photo_path as string | null;
+    let photoUrl: string | null = null;
+    if (photoPath) {
+      try { const { getPhotoUrl } = await import('./profile') as typeof import('./profile'); photoUrl = await getPhotoUrl(photoPath); } catch { /* non-fatal */ }
+    }
 
-      can(session, 'schedule.main', 'view')
+    const [shiftR, effDayR, bookingsR, tasksR, touchesR] = await Promise.allSettled([
+      supabase.from('staff_shifts').select('status, started_at')
+        .eq('user_id', userId).gte('started_at', yestStart).eq('status', 'open')
+        .order('started_at', { ascending: false }).limit(1),
+
+      effectiveDay(userId, todayStr),
+
+      canSchedule
         ? supabase.from('crm_bookings')
-            .select('id, starts_at, ends_at, client_id, status')
-            .gte('starts_at', todayStart)
-            .lte('starts_at', todayEnd)
-            .eq('trainer', session.display_name)
-            .neq('status', 'cancelled')
-            .order('starts_at', { ascending: true })
-            .limit(10)
+            .select('id, group_id, starts_at, ends_at, client_id, trainer, status, kind')
+            .eq('branch_id', branchId)
+            .gte('starts_at', todayStart).lte('starts_at', todayEnd)
+            .in('status', ['booked', 'confirmed'])
+            .order('starts_at', { ascending: true }).limit(200)
         : Promise.resolve({ data: null, error: null } as { data: null; error: null }),
 
-      can(session, 'funnel.leads', 'view')
-        ? supabase.from('crm_leads')
-            .select('id, name, surname, phone, next_touch_at')
-            .gte('next_touch_at', todayStart)
-            .lte('next_touch_at', todayEnd)
-            .eq('manager_user_id', userId)
-            .eq('is_archived', false)
-            .order('next_touch_at', { ascending: true })
-            .limit(6)
+      canTasks
+        ? supabase.from('staff_cards').select('id, title, due_at, created_by')
+            .eq('is_archived', false).eq('is_done', false).neq('is_template', true)
+            .contains('assignee_ids', [userId])
+            .or(`due_at.lte.${todayStr}T23:59:59,due_at.is.null`)
+            .order('due_at', { ascending: true }).limit(1000)
         : Promise.resolve({ data: null, error: null } as { data: null; error: null }),
 
-      supabase.from('app_users')
-        .select('id, display_name, birth_date')
-        .eq('is_active', true)
-        .is('fired_at', null)
-        .neq('id', userId)
-        .not('birth_date', 'is', null),
+      canLeads
+        ? supabase.from('crm_leads').select('id, name, surname, next_touch_at')
+            .lte('next_touch_at', todayEnd).eq('manager_user_id', userId).eq('is_archived', false)
+            .order('next_touch_at', { ascending: true }).limit(1000)
+        : Promise.resolve({ data: null, error: null } as { data: null; error: null }),
     ]);
 
-    // Shift status
-    let shift: { status: 'on' | 'off'; since?: string } = { status: 'off' };
-    if (shiftR.status === 'fulfilled' && (shiftR.value.data || []).length > 0) {
-      shift = { status: 'on', since: ((shiftR.value.data as Row[])[0]).started_at as string };
-    }
+    // Shift
+    const shiftRows = shiftR.status === 'fulfilled' ? (shiftR.value.data as Row[] | null ?? []) : [];
+    const shiftOn   = shiftRows.length > 0;
+    const eff       = effDayR.status === 'fulfilled' ? effDayR.value : null;
+    const shiftBlock = {
+      status: (shiftOn ? 'on' : 'off') as 'on' | 'off',
+      ...(shiftOn ? { since: shiftRows[0].started_at as string } : {}),
+      plan_from: eff?.time_from ?? null,
+      plan_to:   eff?.time_to   ?? null,
+      is_day_off: eff?.is_day_off ?? false,
+    };
 
-    // Tasks (up to 5)
-    const tasksArr = tasksR.status === 'fulfilled' ? ((tasksR.value.data as Row[]) || []) : [];
-    const tasksTotal = tasksArr.length;
-    const tasks = tasksArr.slice(0, 5);
+    const errors: string[] = [];
+    type PlanItem = { kind: string; id: string; client_id: string | null; at: string | null; title: string; subtitle: string; overdue: boolean };
+    const plan: PlanItem[] = [];
+    const nowIso = new Date().toISOString();
 
-    // Bookings with client names
-    let bookings: Row[] = [];
-    if (bookingsR.status === 'fulfilled' && (bookingsR.value.data || []).length) {
+    // Bookings → group by group_id, take earliest per group
+    if (bookingsR.status === 'fulfilled' && bookingsR.value.data) {
       const rawB = bookingsR.value.data as Row[];
-      const cids = [...new Set(rawB.map(b => b.client_id as string).filter(Boolean))];
-      const cmap = new Map<string, string>();
+      // Filter: mine (trainer = display_name) OR no trainer when on shift
+      const myBookings = rawB.filter(b =>
+        b.trainer ? b.trainer === session.display_name : shiftOn,
+      );
+      // Client names
+      const cids = [...new Set(myBookings.map(b => b.client_id as string).filter(Boolean))];
+      const cmap = new Map<string, { name: string; device: string }>();
       if (cids.length) {
-        const { data: cl } = await supabase.from('crm_clients').select('id, full_name').in('id', cids);
-        for (const c of (cl || []) as Row[]) cmap.set(c.id as string, c.full_name as string);
+        const { data: cl } = await supabase.from('crm_clients').select('id, full_name, device_name').in('id', cids);
+        for (const c of (cl ?? []) as Row[]) cmap.set(c.id as string, { name: (c.full_name as string) || '', device: (c.device_name as string) || '' });
       }
-      bookings = rawB.map(b => ({
-        id: b.id, starts_at: b.starts_at, ends_at: b.ends_at, status: b.status,
-        client_name: cmap.get(b.client_id as string) || null,
-      }));
-    }
+      // Group by group_id, take earliest
+      const grp = new Map<string, Row>();
+      for (const b of myBookings) {
+        const gid = (b.group_id as string) || (b.id as string);
+        const ex = grp.get(gid);
+        if (!ex || new Date(b.starts_at as string) < new Date(ex.starts_at as string)) grp.set(gid, b);
+      }
+      for (const b of grp.values()) {
+        const ci = cmap.get(b.client_id as string);
+        const title = [ci?.name, ci?.device].filter(Boolean).join(', ') || 'Запись';
+        const subtitle = b.kind === 'free' ? 'Пробное' : 'Запись';
+        const overdue = new Date(b.starts_at as string) < new Date(nowIso);
+        plan.push({ kind: 'booking', id: b.id as string, client_id: (b.client_id as string) || null, at: b.starts_at as string, title, subtitle, overdue });
+      }
+    } else if (bookingsR.status === 'rejected') errors.push('bookings');
+
+    // Tasks
+    if (tasksR.status === 'fulfilled' && tasksR.value.data) {
+      const rawT = tasksR.value.data as Row[];
+      // Batch fetch creator names
+      const creatorIds = [...new Set(rawT.map(t => t.created_by as string).filter(Boolean))];
+      const cNames = new Map<string, string>();
+      if (creatorIds.length) {
+        const { data: cu } = await supabase.from('app_users').select('id, display_name').in('id', creatorIds);
+        for (const u of (cu ?? []) as Row[]) cNames.set(u.id as string, u.display_name as string || '');
+      }
+      for (const t of rawT) {
+        const dueAt = t.due_at as string | null;
+        const at = dueAt && dueAt.includes('T') ? dueAt : null;
+        const overdue = dueAt
+          ? new Date(dueAt + (dueAt.includes('T') ? '' : 'T23:59:59+05:00')) < new Date()
+          : false;
+        const creatorName = cNames.get(t.created_by as string) || '';
+        const subtitle = creatorName ? `Задача от ${creatorName}` : 'Задача';
+        plan.push({ kind: 'task', id: t.id as string, client_id: null, at, title: (t.title as string) || 'Задача', subtitle, overdue });
+      }
+    } else if (tasksR.status === 'rejected') errors.push('tasks');
 
     // Touches
-    let touches: Row[] = [];
-    let touchesTotal = 0;
-    if (touchesR.status === 'fulfilled' && (touchesR.value.data || []).length) {
-      const rawT = touchesR.value.data as Row[];
-      touchesTotal = rawT.length;
-      touches = rawT.slice(0, 5).map(t => ({
-        id: t.id,
-        client_name: [t.name, t.surname].filter(Boolean).join(' ') || null,
-        phone: t.phone || null,
-        next_touch_at: t.next_touch_at,
-      }));
-    }
-
-    // Birthdays (may fail if birth_date column missing)
-    const birthdays: Array<{ id: string; name: string; days_until: number }> = [];
-    if (birthdaysR.status === 'fulfilled' && (birthdaysR.value.data || []).length) {
-      for (const s of birthdaysR.value.data as Row[]) {
-        if (!s.birth_date) continue;
-        const bd = new Date(s.birth_date as string);
-        for (let i = 0; i <= 7; i++) {
-          const chk = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + i));
-          if (bd.getUTCMonth() === chk.getUTCMonth() && bd.getUTCDate() === chk.getUTCDate()) {
-            birthdays.push({ id: s.id as string, name: s.display_name as string, days_until: i });
-            break;
-          }
-        }
+    if (touchesR.status === 'fulfilled' && touchesR.value.data) {
+      const rawTch = touchesR.value.data as Row[];
+      for (const t of rawTch) {
+        const at = t.next_touch_at as string;
+        const overdue = new Date(at) < new Date(nowIso);
+        const clientName = [t.name, t.surname].filter(Boolean).join(' ') || null;
+        plan.push({ kind: 'touch', id: t.id as string, client_id: t.id as string, at, title: clientName ? `Позвонить: ${clientName}` : 'Касание', subtitle: 'Касание', overdue });
       }
-      birthdays.sort((a, b) => a.days_until - b.days_until);
-    }
+    } else if (touchesR.status === 'rejected') errors.push('touches');
+
+    // Sort: overdue → by time → no-time
+    plan.sort((a, b) => {
+      if (a.overdue !== b.overdue) return a.overdue ? -1 : 1;
+      if (a.at && b.at) return a.at < b.at ? -1 : a.at > b.at ? 1 : 0;
+      if (a.at) return -1;
+      if (b.at) return 1;
+      return 0;
+    });
+
+    const plan_total    = plan.length;
+    const overdue_total = plan.filter(p => p.overdue).length;
+    const no_time_total = plan.filter(p => !p.at).length;
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const branches = (session as any).branches as Array<{ name: string }> | undefined;
-    res.json({
-      profile: { id: userId, name: session.display_name, branch: branches?.[0]?.name ?? null, shift },
-      tasks, tasks_total: tasksTotal,
-      bookings,
-      touches, touches_total: touchesTotal,
-      birthdays,
-    });
+    const data = {
+      profile: { id: userId, name: session.display_name, photo_url: photoUrl, branch: branches?.[0]?.name ?? null, shift: shiftBlock },
+      plan: plan.slice(0, 50),
+      plan_total, overdue_total, no_time_total,
+      ...(errors.length ? { errors } : {}),
+    };
+    myDayCache.set(cacheKey, { ts: Date.now(), data });
+    res.json(data);
+  });
+
+  // ── Studio Today ──────────────────────────────────────────────────────────────
+
+  app.get('/kviz/api/feed/studio-today', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'feed.main', 'view')) { res.status(403).json({ error: 'Нет прав' }); return; }
+    const canSales    = can(session, 'reports.sales');
+    const canSchedule = can(session, 'schedule.main');
+    if (!canSales && !canSchedule) { res.json({}); return; }
+    const branchId = getActiveBranchId(session);
+    const now = almatyNow();
+    const p2  = (n: number) => String(n).padStart(2, '0');
+    const todayStr = `${now.getUTCFullYear()}-${p2(now.getUTCMonth() + 1)}-${p2(now.getUTCDate())}`;
+    try {
+      const result = await studioToday(branchId, todayStr, { canSales, canSchedule });
+      res.json(result);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
   // ── Widgets ──────────────────────────────────────────────────────────────────

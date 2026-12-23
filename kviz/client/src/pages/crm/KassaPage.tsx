@@ -1,4 +1,5 @@
 ﻿import { useState, useEffect, useRef, useCallback } from 'react';
+import { useOpenEntity } from '../../lib/useOpenEntity';
 import { toast } from '../../lib/toast';
 import { itemLabel } from '../../utils/planItemLabel';
 import { formatPlanRestriction } from '../../lib/planRestriction';
@@ -1274,6 +1275,7 @@ function ShiftClosed({ kassaToken, lastClosed, onOpened }: { kassaToken: string;
 type Screen = 'loading' | 'closed' | 'open' | 'sale' | 'done';
 
 export default function KassaPage() {
+  useOpenEntity(() => { /* 'sale' opening not yet implemented */ });
   const [screen, setScreen] = useState<Screen>('loading');
   const [shift, setShift] = useState<Shift | null>(null);
   const [lastClosed, setLastClosed] = useState<LastClosed | null>(null);

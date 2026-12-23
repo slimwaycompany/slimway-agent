@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef, Component } from 'react';
+import { useOpenEntity } from '../../lib/useOpenEntity';
 import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
@@ -2247,6 +2248,7 @@ export default function ClientsPage() {
     return m ? m[1] : null;
   });
   const [editClient, setEditClient] = useState<ClientFull | null | 'new'>(null);
+  useOpenEntity((kind, id) => { if (kind === 'client') setPopupId(id); });
   const role           = useRole();
   const activeBranchId = useActiveBranchId();
   const login          = useLogin();

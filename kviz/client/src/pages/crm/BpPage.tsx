@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
+import { useOpenEntity } from '../../lib/useOpenEntity';
 import { usePerm, useRole } from '../../lib/permContext';
 import { toast } from '../../lib/toast';
 import { ErrorBoundary } from '../../components/ui/ErrorBoundary';
@@ -517,6 +518,7 @@ export default function BpPage() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   useRole();
+  useOpenEntity((kind, id) => { if (kind === 'bp') navigate(`?card=${encodeURIComponent(id)}`, { replace: false }); });
 
   // Find active section from URL
   const active = NAV_ITEMS.find(n => pathname.startsWith(n.path)) ?? null;
