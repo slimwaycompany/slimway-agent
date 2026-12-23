@@ -4,14 +4,17 @@ import { usePerm, useUserId } from '../../../lib/permContext';
 import { Tip } from '../../../components/Tip';
 import { EventModal, EventDetailModal } from './EventModal';
 
-interface OnShift    { working: number; finished: number; people: { id: string; name: string }[] }
+interface OnShift    { working: number; finished: number; people: { id: string; name: string; photo_url?: string | null }[] }
 interface Event      { id: string; title: string; starts_at: string | null; ends_at: string | null; place: string; description: string; created_by: string; created_by_name: string }
+interface Birthday   { id: string; name: string; date_in_days: number }
 interface BpData     { waiting: number; mine: number }
 interface PopularPost { post_id: string; author_name: string; title: string; score: number }
 
 interface WidgetData {
   on_shift: OnShift;
+  online?: { count: number; people: { id: string; name: string; photo_url?: string | null }[] };
   events: Event[];
+  birthdays?: Birthday[];
   bp: BpData | null;
   tasks: { doing: number; helping: number; assigned: number; watching: number; stub: boolean };
   popular: PopularPost[];
@@ -54,14 +57,19 @@ function WidgetCard({ title, color, children, action }: { title: string; color: 
   );
 }
 
-function AvatarList({ people, max = 5 }: { people: { id: string; name: string }[]; max?: number }) {
+function AvatarList({ people, max = 5 }: { people: { id: string; name: string; photo_url?: string | null }[]; max?: number }) {
   const shown = people.slice(0, max);
   const rest  = people.length - shown.length;
   return (
     <div style={{ display: 'flex', alignItems: 'center', marginTop: 6 }}>
       {shown.map((p, i) => (
-        <div key={p.id} style={{ width: 28, height: 28, borderRadius: '50%', background: avatarColor(p.id), display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: '#fff', fontWeight: 700, marginLeft: i > 0 ? -8 : 0, border: '2px solid var(--surface)', zIndex: shown.length - i, position: 'relative' } as React.CSSProperties} title={p.name}>
-          {p.name.split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase()}
+        <div key={p.id} style={{ width: 28, height: 28, borderRadius: '50%', marginLeft: i > 0 ? -8 : 0, border: '2px solid var(--surface)', zIndex: shown.length - i, position: 'relative', overflow: 'hidden', flexShrink: 0 } as React.CSSProperties} title={p.name}>
+          {p.photo_url
+            ? <img src={p.photo_url} alt={p.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            : <div style={{ width: '100%', height: '100%', background: avatarColor(p.id), display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: '#fff', fontWeight: 700 }}>
+                {p.name.split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase()}
+              </div>
+          }
         </div>
       ))}
       {rest > 0 && (
@@ -165,54 +173,98 @@ export function Widgets({ onScrollToPost, onReload }: { onScrollToPost?: (postId
                 {' · '}
                 <span style={{ color: 'var(--text-2)' }}>Завершили {data.on_shift.finished}</span>
               </div>
+              {data.online !== undefined && (
+                <Tip id="feed.widget.online">
+                  <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>В сети {data.online.count}</div>
+                </Tip>
+              )}
               <AvatarList people={data.on_shift.people} />
             </div>
           </div>
         </WidgetCard>
 
-        {/* Ближайшие события */}
-        <WidgetCard title="Ближайшие события" color="var(--accent)" action={canEvent ? plusBtn : undefined}>
-          {data.events.length === 0 ? (
-            <div style={{ fontSize: 13, color: 'var(--text-2)' }}>Событий нет</div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {data.events.slice(0, 3).map(ev => {
-                const starts = ev.starts_at ? new Date(ev.starts_at) : null;
-                return (
-                  <button key={ev.id} onClick={() => setDetailEvent(ev)}
-                    style={{ display: 'flex', gap: 10, alignItems: 'flex-start', background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', padding: 0, width: '100%' }}>
-                    {starts && (
-                      <div style={{ width: 36, flexShrink: 0, background: 'var(--accent-soft)', borderRadius: 'var(--r-sm)', textAlign: 'center', padding: '4px 2px' }}>
-                        <div style={{ fontSize: 9, fontWeight: 700, color: 'var(--accent)', textTransform: 'uppercase' }}>
-                          {['вс','пн','вт','ср','чт','пт','сб'][starts.getDay()]}
+        {/* Ближайшие события + дни рождения */}
+        {(() => {
+          type CombinedItem = { key: string; sortMs: number } & (
+            | { type: 'event'; ev: Event }
+            | { type: 'birthday'; bd: Birthday }
+          );
+          const now = Date.now();
+          const combined: CombinedItem[] = [
+            ...(data.events || []).map(ev => ({
+              key: `ev-${ev.id}`, type: 'event' as const, ev,
+              sortMs: ev.starts_at ? new Date(ev.starts_at).getTime() : now,
+            })),
+            ...(data.birthdays || []).map(bd => ({
+              key: `bd-${bd.id}`, type: 'birthday' as const, bd,
+              sortMs: now + bd.date_in_days * 86400000,
+            })),
+          ].sort((a, b) => a.sortMs - b.sortMs).slice(0, 5);
+
+          return (
+            <WidgetCard title="Ближайшие события" color="var(--accent)" action={canEvent ? plusBtn : undefined}>
+              {combined.length === 0 ? (
+                <div style={{ fontSize: 13, color: 'var(--text-2)' }}>Событий нет</div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {combined.map(item => {
+                    if (item.type === 'event') {
+                      const ev = item.ev;
+                      const starts = ev.starts_at ? new Date(ev.starts_at) : null;
+                      return (
+                        <button key={item.key} onClick={() => setDetailEvent(ev)}
+                          style={{ display: 'flex', gap: 10, alignItems: 'flex-start', background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', padding: 0, width: '100%' }}>
+                          {starts && (
+                            <div style={{ width: 36, flexShrink: 0, background: 'var(--accent-soft)', borderRadius: 'var(--r-sm)', textAlign: 'center', padding: '4px 2px' }}>
+                              <div style={{ fontSize: 9, fontWeight: 700, color: 'var(--accent)', textTransform: 'uppercase' }}>
+                                {['вс','пн','вт','ср','чт','пт','сб'][starts.getDay()]}
+                              </div>
+                              <div style={{ fontSize: 16, fontWeight: 800, color: 'var(--text)', lineHeight: 1 }}>{starts.getDate()}</div>
+                            </div>
+                          )}
+                          <div>
+                            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{ev.title}</div>
+                            <div style={{ fontSize: 12, color: 'var(--text-2)' }}>{fmtEventTime(ev.starts_at, ev.ends_at)}</div>
+                            {ev.place && <div style={{ fontSize: 11, color: 'var(--text-3)' }}>{ev.place}</div>}
+                          </div>
+                        </button>
+                      );
+                    } else {
+                      const bd = item.bd;
+                      const label = bd.date_in_days === 0 ? 'сегодня' : bd.date_in_days === 1 ? 'завтра' : `через ${bd.date_in_days} дн.`;
+                      return (
+                        <div key={item.key} style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                          <div style={{ width: 36, flexShrink: 0, background: 'var(--primary-soft)', borderRadius: 'var(--r-sm)', textAlign: 'center', padding: '4px 2px' }}>
+                            <div style={{ fontSize: 16, lineHeight: 1.4 }}>🎂</div>
+                          </div>
+                          <div>
+                            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{bd.name}</div>
+                            <div style={{ fontSize: 12, color: 'var(--text-2)' }}>{label}</div>
+                          </div>
                         </div>
-                        <div style={{ fontSize: 16, fontWeight: 800, color: 'var(--text)', lineHeight: 1 }}>{starts.getDate()}</div>
-                      </div>
-                    )}
-                    <div>
-                      <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{ev.title}</div>
-                      <div style={{ fontSize: 12, color: 'var(--text-2)' }}>{fmtEventTime(ev.starts_at, ev.ends_at)}</div>
-                      {ev.place && <div style={{ fontSize: 11, color: 'var(--text-3)' }}>{ev.place}</div>}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </WidgetCard>
+                      );
+                    }
+                  })}
+                </div>
+              )}
+            </WidgetCard>
+          );
+        })()}
 
         {/* Бизнес-процессы */}
         {data.bp !== null && canBp && (
           <WidgetCard title="Бизнес-процессы" color="var(--warning)">
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <a href="/kviz/crm/bp" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: 'var(--text)', textDecoration: 'none', padding: '3px 0' }}>
+              <button onClick={() => window.parent?.postMessage({ type: 'sw-tab', tab: 'bp' }, '*')}
+                style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: 'var(--text)', background: 'none', border: 'none', cursor: 'pointer', padding: '3px 0', fontFamily: 'inherit', width: '100%', textAlign: 'left' }}>
                 <span>Ждут реакции</span>
                 <span style={{ fontWeight: 700, color: data.bp.waiting > 0 ? 'var(--warning)' : 'var(--text-2)' }}>{data.bp.waiting}</span>
-              </a>
-              <a href="/kviz/crm/bp" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: 'var(--text)', textDecoration: 'none', padding: '3px 0' }}>
+              </button>
+              <button onClick={() => window.parent?.postMessage({ type: 'sw-tab', tab: 'bp' }, '*')}
+                style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: 'var(--text)', background: 'none', border: 'none', cursor: 'pointer', padding: '3px 0', fontFamily: 'inherit', width: '100%', textAlign: 'left' }}>
                 <span>Мои процессы</span>
                 <span style={{ fontWeight: 700, color: 'var(--text-2)' }}>{data.bp.mine}</span>
-              </a>
+              </button>
             </div>
           </WidgetCard>
         )}

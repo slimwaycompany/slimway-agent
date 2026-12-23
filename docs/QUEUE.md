@@ -16,6 +16,7 @@
 
 | № | Модуль | Задача | ТЗ | Статус |
 |---|--------|--------|----|--------|
+| 186 | feed, infra, logins, vazhnoe, crm-schedule | Лента по макету: левая колонка, студия сегодня, фильтры, важное, фото авторов, открытие карточек; защита данных профиля | `docs/tasks/186-feed.md` | 🔧 в работе — commit 2 (части 1-6) готов; commit 3 (части 7-9) ещё не сделан |
 | 178 | tv, zamery | ТВ: своя ссылка ТВ у каждого филиала, чередование студия/сеть каждые rotate_sec сек, branch_id в studio_results | `docs/tasks/178-tv-branch-network-rotation.md` | ✅ готово (см. Журнал) — ждёт SQL-178 |
 | 184 | bp, feed | Правка карточки по этапам и правам: bpCardRights, BP_STAGE_EDITABLE, z-fix, CashCounter, is_deleted, branch_id из смены | `docs/tasks/184-bp-edit-by-stage.md` | ✅ готово (см. Журнал) — ждёт SQL-184 |
 | 183 | vazhnoe, crm-kassa, bp, infra | Сводка: касса и смены по филиалам, погода; звуки: события, громкость, мелодии, запреты по отделам | `docs/tasks/183-summary-branches-sounds.md` | ✅ готово (2b392cf) |

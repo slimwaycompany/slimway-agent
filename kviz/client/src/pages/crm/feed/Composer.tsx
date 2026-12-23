@@ -1,8 +1,10 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useContext } from 'react';
 import { toast } from '../../../lib/toast';
 import { compressImage } from '../../../lib/compressImage';
 import { Tip } from '../../../components/Tip';
 import { EventForm } from './EventModal';
+import { Avatar } from '../../../components/ui/Avatar';
+import { PermContext } from '../../../lib/permContext';
 
 type StaffUser = { id: string; display_name: string };
 type OrgUnit   = { id: string; name: string };
@@ -109,9 +111,11 @@ interface Props {
   onCreated: () => void;
   isMod: boolean;
   canEvent: boolean;
+  canBp?: boolean;
 }
 
-export function Composer({ onCreated, isMod, canEvent }: Props) {
+export function Composer({ onCreated, isMod, canEvent, canBp = false }: Props) {
+  const { display_name } = useContext(PermContext);
   const [tab, setTab] = useState<ComposerTab>('post');
   const [expanded, setExpanded] = useState(false);
   const [sending, setSending] = useState(false);
@@ -177,6 +181,7 @@ export function Composer({ onCreated, isMod, canEvent }: Props) {
   }
 
   const uploadFiles = async (fileList: FileList) => {
+    if (!expanded) { setExpanded(true); setTab('post'); }
     setUploading(true);
     for (const f of Array.from(fileList)) {
       const compressed = await compressImage(f, 'photo');
@@ -257,19 +262,59 @@ export function Composer({ onCreated, isMod, canEvent }: Props) {
     opacity: disabled ? 0.5 : 1,
   });
 
+  const collapsedBtnStyle: React.CSSProperties = {
+    padding: '5px 12px', borderRadius: 'var(--r-sm)', border: '1px solid var(--border)',
+    background: 'var(--bg)', color: 'var(--text-2)', cursor: 'pointer', fontSize: 12, fontFamily: 'inherit',
+  };
+
+  // File input always rendered (used both in collapsed Файл button and expanded 📎 button)
+  const fileInput = <input ref={fileRef} type="file" multiple style={{ display: 'none' }} onChange={e => e.target.files && uploadFiles(e.target.files)} />;
+
   if (!expanded) {
     return (
-      <div onClick={() => { setExpanded(true); setTab('post'); }}
-        style={{ background: 'var(--surface)', borderRadius: 'var(--r-lg)', padding: '14px 16px', marginBottom: 12,
-          border: '1px solid var(--border)', boxShadow: 'var(--sh-1)', cursor: 'text', display: 'flex', alignItems: 'center', gap: 10 }}>
-        {/* Tabs preview (collapsed) */}
-        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-          <span style={tabStyle(false)}>Сообщение</span>
-          <span style={tabStyle(false, true)}>Задача</span>
-          {canEvent && <span style={tabStyle(false)}>Событие</span>}
-          <span style={tabStyle(false)}>Опрос</span>
+      <div style={{ background: 'var(--surface)', borderRadius: 'var(--r-lg)', padding: '12px 14px', marginBottom: 12,
+        border: '1px solid var(--border)', boxShadow: 'var(--sh-1)' }}>
+        {fileInput}
+        {/* Row 1: avatar + placeholder */}
+        <div onClick={() => { setExpanded(true); setTab('post'); }}
+          style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'text', marginBottom: 10 }}>
+          <Avatar name={display_name || ''} size={36} />
+          <div style={{ flex: 1, fontSize: 14, color: 'var(--text-2)' }}>Написать сообщение…</div>
         </div>
-        <div style={{ flex: 1, fontSize: 14, color: 'var(--text-2)' }}>Написать сообщение…</div>
+        {/* Row 2: action buttons */}
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <button onClick={() => { setExpanded(true); setTab('post'); }} style={collapsedBtnStyle}>Сообщение</button>
+          <button onClick={() => fileRef.current?.click()} style={collapsedBtnStyle}>Файл</button>
+          {canEvent && (
+            <button onClick={() => { setExpanded(true); handleTabClick('event'); }} style={collapsedBtnStyle}>Событие</button>
+          )}
+          <button onClick={() => { setExpanded(true); handleTabClick('poll'); }} style={collapsedBtnStyle}>Опрос</button>
+          <Tip id="feed.composer.task">
+            <button disabled style={{ ...collapsedBtnStyle, opacity: 0.5, cursor: 'default' }}>Задача</button>
+          </Tip>
+          {canBp && (
+            <button onClick={() => window.parent?.postMessage({ type: 'sw-tab', tab: 'bp' }, '*')} style={collapsedBtnStyle}>Процесс</button>
+          )}
+          {/* Ещё ▾ */}
+          <div ref={moreRef} style={{ position: 'relative' }}>
+            <button style={collapsedBtnStyle} onClick={() => setMoreOpen(o => !o)}>Ещё ▾</button>
+            {moreOpen && (
+              <div style={{ position: 'absolute', top: '100%', left: 0, zIndex: 100, background: 'var(--surface)', border: '1px solid var(--border)',
+                borderRadius: 'var(--r-md)', padding: 4, minWidth: 180, boxShadow: 'var(--sh-2)', marginTop: 4 }}>
+                <button type="button" onClick={() => { setExpanded(true); handleTabClick('thanks'); setMoreOpen(false); }}
+                  style={{ display: 'block', width: '100%', padding: '8px 12px', background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', fontSize: 13, color: 'var(--text)', fontFamily: 'inherit', borderRadius: 'var(--r-sm)' }}>
+                  🙏 Спасибо коллеге
+                </button>
+                {isMod && (
+                  <button type="button" onClick={() => { setExpanded(true); handleTabClick('important'); setIsImportant(true); setMoreOpen(false); }}
+                    style={{ display: 'block', width: '100%', padding: '8px 12px', background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', fontSize: 13, color: 'var(--text)', fontFamily: 'inherit', borderRadius: 'var(--r-sm)' }}>
+                    ❗ Важное сообщение
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
       </div>
     );
   }
@@ -277,6 +322,7 @@ export function Composer({ onCreated, isMod, canEvent }: Props) {
   return (
     <div style={{ background: 'var(--surface)', borderRadius: 'var(--r-lg)', padding: '14px 16px', marginBottom: 12,
       border: '1px solid var(--border)', boxShadow: 'var(--sh-1)' }}>
+      {fileInput}
       {/* Tabs */}
       <div style={{ display: 'flex', gap: 6, marginBottom: 12, flexWrap: 'wrap', alignItems: 'center' }}>
         <button type="button" style={tabStyle(tab === 'post')} onClick={() => setTab('post')}>Сообщение</button>
@@ -313,7 +359,7 @@ export function Composer({ onCreated, isMod, canEvent }: Props) {
         <>
           <textarea value={text} onChange={e => setText(e.target.value)}
             placeholder="Что хотите сообщить коллегам?"
-            rows={3} autoFocus
+            rows={3}
             style={{ width: '100%', padding: '10px 12px', borderRadius: 'var(--r-sm)', border: '1px solid var(--border)',
               background: 'var(--input-bg)', color: 'var(--text)', fontSize: 14, fontFamily: 'inherit', resize: 'vertical', boxSizing: 'border-box' }} />
           {tab === 'important' && (
@@ -392,7 +438,6 @@ export function Composer({ onCreated, isMod, canEvent }: Props) {
               style={{ padding: '6px 12px', background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 'var(--r-sm)', cursor: 'pointer', fontSize: 13, color: 'var(--text)', fontFamily: 'inherit' }}>
               {uploading ? '…' : '📎'}
             </button>
-            <input ref={fileRef} type="file" multiple style={{ display: 'none' }} onChange={e => e.target.files && uploadFiles(e.target.files)} />
           </div>
           {links.map((l, i) => (
             <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--primary)', marginTop: 4 }}>

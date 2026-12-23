@@ -1,9 +1,9 @@
 import { useState, useEffect, useRef, useContext } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { PermContext } from '../../../lib/permContext';
 import { toast } from '../../../lib/toast';
 import { showConfirm } from '../../../lib/confirm';
 import { Tip } from '../../../components/Tip';
+import { Avatar } from '../../../components/ui/Avatar';
 
 const EMOJIS = ['👍', '❤️', '🎉', '😂', '🔥'] as const;
 
@@ -69,6 +69,7 @@ export type FeedPost = {
   id: string;
   author_id: string | null;
   author_name: string | null;
+  author_photo_url?: string | null;
   kind: string;
   text: string;
   links: { url: string; title: string }[];
@@ -88,7 +89,7 @@ export type FeedPost = {
   view_count: number;
 };
 
-type Comment = { id: string; user_id: string; user_name: string; text: string; created_at: string };
+type Comment = { id: string; user_id: string; user_name: string; user_photo_url?: string | null; text: string; created_at: string };
 
 function CommentSection({ postId, canEdit, myName }: { postId: string; canEdit: boolean; myName: string }) {
   const [comments, setComments] = useState<Comment[]>([]);
@@ -132,9 +133,7 @@ function CommentSection({ postId, canEdit, myName }: { postId: string; canEdit: 
     <div style={{ marginTop: 8 }}>
       {comments.map(c => (
         <div key={c.id} style={{ display: 'flex', gap: 8, padding: '5px 0', borderTop: '1px solid var(--border)' }}>
-          <div style={{ width: 28, height: 28, borderRadius: '50%', background: avatarColor(c.user_id), display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: '#fff', fontWeight: 700, flexShrink: 0 }}>
-            {initials(c.user_name)}
-          </div>
+          <Avatar photoUrl={c.user_photo_url ?? null} name={c.user_name || '?'} size={28} />
           <div style={{ flex: 1, fontSize: 13, color: 'var(--text)' }}>
             <span style={{ fontWeight: 600, color: 'var(--primary)' }}>{c.user_name}</span>
             {' '}<span style={{ color: 'var(--text-2)', fontSize: 11 }}>{fmtDate(c.created_at)}</span>
@@ -208,7 +207,6 @@ export function PostCard({ post, canEdit, isMod, myName, myId, onReact, onRead, 
   onMuteToggle: (id: string, muted: boolean) => void;
   onScrolledIntoView: (id: string) => void;
 }) {
-  const navigate = useNavigate();
   const [showComments, setShowComments] = useState(false);
   const [pendingVotes, setPendingVotes] = useState<number[]>([]);
   const [voting, setVoting] = useState(false);
@@ -303,9 +301,9 @@ export function PostCard({ post, canEdit, isMod, myName, myId, onReact, onRead, 
       {/* Header */}
       <div style={{ display: 'flex', gap: 10, marginBottom: 10 }}>
         {/* Avatar */}
-        <div style={{ width: 40, height: 40, borderRadius: '50%', background: avatarColor(post.author_id), display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, color: '#fff', fontWeight: 700, flexShrink: 0, marginTop: 2, cursor: post.author_id ? 'pointer' : undefined }}
-          onClick={() => post.author_id && navigate(`/crm/profile/${post.author_id}`)}>
-          {initials(post.author_name)}
+        <div style={{ marginTop: 2, flexShrink: 0 }}>
+          <Avatar photoUrl={post.author_photo_url ?? null} name={post.author_name || '?'} size={40}
+            onClick={() => post.author_id && window.parent?.postMessage({ type: 'open-profile', id: post.author_id }, window.location.origin)} />
         </div>
         {/* Meta */}
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -313,7 +311,7 @@ export function PostCard({ post, canEdit, isMod, myName, myId, onReact, onRead, 
             {post.is_pinned && <span style={{ fontSize: 13, color: 'var(--primary)' }}>📌</span>}
             {isAuto && <span style={{ fontSize: 11, background: 'var(--primary-soft)', color: 'var(--primary)', borderRadius: 'var(--r-sm)', padding: '1px 7px', fontWeight: 600 }}>{KIND_LABEL[post.kind] || post.kind}</span>}
             <span style={{ fontWeight: 700, fontSize: 14, color: 'var(--primary)', cursor: post.author_id ? 'pointer' : undefined }}
-              onClick={() => post.author_id && navigate(`/crm/profile/${post.author_id}`)}>{post.author_name || 'Система'}</span>
+              onClick={() => post.author_id && window.parent?.postMessage({ type: 'open-profile', id: post.author_id }, window.location.origin)}>{post.author_name || 'Система'}</span>
             {post.audience_label && (
               <>
                 <span style={{ color: 'var(--text-3)', fontSize: 13 }}>›</span>

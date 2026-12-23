@@ -79,130 +79,149 @@ export function mountFeedRoutes(app: Application): void {
     const userId = session.id;
     const isMod = can(session, 'feed.moderate', 'edit');
     const limit = Math.min(Number(req.query.limit) || 20, 50);
-    const offset = Number(req.query.offset) || 0;
-    const before = String(req.query.before || '');
-    const q_search = String(req.query.q || '').trim();
-    const q_author = String(req.query.author || '').trim();
-    const q_kind   = String(req.query.kind || '').trim();
+    const before    = String(req.query.before    || '');
+    const before_id = String(req.query.before_id || '');
+    const section   = String(req.query.section   || '');
+    const q_search    = String(req.query.q || '').trim();
+    const q_author    = String(req.query.author || '').trim();
+    const q_kind      = String(req.query.kind || '').trim();
     const q_important = req.query.important === '1';
     const q_mine      = req.query.mine === '1';
     const q_pinned    = req.query.pinned === '1';
+    const q_me        = req.query.me === '1';  // addressed to me personally (not all)
 
-    // Get user's org unit memberships for audience filtering
-    const { data: myUnits } = await supabase
-      .from('app_org_unit_members').select('unit_id').eq('user_id', userId);
+    const hasFilter = q_search || q_author || q_kind || q_important || q_mine || q_pinned || q_me;
+
+    const { data: myUnits } = await supabase.from('app_org_unit_members').select('unit_id').eq('user_id', userId);
     const myUnitIds = (myUnits || []).map((u: Row) => u.unit_id as string);
+    const audienceParts = [`audience_kind.eq.all`, `author_id.eq.${userId}`, `audience_user_ids.cs.{${userId}}`];
+    if (myUnitIds.length) audienceParts.push(`audience_unit_ids.ov.{${myUnitIds.join(',')}}`);
 
-    let q = supabase
-      .from('staff_feed_posts')
-      .select('id, author_id, author_name, kind, text, links, files, thanks_to, poll, is_important, is_pinned, auto_key, created_at, edited_at, audience_kind, audience_unit_ids, audience_user_ids, view_count')
-      .is('deleted_at', null)
-      .order('is_pinned', { ascending: false })
-      .order('created_at', { ascending: false })
-      .limit(limit);
-
-    if (offset) q = q.range(offset, offset + limit - 1);
-    if (before) q = q.lt('created_at', before);
-    if (q_search) q = q.or(`text.ilike.%${q_search.replace(/%/g,'\\%').replace(/_/g,'\\_')}%,author_name.ilike.%${q_search.replace(/%/g,'\\%').replace(/_/g,'\\_')}%`);
-    if (q_author) q = q.eq('author_id', q_author);
-    if (q_kind) q = q.eq('kind', q_kind);
-    if (q_important) q = q.eq('is_important', true);
-    if (q_mine) q = q.eq('author_id', userId);
-    if (q_pinned) q = q.eq('is_pinned', true);
-
-    // Audience filter: moderators see all; others see based on audience
-    if (!isMod) {
-      const parts = [`audience_kind.eq.all`, `author_id.eq.${userId}`, `audience_user_ids.cs.{${userId}}`];
-      if (myUnitIds.length) parts.push(`audience_unit_ids.ov.{${myUnitIds.join(',')}}`);
-      q = q.or(parts.join(','));
+    // For section mode: pre-fetch user's read post IDs to separate top/list
+    let readSet = new Set<string>();
+    if ((section === 'top' || section === 'list') && !hasFilter) {
+      const { data: rr } = await supabase.from('staff_feed_reads').select('post_id').eq('user_id', userId);
+      readSet = new Set((rr || []).map((r: Row) => r.post_id as string));
     }
 
-    const { data: posts, error } = await q;
+    const SEL = 'id, author_id, author_name, kind, text, links, files, thanks_to, poll, is_important, is_pinned, auto_key, created_at, edited_at, audience_kind, audience_unit_ids, audience_user_ids, view_count';
+    let q = supabase.from('staff_feed_posts').select(SEL).is('deleted_at', null);
+
+    if (section === 'top' && !hasFilter) {
+      // section=top: pinned + all important (filter unread in memory below)
+      q = q.or('is_pinned.eq.true,is_important.eq.true')
+           .order('is_pinned', { ascending: false })
+           .order('created_at', { ascending: false })
+           .limit(50);
+      if (!isMod) q = q.or(audienceParts.join(','));
+    } else {
+      if (section === 'list' && !hasFilter) {
+        q = q.eq('is_pinned', false)
+             .order('created_at', { ascending: false }).order('id', { ascending: false })
+             .limit(limit + 20); // extra to filter out unread-important in memory
+      } else {
+        if (!section) q = q.order('is_pinned', { ascending: false }); // legacy: pinned first
+        q = q.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(limit);
+      }
+      // Compound cursor: (created_at, id)
+      if (before && before_id) {
+        q = q.or(`created_at.lt.${before},and(created_at.eq.${before},id.lt.${before_id})`);
+      } else if (before) {
+        q = q.lt('created_at', before);
+      }
+      if (q_search) { const s = q_search.replace(/%/g,'\\%').replace(/_/g,'\\_'); q = q.or(`text.ilike.%${s}%,author_name.ilike.%${s}%`); }
+      if (q_author)    q = q.eq('author_id', q_author);
+      if (q_kind)      q = q.eq('kind', q_kind);
+      if (q_important) q = q.eq('is_important', true);
+      if (q_mine)      q = q.eq('author_id', userId);
+      if (q_pinned)    q = q.eq('is_pinned', true);
+      if (q_me) {
+        const mp = [`audience_user_ids.cs.{${userId}}`, `thanks_to.eq.${userId}`];
+        if (myUnitIds.length) mp.push(`audience_unit_ids.ov.{${myUnitIds.join(',')}}`);
+        q = q.or(mp.join(','));
+      }
+      if (!isMod) q = q.or(audienceParts.join(','));
+    }
+
+    const { data: rawPosts, error } = await q;
     if (error) { console.error('feed/posts', error); res.status(500).json({ error: error.message }); return; }
 
-    const ids = (posts || []).map((p: Row) => p.id as string);
+    // Memory filtering for section mode
+    let postRows: Row[];
+    if (section === 'top' && !hasFilter) {
+      postRows = (rawPosts || []).filter((p: Row) => p.is_pinned || !readSet.has(p.id as string));
+    } else if (section === 'list' && !hasFilter) {
+      postRows = (rawPosts || []).filter((p: Row) => !(p.is_important && !readSet.has(p.id as string))).slice(0, limit);
+    } else {
+      postRows = rawPosts || [];
+    }
+
+    const ids = postRows.map((p: Row) => p.id as string);
     if (!ids.length) { res.json([]); return; }
 
-    // Reactions counts
-    const { data: reactions } = await supabase
-      .from('staff_feed_reactions').select('post_id, emoji, user_id').in('post_id', ids);
+    const [
+      { data: reactions },
+      { data: commentCounts },
+      { data: reads },
+      { data: myVotes },
+      { data: allVotes },
+      { data: mutes },
+    ] = await Promise.all([
+      supabase.from('staff_feed_reactions').select('post_id, emoji, user_id').in('post_id', ids),
+      supabase.from('staff_feed_comments').select('post_id').in('post_id', ids).is('deleted_at', null),
+      supabase.from('staff_feed_reads').select('post_id').in('post_id', ids).eq('user_id', userId),
+      supabase.from('staff_feed_poll_votes').select('post_id, option_idx').in('post_id', ids).eq('user_id', userId),
+      supabase.from('staff_feed_poll_votes').select('post_id, option_idx, user_id').in('post_id', ids),
+      supabase.from('staff_feed_mutes').select('post_id').in('post_id', ids).eq('user_id', userId),
+    ]);
 
-    // Comment counts
-    const { data: commentCounts } = await supabase
-      .from('staff_feed_comments').select('post_id').in('post_id', ids).is('deleted_at', null);
-
-    // Read status for important posts
-    const { data: reads } = await supabase
-      .from('staff_feed_reads').select('post_id').in('post_id', ids).eq('user_id', userId);
-
-    // Poll votes for current user
-    const { data: myVotes } = await supabase
-      .from('staff_feed_poll_votes').select('post_id, option_idx').in('post_id', ids).eq('user_id', userId);
-
-    // Poll vote totals
-    const { data: allVotes } = await supabase
-      .from('staff_feed_poll_votes').select('post_id, option_idx, user_id').in('post_id', ids);
-
-    // Muted posts for this user
-    const { data: mutes } = await supabase
-      .from('staff_feed_mutes').select('post_id').in('post_id', ids).eq('user_id', userId);
-
-    // Unit names for audience labels
     const allUnitIds: string[] = [];
-    for (const p of (posts || []) as Row[]) {
-      const uids = (p.audience_unit_ids as string[]) || [];
-      allUnitIds.push(...uids);
-    }
+    for (const p of postRows) { const uids = (p.audience_unit_ids as string[]) || []; allUnitIds.push(...uids); }
     const unitNames = new Map<string, string>();
     if (allUnitIds.length) {
-      const { data: units } = await supabase.from('app_org_units').select('id, name').in('id', allUnitIds);
+      const { data: units } = await supabase.from('app_org_units').select('id, name').in('id', [...new Set(allUnitIds)]);
       for (const u of (units || []) as Row[]) unitNames.set(u.id as string, u.name as string);
+    }
+
+    // Batch author photos
+    const authorIds = [...new Set(postRows.map((p: Row) => p.author_id as string).filter(Boolean))];
+    const photoMap = new Map<string, string | null>();
+    if (authorIds.length) {
+      const { data: aRows } = await supabase.from('app_users').select('id, photo_path').in('id', authorIds);
+      if (aRows?.length) {
+        try {
+          const { getPhotoUrl } = await import('./profile') as typeof import('./profile');
+          await Promise.all((aRows as Row[]).map(async u => {
+            photoMap.set(u.id as string, u.photo_path ? await getPhotoUrl(u.photo_path as string) : null);
+          }));
+        } catch { /* non-fatal */ }
+      }
     }
 
     const reactionMap: Record<string, Record<string, { count: number; me: boolean }>> = {};
     for (const r of (reactions || []) as Row[]) {
-      const pid = r.post_id as string;
-      const emoji = r.emoji as string;
+      const pid = r.post_id as string; const emoji = r.emoji as string;
       if (!reactionMap[pid]) reactionMap[pid] = {};
       if (!reactionMap[pid][emoji]) reactionMap[pid][emoji] = { count: 0, me: false };
       reactionMap[pid][emoji].count++;
       if (r.user_id === userId) reactionMap[pid][emoji].me = true;
     }
-
     const commentMap: Record<string, number> = {};
-    for (const c of (commentCounts || []) as Row[]) {
-      const pid = c.post_id as string;
-      commentMap[pid] = (commentMap[pid] || 0) + 1;
-    }
-
-    const readSet = new Set((reads || []).map((r: Row) => r.post_id as string));
+    for (const c of (commentCounts || []) as Row[]) { const pid = c.post_id as string; commentMap[pid] = (commentMap[pid] || 0) + 1; }
+    const readSetPage = new Set((reads || []).map((r: Row) => r.post_id as string));
     const muteSet = new Set((mutes || []).map((r: Row) => r.post_id as string));
-
     const myVoteMap: Record<string, number[]> = {};
-    for (const v of (myVotes || []) as Row[]) {
-      const pid = v.post_id as string;
-      if (!myVoteMap[pid]) myVoteMap[pid] = [];
-      myVoteMap[pid].push(v.option_idx as number);
-    }
-
+    for (const v of (myVotes || []) as Row[]) { const pid = v.post_id as string; if (!myVoteMap[pid]) myVoteMap[pid] = []; myVoteMap[pid].push(v.option_idx as number); }
     const pollTotalMap: Record<string, Record<number, number>> = {};
-    for (const v of (allVotes || []) as Row[]) {
-      const pid = v.post_id as string;
-      const idx = v.option_idx as number;
-      if (!pollTotalMap[pid]) pollTotalMap[pid] = {};
-      pollTotalMap[pid][idx] = (pollTotalMap[pid][idx] || 0) + 1;
-    }
+    for (const v of (allVotes || []) as Row[]) { const pid = v.post_id as string; const idx = v.option_idx as number; if (!pollTotalMap[pid]) pollTotalMap[pid] = {}; pollTotalMap[pid][idx] = (pollTotalMap[pid][idx] || 0) + 1; }
 
-    // my_reaction: first emoji where me=true
     function myReaction(pid: string): string | null {
       const rm = reactionMap[pid] || {};
-      for (const [emoji, info] of Object.entries(rm)) {
-        if (info.me) return emoji;
-      }
+      for (const [emoji, info] of Object.entries(rm)) { if (info.me) return emoji; }
       return null;
     }
 
-    const enriched = (posts || []).map((p: Row) => {
+    const enriched = postRows.map((p: Row) => {
       const pid = p.id as string;
       const poll = p.poll as Row | null;
       let pollResult = null;
@@ -213,13 +232,8 @@ export function mountFeedRoutes(app: Application): void {
         const total = Object.values(totals).reduce((a: number, b) => a + (b as number), 0);
         pollResult = {
           ...poll,
-          voted: myIdxs.length > 0,
-          my_votes: myIdxs,
-          options: opts.map((o: string, i: number) => ({
-            text: o,
-            count: totals[i] || 0,
-            pct: total > 0 ? Math.round(((totals[i] || 0) / total) * 100) : 0,
-          })),
+          voted: myIdxs.length > 0, my_votes: myIdxs,
+          options: opts.map((o: string, i: number) => ({ text: o, count: totals[i] || 0, pct: total > 0 ? Math.round(((totals[i] || 0) / total) * 100) : 0 })),
           total_votes: total,
         };
       }
@@ -227,11 +241,12 @@ export function mountFeedRoutes(app: Application): void {
         ...p,
         reactions: reactionMap[pid] || {},
         comments_count: commentMap[pid] || 0,
-        read_by_me: readSet.has(pid),
+        read_by_me: readSetPage.has(pid),
         muted: muteSet.has(pid),
         my_reaction: myReaction(pid),
         audience_label: audienceLabel(p, unitNames),
         poll: pollResult,
+        author_photo_url: photoMap.get(p.author_id as string) ?? null,
       };
     });
 
@@ -488,7 +503,20 @@ export function mountFeedRoutes(app: Application): void {
       .is('deleted_at', null)
       .order('created_at', { ascending: true });
     if (error) { res.status(500).json({ error: error.message }); return; }
-    res.json(data || []);
+
+    const rows = (data || []) as Row[];
+    const uids = [...new Set(rows.map(c => c.user_id as string).filter(Boolean))];
+    const photoMap = new Map<string, string | null>();
+    if (uids.length) {
+      const { data: uRows } = await supabase.from('app_users').select('id, photo_path').in('id', uids);
+      if (uRows?.length) {
+        const { getPhotoUrl } = await import('./profile') as typeof import('./profile');
+        await Promise.all((uRows as Row[]).map(async u => {
+          photoMap.set(u.id as string, u.photo_path ? await getPhotoUrl(u.photo_path as string) : null);
+        }));
+      }
+    }
+    res.json(rows.map(c => ({ ...c, user_photo_url: photoMap.get(c.user_id as string) ?? null })));
   });
 
   app.post('/kviz/api/feed/posts/:id/comments', async (req, res) => {
@@ -918,29 +946,72 @@ export function mountFeedRoutes(app: Application): void {
       || (session as unknown as Record<string, unknown>).branch_id as string | null
       || '00000000-0000-0000-0000-000000000001';
 
+    const isMod = can(session, 'feed.moderate', 'edit');
+    const userId = session.id;
+    let myUnitIds: string[] = [];
+    if (!isMod) {
+      const { data: unitRows } = await supabase.from('app_org_unit_members').select('unit_id').eq('user_id', userId);
+      myUnitIds = (unitRows || []).map((r: Row) => r.unit_id as string);
+    }
+
     // On shift
-    let onShift: { working: number; finished: number; people: { id: string; name: string }[] } = { working: 0, finished: 0, people: [] };
+    let onShift: { working: number; finished: number; people: { id: string; name: string; photo_url: string | null }[] } = { working: 0, finished: 0, people: [] };
     try {
       const { data: shifts } = await supabase.from('staff_shifts')
         .select('id, user_id, user_name, status, started_at')
         .or(`branch_id.eq.${activeBranchId},branch_id.is.null`)
         .gte('started_at', todayStart);
-      const working: { id: string; name: string }[] = [];
+      const working: { id: string; name: string; photo_url: string | null }[] = [];
       let finished = 0;
       for (const s of (shifts || []) as Row[]) {
-        if ((s as Row).status === 'open') working.push({ id: (s as Row).user_id as string, name: (s as Row).user_name as string });
+        if ((s as Row).status === 'open') working.push({ id: (s as Row).user_id as string, name: (s as Row).user_name as string, photo_url: null });
         else finished++;
+      }
+      if (working.length) {
+        const { data: sU } = await supabase.from('app_users').select('id, photo_path').in('id', working.map(p => p.id));
+        if (sU) {
+          const { getPhotoUrl } = await import('./profile') as typeof import('./profile');
+          const pmap = new Map<string, string | null>();
+          await Promise.all((sU as Row[]).map(async u => { pmap.set(u.id as string, u.photo_path ? await getPhotoUrl(u.photo_path as string) : null); }));
+          working.forEach(p => { p.photo_url = pmap.get(p.id) ?? null; });
+        }
       }
       onShift = { working: working.length, finished, people: working };
     } catch {}
 
-    // Upcoming events (next 5 not deleted, starts_at >= today)
+    // Upcoming events (next 7 not deleted, starts_at >= today, 7-day window)
+    const sevenDaysEnd = new Date(Date.now() + 7 * 86400000).toISOString();
     const { data: events } = await supabase.from('staff_events')
       .select('id, title, starts_at, ends_at, place')
       .eq('is_deleted', false)
       .gte('starts_at', todayStart)
+      .lte('starts_at', sevenDaysEnd)
       .order('starts_at', { ascending: true })
-      .limit(5);
+      .limit(7);
+
+    // Birthdays next 7 days
+    const bdNow = almatyNow();
+    const bdYear = bdNow.getUTCFullYear(), bdMon = bdNow.getUTCMonth() + 1, bdD = bdNow.getUTCDate();
+    const todayMs = Date.UTC(bdYear, bdMon - 1, bdD);
+    const isLeapYear = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+    const { data: bdRows } = await supabase.from('app_users').select('id, display_name, birth_date').eq('is_active', true).is('fired_at', null).not('birth_date', 'is', null);
+    const widgetBirthdays: { id: string; name: string; date_in_days: number }[] = [];
+    for (const u of (bdRows || []) as Row[]) {
+      const bd = u.birth_date as string;
+      if (!bd || bd.length < 10) continue;
+      const bm = Number(bd.slice(5, 7)), bda = Number(bd.slice(8, 10));
+      const effD = (bm === 2 && bda === 29 && !isLeapYear(bdYear)) ? 28 : bda;
+      let ms = Date.UTC(bdYear, bm - 1, effD);
+      let diff = Math.round((ms - todayMs) / 86400000);
+      if (diff < 0) {
+        const ny = bdYear + 1;
+        const effD2 = (bm === 2 && bda === 29 && !isLeapYear(ny)) ? 28 : bda;
+        ms = Date.UTC(ny, bm - 1, effD2);
+        diff = Math.round((ms - todayMs) / 86400000);
+      }
+      if (diff >= 0 && diff <= 7) widgetBirthdays.push({ id: u.id as string, name: (u.display_name as string) || '', date_in_days: diff });
+    }
+    widgetBirthdays.sort((a, b) => a.date_in_days - b.date_in_days);
 
     // BP: waiting (I'm approver) + mine (open cards I created)
     let bp: { waiting: number; mine: number } | null = null;
@@ -975,13 +1046,18 @@ export function mountFeedRoutes(app: Application): void {
       } catch {}
     }
 
-    // Popular: top 3 posts over 7 days with score = reactions + comments + view_count
+    // Popular: top 3 posts over 7 days with score = reactions + comments + view_count, audience-filtered
     const sevenDaysAgo = new Date(Date.now() - 7 * 86400000).toISOString();
-    const { data: popularPosts } = await supabase.from('staff_feed_posts')
+    let popularQ = supabase.from('staff_feed_posts')
       .select('id, author_name, text, is_important')
       .is('deleted_at', null)
       .gte('created_at', sevenDaysAgo)
       .limit(50);
+    if (!isMod) {
+      const ap = ['audience_kind.eq.all', `audience_user_ids.cs.{${userId}}`, `author_id.eq.${userId}`, ...myUnitIds.length ? [`audience_unit_ids.ov.{${myUnitIds.join(',')}}`] : []];
+      popularQ = popularQ.or(ap.join(','));
+    }
+    const { data: popularPosts } = await popularQ;
 
     let popular: { post_id: string; author_name: string; title: string; score: number }[] = [];
     if ((popularPosts || []).length > 0) {
@@ -1023,6 +1099,7 @@ export function mountFeedRoutes(app: Application): void {
       on_shift: onShift,
       online: { count: onlineUserIds.length, people: onlineUsers },
       events: events || [],
+      birthdays: widgetBirthdays,
       bp,
       tasks: { doing: 0, helping: 0, assigned: 0, watching: 0, stub: true },
       popular,

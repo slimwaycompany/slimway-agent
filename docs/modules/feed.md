@@ -2,6 +2,17 @@
 
 Чат в claude.ai: «Агент и овчарка» · Файл: `docs/modules/feed.md`
 
+## Сделано
+
+### 23.12.2026 · (commit 2 ТЗ 186) · Лента по макету: раскладка, мой день, студия, фильтры, важное, фото авторов, виджеты
+- **FeedPage.tsx** — полный перевод: 1fr/3fr/1fr сетка (desktop), showSides toggle, FilterRow с быстрыми кнопками (Все/Важные/Мне/События/Опросы) + поиск 300 мс + GearDropdown; section=top/list загрузка; ImportantBlock (warning-soft, кнопка «Прочитано»); NewBanner («Новых сообщений: N ↑»); compound cursor пагинация; `<MyDay />` без пропсов.
+- **MyDay.tsx** — полная перезапись: новые интерфейсы ShiftInfo/PlanItem/StudioToday; параллельная загрузка `/feed/my-day` + `/feed/studio-today`; план 5 строк + раскрытие; шкала выручки; useLive throttle 5 с; cooldown ref.
+- **PostCard.tsx** — Avatar 40px для автора и 28px для комментариев; click → open-profile через postMessage; `author_photo_url`/`user_photo_url` от сервера.
+- **Composer.tsx** — свёрнутое состояние: аватар + «Написать сообщение…» + кнопки (Сообщение/Файл/Событие/Опрос/Задача/Процесс/Ещё ▾); autoFocus убран; «Файл» открывает file input без раскрытия; «Процесс» → postMessage bp; добавлен prop `canBp`.
+- **Widgets.tsx** — AvatarList с photo_url (img или буквы); «В сети N» в карточке «На смене»; объединённый список событий + ДР (birthdays от сервера); BP-ссылки → postMessage; `online`/`birthdays` в интерфейсе WidgetData.
+- **feed.ts (сервер)** — комментарии: batch-fetch user_photo_url; виджеты: on_shift.people с photo_url; birthdays next 7 days; popular audience filter; online: count+people; compound cursor + section=top/list для постов.
+- **tips.ts** — новые ключи: feed.myday.plan, feed.myday.studio.*, feed.filter.*, feed.important.read, feed.new_messages.
+
 ## Назначение
 Лента сотрудников (посты, реакции, комментарии, опросы, благодарности, ДР/годовщины), колокольчик уведомлений в оболочке, сокровищница идей.
 
@@ -62,6 +73,8 @@
 _Нет_
 
 ## Следующее
+- **ТЗ 186 commit 3 (части 7-9):** защита данных профиля, доступ к staffSchedule, PATCH контактов — ещё не сделано.
+- **23.12.2026 — список Сергея (50 пунктов), записано, ТЗ не собирать до «собирай».** План, причины, вопросы: `docs/plan-2026-12-23-tz.md`.
 - **22.12.2026 — список Сергея (24 пункта), записано, ТЗ не собирать до «собирай».** План: `docs/plan-2026-12-22-tz.md`.
   - Ответы 22.12: «На смене» и «В сети» отдельно (179). Лента и профиль теперь ТЗ 186, план §7 и макет: слева «Дальше по плану» и «Студия сегодня», фильтры над лентой.
   - п.16 нет bucket staff-feed (SQL-1 выдан в чат); profile.ts удаляет старое фото до загрузки нового → ТЗ 179.
