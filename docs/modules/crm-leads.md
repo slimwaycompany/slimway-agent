@@ -7,6 +7,14 @@
 
 ## Сделано
 
+### 23.12.2026 · task 190 · Воронка: лимит 5000, дубли, фильтр, ошибка загрузки; автоматизация fb_created_at
+
+**`src/http/crmLeads.ts`:** `GET /kviz/api/crm/leads` — лимит поднят до 5000; `nullsFirst: false` для `fb_created_at` (пустые в конец); добавлено вычисление `is_duplicate` (отдельный лёгкий запрос `select phone where is_archived=false`, телефоны с count>1 — дубли); фильтр `only_duplicates=1` на сервере; ответ включает поле `is_duplicate`.
+
+**`src/core/automation/engine.ts`:** при создании авто-лида — добавлено `fb_created_at: new Date().toISOString()`; новая проверка `phonesWithActiveLead` — если клиент с таким телефоном уже имеет активный лид, создание пропускается (лог `phone_has_lead`).
+
+**`kviz/client/src/pages/crm/FunnelPage.tsx`:** фильтр `fOnlyDuplicates` (чекбокс «Только дубли» в обоих режимах — доска и список); вычисляемый `listFilterLabel` (напр. «Сегодня и просроченные»); кнопка «Показать все» (сбрасывает все фильтры и период); баннер ошибки загрузки с кнопкой «Повторить»; `Tip`-обёртки для новых кнопок.
+
 ### 22.12.2026 · task 179 · Поиск: явный FK, мультислово, фамилия лида
 
 **`src/http/search.ts`:** клиенты — `crm_client_plans!client_id` (устраняет ошибку амбигуозного FK при двух путях FK через `crm_clients`); мультисловный поиск через цепочку `.ilike('full_name', '%word%')` — все слова должны встречаться (AND). Лиды — поиск по `name OR surname` через `.or('name.ilike.X,surname.ilike.X')`; заголовок результата = `[name, surname].filter(Boolean).join(' ')`.

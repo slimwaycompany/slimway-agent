@@ -60,6 +60,12 @@
 
 ## Сделано
 
+### 23.12.2026 · task 190 · Кнопка «Изменить» в BpCardModal; «Пересчёт купюр»; BP_STAGE_EDITABLE
+
+**`kviz/client/src/pages/crm/bp/BpCardModal.tsx`:** кнопка «Изменить» (показывается при `rights.can_edit_fields`), открывает форму с полями из `editable_fields`; поля вне списка — показаны как readonly; сохранение через PATCH `/kviz/api/bp/cards/:id` с `expected_updated_at`; каждая правка фиксируется в событиях карточки. Кнопка «Исправить суммы» переименована в «Пересчёт купюр».
+
+**`src/core/bpProcesses.ts`:** `BP_STAGE_EDITABLE` — для `z_report.new` и `z_report.rework` добавлен `data.comment`.
+
 ### 23.12.2026 · task 184 · Правка карточки по этапам и правам, z-fix, is_deleted, branch_id из смены
 
 **`src/core/bpProcesses.ts`:** экспортирован `BP_STAGE_EDITABLE` — map `${proc}.${stage}` → `{editableFields, canFilesAdd, approverFilesAdd?}`; добавлены конфиги для всех этапов 5 процессов.

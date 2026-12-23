@@ -39,6 +39,14 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 23.12.2026 · task 190 · Боковые кнопки, кэш-бастинг, Cache-Control, z-index меню, SW-очистка
+
+**`src/http/shell.ts`:** читает `buildInfo.json` → `_buildNum`; добавляет `?v=${_buildNum}` к `shell-app.js`, `window-app.js`, `tokens.css`, `ui.js`, `tips.js`, `sounds.js`; заголовок `Cache-Control: no-cache, no-store, must-revalidate` на HTML-ответ оболочки; `#top-bar{z-index:200}` (было 10 — меню профиля уходило под рейл-панель); `.rail-av{overflow:visible}` (было `hidden` — обрезало зелёную точку онлайн); `.rail-av::after{border:2px solid var(--bar)}`; `.tab-collapse-btn{color:var(--on-app)}`; `.side-btn{display:none!important}` (защита); `#choice-screen` — добавлены `background` + `backdrop-filter`; KIND_TAB в `shell-app.js` дополнен `employee`, `fin_doc`, `sklad_doc`, `refund`.
+
+**`public/shell-app.js`:** удалены `setSideBadge`, `SIDE_ICO_LEFT/RIGHT`, `ALL_TABS_ORDER`, `buildSideBtns()`.
+
+**`kviz/client/src/App.tsx`:** кнопка «Обновить» в `VersionBanner` — сначала `unregister()` всех SW, затем `caches.delete()` всех ключей, затем `reload()`.
+
 ### 23.12.2026 · task 182 Commit 3 · Постоянный кэш в браузере: Service Worker, IndexedDB dataCache, sw_enabled toggle
 
 **`public/sw.js`** (новый): Cache-first сервис-воркер scope `/`. Перехватывает GET `/kviz/assets/*`, `/img/*`, `/ui/icons/*`, иконки/webmanifest. Не перехватывает навигацию и API. При activate удаляет старые версии кэша и `clients.claim()`.

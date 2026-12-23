@@ -220,6 +220,7 @@ export async function runAutomation(opts: RunAutomationOpts = {}): Promise<RunAu
   }
 
   const clientsWithLead = new Set(allLeads.map(l => l.client_id).filter(Boolean) as string[]);
+  const phonesWithActiveLead = new Set(allLeads.map(l => l.phone).filter(Boolean) as string[]);
 
   // ── 1.2 Pre-load any existing leads for no-lead candidates (incl. archived) ──
   const noLeadCandidates = needCreate ? allClientIds.filter(cid => !clientsWithLead.has(cid)) : [];
@@ -428,6 +429,13 @@ export async function runAutomation(opts: RunAutomationOpts = {}): Promise<RunAu
         }
 
         // No existing lead — create
+        // Skip if the same phone already has an active lead (phone-based duplicate)
+        if (info.phone && phonesWithActiveLead.has(info.phone)) {
+          rStats.skipped++;
+          logRows.push({ branch_id: BRANCH_ID, rule_id: rule.id, rule_name: rule.name, lead_id: '', lead_title: name, client_id: cid, action: 'skip', mode: rule.mode, skip_reason: 'phone_has_lead' });
+          createdInRun.add(cid);
+          continue;
+        }
         // Get budget from first active paid abonement price
         let budget = 0;
         const plans = bundle.plans.get(cid) ?? [];
@@ -442,6 +450,7 @@ export async function runAutomation(opts: RunAutomationOpts = {}): Promise<RunAu
             manager_user_id: info.manager_user_id ?? null,
             ad_source_id: info.ad_source_id ?? null,
             stage_changed_at: new Date().toISOString(),
+            fb_created_at: new Date().toISOString(),
             is_archived: false,
           }).select('id').single();
           if (nlErr) { console.error('[crm-automation] create_lead:', nlErr.message); continue; }

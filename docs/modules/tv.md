@@ -83,6 +83,10 @@ JSON-схема **v2**: `{ v: 2, elements: ScreenEl[] }` хранится в `tv
 (нет отдельных задач; ResultsPage оптимизирована под большой экран ТВ)
 
 ## Сделано
+
+### 23.12.2026 · task 190 · Показ ошибки загрузки ссылок ТВ; убран inline display:none
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx` (TvSection):** удалён `style={{display:'none'}}` с `.tv-links-desktop`; добавлено состояние `tvLinksError`; ошибка `GET /kviz/api/tv/links` показывается текстом над таблицей.
 ### 23.12.2026 · task 178 · ТВ — студия/сеть по очереди, своя ссылка у каждого филиала
 - **`src/core/branch.ts`**: `checkSql178()` — ленивая проба studio_results.branch_id.
 - **`src/http/tv.ts`**: `resolveTvBranch(key)` (экспорт) — `timingSafeEqual` для env-ключа → FIRST_BRANCH_ID, иначе ищет `crm_branches.tv_key` с 5-мин кэшем. Счётчики — `getCounters()` с 30-с кэшем (byBranch + network). `/api/tv/data` v5 → `counters_branch`, `counters_network`, `counters` (= branch, совместимость), `branch_name`, `network_label`, `rotate_sec`. `GET /kviz/api/tv/links`, `POST /kviz/api/tv/branch-key/:branchId`. `PUT /kviz/api/tv/settings` принимает `rotate_sec` (5–60) и `network_label`. `tvNotify()` сбрасывает `countersCache`.

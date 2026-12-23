@@ -605,11 +605,33 @@ export function buildCrmLeadsRouter(): Router {
         if (failIds.length > 0) q = q.not('stage_id', 'in', `(${failIds.join(',')})`);
       }
 
-      const { data: leads, error } = await q.order('fb_created_at', { ascending: false }).limit(1000);
+      const { data: leads, error } = await q.order('fb_created_at', { ascending: false, nullsFirst: false }).limit(5000);
       if (error) { res.status(500).json({ error: error.message }); return; }
 
+      // Compute is_duplicate: phone that appears in >1 non-archived leads in this funnel
+      let dupPhones = new Set<string>();
+      {
+        let dupQ = supabase.from('crm_leads').select('phone').eq('branch_id', branchId).eq('is_archived', false).not('phone', 'is', null);
+        if (req.query.funnel_id) dupQ = dupQ.eq('funnel_id', req.query.funnel_id as string);
+        const { data: allPhones } = await dupQ;
+        const phoneCount = new Map<string, number>();
+        for (const l of (allPhones ?? []) as Record<string,unknown>[]) {
+          const p = l.phone as string | null;
+          if (p) phoneCount.set(p, (phoneCount.get(p) ?? 0) + 1);
+        }
+        for (const [p, c] of phoneCount) { if (c > 1) dupPhones.add(p); }
+      }
+
+      let filteredLeads = leads || [];
+      if (req.query.only_duplicates === '1') {
+        filteredLeads = filteredLeads.filter(l => {
+          const p = (l as Record<string,unknown>).phone as string | null;
+          return p && dupPhones.has(p);
+        });
+      }
+
       // Compute is_overdue from tasks + qualify_temperature from answers
-      const ids = (leads || []).map(l => (l as Record<string, unknown>).id as string);
+      const ids = filteredLeads.map(l => (l as Record<string, unknown>).id as string);
       let overdueSet = new Set<string>();
       const tempMap = new Map<string, string>();
       if (ids.length) {
@@ -644,11 +666,12 @@ export function buildCrmLeadsRouter(): Router {
         }
       }
 
-      res.json((leads || []).map(l => ({
+      res.json(filteredLeads.map(l => ({
         ...l,
         is_overdue: overdueSet.has((l as Record<string, unknown>).id as string),
         qualify_temperature: tempMap.get((l as Record<string, unknown>).id as string) ?? null,
         client_name: clientNameMap.get((l as Record<string, unknown>).client_id as string ?? '') ?? null,
+        is_duplicate: dupPhones.has(((l as Record<string, unknown>).phone as string) ?? ''),
       })));
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });

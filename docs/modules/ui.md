@@ -189,6 +189,12 @@
 - Не сделано: мобильная дизайн-система (плотность, размеры), `MobileAccordion`, Настройки-аккордеон, планшетная раскладка, FAB, нижняя панель, свайпы.
 
 ## Сделано
+
+### 23.12.2026 · task 190 · Мониторинг: правильные имена полей; showConfirm принимает объект
+
+**`kviz/client/src/lib/confirm.ts`:** `showConfirm` теперь принимает `string | ConfirmMsgObj` — объект с `title`/`message`/`confirmText`/`okText`/`danger`; вызовы с объектами в `ClientsPage`, `FbSyncSettings`, `SettingsPage` работают без React error #31.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx` (MonitorSection):** интерфейсы `MetricRow`/`ErrRow`/`SlowRow` исправлены под реальные колонки сервера (`bucket_at`, `p95_ms`, `rss_mb`, `at`, `message`). SparkLine фильтрует NaN перед `Math.max`.
 <!-- новые записи сверху -->
 ### 22.12.2026 · task 185 Stage 4 · Mobile: rail fullscreen, popstate, keyboard, tips, drawer Идеи/Коллеги, lite-mode
 

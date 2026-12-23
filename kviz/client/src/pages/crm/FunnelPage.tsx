@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useContext } from 'react';
+import { Tip } from '../../components/Tip';
 import { useOpenEntity } from '../../lib/useOpenEntity';
 import {
   DndContext, DragEndEvent, DragOverlay, DragStartEvent,
@@ -661,6 +662,8 @@ export default function FunnelPage() {
   const [fDateFrom, setFDateFrom] = useState(() => (typeof window !== 'undefined' ? localStorage.getItem('crm-filter-from')     ?? '' : ''));
   const [fDateTo,   setFDateTo]   = useState(() => (typeof window !== 'undefined' ? localStorage.getItem('crm-filter-to')       ?? '' : ''));
   const [fDatePreset, setFDatePreset] = useState(() => (typeof window !== 'undefined' ? localStorage.getItem('crm-filter-preset') ?? '' : ''));
+  const [fOnlyDuplicates, setFOnlyDuplicates] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // List-mode filters (separate state + localStorage keys)
   const lToday = utc5Today();
@@ -678,7 +681,18 @@ export default function FunnelPage() {
     useSensor(TouchSensor,   { activationConstraint: { delay: 150, tolerance: 5 } }),
   );
 
-  const activeFilterCount = [fManager, fAdSource, fTag, fDateFrom, fDateTo].filter(Boolean).length;
+  const activeFilterCount = [fManager, fAdSource, fTag, fDateFrom, fDateTo, fOnlyDuplicates ? '1' : ''].filter(Boolean).length;
+
+  const listFilterLabel = (() => {
+    const parts: string[] = [];
+    if (lPreset === 'today')     parts.push('Сегодня');
+    else if (lPreset === 'yesterday') parts.push('Вчера');
+    else if (lPreset === 'tomorrow')  parts.push('Завтра');
+    else if (lPreset === 'custom')    parts.push(`${lFrom}–${lTo}`);
+    if (lOverdue) parts.push('просроченные');
+    if (fOnlyDuplicates) parts.push('только дубли');
+    return parts.length ? parts.join(' и ') : 'Все заявки';
+  })();
 
   // Persist filter changes (board)
   useEffect(() => { localStorage.setItem('crm-filter-manager',  fManager);  }, [fManager]);
@@ -726,7 +740,9 @@ export default function FunnelPage() {
     setLoading(true);
     if (abortCtrl.current) abortCtrl.current.abort();
     abortCtrl.current = new AbortController();
+    setLoadError(null);
     const params = new URLSearchParams({ funnel_id: selFunnelId });
+    if (fOnlyDuplicates) params.set('only_duplicates', '1');
     if (viewMode === 'list') {
       // List-mode: use touch-period filters
       if (lFrom)    params.set('touch_from', lFrom);
@@ -735,7 +751,7 @@ export default function FunnelPage() {
       if (dSearch)  params.set('search', dSearch);
     } else {
       // Board-mode: use classic filters
-      const noFilters = !dSearch && !showArchived && !fManager && !fAdSource && !fTag && !fDateFrom && !fDateTo;
+      const noFilters = !dSearch && !showArchived && !fManager && !fAdSource && !fTag && !fDateFrom && !fDateTo && !fOnlyDuplicates;
       if (dSearch)    params.set('search',          dSearch);
       if (showArchived) params.set('is_archived',   '1');
       if (fManager)   params.set('manager_user_id', fManager);
@@ -763,14 +779,14 @@ export default function FunnelPage() {
           }
           setLoading(false);
         })
-        .catch(e => { if ((e as Error).name !== 'AbortError') setLoading(false); });
+        .catch(e => { if ((e as Error).name !== 'AbortError') { setLoading(false); setLoadError((e as Error).message || 'Ошибка загрузки'); } });
       return;
     }
     fetch(`/kviz/api/crm/leads?${params}`, { credentials: 'include', signal: abortCtrl.current.signal })
       .then(r => { if (r.status === 401) { window.parent?.postMessage({ type: 'auth-required' }, '*'); throw new Error('401'); } return r.json(); })
       .then(data => { if (Array.isArray(data)) setLeads(data as Lead[]); setLoading(false); })
-      .catch(e => { if ((e as Error).name !== 'AbortError') setLoading(false); });
-  }, [selFunnelId, dSearch, showArchived, fManager, fAdSource, fTag, fDateFrom, fDateTo, viewMode, lFrom, lTo, lOverdue]);
+      .catch(e => { if ((e as Error).name !== 'AbortError') { setLoading(false); setLoadError((e as Error).message || 'Ошибка загрузки'); } });
+  }, [selFunnelId, dSearch, showArchived, fManager, fAdSource, fTag, fDateFrom, fDateTo, viewMode, lFrom, lTo, lOverdue, fOnlyDuplicates]);
 
   useEffect(() => { loadLeads(); }, [loadLeads]);
 
@@ -812,6 +828,14 @@ export default function FunnelPage() {
   function resetFilters() {
     setFManager(''); setFAdSource(''); setFTag('');
     setFDateFrom(''); setFDateTo(''); setFDatePreset('');
+    setFOnlyDuplicates(false);
+  }
+
+  function showAll() {
+    resetFilters();
+    setDSearch('');
+    setLPreset('');
+    setLOverdue(false);
   }
 
   function applyListPreset(preset: string) {
@@ -971,6 +995,12 @@ export default function FunnelPage() {
                 style={{ padding: '5px 10px', border: '1.5px solid var(--input-border)', borderRadius: 7, fontSize: 13, fontFamily: 'inherit', background: 'var(--surface)', color: 'var(--text)' }} />
             </>
           )}
+          <Tip id="funnel.only_duplicates">
+            <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 13, color: fOnlyDuplicates ? 'var(--primary)' : 'var(--text-2)', cursor: 'pointer', fontWeight: fOnlyDuplicates ? 700 : 400 }}>
+              <input type="checkbox" checked={fOnlyDuplicates} onChange={e => setFOnlyDuplicates(e.target.checked)} />
+              Только дубли
+            </label>
+          </Tip>
           {activeFilterCount > 0 && (
             <button onClick={resetFilters}
               style={{ padding: '5px 12px', border: '1.5px solid var(--border)', borderRadius: 7, background: 'transparent', color: 'var(--danger)', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
@@ -990,6 +1020,14 @@ export default function FunnelPage() {
               {s.name}
             </button>
           ))}
+        </div>
+      )}
+
+      {/* Load error banner */}
+      {loadError && (
+        <div style={{ padding: '10px 16px', background: 'var(--danger-soft)', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+          <span style={{ color: 'var(--danger)', fontSize: 13 }}>Ошибка загрузки: {loadError}</span>
+          <button onClick={loadLeads} style={{ padding: '4px 12px', border: '1.5px solid var(--danger)', borderRadius: 6, background: 'transparent', color: 'var(--danger)', fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>Повторить</button>
         </div>
       )}
 
@@ -1044,6 +1082,19 @@ export default function FunnelPage() {
             <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--text-2)', cursor: 'pointer', marginLeft: 4 }}>
               <input type="checkbox" checked={lOverdue} onChange={e => setLOverdue(e.target.checked)} /> + просроченные
             </label>
+            <Tip id="funnel.only_duplicates">
+              <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, color: fOnlyDuplicates ? 'var(--primary)' : 'var(--text-2)', cursor: 'pointer', marginLeft: 4, fontWeight: fOnlyDuplicates ? 700 : 400 }}>
+                <input type="checkbox" checked={fOnlyDuplicates} onChange={e => setFOnlyDuplicates(e.target.checked)} />
+                Только дубли
+              </label>
+            </Tip>
+            <span style={{ fontSize: 12, color: 'var(--text-2)', marginLeft: 4, fontWeight: 500 }}>{listFilterLabel}</span>
+            <Tip id="funnel.show_all">
+              <button onClick={showAll}
+                style={{ padding: '3px 10px', border: '1.5px solid var(--input-border)', borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', background: 'var(--surface)', color: 'var(--text-2)', marginLeft: 4 }}>
+                Показать все
+              </button>
+            </Tip>
             <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--text-3)' }}>{leads.length} заявок</span>
           </div>
           <LeadTable
