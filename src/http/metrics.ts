@@ -1951,58 +1951,67 @@ export function buildMetricsRouter(): Router {
     const { from, to } = req.query as Record<string, string>;
     if (!from || !to) { res.status(400).json({ error: 'from и to обязательны' }); return; }
     try {
-      const { data: branches } = await (supabase.from('crm_branches') as any).select('id, short_code, name').eq('is_active', true).order('sort');
-      const branchList = (branches ?? []) as Array<{ id: string; short_code: string | null; name: string }>;
-      if (branchList.length === 0) { res.json([]); return; }
+      // Branches in scope
+      const { data: branches } = await supabase.from('crm_branches')
+        .select('id, short_code, name, city, sort').eq('is_active', true).order('sort');
+      const branchList = (branches ?? []) as Array<{ id: string; short_code: string | null; name: string; city: string | null }>;
+      if (!branchList.length) { res.json([]); return; }
+      const brIds = branchList.map(b => b.id);
 
-      const branchIds = branchList.map(b => b.id);
-
-      // Revenue by branch (from crm_sales)
-      const { data: salesRows } = await (supabase.from('crm_sales') as any)
-        .select('branch_id, total_amount, is_new_client, plan_id')
-        .gte('paid_at', from).lte('paid_at', to + 'T23:59:59')
-        .eq('is_deleted', false).in('branch_id', branchIds);
-
-      // Refunds by branch
-      const { data: refundRows } = await (supabase.from('crm_refunds') as any)
-        .select('branch_id, total_amount')
-        .gte('refunded_at', from).lte('refunded_at', to + 'T23:59:59')
-        .eq('is_deleted', false).in('branch_id', branchIds);
-
-      // Visits by branch (CRM visits)
-      const { data: visitRows } = await (supabase.from('crm_visits') as any)
-        .select('branch_id')
-        .gte('visit_date', from).lte('visit_date', to)
-        .eq('status', 'attended').in('branch_id', branchIds);
-
-      // New clients by branch (created in period)
-      const { data: newClientRows } = await (supabase.from('crm_clients') as any)
-        .select('branch_id')
-        .gte('created_at', from).lte('created_at', to + 'T23:59:59')
-        .eq('is_deleted', false).in('branch_id', branchIds);
+      const fromUtc = `${from}T00:00:00+05:00`;
+      const toUtc   = `${to}T23:59:59+05:00`;
 
       type ByBranch = { revenue: number; sales_count: number; new_clients: number; refunds: number; visits: number };
       const byBranch = new Map<string, ByBranch>();
       for (const b of branchList) byBranch.set(b.id, { revenue: 0, sales_count: 0, new_clients: 0, refunds: 0, visits: 0 });
 
-      for (const s of (salesRows ?? []) as any[]) {
-        const rec = byBranch.get(s.branch_id as string);
-        if (rec) { rec.revenue += Number(s.total_amount) || 0; rec.sales_count += 1; }
+      // Revenue: income - expense from report_money_lines (excluding safe, rko/pko)
+      const { data: revLines, error: revErr } = await supabase.from('report_money_lines')
+        .select('branch_id, income, expense')
+        .gte('ts', fromUtc).lte('ts', toUtc)
+        .in('branch_id', brIds)
+        .neq('account', 'safe')
+        .not('line_kind', 'in', '(rko,pko,rko_cancel,pko_cancel)');
+      if (!revErr) {
+        for (const l of (revLines ?? []) as Array<Record<string, unknown>>) {
+          const rec = byBranch.get(String(l.branch_id));
+          if (rec) rec.revenue += Number(l.income ?? 0) - Number(l.expense ?? 0);
+        }
       }
-      for (const r of (refundRows ?? []) as any[]) {
-        const rec = byBranch.get(r.branch_id as string);
-        if (rec) rec.refunds += Number(r.total_amount) || 0;
+
+      // Sales count
+      const { data: salesRows } = await supabase.from('crm_sales')
+        .select('branch_id')
+        .in('status', ['completed', 'refunded', 'partially_refunded'])
+        .gte('paid_at', fromUtc).lte('paid_at', toUtc)
+        .in('branch_id', brIds);
+      for (const s of (salesRows ?? []) as Array<Record<string, unknown>>) {
+        const rec = byBranch.get(String(s.branch_id));
+        if (rec) rec.sales_count += 1;
       }
-      for (const v of (visitRows ?? []) as any[]) {
-        const rec = byBranch.get(v.branch_id as string);
+
+      // Visits: attended bookings
+      const { data: visitRows } = await supabase.from('crm_bookings')
+        .select('branch_id')
+        .eq('status', 'attended')
+        .gte('starts_at', fromUtc).lte('starts_at', toUtc)
+        .in('branch_id', brIds);
+      for (const v of (visitRows ?? []) as Array<Record<string, unknown>>) {
+        const rec = byBranch.get(String(v.branch_id));
         if (rec) rec.visits += 1;
       }
-      for (const c of (newClientRows ?? []) as any[]) {
-        const rec = byBranch.get(c.branch_id as string);
+
+      // New clients: created in period
+      const { data: clientRows } = await supabase.from('crm_clients')
+        .select('branch_id')
+        .gte('created_at', fromUtc).lte('created_at', toUtc)
+        .in('branch_id', brIds);
+      for (const c of (clientRows ?? []) as Array<Record<string, unknown>>) {
+        const rec = byBranch.get(String(c.branch_id));
         if (rec) rec.new_clients += 1;
       }
 
-      const result = branchList.map(b => ({ id: b.id, short_code: b.short_code, name: b.name, ...byBranch.get(b.id)! }));
+      const result = branchList.map(b => ({ id: b.id, short_code: b.short_code, name: b.name, city: b.city, ...byBranch.get(b.id)! }));
       res.json(result);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });

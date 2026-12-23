@@ -20,6 +20,9 @@ const NEVER_CACHE_RE = [
   /\/chats\/.*\/messages/,
   /\/statement/,
   /\/finance\/reports/,
+  /\/metrics\/branch-compare/,
+  /\/reports\/sales/,
+  /\/sklad\/moves/,
 ];
 
 export function isCacheable(url: string): boolean {

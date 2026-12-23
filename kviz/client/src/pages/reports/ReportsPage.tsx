@@ -1,4 +1,4 @@
-﻿import { useState, useCallback, useMemo, useEffect, useRef, Fragment, useContext } from 'react';
+﻿import React, { useState, useCallback, useMemo, useEffect, useRef, Fragment, useContext } from 'react';
 import { PermContext, useAllow, useCan, useRole } from '../../lib/permContext';
 import CashDocsJournal from '../finance/CashDocsJournal';
 import { useNavigate } from 'react-router-dom';
@@ -11,6 +11,12 @@ import OccupancySection from './OccupancySection';
 import { BP_PROCESS_MAP, BP_STAGE_LABELS, type BpProcess, type BpStage } from '../crm/bp/BpConfig';
 import { parseLookinBodyCSV } from '../../utils/parseLookinBodyCSV';
 import { closingDocHtml } from '../../lib/closingDocHtml';
+import { ReportShell } from './shell/ReportShell';
+import { CONFIG_BY_ID } from './shell/reportConfigs';
+import { ReportSettingsValue } from './shell/ReportSettings';
+import { ReportData } from './shell/ReportTable';
+import { VariantsPanel } from './shell/VariantsPanel';
+import { fetchBranchCompare, fetchCashStatement, fetchCashFlow, fetchSkladMoves } from './shell/reportFetchers';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -38,7 +44,7 @@ interface SalesData {
   ops: SalesOp[];
 }
 
-type Section = 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'trial-peak' | 'dietitian' | 'dietitian_work' | 'refunds' | 'prepayments' | 'installments' | 'bp-checkin' | 'bp-z-report' | 'bp-shift-accept' | 'bp-expense' | 'bp-client-statement' | 'stock' | 'rko' | 'pko' | 'shift-plan-fact' | 'branch-compare' | 'cash-statement' | 'cash-flow';
+type Section = 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'trial-peak' | 'dietitian' | 'dietitian_work' | 'refunds' | 'prepayments' | 'installments' | 'bp-checkin' | 'bp-z-report' | 'bp-shift-accept' | 'bp-expense' | 'bp-client-statement' | 'stock' | 'sklad_moves' | 'rko' | 'pko' | 'shift-plan-fact' | 'branch-compare' | 'cash-statement' | 'cash-flow';
 
 interface TbuPeriod {
   label: string; from: string; to: string;
@@ -130,6 +136,7 @@ const REPORT_COLUMNS: { title: string; items: { id: Section; label: string; desc
       { id: 'control',             label: 'Контроль 5п',          desc: '5 стандартов работы менеджеров',         permKey: 'reports.control' },
       { id: 'control2',            label: 'Контроль 2.0 (тест)',  desc: 'Линейки ролей, пункты, оплата' },
       { id: 'stock',               label: 'Остатки товаров',      desc: 'Остаток на дату и время, Excel',         permKey: 'reports.stock' },
+      { id: 'sklad_moves',         label: 'Движение товаров',     desc: 'Поступления, списания, перемещения',      permKey: 'reports.sklad_moves' },
       { id: 'shift-plan-fact',     label: 'Смены: план-факт',     desc: 'График vs факт, опоздания, Excel',       permKey: 'reports.shift_plan_fact' },
     ],
   },
@@ -256,7 +263,7 @@ export default function ReportsPage() {
       {section === 'inbody'         && <InBodySection />}
       {section === 'fact-day'       && isAdmin && <FactDaySection onOpenDailyMetrics={month => { try { sessionStorage.setItem('daily-metrics-month', month); } catch {} openSection('daily-metrics'); }} />}
       {section === 'day-rhythm'     && isAdmin && <DayRhythmSection />}
-      {section === 'sales'          && isAdmin && <SalesSection />}
+      {section === 'sales'          && <SalesSection />}
       {section === 'renewals'       && isAdmin && <RenewalsSection />}
       {section === 'occupancy'      && isAdmin && <OccupancySection />}
       {section === 'studio'         && <StudioSection isAdmin={isAdmin} />}
@@ -278,12 +285,13 @@ export default function ReportsPage() {
       {section === 'bp-expense'          && <BpReportSection process="expense" />}
       {section === 'bp-client-statement' && <BpReportSection process="client_statement" />}
       {section === 'stock'               && <StockSection />}
+      {section === 'sklad_moves'         && <SkladMovesShellSection />}
       {section === 'shift-plan-fact'     && <ShiftPlanFactSection />}
       {section === 'rko'                 && <div style={{ ...s.section, padding: 0, overflow: 'hidden' }}><CashDocsJournal kind="rko" /></div>}
       {section === 'pko'                 && <div style={{ ...s.section, padding: 0, overflow: 'hidden' }}><CashDocsJournal kind="pko" /></div>}
-      {section === 'branch-compare'      && <BranchCompareSection />}
-      {section === 'cash-statement'      && <CashStatementSection />}
-      {section === 'cash-flow'           && <CashFlowSection />}
+      {section === 'branch-compare'      && <BranchCompareShellSection />}
+      {section === 'cash-statement'      && <CashStatementShellSection />}
+      {section === 'cash-flow'           && <CashFlowShellSection />}
     </div>
   );
 }
@@ -5713,6 +5721,7 @@ function BpReportSection({ process }: { process: BpProcess }) {
   const [onlyDisc, setOnlyDisc] = useState(false);
   const [fResult, setFResult] = useState('');
   const [rows, setRows] = useState<BpCard[]>([]);
+  const [truncated, setTruncated] = useState(false);
   const [loading, setLoading] = useState(false);
   const [editShift, setEditShift] = useState<Partial<ShiftRecord> | null>(null);
   const [savingShift, setSavingShift] = useState(false);
@@ -5732,7 +5741,12 @@ function BpReportSection({ process }: { process: BpProcess }) {
       if (onlyDisc) params.set('discrepancy', 'true');
       if (fResult) params.set('result', fResult);
       const r = await fetch(`/kviz/api/bp/reports/${process}?${params}`, { credentials: 'include' });
-      setRows(r.ok ? await r.json() : []);
+      if (r.ok) {
+        const d = await r.json();
+        // Handle both old array format and new { rows, truncated } format
+        if (Array.isArray(d)) { setRows(d); setTruncated(false); }
+        else { setRows(d.rows ?? []); setTruncated(!!d.truncated); }
+      } else { setRows([]); setTruncated(false); }
     } catch {} finally { setLoading(false); }
   }, [process, from, to, stage, onlyDisc, fResult]);
 
@@ -5862,6 +5876,7 @@ function BpReportSection({ process }: { process: BpProcess }) {
       </div>
 
       {loading && <div style={{ color: 'var(--text-2)', fontSize: 14 }}>Загрузка…</div>}
+      {!loading && truncated && <div style={{ background: 'var(--warning-soft)', color: 'var(--warning)', padding: '6px 12px', borderRadius: 6, fontSize: 13, marginBottom: 10 }}>Показаны первые 5 000 записей. Сузьте период для полных данных.</div>}
       {!loading && rows.length === 0 && <div style={{ color: 'var(--text-3)', fontSize: 14 }}>Нет данных за период</div>}
 
       {!loading && rows.length > 0 && (
@@ -6702,4 +6717,87 @@ function CashOpeningModal({ onClose }: { onClose: () => void }) {
       {rows.length === 0 && <div style={s.empty}>Начальные остатки ещё не заданы</div>}
     </Modal>
   );
+}
+
+// ── Shell section wrappers ────────────────────────────────────────────────────
+
+function lsKey(id: string) { return `report_settings_v1_${id}`; }
+
+function ReportShellSection({ configId, fetcher, extraActions }: {
+  configId: string;
+  fetcher: (s: ReportSettingsValue) => Promise<ReportData>;
+  extraActions?: (applyVariant: (s: ReportSettingsValue) => void) => React.ReactNode;
+}) {
+  const config = CONFIG_BY_ID[configId];
+  if (!config) return null;
+  const [variantsOpen, setVariantsOpen] = useState(false);
+  const [settingsKey, setSettingsKey]   = useState(0);
+  const isAdmin = useRole() === 'admin';
+
+  function applyVariant(s: ReportSettingsValue) {
+    try { localStorage.setItem(lsKey(configId), JSON.stringify(s)); } catch {}
+    setSettingsKey(k => k + 1);
+    setVariantsOpen(false);
+  }
+
+  // Current settings for VariantsPanel — read from LS (best effort)
+  let currentSettings: ReportSettingsValue | null = null;
+  try {
+    const raw = localStorage.getItem(lsKey(configId));
+    if (raw) currentSettings = JSON.parse(raw);
+  } catch {}
+
+  return (
+    <>
+      <ReportShell
+        key={settingsKey}
+        config={config}
+        onFetch={fetcher}
+        onVariants={() => setVariantsOpen(true)}
+        extraActions={extraActions ? extraActions(applyVariant) : undefined}
+      />
+      {variantsOpen && currentSettings && (
+        <VariantsPanel
+          report={configId}
+          currentSettings={currentSettings}
+          onApply={applyVariant}
+          onClose={() => setVariantsOpen(false)}
+          isAdmin={isAdmin}
+        />
+      )}
+    </>
+  );
+}
+
+function BranchCompareShellSection() {
+  return <ReportShellSection configId="branch_compare" fetcher={fetchBranchCompare} />;
+}
+
+function CashFlowShellSection() {
+  return <ReportShellSection configId="cash_flow" fetcher={fetchCashFlow} />;
+}
+
+function CashStatementShellSection() {
+  const [openingOpen, setOpeningOpen] = useState(false);
+  const canOpening = useCan('reports.cash_opening', 'edit');
+
+  const extraActions = (applyVariant: (s: ReportSettingsValue) => void) => canOpening ? (
+    <button
+      onClick={() => setOpeningOpen(true)}
+      style={{ padding: '0 14px', height: 'var(--btn)', borderRadius: 'var(--r-sm)', border: '1px solid var(--border)', cursor: 'pointer', fontSize: 13, fontFamily: 'inherit', background: 'var(--surface-2)', color: 'var(--text-2)', display: 'inline-flex', alignItems: 'center' }}
+    >
+      Начальные остатки
+    </button>
+  ) : undefined;
+
+  return (
+    <>
+      <ReportShellSection configId="cash_statement" fetcher={fetchCashStatement} extraActions={extraActions} />
+      {openingOpen && <CashOpeningModal onClose={() => setOpeningOpen(false)} />}
+    </>
+  );
+}
+
+function SkladMovesShellSection() {
+  return <ReportShellSection configId="sklad_moves" fetcher={fetchSkladMoves} />;
 }

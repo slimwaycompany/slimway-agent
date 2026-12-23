@@ -39,7 +39,7 @@ export async function studioToday(
 
   const [salesR, refundsR, dayPlanR, bookingsR] = await Promise.allSettled([
     supabase.from('crm_sales').select('total')
-      .eq('branch_id', branchId).eq('status', 'completed')
+      .eq('branch_id', branchId).in('status', ['completed', 'refunded', 'partially_refunded'])
       .gte('paid_at', dayStart).lte('paid_at', dayEnd),
 
     supabase.from('crm_refunds').select('amount')

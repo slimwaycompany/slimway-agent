@@ -773,6 +773,95 @@ export function buildSkladRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
+  // ── Moves report ─────────────────────────────────────────────────────────────
+
+  r.get('/kviz/api/sklad/moves', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'reports.sklad_moves', 'view') && session.role !== 'admin') {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    const branchId = session.role !== 'admin'
+      ? getActiveBranchId(session)
+      : (String(req.query.branch_id || '') || null);
+    const from = String(req.query.from || '');
+    const to   = String(req.query.to || '');
+    const kind = String(req.query.kind || '');
+    if (!from || !to) { res.status(400).json({ error: 'Укажите период' }); return; }
+    try {
+      let docsQ = supabase.from('sklad_docs')
+        .select('id,kind,number,doc_date,status,warehouse_from_id,warehouse_to_id,comment')
+        .in('status', ['posted', 'in_transit'])
+        .gte('doc_date', from).lte('doc_date', to)
+        .order('doc_date', { ascending: false }).order('number', { ascending: false });
+      if (branchId) docsQ = docsQ.eq('branch_id', branchId);
+      if (kind) docsQ = docsQ.eq('kind', kind);
+      const { data: docs, error: docsErr } = await docsQ;
+      if (docsErr) {
+        if (tableCheck(docsErr)) { res.status(503).json({ error: 'Не выполнен SQL-135-A' }); return; }
+        res.status(500).json({ error: docsErr.message }); return;
+      }
+      const docList = (docs ?? []) as Row[];
+      if (!docList.length) { res.json({ rows: [], truncated: false }); return; }
+
+      const docIds = docList.map(d => String(d.id));
+      const whIdSet = new Set<string>();
+      for (const d of docList) {
+        if (d.warehouse_from_id) whIdSet.add(String(d.warehouse_from_id));
+        if (d.warehouse_to_id)   whIdSet.add(String(d.warehouse_to_id));
+      }
+
+      const [linesRes, whRes] = await Promise.all([
+        supabase.from('sklad_doc_lines')
+          .select('id,doc_id,product_id,qty,purchase_price,retail_price')
+          .in('doc_id', docIds).order('doc_id').order('sort'),
+        whIdSet.size > 0
+          ? supabase.from('sklad_warehouses').select('id,name').in('id', [...whIdSet])
+          : Promise.resolve({ data: [], error: null }),
+      ]);
+
+      const lines = (linesRes.data ?? []) as Row[];
+      const whMap = new Map<string, string>();
+      for (const w of ((whRes.data ?? []) as Row[])) whMap.set(String(w.id), String(w.name ?? ''));
+
+      // Product names
+      const pidSet = new Set(lines.map(l => String(l.product_id)));
+      let prodMap = new Map<string, string>();
+      if (pidSet.size > 0) {
+        const { data: prods } = await supabase.from('crm_products').select('id,name').in('id', [...pidSet]);
+        for (const p of ((prods ?? []) as Row[])) prodMap.set(String(p.id), String(p.name ?? ''));
+      }
+
+      const docMap = new Map(docList.map(d => [String(d.id), d]));
+      const rows: Row[] = [];
+      let truncated = false;
+      for (const l of lines) {
+        if (rows.length >= 20000) { truncated = true; break; }
+        const d = docMap.get(String(l.doc_id));
+        if (!d) continue;
+        const isIn = d.kind === 'receipt' || (d.kind === 'transfer' && Number(l.qty ?? 0) > 0);
+        const qty = Number(l.qty ?? 0);
+        const price = Number(l.purchase_price ?? l.retail_price ?? 0);
+        rows.push({
+          line_id:   String(l.id),
+          doc_id:    String(d.id),
+          doc_kind:  String(d.kind),
+          kind_label: KIND_LABEL[String(d.kind)] ?? String(d.kind),
+          number:    String(d.number ?? '').padStart(6, '0'),
+          doc_date:  String(d.doc_date ?? ''),
+          status:    String(d.status ?? ''),
+          wh_from:   d.warehouse_from_id ? (whMap.get(String(d.warehouse_from_id)) ?? '') : '',
+          wh_to:     d.warehouse_to_id   ? (whMap.get(String(d.warehouse_to_id))   ?? '') : '',
+          product:   prodMap.get(String(l.product_id)) ?? String(l.product_id),
+          qty_in:    isIn  ? qty : 0,
+          qty_out:   !isIn ? qty : 0,
+          amount:    qty * price,
+        });
+      }
+      res.json({ rows, truncated });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
   return r;
 }
 

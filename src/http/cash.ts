@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { supabase } from '../db/supabase';
-import { getSession, requireAdmin, getSessionWithPerms, canDo } from './auth';
+import { getSession, requireAdmin, getSessionWithPerms, canDo, can } from './auth';
+import { getActiveBranchId as _getActiveBranchId } from '../core/branch';
 import { runFitbaseOps } from '../jobs/fitbaseOps';
 import { getStaffMap } from './fin';
 import { acquireLock, releaseLock } from '../core/lock';
@@ -159,15 +160,19 @@ export function buildCashRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
-  // GET sales report from CRM tables (crm_sales + crm_refunds) for a date range (admin only)
+  // GET sales report from CRM tables (crm_sales + crm_refunds) for a date range
   r.get('/kviz/api/reports/sales', async (req, res) => {
-    const session = getSession(req)!;
-    if (session.role !== 'admin') { res.status(403).json({ error: 'Только admin' }); return; }
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin' && !can(session, 'reports.sales', 'view')) {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
     const from = String(req.query.from || yekToday());
     const to   = String(req.query.to   || yekToday());
-    // Date range in UTC: UTC+5 dates → UTC window
     const fromUtc = `${from}T00:00:00+05:00`;
     const toUtc   = `${to}T23:59:59+05:00`;
+    // Branch filter: admin sees all; others see their active branch
+    const branchId = session.role !== 'admin' ? _getActiveBranchId(session) : null;
     try {
       // Load payment methods for kind lookup (cash/cashless)
       const { data: pmRows } = await supabase.from('crm_payment_methods').select('id, name, kind');
@@ -178,20 +183,33 @@ export function buildCashRouter(): Router {
         pmNameById.set(pm.id, pm.name);
       }
 
-      // Load sales with payments
-      const { data: salesData, error: salesErr } = await supabase
-        .from('crm_sales')
-        .select('id, client_id, pay_mode, cashier, manager, total, paid_at, created_at, source, fitbase_order_id, crm_sale_items(item_type, name), crm_sale_payments(payment_method_id, amount)')
+      // Load sales with payments — paginate to avoid 1000-row default limit
+      let salesQ = supabase.from('crm_sales')
+        .select('id, branch_id, client_id, pay_mode, cashier, manager, total, paid_at, created_at, source, fitbase_order_id, crm_sale_items(item_type, name), crm_sale_payments(payment_method_id, amount)')
         .gte('paid_at', fromUtc).lte('paid_at', toUtc)
-        .eq('status', 'completed')
+        .in('status', ['completed', 'refunded', 'partially_refunded'])
         .order('paid_at', { ascending: true });
-      if (salesErr) throw new Error(salesErr.message);
+      if (branchId) salesQ = salesQ.eq('branch_id', branchId);
 
-      // Load refunds in range
-      const { data: refundsData, error: refErr } = await supabase
-        .from('crm_refunds')
-        .select('id, sale_id, amount, created_at, crm_sales!inner(cashier, manager)')
+      let salesData: unknown[] = [];
+      let truncated = false;
+      { let pg = 0; const PG = 1000;
+        while (true) {
+          const { data, error } = await salesQ.range(pg * PG, (pg + 1) * PG - 1);
+          if (error) throw new Error(error.message);
+          salesData.push(...(data ?? []));
+          if (!data || data.length < PG) break;
+          if (salesData.length >= 20000) { truncated = true; break; }
+          pg++;
+        }
+      }
+
+      // Load refunds in range (with payment split from crm_refund_payments)
+      let refundsQ = supabase.from('crm_refunds')
+        .select('id, sale_id, amount, branch_id, created_at, crm_sales!inner(cashier, manager), crm_refund_payments(payment_method_id, amount)')
         .gte('created_at', fromUtc).lte('created_at', toUtc);
+      if (branchId) refundsQ = refundsQ.eq('branch_id', branchId);
+      const { data: refundsData, error: refErr } = await refundsQ;
       if (refErr) throw new Error(refErr.message);
 
       const byManager: Record<string, number> = {};
@@ -251,13 +269,26 @@ export function buildCashRouter(): Router {
         const cashier = (origSale.cashier as string) ?? '—';
         const manager = (origSale.manager as string) ?? '—';
         const amt = Number(refund.amount ?? 0);
-        // shortcut: treat all refunds as card for now — refund attribution by cashier is the key metric
-        cash_refund += 0; card_refund += amt;
+        // Split refund into cash/card using crm_refund_payments
+        const refPmts = (refund.crm_refund_payments as Array<Record<string,unknown>>) ?? [];
+        let refCash = 0, refCard = 0;
+        const refPmNames: string[] = [];
+        for (const rp of refPmts) {
+          const pmId = rp.payment_method_id as number;
+          const kind = pmKindById.get(pmId) ?? 'other';
+          const pAmt = Number(rp.amount ?? 0);
+          if (kind === 'deposit' || kind === 'bonus') continue;
+          if (kind === 'cash') refCash += pAmt; else refCard += pAmt;
+          const pmName = pmNameById.get(pmId) ?? 'other';
+          if (!refPmNames.includes(pmName)) refPmNames.push(pmName);
+        }
+        if (refCash === 0 && refCard === 0) refCard = amt; // fallback if no payment rows
+        cash_refund += refCash; card_refund += refCard;
         byOpType['refund'] = (byOpType['refund'] ?? 0) + amt;
         ops.push({
           id: refund.id as string, pay_ts: refund.created_at as string,
           amount: amt, is_refund: true, op_type: 'refund',
-          payment_type: '', item_type: '',
+          payment_type: refPmNames.join(','), item_type: '',
           cashier, manager, client: '', source: 'crm',
           sale_id: (refund.sale_id as string | null) ?? null,
           client_id: null, pay_mode: null, has_plan: false,
@@ -265,7 +296,7 @@ export function buildCashRouter(): Router {
       }
 
       res.json({
-        from, to,
+        from, to, truncated,
         totals: { cash_sale, card_sale, cash_refund, card_refund },
         by_manager: Object.entries(byManager).map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount),
         by_cashier: Object.entries(byCashier).map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount),

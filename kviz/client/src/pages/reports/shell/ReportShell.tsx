@@ -10,8 +10,9 @@ interface Props {
   /** Called when user triggers «Сформировать». Must return resolved ReportData. */
   onFetch: (settings: ReportSettingsValue) => Promise<ReportData>;
   onPrint?: (settings: ReportSettingsValue, data: ReportData) => void;
-  onExcel?: (settings: ReportSettingsValue) => void;
-  /** Opens variants panel (implemented in Commit 2) */
+  onExcel?: (settings: ReportSettingsValue, data: ReportData) => void;
+  /** Extra buttons rendered between «Настройки» and «Варианты» */
+  extraActions?: React.ReactNode;
   onVariants?: () => void;
 }
 
@@ -28,7 +29,7 @@ function loadFromLS(id: string): ReportSettingsValue | null {
   } catch { return null; }
 }
 
-export function ReportShell({ config, onFetch, onPrint, onExcel, onVariants }: Props) {
+export function ReportShell({ config, onFetch, onPrint, onExcel, extraActions, onVariants }: Props) {
   const [settings, setSettings]         = useState<ReportSettingsValue>(() => loadFromLS(config.id) ?? defaultSettings(config));
   const [applied, setApplied]           = useState<ReportSettingsValue | null>(null);
   const [data, setData]                 = useState<ReportData | null>(null);
@@ -85,6 +86,8 @@ export function ReportShell({ config, onFetch, onPrint, onExcel, onVariants }: P
           <button onClick={() => setSettingsOpen(true)} style={actionBtn}>Настройки</button>
         </Tip>
 
+        {extraActions}
+
         {onVariants && (
           <Tip id="reports.shell.variants">
             <button onClick={onVariants} style={actionBtn}>Варианты</button>
@@ -97,7 +100,7 @@ export function ReportShell({ config, onFetch, onPrint, onExcel, onVariants }: P
           <button onClick={() => onPrint(settings, data)} style={actionBtn}>Печать</button>
         )}
         {data && onExcel && (
-          <button onClick={() => onExcel(settings)} style={actionBtn}>Excel</button>
+          <button onClick={() => onExcel(settings, data)} style={actionBtn}>Excel</button>
         )}
       </div>
 

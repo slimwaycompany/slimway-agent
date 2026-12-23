@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Modal } from '../../../components/ui/Modal';
+import Modal from '../../../components/ui/Modal';
 import { ReportConfig, FilterDef, FilterOp, GroupField, RelativePeriod, expandRelativePeriod } from './reportConfigs';
 import { Tip } from '../../../components/Tip';
 import { apiGet } from '../../../api';

@@ -1201,9 +1201,17 @@ export function buildBpRouter(): Router {
       if (proc === 'checkin' && session.role !== 'admin' && !seeAll(session, reportPerm)) {
         q = q.eq('subject_user_id', session.id);
       }
-      const { data, error } = await q.limit(500);
-      if (error) { res.status(500).json({ error: error.message }); return; }
-      res.json(data ?? []);
+      const allRows: Row[] = [];
+      let truncated = false;
+      const PG = 500;
+      for (let pg = 0; ; pg++) {
+        const { data, error } = await q.range(pg * PG, (pg + 1) * PG - 1);
+        if (error) { res.status(500).json({ error: error.message }); return; }
+        allRows.push(...((data ?? []) as unknown as Row[]));
+        if (!data || data.length < PG) break;
+        if (allRows.length >= 5000) { truncated = true; break; }
+      }
+      res.json({ rows: allRows, truncated });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
