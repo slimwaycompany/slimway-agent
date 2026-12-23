@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
-import { apiGet, apiPost } from '../../../api';
+import { apiGet, apiPost, apiPatch } from '../../../api';
 import { usePerm, useRole } from '../../../lib/permContext';
+import { Tip } from '../../../components/Tip';
 import { showConfirm } from '../../../lib/confirm';
 import { toast } from '../../../lib/toast';
 import { type BpProcessConfig, type BpStage, type BpTransition, BP_STAGE_LABELS, BP_STAGE_COLORS, formatMoney } from './BpConfig';
@@ -65,6 +66,9 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
   const [zCashlessTerm, setZCashlessTerm] = useState('');
   const [zComment, setZComment] = useState('');
   const [zFixSaving, setZFixSaving] = useState(false);
+  const [showEdit, setShowEdit] = useState(false);
+  const [editFields, setEditFields] = useState<Record<string, unknown>>({});
+  const [editSaving, setEditSaving] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -142,6 +146,38 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
     if (r?.error) { toast.error(r.error); return; }
     toast.success('Суммы обновлены');
     setShowZFix(false); setZCounts({}); setZCashlessTerm(''); setZComment('');
+    await load(); onRefresh();
+  }
+
+  function openEdit() {
+    const data = (card?.data as Record<string, unknown>) ?? {};
+    const init: Record<string, unknown> = {};
+    for (const f of (rights?.editable_fields ?? [])) {
+      if (f.startsWith('data.')) init[f] = data[f.slice(5)] ?? '';
+      else init[f] = card?.[f] ?? '';
+    }
+    setEditFields(init);
+    setShowEdit(true);
+  }
+
+  async function submitEdit() {
+    if (!card) return;
+    setEditSaving(true);
+    const payload: Record<string, unknown> = { expected_updated_at: card.updated_at };
+    const dataKeys = (rights?.editable_fields ?? []).filter(f => f.startsWith('data.'));
+    if (dataKeys.length) {
+      const d: Record<string, unknown> = {};
+      dataKeys.forEach(f => { d[f.slice(5)] = editFields[f]; });
+      payload.data = d;
+    }
+    for (const f of (rights?.editable_fields ?? [])) {
+      if (!f.startsWith('data.')) payload[f] = editFields[f];
+    }
+    const r = await apiPatch<{ ok?: boolean; error?: string }>(`/api/bp/cards/${cardId}`, payload);
+    setEditSaving(false);
+    if (r?.error) { toast.error(r.error); return; }
+    toast.success('Сохранено');
+    setShowEdit(false);
     await load(); onRefresh();
   }
 
@@ -229,12 +265,24 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
                     </button>
                   </div>
                 )}
+                {rights?.can_edit_fields && (
+                  <div style={{ marginTop: 8 }}>
+                    <Tip id="bp.card.edit">
+                      <button onClick={openEdit}
+                        style={{ background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 8, padding: '8px 16px', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
+                        Изменить
+                      </button>
+                    </Tip>
+                  </div>
+                )}
                 {showZFixBtn && (
                   <div style={{ marginTop: 8 }}>
-                    <button onClick={() => setShowZFix(true)}
-                      style={{ background: 'var(--warn, #F59E0B)', color: '#fff', border: 'none', borderRadius: 8, padding: '8px 16px', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
-                      Исправить суммы
-                    </button>
+                    <Tip id="bp.card.recount">
+                      <button onClick={() => setShowZFix(true)}
+                        style={{ background: 'var(--warn, #F59E0B)', color: '#fff', border: 'none', borderRadius: 8, padding: '8px 16px', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
+                        Пересчёт купюр
+                      </button>
+                    </Tip>
                   </div>
                 )}
               </div>
@@ -338,7 +386,7 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
           onClick={e => { if (e.target === e.currentTarget) setShowZFix(false); }}>
           <div style={{ width: '100%', maxWidth: 440, background: 'var(--surface)', borderRadius: 12, padding: '20px', boxShadow: '0 8px 32px rgba(0,0,0,.3)', maxHeight: '90vh', overflowY: 'auto' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-              <h3 style={{ margin: 0, fontSize: 16, color: 'var(--text)' }}>Исправить суммы Z-отчёта</h3>
+              <h3 style={{ margin: 0, fontSize: 16, color: 'var(--text)' }}>Пересчёт купюр Z-отчёта</h3>
               <button onClick={() => setShowZFix(false)} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', color: 'var(--text-2)', lineHeight: 1 }}>×</button>
             </div>
             {(card.data as Record<string,unknown>)?.expected_cash !== undefined && (
@@ -367,6 +415,46 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
               <button onClick={submitZFix} disabled={zFixSaving}
                 style={{ padding: '9px 18px', background: 'var(--warn, #F59E0B)', color: '#fff', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', minHeight: 44 }}>
                 {zFixSaving ? '…' : 'Сохранить'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showEdit && rights && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.7)', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+          onClick={e => { if (e.target === e.currentTarget) setShowEdit(false); }}>
+          <div style={{ width: '100%', maxWidth: 440, background: 'var(--surface)', borderRadius: 12, padding: '20px', boxShadow: '0 8px 32px rgba(0,0,0,.3)', maxHeight: '90vh', overflowY: 'auto' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+              <h3 style={{ margin: 0, fontSize: 16, color: 'var(--text)' }}>Изменить карточку</h3>
+              <button onClick={() => setShowEdit(false)} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', color: 'var(--text-2)', lineHeight: 1 }}>×</button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {rights.editable_fields.map(f => {
+                const label: Record<string, string> = { amount: 'Сумма (₸)', title: 'Название', 'data.comment': 'Комментарий', 'data.note': 'Примечание', 'data.freeze_from': 'Дата заморозки', 'data.freeze_days': 'Дней заморозки', 'data.denominations': 'Покупюрная ведомость' };
+                if (f === 'data.denominations') {
+                  return (
+                    <div key={f}>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)', marginBottom: 4 }}>Покупюрная ведомость</div>
+                      <CashCounter counts={editFields[f] as Record<number,string> ?? {}} onChange={v => setEditFields(p => ({ ...p, [f]: v }))} />
+                    </div>
+                  );
+                }
+                return (
+                  <label key={f} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+                    <span style={{ fontWeight: 600, color: 'var(--text)' }}>{label[f] ?? f}</span>
+                    {(f === 'data.comment' || f === 'data.note')
+                      ? <textarea value={String(editFields[f] ?? '')} onChange={e => setEditFields(p => ({ ...p, [f]: e.target.value }))} rows={3} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '8px 10px', fontSize: 14, background: 'var(--surface)', color: 'var(--text)', fontFamily: 'inherit', resize: 'vertical' }} />
+                      : <input type={f === 'data.freeze_from' ? 'date' : 'text'} value={String(editFields[f] ?? '')} onChange={e => setEditFields(p => ({ ...p, [f]: e.target.value }))} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '8px 10px', fontSize: 14, background: 'var(--surface)', color: 'var(--text)', fontFamily: 'inherit' }} />
+                    }
+                  </label>
+                );
+              })}
+            </div>
+            <div style={{ marginTop: 16, display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button onClick={() => setShowEdit(false)} style={{ padding: '9px 18px', background: 'var(--border)', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer', color: 'var(--text)', fontFamily: 'inherit' }}>Отмена</button>
+              <button onClick={submitEdit} disabled={editSaving} style={{ padding: '9px 18px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', minHeight: 44 }}>
+                {editSaving ? '…' : 'Сохранить'}
               </button>
             </div>
           </div>

@@ -177,8 +177,8 @@ export type StagePerm = {
 };
 
 export const BP_STAGE_EDITABLE: Partial<Record<string, StagePerm>> = {
-  'z_report.new':              { editableFields: [], canFilesAdd: true },
-  'z_report.rework':           { editableFields: [], canFilesAdd: true },
+  'z_report.new':              { editableFields: ['data.comment'], canFilesAdd: true },
+  'z_report.rework':           { editableFields: ['data.comment'], canFilesAdd: true },
   'z_report.review':           { editableFields: [], canFilesAdd: false, approverFilesAdd: true },
   'shift_accept.new':          { editableFields: ['data.denominations', 'data.comment'], canFilesAdd: true },
   'shift_accept.rework':       { editableFields: ['data.denominations', 'data.comment'], canFilesAdd: true },
