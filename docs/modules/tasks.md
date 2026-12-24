@@ -76,6 +76,22 @@
 ## Сделано
 <!-- новые записи сверху -->
 
+### 24.12.2026 · task 205 · Канбан задач и окно задачи по макету, колонки на доске
+
+**`src/http/tasks.ts`**: `GET /cards/:id` теперь возвращает `board_id` (из колонки через `select('name, board_id')`). Позволяет CardWindow загружать колонки того же борда для пикера «Переместить».
+
+**`kviz/client/src/pages/crm/tasks/TasksPage.tsx`** (полный рерайт): нет `StageArrowHeader`; колонки на `--col` фоне, `r:16`, без стрелок, цветной квадрат в шапке; `CardChip` — нет точки приоритета, чип «Важно» при high, метки-чипы, аватары исполнителей; новый `ColOptionsMenu` (Переименовать/Удалить); drag-and-drop колонок (`col:${id}` префикс id у draggable-колонки, `handleColReorder` midpoint-sort); инлайн добавление карточки (Enter — сохранить + следующая, Esc — закрыть); инлайн переименование колонки; блокировка первой и `is_done` колонки; поиск по карточкам в тулбаре; «+Колонка» кнопка справа доски.
+
+**`kviz/client/src/pages/crm/tasks/CardWindow.tsx`** (полный рерайт): `@radix-ui/react-dialog` вместо `Modal`; размер `min(1040px,96vw)×min(780px,92dvh)`, `r:20`, `shadow-modal`; новый заголовок — чекбокс + редактируемый h2 + «Готово»/«Переместить ▾»/«×»; слева — строка пропертей (Исполнители/Наблюдатели/Метки/Срок/Приоритет) с работающими inline-пикерами (`pickerType` state); загрузка стаффа (`/api/tasks/staff`) и меток (`/api/tasks/labels`) при открытии; справа — `className="card-window-right"` с «Обсуждение» вверху, скролл-лента событий, comment-input внизу; исправлен баг `ev.author_name` → `ev.user_name`.
+
+**`kviz/client/src/pages/crm/tasks/TasksBoardSettingsPanel.tsx`**: добавлена секция «Автоматизация» с LeadRules — загрузка из `/kviz/api/crm/lead-rules`, toggle enable/disable, редактирование параметров; `RULE_LABELS`, `RULE_PARAM_FIELDS`.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`**: удалены пункты навигации `task-types` и `lead-rules` (перенесены в `TasksBoardSettingsPanel`), удалены их рендер-блоки.
+
+**`kviz/client/src/index.css`**: `.card-window-body` (flex, overflow hidden), `.card-window-right` (330px, flex column, --col bg, border-left), мобайл-адаптация (column, 260px max-height).
+
+**`kviz/client/src/tips/tips.ts`**: добавлены `tasks.col.rename`, `tasks.col.add`, `tasks.board.search`, `tasks.card.move`, `tasks.settings.lead_rules`.
+
 ### 24.12.2026 · task 202 · Верные имена колонок в tasks.ts
 **`src/http/tasks.ts`**: исправлены все упоминания несуществующих колонок — `title→text`, `is_done→done`, `author_id→user_id`, `author_name→user_name`, `body→text`, `meta→data` в чек-листах, пунктах, событиях. Перемещение карточки: `POST→PATCH`, передаётся `sort` между соседями; при ошибке карточка возвращается. Новая доска сразу создаёт колонки «Новые» и «Готово» (`is_done=true`). `GET/POST columns` принимают `board_id`. Шаблоны используют `source='manual'`. Все записи проверяют `.error`. **`src/http/manager.ts`**: исправлены `title→text`, `is_done→done` в чек-листах задач менеджера.
 
@@ -146,6 +162,7 @@
 - Быстрое меню (✎) на карточке — не реализовано.
 
 ## Следующее
+- **24.12.2026:** собрано ТЗ 205 (канбан и окно задачи по макету `docs/reference/maket-visual-2026-12-24/`).
 - **24.12.2026, список Сергея (42 пункта).** ТЗ 202 (имена колонок, перемещение, новая доска; собрано), ТЗ 205 (вид, окно задачи, перетаскивание колонок, закреплённые названия, Типы задач). Причины и решения: `docs/plan-2026-12-24-tz.md`.
 - **23.12.2026 — список Сергея (50 пунктов), записано, ТЗ не собирать до «собирай».** План, причины, вопросы: `docs/plan-2026-12-23-tz.md`.
 - **19.12.2026 — список Сергея (43 пункта), записано, ТЗ не собирать до «собирай».** План и ответы: `docs/plan-2026-12-19-tz.md`.

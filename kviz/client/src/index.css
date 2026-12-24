@@ -1257,6 +1257,14 @@ img, video, svg, iframe { max-width: 100%; }
   .card-sidebar-mobile { display: flex !important; }
 }
 
+/* CardWindow new layout */
+.card-window-body { display: flex; flex: 1; overflow: hidden; min-height: 0; }
+.card-window-right { width: 330px; flex-shrink: 0; display: flex; flex-direction: column; background: var(--col); border-left: 1px solid var(--line); }
+@media (max-width: 640px) {
+  .card-window-body { flex-direction: column; }
+  .card-window-right { width: 100% !important; max-height: 260px; border-left: none; border-top: 1px solid var(--line); }
+}
+
 /* ── Toast (Radix) ───────────────────────────────────── */
 .ui-toast-viewport {
   position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);

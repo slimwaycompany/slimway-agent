@@ -7554,9 +7554,7 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
     { id: 'lost-reasons',  label: 'Причины отказа',       Icon: XCircle,       permKey: 'settings.lost_reasons' },
     { id: 'lead-tags',     label: 'Теги заявок',          Icon: Hash,          permKey: 'settings.lead_tags' },
     { id: 'client-tags',   label: 'Метки',                Icon: Tag,           permKey: 'settings.client_tags', tip: 'Управление ярлыками для сегментации и фильтрации базы клиентов.' },
-    { id: 'task-types',    label: 'Типы задач',           Icon: CheckSquare,   permKey: 'settings.task_types' },
-    /* tasks (Канбан) moved inside kanban — see TasksBoardSettingsPanel */
-    { id: 'lead-rules',    label: 'Задачи по заявкам',    Icon: CheckSquare,   permKey: 'settings.funnels' },
+    /* task-types and lead-rules moved to TasksBoardSettingsPanel */
     { id: 'scriptolog',    label: 'Скриптолог',           Icon: MessageSquare, permKey: 'settings.scriptolog' },
   ]},
   { id: 'automate', label: 'Автоматизация', sections: [
@@ -8859,11 +8857,8 @@ export default function SettingsPage() {
         {section === 'service'    && <ServiceSection />}
         {section === 'finance'    && <FinanceSection />}
         {section === 'funnels'    && <FunnelsSection />}
-        {section === 'lead-rules' && <LeadRulesSection />}
         {section === 'lead-tags'    && <LeadTagsSection />}
         {section === 'client-tags'  && <LabelsSection />}
-        {section === 'task-types' && <TaskTypesSection />}
-        {/* tasks section moved into kanban (TasksBoardSettingsPanel) */}
         {section === 'lost-reasons'  && <LostReasonsSection />}
         {section === 'expense-items' && <ExpenseItemsSection />}
         {section === 'fb-users'   && <FbUsersSection />}

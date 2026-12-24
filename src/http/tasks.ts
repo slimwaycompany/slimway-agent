@@ -692,10 +692,11 @@ export function mountTasksRoutes(app: Application): void {
     const assigneeIds = (c.assignee_ids as string[]) ?? [];
     const watcherIds = (c.watcher_ids as string[]) ?? [];
     const labelIds = (c.label_ids as string[]) ?? [];
-    const allUserIds = Array.from(new Set([...assigneeIds, ...watcherIds]));
+    const createdBy = c.created_by as string | undefined;
+    const allUserIds = Array.from(new Set([...assigneeIds, ...watcherIds, ...(createdBy ? [createdBy] : [])]));
 
     const [colRes, staffRes, labelsDataRes, checklistsRes, eventsRes] = await Promise.all([
-      supabase.from('staff_board_columns').select('name').eq('id', c.column_id as string).maybeSingle(),
+      supabase.from('staff_board_columns').select('name, board_id').eq('id', c.column_id as string).maybeSingle(),
       allUserIds.length
         ? supabase.from('app_users').select('id, display_name, login').in('id', allUserIds)
         : Promise.resolve({ data: [] as Array<{ id: string; display_name: string | null; login: string }> }),
@@ -724,6 +725,8 @@ export function mountTasksRoutes(app: Application): void {
     res.json({
       ...card,
       column_title: (colRes.data as Record<string, unknown> | null)?.name ?? '',
+      board_id: (colRes.data as Record<string, unknown> | null)?.board_id ?? null,
+      created_by_name: createdBy ? (staffMap[createdBy] ?? undefined) : undefined,
       assignees: assigneeIds.map(id => ({ id, name: staffMap[id] ?? id })),
       watchers: watcherIds.map(id => ({ id, name: staffMap[id] ?? id })),
       watching: watcherIds.includes(session.id),

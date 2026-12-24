@@ -10,14 +10,13 @@ import { apiGet, apiPost, apiPatch } from '../../../api';
 import { useLive } from '../../../lib/live';
 import { useCan, useSeeAll } from '../../../lib/permContext';
 import { toast } from '../../../lib/toast';
+import { showConfirm } from '../../../lib/confirm';
 import { PageToolbar } from '../../../components/ui/PageToolbar';
 import { Icon } from '../../../components/ui/Icon';
 import { Tip } from '../../../components/Tip';
-import { CtxMenu } from '../../../components/ui/CtxMenu';
-import { StageArrowHeader } from '../BoardShared';
 import {
   CheckSquare, MessageSquare, Paperclip, LayoutGrid, Calendar as CalIcon,
-  Archive, Copy, Settings,
+  Search,
 } from 'lucide-react';
 import CardWindow from './CardWindow';
 import { TaskCalendar } from './TaskCalendar';
@@ -26,7 +25,6 @@ import { TaskTemplates } from './TaskTemplates';
 import BoardsModal, { type Board, bgToColor } from './BoardsModal';
 import TasksBoardSettingsPanel from './TasksBoardSettingsPanel';
 
-// Default column colors when none set
 const COL_PALETTE = ['#2563eb', '#7c3aed', '#d97706', '#16a34a', '#dc2626', '#0891b2', '#6b7280', '#db2777'];
 
 interface Column {
@@ -77,12 +75,6 @@ const MODE_LABELS: Record<Mode, string> = {
 
 function yekNow() { return Date.now() + 5 * 3600_000; }
 
-function priorityColor(p: string) {
-  if (p === 'high')   return '#EF4444';
-  if (p === 'medium') return '#F59E0B';
-  return 'var(--text-3)';
-}
-
 function dueBadge(due: string | null) {
   if (!due) return null;
   const ms = new Date(due).getTime() - yekNow();
@@ -96,135 +88,259 @@ function dueBadge(due: string | null) {
 const LabelsCtx = createContext<{ labels: Label[] }>({ labels: [] });
 function useLabelsCtx() { return useContext(LabelsCtx); }
 
-function LabelDots({ labelIds }: { labelIds: string[] }) {
+function initials(name: string) {
+  return name.split(' ').map(w => w[0] ?? '').join('').slice(0, 2).toUpperCase();
+}
+
+function CardChip({ card, staffMap, onClick, onArchive }: { card: Card; staffMap: Record<string, string>; onClick: () => void; onArchive?: () => void }) {
   const { labels } = useLabelsCtx();
-  const dots = labelIds.map(id => labels.find(l => l.id === id)).filter(Boolean) as Label[];
-  if (!dots.length) return null;
+  const due = dueBadge(card.due_at);
+  const cardLabels = (card.label_ids ?? []).map(id => labels.find(l => l.id === id)).filter(Boolean) as Label[];
+  const assigneeNames = (card.assignee_ids ?? []).slice(0, 3).map(id => staffMap[id]).filter(Boolean);
+
   return (
-    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-      {dots.map(l => (
-        <span key={l.id} style={{ background: l.color, borderRadius: 4, padding: '2px 7px', fontSize: 10, color: '#fff', fontWeight: 600 }}>{l.title}</span>
-      ))}
+    <div
+      onClick={onClick}
+      onContextMenu={e => e.preventDefault()}
+      style={{
+        background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: 12,
+        padding: '11px 12px', cursor: 'pointer', fontSize: 14, lineHeight: 1.4,
+        boxShadow: 'var(--shadow-card)', display: 'flex', flexDirection: 'column', gap: 6,
+        userSelect: 'none', transition: 'border-color .15s',
+      }}
+      onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--primary)'; }}
+      onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--line)'; }}
+    >
+      {card.priority === 'high' && (
+        <span style={{ background: 'var(--danger)', color: '#fff', borderRadius: 7, padding: '2px 8px', fontSize: 11, fontWeight: 700, alignSelf: 'flex-start' }}>Важно</span>
+      )}
+      <div style={{ fontWeight: 700, color: card.is_done ? 'var(--text-3)' : 'var(--text)', wordBreak: 'break-word', textDecoration: card.is_done ? 'line-through' : 'none' }}>
+        {card.title}
+      </div>
+      {cardLabels.length > 0 && (
+        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+          {cardLabels.map(l => (
+            <span key={l.id} style={{ background: l.color, borderRadius: 7, padding: '3px 8px', fontSize: 12, fontWeight: 700, color: '#fff' }}>{l.title}</span>
+          ))}
+        </div>
+      )}
+      <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center', fontSize: 12, color: 'var(--text-3)' }}>
+        {due && <span style={{ background: due.bg, color: due.color, borderRadius: 4, padding: '1px 5px', fontWeight: 600, fontSize: 11 }}>{due.text}</span>}
+        {card.lead_name && <span style={{ color: 'var(--primary)', fontWeight: 500, fontSize: 12 }}>{card.lead_name}</span>}
+        {card.checklist_total > 0 && (
+          <span style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+            <Icon icon={CheckSquare} size={11} /> {card.checklist_done}/{card.checklist_total}
+          </span>
+        )}
+        {(card.comment_count ?? 0) > 0 && (
+          <span style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+            <Icon icon={MessageSquare} size={11} /> {card.comment_count}
+          </span>
+        )}
+        {((card.attachment_count ?? 0) > 0 || (card.files as unknown[])?.length > 0) && (
+          <Icon icon={Paperclip} size={11} />
+        )}
+        {assigneeNames.length > 0 && (
+          <div style={{ marginLeft: 'auto', display: 'flex', gap: 2 }}>
+            {assigneeNames.map((name, i) => (
+              <div key={i} title={name} style={{ width: 20, height: 20, borderRadius: '50%', background: 'color-mix(in srgb,var(--primary) 18%,var(--bg))', color: 'var(--primary)', fontSize: 9, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                {initials(name)}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
-function CardChip({ card, onClick, onArchive }: { card: Card; onClick: () => void; onArchive?: () => void }) {
-  const due = dueBadge(card.due_at);
-  const hasDesc = !!(card.description);
-  const hasFiles = !!(card.files?.length);
-  const ctxItems = [
-    { label: 'Открыть', onClick },
-    { label: 'В архив', danger: true, confirm: 'Перенести карточку в архив?', onClick: () => onArchive?.(), separator: true },
-  ];
-  return (
-    <CtxMenu items={onArchive ? ctxItems : [ctxItems[0]]}>
-      <div
-        onClick={onClick}
-        style={{
-          background: 'var(--card-glass)', border: '1px solid var(--card-edge)', borderRadius: 12,
-          padding: '10px 12px', cursor: 'pointer', fontSize: 13, lineHeight: 1.4,
-          boxShadow: 'var(--shadow)', transition: 'box-shadow .15s, transform .1s', userSelect: 'none',
-          display: 'flex', flexDirection: 'column', gap: 5,
-        }}
-        onMouseEnter={e => { e.currentTarget.style.boxShadow = '0 0 0 2px var(--act)'; }}
-        onMouseLeave={e => { e.currentTarget.style.boxShadow = 'var(--shadow)'; }}
-      >
-        {/* title */}
-        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
-          <span style={{ width: 8, height: 8, borderRadius: '50%', background: priorityColor(card.priority), flexShrink: 0, marginTop: 4 }} />
-          <span style={{ fontWeight: 600, color: card.is_done ? 'var(--text-3)' : 'var(--text)', flex: 1, wordBreak: 'break-word', textDecoration: card.is_done ? 'line-through' : 'none' }}>{card.title}</span>
-        </div>
-        {/* labels */}
-        {card.label_ids?.length > 0 && <LabelDots labelIds={card.label_ids} />}
-        {/* meta row */}
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', fontSize: 11, color: 'var(--text-3)' }}>
-          {due && <span style={{ background: due.bg, color: due.color, borderRadius: 4, padding: '1px 5px', fontWeight: 600, fontSize: 11 }}>{due.text}</span>}
-          {card.lead_name && <span style={{ color: 'var(--primary)', fontWeight: 500 }}>{card.lead_name}</span>}
-          {hasDesc && <Icon icon={MessageSquare} size={11} style={{ opacity: .6 }} />}
-          {card.checklist_total > 0 && (
-            <span style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-              <Icon icon={CheckSquare} size={11} />
-              {card.checklist_done}/{card.checklist_total}
-            </span>
-          )}
-          {card.comment_count > 0 && (
-            <span style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-              <Icon icon={MessageSquare} size={11} />
-              {card.comment_count}
-            </span>
-          )}
-          {(card.attachment_count > 0 || hasFiles) && (
-            <span style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-              <Icon icon={Paperclip} size={11} />
-              {card.attachment_count || (card.files as unknown[])?.length || ''}
-            </span>
-          )}
-        </div>
-        {card.is_done && <span style={{ fontSize: 11, color: 'var(--success, #10B981)', fontWeight: 600 }}>✓ Выполнено</span>}
-      </div>
-    </CtxMenu>
-  );
-}
-
-function DraggableCard({ card, canDrag, onClick, onArchive }: { card: Card; canDrag: boolean; onClick: () => void; onArchive?: () => void }) {
+function DraggableCard({ card, staffMap, canDrag, onClick, onArchive }: { card: Card; staffMap: Record<string, string>; canDrag: boolean; onClick: () => void; onArchive?: () => void }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: card.id, disabled: !canDrag });
   return (
     <div ref={setNodeRef} {...attributes} {...listeners} style={{ opacity: isDragging ? 0.3 : 1 }}>
-      <CardChip card={card} onClick={onClick} onArchive={onArchive} />
+      <CardChip card={card} staffMap={staffMap} onClick={onClick} onArchive={onArchive} />
     </div>
   );
 }
 
-function DroppableCol({
-  col, cards, colIndex, canDrag, canCreate, isOver, onCardClick, onAddCard, onCardArchive,
-}: {
-  col: Column; cards: Card[]; colIndex: number; canDrag: boolean; canCreate: boolean;
-  isOver: boolean; onCardClick: (c: Card) => void; onAddCard: (colId: string) => void;
+function ColOptionsMenu({ col, colIndex, onRename, onArchive }: { col: Column; colIndex: number; onRename: () => void; onArchive: () => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener('mousedown', h);
+    return () => document.removeEventListener('mousedown', h);
+  }, [open]);
+
+  const isLocked = colIndex === 0 || col.is_done;
+  if (isLocked) return null;
+
+  return (
+    <div ref={ref} style={{ position: 'relative', flexShrink: 0 }}>
+      <Tip id="tasks.col.rename">
+        <button
+          onMouseDown={e => e.stopPropagation()}
+          onClick={e => { e.stopPropagation(); setOpen(v => !v); }}
+          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)', padding: '2px 5px', borderRadius: 4, fontSize: 15, lineHeight: 1, fontFamily: 'inherit' }}
+        >⋯</button>
+      </Tip>
+      {open && (
+        <div style={{ position: 'absolute', right: 0, top: '100%', zIndex: 200, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, boxShadow: '0 4px 16px rgba(0,0,0,.14)', minWidth: 160, padding: '4px 0' }}>
+          <button onMouseDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); onRename(); setOpen(false); }}
+            style={{ display: 'block', width: '100%', textAlign: 'left', padding: '8px 14px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 13, fontFamily: 'inherit', color: 'var(--text)' }}>
+            Переименовать
+          </button>
+          <div style={{ height: 1, background: 'var(--border)', margin: '3px 0' }} />
+          <button onMouseDown={e => e.stopPropagation()} onClick={async e => { e.stopPropagation(); setOpen(false); if (await showConfirm(`Удалить колонку «${col.title}»?`)) onArchive(); }}
+            style={{ display: 'block', width: '100%', textAlign: 'left', padding: '8px 14px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 13, fontFamily: 'inherit', color: 'var(--danger,#ef4444)' }}>
+            Удалить
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface BoardColumnProps {
+  col: Column;
+  colIndex: number;
+  cards: Card[];
+  staffMap: Record<string, string>;
+  canDrag: boolean;
+  canEdit: boolean;
+  canCreate: boolean;
+  isOver: boolean;
+  addColId: string | null;
+  addTitle: string;
+  addSaving: boolean;
+  addInputRef: React.RefObject<HTMLInputElement | null>;
+  editColId: string | null;
+  editColName: string;
+  onCardClick: (c: Card) => void;
+  onAddCard: (colId: string) => void;
+  onAddSave: (keepOpen: boolean) => void;
+  onAddChange: (val: string) => void;
+  onAddClose: () => void;
   onCardArchive?: (cardId: string) => void;
-}) {
-  const { setNodeRef } = useDroppable({ id: col.id });
+  onEditStart: (colId: string, name: string) => void;
+  onEditChange: (name: string) => void;
+  onEditSave: () => void;
+  onEditCancel: () => void;
+  onColArchive: (colId: string) => void;
+}
+
+function BoardColumn(p: BoardColumnProps) {
+  const { col, colIndex, cards: colCards, staffMap, canDrag, canEdit, canCreate, isOver,
+    addColId, addTitle, addSaving, addInputRef, editColId, editColName,
+    onCardClick, onAddCard, onAddSave, onAddChange, onAddClose,
+    onCardArchive, onEditStart, onEditChange, onEditSave, onEditCancel, onColArchive } = p;
+
+  const isLocked = colIndex === 0 || col.is_done;
   const color = col.color || COL_PALETTE[colIndex % COL_PALETTE.length];
+  const isEditing = editColId === col.id;
+
+  const { attributes, listeners, setNodeRef: setDragRef, isDragging } = useDraggable({
+    id: `col:${col.id}`,
+    disabled: isLocked,
+  });
+  const { setNodeRef: setDropRef } = useDroppable({ id: col.id });
+
+  const setRef = useCallback((node: HTMLDivElement | null) => {
+    setDragRef(node);
+    setDropRef(node);
+  }, [setDragRef, setDropRef]);
+
+  const isAddingHere = addColId === col.id;
+
   return (
     <div
-      ref={setNodeRef}
+      ref={setRef}
       style={{
-        flex: '0 0 260px', minWidth: 260, display: 'flex', flexDirection: 'column',
-        maxHeight: '100%', overflowY: 'auto',
-        outline: isOver ? '2px solid var(--primary)' : 'none',
-        borderRadius: 12, transition: 'outline .1s',
+        flex: '0 0 260px', minWidth: 260, maxWidth: 260,
+        background: 'var(--col)', borderRadius: 16,
+        display: 'flex', flexDirection: 'column',
+        maxHeight: '100%',
+        opacity: isDragging ? 0 : 1,
+        outline: isOver && !isDragging ? '2px solid var(--primary)' : 'none',
+        transition: 'outline .1s',
       }}
     >
-      <StageArrowHeader
-        name={col.title}
-        color={color}
-        count={cards.length}
-        onAdd={canCreate ? () => onAddCard(col.id) : undefined}
-      />
-      {/* cards */}
-      <div style={{ padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
-        {cards.map(c => (
-          <DraggableCard key={c.id} card={c} canDrag={canDrag} onClick={() => onCardClick(c)} onArchive={onCardArchive ? () => onCardArchive(c.id) : undefined} />
+      {/* Header */}
+      <div
+        {...(!isLocked ? { ...attributes, ...listeners } : {})}
+        style={{ padding: '10px 12px 8px', display: 'flex', alignItems: 'center', gap: 8, cursor: isLocked ? 'default' : 'grab', userSelect: 'none', flexShrink: 0 }}
+      >
+        <span style={{ width: 10, height: 10, borderRadius: 3, background: color, flexShrink: 0 }} />
+        {isEditing ? (
+          <input
+            autoFocus
+            value={editColName}
+            onChange={e => onEditChange(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') onEditSave(); if (e.key === 'Escape') onEditCancel(); }}
+            onBlur={onEditSave}
+            onMouseDown={e => e.stopPropagation()}
+            style={{ flex: 1, fontSize: 15, fontWeight: 800, border: 'none', outline: 'none', background: 'transparent', fontFamily: 'inherit', color: 'var(--text)', padding: 0 }}
+          />
+        ) : (
+          <span
+            onClick={e => { e.stopPropagation(); if (!isLocked && canEdit) onEditStart(col.id, col.title); }}
+            style={{ fontWeight: 800, fontSize: 15, flex: 1, color: 'var(--text)', cursor: isLocked ? 'default' : 'text', lineHeight: 1.2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+          >
+            {col.title}
+          </span>
+        )}
+        <span style={{ fontSize: 13, color: 'var(--text-2)', fontWeight: 500, flexShrink: 0 }}>{colCards.length}</span>
+        <ColOptionsMenu col={col} colIndex={colIndex} onRename={() => onEditStart(col.id, col.title)} onArchive={() => onColArchive(col.id)} />
+      </div>
+
+      {/* Cards */}
+      <div style={{ padding: '0 8px', flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {colCards.map(c => (
+          <DraggableCard key={c.id} card={c} staffMap={staffMap} canDrag={canDrag} onClick={() => onCardClick(c)} onArchive={canEdit && onCardArchive ? () => onCardArchive(c.id) : undefined} />
         ))}
       </div>
-      {/* add from template placeholder */}
-      {canCreate && (
-        <Tip id="tasks.add_card">
-          <button
-            onClick={() => onAddCard(col.id)}
-            style={{
-              margin: '0 10px 10px', padding: '7px 10px', background: 'rgba(255,255,255,.08)',
-              border: '1px dashed var(--border)', borderRadius: 8, cursor: 'pointer',
-              fontSize: 12, color: 'var(--text-3)', display: 'flex', alignItems: 'center', gap: 5,
-              fontFamily: 'inherit', transition: 'border-color .15s',
-            }}
-            onMouseEnter={e => (e.currentTarget.style.borderColor = 'var(--primary)')}
-            onMouseLeave={e => (e.currentTarget.style.borderColor = 'var(--border)')}
-          >
-            + Добавить карточку
-          </button>
-        </Tip>
-      )}
+
+      {/* Inline add card */}
+      <div style={{ padding: '6px 8px 10px', flexShrink: 0 }}>
+        {isAddingHere ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+            <input
+              ref={addInputRef as React.RefObject<HTMLInputElement>}
+              value={addTitle}
+              onChange={e => onAddChange(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') onAddSave(true);
+                if (e.key === 'Escape') onAddClose();
+              }}
+              placeholder="Название задачи…"
+              style={{ width: '100%', padding: '7px 10px', borderRadius: 8, border: '1.5px solid var(--primary)', background: 'var(--surface)', color: 'var(--text)', fontSize: 13, fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box' }}
+            />
+            <div style={{ display: 'flex', gap: 5 }}>
+              <button onClick={() => onAddSave(false)} disabled={addSaving || !addTitle.trim()}
+                style={{ padding: '5px 12px', background: 'var(--act)', color: 'var(--on-act)', border: 'none', borderRadius: 7, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', opacity: addSaving || !addTitle.trim() ? 0.5 : 1 }}>
+                {addSaving ? '…' : 'Добавить'}
+              </button>
+              <button onClick={onAddClose}
+                style={{ padding: '5px 10px', background: 'none', border: '1px solid var(--border)', borderRadius: 7, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit', color: 'var(--text-2)' }}>
+                ✕
+              </button>
+            </div>
+          </div>
+        ) : canCreate && (
+          <Tip id="tasks.add_card">
+            <button
+              onClick={() => onAddCard(col.id)}
+              style={{ width: '100%', padding: '6px 10px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 13, color: 'var(--text-3)', textAlign: 'left', fontFamily: 'inherit', borderRadius: 7 }}
+              onMouseEnter={e => (e.currentTarget.style.color = 'var(--text)')}
+              onMouseLeave={e => (e.currentTarget.style.color = 'var(--text-3)')}
+            >
+              + Добавить карточку
+            </button>
+          </Tip>
+        )}
+      </div>
     </div>
   );
 }
@@ -251,18 +367,38 @@ export default function TasksPage() {
   const [columns, setColumns] = useState<Column[]>([]);
   const [cards, setCards]     = useState<Record<string, Card[]>>({});
   const [labels, setLabels]   = useState<Label[]>([]);
+  const [staffMap, setStaffMap] = useState<Record<string, string>>({});
   const [overdueCount, setOverdueCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Drag state
   const [activeCard, setActiveCard] = useState<Card | null>(null);
+  const [activeColId, setActiveColId] = useState<string | null>(null);
   const [overColId, setOverColId]   = useState<string | null>(null);
+
   const [openCard, setOpenCard]     = useState<Card | null>(null);
   useOpenEntity((kind, id) => { if (kind === 'task') setOpenCard({ id } as Card); });
+
+  // Add card inline
   const [addColId, setAddColId]   = useState<string | null>(null);
   const [addTitle, setAddTitle]   = useState('');
   const [addSaving, setAddSaving] = useState(false);
+  const addInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Filter
+  const [filterText, setFilterText] = useState('');
   const [filterDue, setFilterDue] = useState('');
-  const addInputRef = useRef<HTMLInputElement>(null);
+
+  // Column edit
+  const [editColId, setEditColId]   = useState<string | null>(null);
+  const [editColName, setEditColName] = useState('');
+
+  // Add column
+  const [addingCol, setAddingCol]   = useState(false);
+  const [newColName, setNewColName] = useState('');
+  const [addColSaving, setAddColSaving] = useState(false);
+  const newColInputRef = useRef<HTMLInputElement | null>(null);
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
@@ -277,9 +413,10 @@ export default function TasksPage() {
     if (currentBoard && currentBoard.id !== 'default') params.set('board_id', currentBoard.id);
 
     try {
-      const [boardRes, labelsRes] = await Promise.all([
+      const [boardRes, labelsRes, staffRes] = await Promise.all([
         apiGet<{ columns: Column[]; cards: Record<string, Card[]>; counts: { overdue: number } }>(`/api/tasks/board?${params}`),
         apiGet<Label[]>('/api/tasks/labels'),
+        apiGet<{ staff: { id: string; display_name: string | null; login: string }[] }>('/api/tasks/staff').catch(() => ({ staff: [] })),
       ]);
       if (boardRes) {
         setColumns(boardRes.columns);
@@ -287,6 +424,11 @@ export default function TasksPage() {
         setOverdueCount(boardRes.counts?.overdue ?? 0);
       }
       if (labelsRes && Array.isArray(labelsRes)) setLabels(labelsRes);
+      if (staffRes?.staff) {
+        const map: Record<string, string> = {};
+        for (const s of staffRes.staff) map[s.id] = s.display_name ?? s.login;
+        setStaffMap(map);
+      }
     } catch (e) {
       setLoadError((e as Error).message || 'Не удалось загрузить задачи');
     } finally {
@@ -297,72 +439,137 @@ export default function TasksPage() {
   useEffect(() => { load(); }, [load]);
   useLive(['tasks'], load);
 
+  useEffect(() => {
+    if (addColId && addInputRef.current) addInputRef.current.focus();
+  }, [addColId]);
+
+  useEffect(() => {
+    if (addingCol && newColInputRef.current) newColInputRef.current.focus();
+  }, [addingCol]);
+
   async function archiveCardById(cardId: string) {
     const res = await apiPatch<{ ok: boolean }>(`/api/tasks/cards/${cardId}`, { is_archived: true });
     if (res?.ok) load(); else toast.error('Не удалось архивировать');
   }
 
+  async function saveNewCard(keepOpen: boolean) {
+    if (!addTitle.trim() || !addColId) return;
+    setAddSaving(true);
+    const res = await apiPost<{ id: string }>('/api/tasks/cards', { column_id: addColId, title: addTitle.trim() });
+    setAddSaving(false);
+    if (res?.id) {
+      setAddTitle('');
+      if (!keepOpen) setAddColId(null);
+      load();
+      if (keepOpen) addInputRef.current?.focus();
+    } else toast.error('Не удалось создать задачу');
+  }
+
+  async function handleColReorder(srcId: string, tgtId: string) {
+    const sortedCols = [...columns].sort((a, b) => a.sort - b.sort);
+    const srcIdx = sortedCols.findIndex(c => c.id === srcId);
+    const tgtIdx = sortedCols.findIndex(c => c.id === tgtId);
+    if (srcIdx === -1 || tgtIdx === -1 || srcIdx === tgtIdx) return;
+    if (srcIdx === 0 || sortedCols[srcIdx].is_done) return;
+
+    const withoutSrc = sortedCols.filter(c => c.id !== srcId);
+    const tgtInWithout = withoutSrc.findIndex(c => c.id === tgtId);
+    const insertIdx = srcIdx < tgtIdx ? tgtInWithout + 1 : tgtInWithout;
+
+    const prevSort = insertIdx > 0 ? withoutSrc[insertIdx - 1].sort : 0;
+    const nextSort = insertIdx < withoutSrc.length ? withoutSrc[insertIdx].sort : (withoutSrc[withoutSrc.length - 1]?.sort ?? 0) + 65536;
+    const newSort = prevSort === 0 ? nextSort / 2 : (prevSort + nextSort) / 2;
+
+    setColumns(prev => prev.map(c => c.id === srcId ? { ...c, sort: newSort } : c));
+    const res = await apiPatch<{ ok: boolean }>(`/api/tasks/columns/${srcId}`, { sort: newSort });
+    if (!res?.ok) { toast.error('Не удалось переместить колонку'); load(); }
+  }
+
+  async function archiveColumn(colId: string) {
+    const res = await apiPatch<{ ok: boolean }>(`/api/tasks/columns/${colId}`, { is_archived: true });
+    if (res?.ok) load(); else toast.error('Не удалось удалить колонку');
+  }
+
+  async function saveColName() {
+    if (!editColId) return;
+    if (!editColName.trim()) { setEditColId(null); return; }
+    const res = await apiPatch<{ ok: boolean }>(`/api/tasks/columns/${editColId}`, { name: editColName.trim() });
+    if (res?.ok) {
+      setColumns(prev => prev.map(c => c.id === editColId ? { ...c, title: editColName.trim() } : c));
+    } else toast.error('Не удалось переименовать');
+    setEditColId(null);
+  }
+
+  async function createColumn() {
+    if (!newColName.trim()) return;
+    setAddColSaving(true);
+    const res = await apiPost<{ column: { id: string; title: string } }>('/api/tasks/columns', { name: newColName.trim() });
+    setAddColSaving(false);
+    if (res?.column) { setAddingCol(false); setNewColName(''); load(); }
+    else toast.error('Не удалось создать колонку');
+  }
+
   function handleDragOver(e: DragOverEvent) {
-    setOverColId(e.over ? String(e.over.id) : null);
+    if (!String(e.active.id).startsWith('col:'))
+      setOverColId(e.over ? String(e.over.id) : null);
+  }
+
+  function handleDragStart(e: DragStartEvent) {
+    const id = String(e.active.id);
+    if (id.startsWith('col:')) {
+      setActiveColId(id.slice(4));
+      return;
+    }
+    for (const cs of Object.values(cards)) {
+      const c = cs.find(x => x.id === id);
+      if (c) { setActiveCard(c); return; }
+    }
   }
 
   async function handleDragEnd(e: DragEndEvent) {
     const { active, over } = e;
     setActiveCard(null);
+    setActiveColId(null);
     setOverColId(null);
-    if (!over || active.id === over.id) return;
+    if (!over) return;
 
-    const cardId = String(active.id);
+    const activeId = String(active.id);
+
+    if (activeId.startsWith('col:')) {
+      const srcColId = activeId.slice(4);
+      const tgtColId = String(over.id);
+      if (srcColId !== tgtColId) await handleColReorder(srcColId, tgtColId);
+      return;
+    }
+
+    if (activeId === String(over.id)) return;
     const targetColId = String(over.id);
 
     let srcCol: string | null = null;
     for (const [cid, cs] of Object.entries(cards)) {
-      if (cs.find(c => c.id === cardId)) { srcCol = cid; break; }
+      if (cs.find(c => c.id === activeId)) { srcCol = cid; break; }
     }
     if (!srcCol || srcCol === targetColId) return;
 
-    // Optimistic update: move card to end of target column
     let snapshot: typeof cards | null = null;
     setCards(prev => {
       snapshot = prev;
-      const src = prev[srcCol!]?.filter(c => c.id !== cardId) ?? [];
-      const movedCard = prev[srcCol!]?.find(c => c.id === cardId);
+      const src = prev[srcCol!]?.filter(c => c.id !== activeId) ?? [];
+      const movedCard = prev[srcCol!]?.find(c => c.id === activeId);
       if (!movedCard) return prev;
       return { ...prev, [srcCol!]: src, [targetColId]: [...(prev[targetColId] ?? []), { ...movedCard, column_id: targetColId }] };
     });
 
-    // Compute sort: after last card in target column
     const targetCards = cards[targetColId] ?? [];
-    const maxSort = targetCards.reduce((m, c) => Math.max(m, (c as any).sort ?? 0), 0);
+    const maxSort = targetCards.reduce((m, c) => Math.max(m, (c as unknown as Record<string,number>).sort ?? 0), 0);
     const sort = maxSort + 65536;
 
-    const res = await apiPatch<{ ok: boolean }>(`/api/tasks/cards/${cardId}/move`, { column_id: targetColId, sort });
+    const res = await apiPatch<{ ok: boolean }>(`/api/tasks/cards/${activeId}/move`, { column_id: targetColId, sort });
     if (!res?.ok) {
       toast.error('Не удалось переместить карточку');
-      if (snapshot) setCards(snapshot); // rollback
-      else load();
+      if (snapshot) setCards(snapshot); else load();
     }
   }
-
-  function handleDragStart(e: DragStartEvent) {
-    for (const cs of Object.values(cards)) {
-      const c = cs.find(x => x.id === String(e.active.id));
-      if (c) { setActiveCard(c); return; }
-    }
-  }
-
-  async function saveNewCard() {
-    if (!addTitle.trim() || !addColId) return;
-    setAddSaving(true);
-    const res = await apiPost<{ id: string }>('/api/tasks/cards', { column_id: addColId, title: addTitle.trim() });
-    setAddSaving(false);
-    if (res?.id) { setAddColId(null); setAddTitle(''); load(); }
-    else toast.error('Не удалось создать задачу');
-  }
-
-  useEffect(() => {
-    if (addColId && addInputRef.current) addInputRef.current.focus();
-  }, [addColId]);
 
   if (!canView) return (
     <div style={{ padding: 32, color: 'var(--text-2)', textAlign: 'center' }}>Нет доступа к задачам</div>
@@ -370,7 +577,7 @@ export default function TasksPage() {
 
   if (loadError) return (
     <div style={{ padding: 32, textAlign: 'center' }}>
-      <div style={{ color: 'var(--c-danger, #ef4444)', marginBottom: 12 }}>{loadError}</div>
+      <div style={{ color: 'var(--danger,#ef4444)', marginBottom: 12 }}>{loadError}</div>
       <button className="btn-primary" onClick={load}>Повторить</button>
     </div>
   );
@@ -394,9 +601,20 @@ export default function TasksPage() {
   const boardBg = currentBoard?.background ? `linear-gradient(135deg, ${bgToColor(currentBoard.background)}22 0%, transparent 60%)` : undefined;
 
   const addFirstCard = () => {
-    const firstCol = columns[0];
+    const sortedCols = [...columns].sort((a, b) => a.sort - b.sort);
+    const firstCol = sortedCols[0];
     if (firstCol) { setAddColId(firstCol.id); setAddTitle(''); }
   };
+
+  const sortedColumns = [...columns].sort((a, b) => a.sort - b.sort);
+
+  // Client-side text filter
+  const filteredCards = filterText.trim()
+    ? Object.fromEntries(Object.entries(cards).map(([colId, colCards]) => [
+        colId,
+        colCards.filter(c => c.title.toLowerCase().includes(filterText.toLowerCase())),
+      ]))
+    : cards;
 
   return (
     <LabelsCtx.Provider value={{ labels }}>
@@ -417,48 +635,116 @@ export default function TasksPage() {
           pills={[...modePills, ...overduePill]}
         />
 
+        {/* Search */}
+        {bottomView === 'board' && (
+          <div style={{ padding: '4px 16px 6px', flexShrink: 0 }}>
+            <Tip id="tasks.board.search">
+              <div style={{ position: 'relative', maxWidth: 280 }}>
+                <Icon icon={Search} size={13} style={{ position: 'absolute', left: 9, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-3)', pointerEvents: 'none' }} />
+                <input
+                  value={filterText}
+                  onChange={e => setFilterText(e.target.value)}
+                  placeholder="Поиск по задачам…"
+                  style={{ width: '100%', paddingLeft: 28, paddingRight: 10, paddingTop: 5, paddingBottom: 5, borderRadius: 8, border: '1.5px solid var(--border)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 13, fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box' }}
+                />
+              </div>
+            </Tip>
+          </div>
+        )}
+
         {/* Main content area */}
         <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
           {bottomView === 'calendar' && canCalendar ? (
             <div style={{ padding: '12px 16px', flex: 1, overflowY: 'auto' }}>
               <TaskCalendar mode={effectiveMode} onCardClick={id => setOpenCard({ id } as Card)} onClose={() => setBottomView('board')} />
             </div>
+          ) : loading ? (
+            <div style={{ padding: 32, color: 'var(--text-2)', textAlign: 'center' }}>Загрузка…</div>
           ) : (
-            loading ? (
-              <div style={{ padding: 32, color: 'var(--text-2)', textAlign: 'center' }}>Загрузка…</div>
-            ) : (
-              <DndContext sensors={sensors} onDragStart={handleDragStart} onDragOver={handleDragOver} onDragEnd={handleDragEnd}>
-                <div
-                  style={{
-                    display: 'flex', gap: 10, padding: '12px 16px 10px', flex: 1,
-                    overflowX: 'auto', overflowY: 'hidden', alignItems: 'flex-start',
-                    scrollSnapType: 'x mandatory', WebkitOverflowScrolling: 'touch',
-                  }}
-                >
-                  {columns.map((col, i) => {
-                    const colCards = cards[col.id] ?? [];
-                    return (
-                      <div key={col.id} style={{ scrollSnapAlign: 'start', flexShrink: 0, height: '100%', display: 'flex' }}>
-                        <DroppableCol
-                          col={col} colIndex={i} cards={colCards} canDrag={canEdit} canCreate={canCreate}
-                          isOver={overColId === col.id}
-                          onCardClick={c => setOpenCard(c)}
-                          onAddCard={colId => { setAddColId(colId); setAddTitle(''); }}
-                          onCardArchive={canEdit ? archiveCardById : undefined}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-                <DragOverlay>
-                  {activeCard && (
-                    <div style={{ width: 260, opacity: 0.95, transform: 'rotate(2deg)' }}>
-                      <CardChip card={activeCard} onClick={() => {}} />
+            <DndContext sensors={sensors} onDragStart={handleDragStart} onDragOver={handleDragOver} onDragEnd={handleDragEnd}>
+              <div
+                style={{
+                  display: 'flex', gap: 10, padding: '8px 16px 10px', flex: 1,
+                  overflowX: 'auto', overflowY: 'hidden', alignItems: 'flex-start',
+                  scrollSnapType: 'x mandatory', WebkitOverflowScrolling: 'touch',
+                }}
+              >
+                {sortedColumns.map((col, i) => {
+                  const colCards = filteredCards[col.id] ?? [];
+                  return (
+                    <div key={col.id} style={{ scrollSnapAlign: 'start', flexShrink: 0, height: '100%', display: 'flex' }}>
+                      <BoardColumn
+                        col={col} colIndex={i} cards={colCards} staffMap={staffMap}
+                        canDrag={canEdit} canEdit={canEdit} canCreate={canCreate}
+                        isOver={overColId === col.id}
+                        addColId={addColId} addTitle={addTitle} addSaving={addSaving} addInputRef={addInputRef}
+                        editColId={editColId} editColName={editColName}
+                        onCardClick={c => setOpenCard(c)}
+                        onAddCard={colId => { setAddColId(colId); setAddTitle(''); }}
+                        onAddSave={saveNewCard}
+                        onAddChange={v => setAddTitle(v)}
+                        onAddClose={() => setAddColId(null)}
+                        onCardArchive={canEdit ? archiveCardById : undefined}
+                        onEditStart={(colId, name) => { setEditColId(colId); setEditColName(name); }}
+                        onEditChange={n => setEditColName(n)}
+                        onEditSave={saveColName}
+                        onEditCancel={() => setEditColId(null)}
+                        onColArchive={archiveColumn}
+                      />
                     </div>
-                  )}
-                </DragOverlay>
-              </DndContext>
-            )
+                  );
+                })}
+
+                {/* + Колонка */}
+                {canEdit && (
+                  addingCol ? (
+                    <div style={{ flex: '0 0 220px', minWidth: 220, flexShrink: 0, scrollSnapAlign: 'start', display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 12px', background: 'var(--col)', borderRadius: 16, border: '2px dashed var(--primary)' }}>
+                      <input
+                        ref={newColInputRef as React.RefObject<HTMLInputElement>}
+                        value={newColName}
+                        onChange={e => setNewColName(e.target.value)}
+                        onKeyDown={e => { if (e.key === 'Enter') createColumn(); if (e.key === 'Escape') { setAddingCol(false); setNewColName(''); } }}
+                        placeholder="Название колонки…"
+                        style={{ width: '100%', padding: '7px 10px', borderRadius: 8, border: '1.5px solid var(--primary)', background: 'var(--surface)', color: 'var(--text)', fontSize: 13, fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box' }}
+                      />
+                      <div style={{ display: 'flex', gap: 5 }}>
+                        <button onClick={createColumn} disabled={addColSaving || !newColName.trim()}
+                          style={{ padding: '5px 12px', background: 'var(--act)', color: 'var(--on-act)', border: 'none', borderRadius: 7, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', opacity: addColSaving || !newColName.trim() ? 0.5 : 1 }}>
+                          {addColSaving ? '…' : 'Создать'}
+                        </button>
+                        <button onClick={() => { setAddingCol(false); setNewColName(''); }}
+                          style={{ padding: '5px 10px', background: 'none', border: '1px solid var(--border)', borderRadius: 7, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit', color: 'var(--text-2)' }}>
+                          ✕
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <Tip id="tasks.col.add">
+                      <button
+                        onClick={() => setAddingCol(true)}
+                        style={{ flex: '0 0 180px', minWidth: 180, flexShrink: 0, scrollSnapAlign: 'start', height: 80, border: '2px dashed var(--line)', borderRadius: 16, background: 'none', cursor: 'pointer', fontSize: 14, fontWeight: 700, color: 'var(--text-3)', fontFamily: 'inherit', transition: 'border-color .15s, color .15s' }}
+                        onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--primary)'; e.currentTarget.style.color = 'var(--primary)'; }}
+                        onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--line)'; e.currentTarget.style.color = 'var(--text-3)'; }}
+                      >
+                        + Колонка
+                      </button>
+                    </Tip>
+                  )
+                )}
+              </div>
+              <DragOverlay>
+                {activeCard && (
+                  <div style={{ width: 260, opacity: 0.95, transform: 'rotate(2deg)' }}>
+                    <CardChip card={activeCard} staffMap={staffMap} onClick={() => {}} />
+                  </div>
+                )}
+                {activeColId && (
+                  <div style={{ width: 260, opacity: 0.9, transform: 'rotate(1deg)', background: 'var(--col)', borderRadius: 16, padding: '10px 12px', color: 'var(--text)', fontWeight: 800, fontSize: 15, boxShadow: 'var(--shadow-card)' }}>
+                    {columns.find(c => c.id === activeColId)?.title ?? ''}
+                  </div>
+                )}
+              </DragOverlay>
+            </DndContext>
           )}
         </div>
 
@@ -471,34 +757,6 @@ export default function TasksPage() {
           onBoard={() => setBottomView('board')}
           onOtherBoard={() => setBoardsOpen(true)}
         />
-
-        {/* Quick-add card */}
-        {addColId && (
-          <div style={{
-            position: 'fixed', bottom: 60, left: '50%', transform: 'translateX(-50%)',
-            background: 'var(--surface)', border: '1.5px solid var(--primary)', borderRadius: 12,
-            padding: '14px 16px', boxShadow: '0 8px 24px rgba(0,0,0,.18)', width: 'min(380px, 90vw)',
-            display: 'flex', flexDirection: 'column', gap: 10, zIndex: 400,
-          }}>
-            <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--text)' }}>
-              Новая задача: {columns.find(c => c.id === addColId)?.title}
-            </div>
-            <input
-              ref={addInputRef}
-              value={addTitle}
-              onChange={e => setAddTitle(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') saveNewCard(); if (e.key === 'Escape') setAddColId(null); }}
-              placeholder="Название задачи…"
-              style={{ padding: '8px 12px', borderRadius: 8, border: '1.5px solid var(--border)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 14, fontFamily: 'inherit', outline: 'none' }}
-            />
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-              <button onClick={() => setAddColId(null)} style={{ padding: '7px 14px', background: 'none', border: '1px solid var(--border)', borderRadius: 8, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit', color: 'var(--text-2)' }}>Отмена</button>
-              <button onClick={saveNewCard} disabled={addSaving || !addTitle.trim()} style={{ padding: '7px 16px', background: 'var(--act)', color: 'var(--on-act)', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', opacity: addSaving || !addTitle.trim() ? 0.5 : 1 }}>
-                {addSaving ? 'Сохраняю…' : 'Добавить'}
-              </button>
-            </div>
-          </div>
-        )}
 
         {/* Modals */}
         {openCard && (
@@ -550,7 +808,6 @@ function BottomPanel({ view, canCalendar, onMyTasks, onCalendar, onBoard, onOthe
         {items.map(item => (
           <Tip key={item.id} id={`tasks.bottom.${item.id}`}>
             <button
-              key={item.id}
               onClick={item.action}
               style={{
                 background: view === item.id ? 'var(--seg-on-bg)' : 'transparent',
@@ -570,14 +827,13 @@ function BottomPanel({ view, canCalendar, onMyTasks, onCalendar, onBoard, onOthe
           <button
             onClick={onOtherBoard}
             style={{
-              background: 'transparent',
-              color: 'var(--text-2)',
+              background: 'transparent', color: 'var(--text-2)',
               border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontWeight: 600,
               fontSize: 13, height: 32, padding: '0 14px', borderRadius: 9,
               display: 'flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap',
             }}
           >
-            <Icon icon={Settings} size={13} />
+            <Icon icon={LayoutGrid} size={13} />
             Другая доска…
           </button>
         </Tip>

@@ -10,7 +10,7 @@
 | Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 24.12.2026 | task 202: asyncWrap, грейсфул шутдаун, retry 502, buildInfo путь, sw.js kviz-v2 |
 | Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 24.12.2026 | task 186: isHeadOf (единая функция), canSeePrivate, staffSchedule ACL 92d, print_acts |
 | Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 22.12.2026 | task 179: writeAuditLog, audit log columns actor/details, friendly storage errors |
-| Задачи (канбан) | `modules/tasks.md` | Спроектировать канбан и базу знаний | 🟢 | 24.12.2026 | task 202: верные колонки tasks.ts (text/done/user_name/text/data), PATCH move с sort |
+| Задачи (канбан) | `modules/tasks.md` | Спроектировать канбан и базу знаний | 🟢 | 24.12.2026 | task 205: канбан по макету (колонки --col/r16, CardChip, DnD колонок), CardWindow на Radix Dialog (1040×780, пикеры) |
 | База знаний и обучение | `modules/kb.md` | Спроектировать канбан и базу знаний | 🟢 | 05.12.2026 | task 132: 5 вкладок, типы статей, картинки/галерея/вложения, 40+ статей (оборудование, скрипты, обучение Хармози, регламенты/СОП/бланки) |
 | Склад | `modules/sklad.md` | Спроектировать модуль Склад | 🟡 | 23.12.2026 | ТЗ 187.1 этап 1: stock-at через resolveBranches, многофилиальность, sklad.money; ждёт SQL-176 |
 | Агент воронки Fitbase | `modules/agent.md` | Агент и овчарка | 🟢 | 24.12.2026 | task 196: вкладка «Агент» удалена; watch_alerts → «Важное» с кнопкой «Принял»; ack/unack эндпоинты |
