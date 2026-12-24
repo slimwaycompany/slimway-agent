@@ -37,6 +37,15 @@
 - Инпут `font-size:16px` предотвращает автозум iOS.
 
 ## Сделано
+### 24.12.2026 · task 206 · чат всем сотрудникам, настройки, «Написать», идеи-попап
+- **`src/core/permissions.ts`:** `team_chat.edit` → `team_chat.channel`; `team_chat.main` убран из обязательных проверок; в ACCESS_CATALOG добавлены `shell.important`, `shell.summary`, `team_chat.create`, `team_chat.channel`; LEGACY_TO_V3 обновлён.
+- **`src/http/teamChat.ts`:** убраны `team_chat.main` gates с GET/POST `/chats` — чат доступен всем авторизованным; `checkSql199` теперь кэширует только успех; добавлен `checkSql206()`; `syncAudienceMembers()`; GET/PATCH `/chats/:id/settings` эндпоинты (имя + audience + members); PATCH `/chats/:id/members/:userId/role`.
+- **`public/shell-app.js`:** `window.openIdeasPopup()` — оверлей 95% с iframe `/kviz/crm/ideas`; кнопка «Идеи» и пункт в drawer подключены; кнопка «Написать» в карточке сотрудника шлёт `{type:'sw-chat-open', partner_id}` в активный iframe; клик по bell-уведомлению с `link=ideas` открывает попап.
+- **`kviz/client/src/App.tsx`:** `teamChatPartnerId` state, `sw-chat-open` читает `partner_id`, передаёт в `TeamChatWindow`.
+- **`kviz/client/src/pages/crm/TeamChatWindow.tsx`:** `initialPartnerId` проп — на открытии автоматически создаёт/открывает DM; кнопка ⚙ для owner/admin в топбаре; `SettingsPanel` (имя, audience из SQL-206, detect через `data.sql206`).
+- **`kviz/client/src/tips/tips.ts`:** 4 новых подсказки: `team-chat.settings-btn`, `team-chat.settings`, `team-chat.audience`, `settings.plan-delete`.
+- **`kviz/client/src/pages/crm/SettingsPage.tsx`:** Tip вокруг кнопки «Удалить» абонемента.
+
 ### 24.12.2026 · task 199.1 · имена в списке чатов, проверка ошибок
 - **`src/http/teamChat.ts`** — `GET /chats`: убрана фильтрация `is_fired` (колонки нет) → теперь загружаются ВСЕ сотрудники для карты имён, имена в DM и последних сообщениях заполняются корректно. `GET /users`: убрана фильтрация `fired_at` (колонки нет), оставлено `is_active = true`. `POST /chats`: insert участников проверяет ошибку — если упал, делает `DELETE team_chats` и возвращает понятный текст; удалён мёртвый код с `Promise.resolve(supabase...)`. `GET /chats/:id`: добавлена проверка ошибок при загрузке чата и участников. `POST /chats/:id/members`: сырой `error.message` → русский текст.
 
@@ -57,3 +66,4 @@
 - Свой текст статуса (profile-based).
 - Полноценная пересылка сообщений (сейчас копирует текст в поле ввода).
 - Видео и боты — следующий этап.
+- SQL-206: колонки `team_chats.audience`, `team_chats.audience_unit_ids`, `team_chat_members.via` — Сергей выполняет вручную.

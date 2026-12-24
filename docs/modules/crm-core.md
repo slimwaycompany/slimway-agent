@@ -62,6 +62,11 @@
 
 ## Сделано
 
+### 24.12.2026 · task 206 · безопасное удаление абонемента, upsert plan_branches
+- **`src/http/crm.ts`:** `DELETE /plans/:id` — перед удалением проверяет `crm_client_plans`, `crm_sale_items`, `crm_bookings`; если хоть одна запись — возвращает 409 с предложением архивировать. Удаляет только `crm_promo_targets`, затем `crm_plans` (cascade). Нет деструктивного delete plan_items до проверки.
+- **`src/http/crm.ts`:** `PATCH /plans/:id` — upsert `crm_plan_branches` по `onConflict: 'plan_id,branch_id'` (колонки `id` нет).
+- **`kviz/client/src/pages/crm/SettingsPage.tsx`:** `doDelete` обрабатывает 409 → ConfirmModal с `label='В архив'`; Tip вокруг кнопки «Удалить».
+
 ### 24.12.2026 · task 203 · правки формы абонемента, метки по абонементу
 
 **`kviz/client/src/pages/crm/SettingsPage.tsx`** (PlansSection):

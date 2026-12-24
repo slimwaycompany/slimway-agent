@@ -208,7 +208,8 @@ export default function App() {
   const [checkinOpen, setCheckinOpen] = useState(false);
   const closeCheckin = useCallback(() => setCheckinOpen(false), []);
   const [teamChatOpen, setTeamChatOpen] = useState(false);
-  const closeTeamChat = useCallback(() => setTeamChatOpen(false), []);
+  const [teamChatPartnerId, setTeamChatPartnerId] = useState<string | null>(null);
+  const closeTeamChat = useCallback(() => { setTeamChatOpen(false); setTeamChatPartnerId(null); }, []);
 
   // Signal shell that this iframe is ready to receive sw-open messages
   useEffect(() => {
@@ -250,6 +251,7 @@ export default function App() {
       } else if (e.data.type === 'sw-checkin-open') {
         setCheckinOpen(true);
       } else if (e.data.type === 'sw-chat-open') {
+        setTeamChatPartnerId((e.data.partner_id as string) ?? null);
         setTeamChatOpen(true);
       }
     }
@@ -326,7 +328,7 @@ export default function App() {
     </Suspense>
     <Toaster />
     <Suspense fallback={null}><CheckinModal open={checkinOpen} onClose={closeCheckin} /></Suspense>
-    <Suspense fallback={null}><TeamChatWindow open={teamChatOpen} onClose={closeTeamChat} /></Suspense>
+    <Suspense fallback={null}><TeamChatWindow open={teamChatOpen} onClose={closeTeamChat} initialPartnerId={teamChatPartnerId} /></Suspense>
     </ConfirmProvider>
   );
 }

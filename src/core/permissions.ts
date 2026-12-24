@@ -276,11 +276,11 @@ export const PERM_CATALOG: PermBlock[] = [
     ],
   },
   {
-    key: 'team_chat', label: 'Чат сотрудников', icon: '💬',
+    key: 'team_chat', label: 'Чат сотрудников', icon: '💬', hidden: true,
     rows: [
-      { key: 'team_chat.main',   label: 'Пользоваться чатом',     kind: 'row' },
-      { key: 'team_chat.create', label: 'Создавать группы',       kind: 'action', parent: 'team_chat.main' },
-      { key: 'team_chat.edit',   label: 'Создавать каналы',       kind: 'action', parent: 'team_chat.main' },
+      { key: 'team_chat.main',    label: 'Пользоваться чатом',     kind: 'row' },
+      { key: 'team_chat.create',  label: 'Создавать группы',       kind: 'action', parent: 'team_chat.main' },
+      { key: 'team_chat.channel', label: 'Создавать каналы',       kind: 'action', parent: 'team_chat.main' },
     ],
   },
 ];
@@ -406,7 +406,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('tasks.calendar'), e('tasks.archive'), e('tasks.templates'), e('tasks.repeat'),
     e('service.labels'), e('service.labels.status'),
     v('service.passport'), e('service.passport'),
-    v('shell.important'), v('shell.summary'), e('team_chat.main'), e('team_chat.create'), e('team_chat.edit'),
+    v('shell.important'), v('shell.summary'), e('team_chat.main'), e('team_chat.create'), e('team_chat.channel'),
   ],
   company_manager: [
     v('manager.tasks', true), v('manager.shift'), v('manager.cash_closing'), v('manager.templates'),
@@ -807,14 +807,18 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   // ── Система ───────────────────────────────────────────────────────────────
   'infra.monitoring': { label: 'Мониторинг',               block: 'system', actions: { view: 'Видеть экран мониторинга' } },
   // ── Остальное ─────────────────────────────────────────────────────────────
-  'agent.window':  { label: 'Агент',                       block: 'other', actions: { view: 'Видеть', edit: 'Управлять' } },
-  'chats.main':    { label: 'Чаты',                        block: 'other', actions: { view: 'Видеть', create: 'Писать' } },
-  'feed.main':     { label: 'Лента',                       block: 'other', actions: { view: 'Видеть', create: 'Публиковать' } },
-  'feed.moderate': { label: 'Модерация ленты',             block: 'other', parent: 'feed.main',  actions: { edit: 'Модерировать посты' } },
-  'ideas.main':    { label: 'Идеи',                        block: 'other', actions: { view: 'Видеть', create: 'Создавать идеи' } },
-  'ideas.manage':  { label: 'Управление идеями',           block: 'other', parent: 'ideas.main', actions: { edit: 'Управлять идеями' } },
-  'kviz.new':      { label: 'Квалификация (новая)',         block: 'other', actions: { view: 'Видеть', create: 'Создать' } },
-  'kviz.history':  { label: 'Квалификация (история)',      block: 'other', actions: { view: 'Видеть' } },
+  'agent.window':      { label: 'Агент',                       block: 'other', actions: { view: 'Видеть', edit: 'Управлять' } },
+  'chats.main':        { label: 'Чаты',                        block: 'other', actions: { view: 'Видеть', create: 'Писать' } },
+  'feed.main':         { label: 'Лента',                       block: 'other', actions: { view: 'Видеть', create: 'Публиковать' } },
+  'feed.moderate':     { label: 'Модерация ленты',             block: 'other', parent: 'feed.main',  actions: { edit: 'Модерировать посты' } },
+  'ideas.main':        { label: 'Идеи',                        block: 'other', actions: { view: 'Видеть', create: 'Создавать идеи' } },
+  'ideas.manage':      { label: 'Управление идеями',           block: 'other', parent: 'ideas.main', actions: { edit: 'Управлять идеями' } },
+  'kviz.new':          { label: 'Квалификация (новая)',         block: 'other', actions: { view: 'Видеть', create: 'Создать' } },
+  'kviz.history':      { label: 'Квалификация (история)',      block: 'other', actions: { view: 'Видеть' } },
+  'shell.important':   { label: 'Панель «Важное»',             block: 'other', actions: { view: 'Видеть' } },
+  'shell.summary':     { label: 'Сводка',                      block: 'other', actions: { view: 'Видеть' } },
+  'team_chat.create':  { label: 'Создавать группы в чате',     block: 'other', actions: { create: 'Создать группу' } },
+  'team_chat.channel': { label: 'Создавать каналы в чате',     block: 'other', actions: { create: 'Создать канал' } },
 };
 
 // Generate BP process items + stage sub-items
@@ -874,6 +878,10 @@ export const LEGACY_TO_V3: Record<string, LegacyV3Map> = {
   'ideas.manage':                { item: 'ideas.manage',            viewActions: ['edit'],     editActions: ['edit'] },
   'control.review':              { item: 'settings.control_review', viewActions: ['create'],   editActions: ['create'] },
   'settings.staff_passwords':    { item: 'settings.staff_passwords', viewActions: ['view'],    editActions: ['view'] },
+  'shell.important':             { item: 'shell.important',         viewActions: ['view'],     editActions: [] },
+  'shell.summary':               { item: 'shell.summary',           viewActions: ['view'],     editActions: [] },
+  'team_chat.create':            { item: 'team_chat.create',        viewActions: ['create'],   editActions: ['create'] },
+  'team_chat.edit':              { item: 'team_chat.channel',       viewActions: ['create'],   editActions: ['create'] },
 };
 
 /** Converts v3 access map to legacy perms map so old canTab/can/usePerm paths work for tree users. */

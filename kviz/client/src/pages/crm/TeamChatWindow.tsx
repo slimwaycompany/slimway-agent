@@ -480,11 +480,104 @@ function MembersPanel({ chatId, myRole, onClose }: { chatId: string; myRole: Mem
   );
 }
 
+// ── Chat settings panel ───────────────────────────────────────────────────────
+
+type Audience = 'all' | 'units' | 'members';
+
+function SettingsPanel({ chatId, myRole, onClose, onUpdated }: {
+  chatId: string; myRole: MemberRole; onClose: () => void; onUpdated: (name: string) => void;
+}) {
+  const [name, setName] = useState('');
+  const [audience, setAudience] = useState<Audience>('all');
+  const [hasSql206, setHasSql206] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    apiFetch(`/kviz/api/team-chat/chats/${chatId}/settings`).then(({ ok, data }) => {
+      if (ok) {
+        const chat = data.chat as Record<string, unknown>;
+        setName((chat.name as string) ?? '');
+        if (data.sql206 && chat.audience != null) { setAudience(chat.audience as Audience); setHasSql206(true); }
+      }
+      setLoading(false);
+    });
+  }, [chatId]);
+
+  async function save() {
+    setSaving(true); setError('');
+    const body: Record<string, unknown> = { name: name.trim() };
+    if (hasSql206) body.audience = audience;
+    const { ok, data } = await apiFetch(`/kviz/api/team-chat/chats/${chatId}/settings`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    setSaving(false);
+    if (!ok) { setError((data.error as string) ?? 'Ошибка'); return; }
+    onUpdated(name.trim());
+    onClose();
+  }
+
+  const canEdit = myRole === 'owner' || myRole === 'admin';
+
+  return (
+    <div style={{ position: 'absolute', inset: 0, background: 'var(--surface)', zIndex: 5,
+      display: 'flex', flexDirection: 'column', borderLeft: '1px solid var(--border)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', padding: '12px 14px', borderBottom: '1px solid var(--border)', gap: 8 }}>
+        <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 18, color: 'var(--text-2)', padding: 2 }}>←</button>
+        <Tip id="team-chat.settings"><span style={{ fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>Настройки чата</span></Tip>
+      </div>
+      {loading ? (
+        <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-2)', fontSize: 13 }}>Загрузка…</div>
+      ) : (
+        <div style={{ flex: 1, overflowY: 'auto', padding: 16, display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div>
+            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 6 }}>Название</div>
+            <input value={name} onChange={e => setName(e.target.value)} disabled={!canEdit}
+              style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border)',
+                background: 'var(--surface)', color: 'var(--text)', fontSize: 14, outline: 'none',
+                boxSizing: 'border-box', opacity: canEdit ? 1 : .6 }} />
+          </div>
+          {hasSql206 && (
+            <div>
+              <Tip id="team-chat.audience">
+                <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 6 }}>Кто видит чат</div>
+              </Tip>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {(['all', 'units', 'members'] as Audience[]).map(a => (
+                  <label key={a} style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: canEdit ? 'pointer' : 'default',
+                    padding: '8px 10px', borderRadius: 8, border: '1px solid ' + (audience === a ? 'var(--accent)' : 'var(--border)'),
+                    background: audience === a ? 'color-mix(in srgb, var(--accent) 10%, transparent)' : 'transparent' }}>
+                    <input type="radio" name="audience" value={a} checked={audience === a}
+                      disabled={!canEdit} onChange={() => setAudience(a)}
+                      style={{ accentColor: 'var(--accent)' }} />
+                    <span style={{ fontSize: 14, color: 'var(--text)' }}>
+                      {a === 'all' ? 'Все сотрудники' : a === 'units' ? 'По подразделениям' : 'Только участники'}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+          {error && <p style={{ color: 'var(--error, #ef4444)', fontSize: 13, margin: 0 }}>{error}</p>}
+          {canEdit && (
+            <button onClick={save} disabled={saving}
+              style={{ background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: 10,
+                padding: '10px 0', fontSize: 14, fontWeight: 600, cursor: saving ? 'not-allowed' : 'pointer', opacity: saving ? .6 : 1 }}>
+              {saving ? 'Сохраняем…' : 'Сохранить'}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Main TeamChatWindow component ─────────────────────────────────────────────
 
-interface Props { open: boolean; onClose: () => void; }
+interface Props { open: boolean; onClose: () => void; initialPartnerId?: string | null; }
 
-export default function TeamChatWindow({ open, onClose }: Props) {
+export default function TeamChatWindow({ open, onClose, initialPartnerId }: Props) {
   const { userId } = useContext(PermContext);
   const [chats, setChats] = useState<ChatItem[]>([]);
   const [loadingChats, setLoadingChats] = useState(false);
@@ -499,6 +592,7 @@ export default function TeamChatWindow({ open, onClose }: Props) {
   const [editMsg, setEditMsg] = useState<Message | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [showMembers, setShowMembers] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [typingText, setTypingText] = useState('');
   const [sending, setSending] = useState(false);
@@ -533,6 +627,24 @@ export default function TeamChatWindow({ open, onClose }: Props) {
   }, []);
 
   useEffect(() => { if (open) loadChats(); }, [open, loadChats]);
+
+  // Auto-open or create DM when triggered from "Написать" button in staff card
+  useEffect(() => {
+    if (!open || !initialPartnerId || loadingChats) return;
+    // Create DM — server returns existing chat if one already exists with this partner
+    apiFetch('/kviz/api/team-chat/chats', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'dm', member_ids: [initialPartnerId] }),
+    }).then(({ ok, data }) => {
+      if (ok && data.chat) {
+        const chat = data.chat as ChatItem;
+        setChats(cs => cs.find(c => c.id === chat.id) ? cs : [chat, ...cs]);
+        setSelectedId(chat.id);
+        if (isPhone) setMobileView('chat');
+      }
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialPartnerId, loadingChats]);
 
   // ── Load messages ───────────────────────────────────────────────────────────
 
@@ -779,6 +891,15 @@ export default function TeamChatWindow({ open, onClose }: Props) {
                 👥 {selectedChat.member_count}
               </button>
             )}
+            {(myRole === 'owner' || myRole === 'admin') && (selectedChat.kind === 'group' || selectedChat.kind === 'channel') && (
+              <Tip id="team-chat.settings-btn">
+                <button onClick={() => setShowSettings(true)}
+                  style={{ background: 'none', border: '1px solid var(--border)', cursor: 'pointer',
+                    color: 'var(--text-2)', fontSize: 13, padding: '4px 8px', borderRadius: 6 }}>
+                  ⚙
+                </button>
+              </Tip>
+            )}
             {selectedChat.kind !== 'notes' && (
               <button onClick={() => leaveChat(selectedChat.id)}
                 style={{ background: 'none', border: '1px solid var(--border)', cursor: 'pointer',
@@ -1024,6 +1145,10 @@ export default function TeamChatWindow({ open, onClose }: Props) {
 
                   {showMembers && selectedId && (
                     <MembersPanel chatId={selectedId} myRole={myRole} onClose={() => setShowMembers(false)} />
+                  )}
+                  {showSettings && selectedId && (
+                    <SettingsPanel chatId={selectedId} myRole={myRole} onClose={() => setShowSettings(false)}
+                      onUpdated={newName => setChats(cs => cs.map(c => c.id === selectedId ? { ...c, display_name: newName || c.display_name } : c))} />
                   )}
                 </>
               )}

@@ -1,18 +1,27 @@
 import { Application, Request, Response } from 'express';
 import multer from 'multer';
 import { supabase } from '../db/supabase';
-import { getSessionWithPerms, can } from './auth';
+import { getSessionWithPerms, can, allow } from './auth';
 import { emitLive } from '../core/liveBus';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
-// Lazy check: team_chats table exists (SQL-199 executed)
+// Lazy check: team_chats table exists (SQL-199 executed) — only caches success
 let _sql199: boolean | null = null;
 async function checkSql199(): Promise<boolean> {
-  if (_sql199 !== null) return _sql199;
+  if (_sql199 === true) return true;
   const { error } = await supabase.from('team_chats').select('id').limit(1);
-  _sql199 = !error;
-  return _sql199;
+  if (!error) _sql199 = true;
+  return !error;
+}
+
+// Lazy check: SQL-206 audience columns exist
+let _sql206: boolean | null = null;
+async function checkSql206(): Promise<boolean> {
+  if (_sql206 === true) return true;
+  const { error } = await supabase.from('team_chats').select('audience').limit(1);
+  if (!error) _sql206 = true;
+  return !error;
 }
 
 type SessionT = NonNullable<Awaited<ReturnType<typeof getSessionWithPerms>>>;
@@ -76,6 +85,43 @@ export async function getTeamChatInfo(userId: string): Promise<{ unread: number;
 
 type Row = Record<string, unknown>;
 
+// Sync audience-based members: add/remove users based on audience setting
+async function syncAudienceMembers(chatId: string, audience: string, unitIds: string[]): Promise<void> {
+  // Get all active users
+  const { data: activeUsers } = await supabase.from('app_users')
+    .select('id').eq('is_active', true);
+  let targetUserIds: string[] = (activeUsers ?? []).map((u: Row) => u.id as string);
+
+  if (audience === 'units' && unitIds.length) {
+    // Get users belonging to those org units (or descendant units)
+    const { data: unitMembers } = await supabase.from('app_users')
+      .select('id').eq('is_active', true).in('unit_id', unitIds);
+    targetUserIds = (unitMembers ?? []).map((u: Row) => u.id as string);
+  }
+
+  // Get current members
+  const { data: currentMembers } = await supabase.from('team_chat_members')
+    .select('user_id, role, via').eq('chat_id', chatId);
+  const current = (currentMembers ?? []) as { user_id: string; role: string; via?: string }[];
+
+  // Add new audience members (not already in chat)
+  const currentIds = new Set(current.map(m => m.user_id));
+  const toAdd = targetUserIds.filter(id => !currentIds.has(id));
+  if (toAdd.length) {
+    const rows = toAdd.map(uid => ({ chat_id: chatId, user_id: uid, role: 'member', via: 'audience' }));
+    await supabase.from('team_chat_members').upsert(rows, { onConflict: 'chat_id,user_id', ignoreDuplicates: true });
+  }
+
+  // Remove audience members who are no longer in target (don't remove manual/owner/admin)
+  const targetSet = new Set(targetUserIds);
+  const toRemove = current.filter(m =>
+    m.via === 'audience' && m.role === 'member' && !targetSet.has(m.user_id)
+  );
+  for (const m of toRemove) {
+    await supabase.from('team_chat_members').delete().eq('chat_id', chatId).eq('user_id', m.user_id);
+  }
+}
+
 export function mountTeamChatRoutes(app: Application): void {
 
   // ── Active staff list (for member picker) ────────────────────────────────────
@@ -94,10 +140,6 @@ export function mountTeamChatRoutes(app: Application): void {
     const session = await getSessionWithPerms(req);
     if (!session) return res.status(401).json({ error: 'auth' });
     if (!(await checkSql199())) return res.json({ chats: [], sql: false });
-
-    // Check view permission (all employees have it by preset)
-    const canView = session.role === 'admin' || can(session, 'team_chat.main', 'view');
-    if (!canView) return res.status(403).json({ error: 'Нет доступа к чату' });
 
     const { data: memberships } = await supabase.from('team_chat_members')
       .select('chat_id, role, is_pinned, last_read_at')
@@ -191,9 +233,6 @@ export function mountTeamChatRoutes(app: Application): void {
     if (!session) return res.status(401).json({ error: 'auth' });
     if (!(await checkSql199())) return res.status(503).json({ error: 'SQL-199 не выполнен' });
 
-    const canView = session.role === 'admin' || can(session, 'team_chat.main', 'view');
-    if (!canView) return res.status(403).json({ error: 'Нет доступа к чату' });
-
     const { kind, name, member_ids = [] } = req.body as {
       kind: string; name?: string; member_ids?: string[];
     };
@@ -240,11 +279,11 @@ export function mountTeamChatRoutes(app: Application): void {
       }
     }
 
-    // group/channel: need create permission
-    if (kind === 'group' && !(session.role === 'admin' || can(session, 'team_chat.create', 'edit'))) {
+    // group/channel: need create permission (v3: team_chat.create/channel; legacy: team_chat.create/edit)
+    if (kind === 'group' && !allow(session, 'team_chat.create', 'create', 'team_chat.create')) {
       return res.status(403).json({ error: 'Нет права создавать группы' });
     }
-    if (kind === 'channel' && !(session.role === 'admin' || can(session, 'team_chat.edit', 'edit'))) {
+    if (kind === 'channel' && !allow(session, 'team_chat.channel', 'create', 'team_chat.edit')) {
       return res.status(403).json({ error: 'Нет права создавать каналы' });
     }
 
@@ -615,6 +654,108 @@ export function mountTeamChatRoutes(app: Application): void {
 
     const kind = mimetype.startsWith('image/') ? 'image' : mimetype.startsWith('audio/') ? 'voice' : 'file';
     res.json({ path, kind, file_name: originalname, file_size: size, file_mime: mimetype });
+  });
+
+  // ── Chat settings (SQL-206: audience, role) ───────────────────────────────────
+  app.get('/kviz/api/team-chat/chats/:id/settings', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql199())) return res.status(503).json({ error: 'SQL-199 не выполнен' });
+    if (!(await isMember(req.params.id, session.id))) return res.status(403).json({ error: 'Нет доступа' });
+
+    const { data: chat } = await supabase.from('team_chats')
+      .select('id, name, kind, created_by').eq('id', req.params.id).single();
+    if (!chat) return res.status(404).json({ error: 'Чат не найден' });
+
+    const sql206 = await checkSql206();
+    if (sql206) {
+      const { data: fullChat } = await supabase.from('team_chats')
+        .select('id, name, kind, created_by, audience, audience_unit_ids').eq('id', req.params.id).single();
+      const { data: members } = await supabase.from('team_chat_members')
+        .select('user_id, role').eq('chat_id', req.params.id);
+      const memberIds = (members ?? []).map((m: Row) => m.user_id as string);
+      const { data: users } = await supabase.from('app_users')
+        .select('id, display_name').in('id', memberIds);
+      const userMap = new Map((users ?? []).map((u: Row) => [u.id as string, u.display_name as string]));
+      const membersWithName = (members ?? []).map((m: Row) => ({
+        ...m, display_name: userMap.get(m.user_id as string) ?? 'Неизвестно',
+      }));
+      return res.json({ chat: fullChat, members: membersWithName, sql206: true });
+    }
+    const { data: members } = await supabase.from('team_chat_members')
+      .select('user_id, role').eq('chat_id', req.params.id);
+    const memberIds = (members ?? []).map((m: Row) => m.user_id as string);
+    const { data: users } = await supabase.from('app_users')
+      .select('id, display_name').in('id', memberIds);
+    const userMap = new Map((users ?? []).map((u: Row) => [u.id as string, u.display_name as string]));
+    const membersWithName = (members ?? []).map((m: Row) => ({
+      ...m, display_name: userMap.get(m.user_id as string) ?? 'Неизвестно',
+    }));
+    res.json({ chat, members: membersWithName, sql206: false });
+  });
+
+  app.patch('/kviz/api/team-chat/chats/:id/settings', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql199())) return res.status(503).json({ error: 'SQL-199 не выполнен' });
+
+    const chatId = req.params.id;
+    const myRole = await getMemberRole(chatId, session.id);
+    if (!myRole) return res.status(403).json({ error: 'Нет доступа' });
+    if (!['owner', 'admin'].includes(myRole) && session.role !== 'admin') {
+      return res.status(403).json({ error: 'Только владелец или администратор чата' });
+    }
+
+    const { name, audience, audience_unit_ids } = req.body as {
+      name?: string; audience?: string; audience_unit_ids?: string[];
+    };
+
+    const upd: Record<string, unknown> = {};
+    if (name !== undefined) upd.name = name || null;
+
+    const sql206 = await checkSql206();
+    if (sql206 && audience !== undefined) {
+      if (!['all', 'units', 'members'].includes(audience)) {
+        return res.status(400).json({ error: 'audience: all | units | members' });
+      }
+      upd.audience = audience;
+      upd.audience_unit_ids = audience === 'units' ? (audience_unit_ids ?? []) : null;
+    }
+
+    if (Object.keys(upd).length) {
+      const { error } = await supabase.from('team_chats').update(upd).eq('id', chatId);
+      if (error) return res.status(500).json({ error: 'Ошибка обновления настроек' });
+    }
+
+    // Sync audience members if audience changed and SQL-206 is available
+    if (sql206 && audience !== undefined && audience !== 'members') {
+      await syncAudienceMembers(chatId, audience, audience_unit_ids ?? []);
+    }
+
+    res.json({ ok: true });
+  });
+
+  // Change member role (owner can't be changed this way)
+  app.patch('/kviz/api/team-chat/chats/:id/members/:userId/role', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql199())) return res.status(503).json({ error: 'SQL-199 не выполнен' });
+
+    const chatId = req.params.id;
+    const targetId = req.params.userId;
+    const myRole = await getMemberRole(chatId, session.id);
+    if (!myRole || !['owner', 'admin'].includes(myRole)) {
+      return res.status(403).json({ error: 'Только владелец или администратор' });
+    }
+
+    const targetRole = await getMemberRole(chatId, targetId);
+    if (targetRole === 'owner') return res.status(400).json({ error: 'Нельзя изменить роль владельца' });
+
+    const { role } = req.body as { role: string };
+    if (!['admin', 'member'].includes(role)) return res.status(400).json({ error: 'role: admin | member' });
+
+    await supabase.from('team_chat_members').update({ role }).eq('chat_id', chatId).eq('user_id', targetId);
+    res.json({ ok: true });
   });
 
   // ── File signed URL ───────────────────────────────────────────────────────────

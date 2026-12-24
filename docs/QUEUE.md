@@ -21,7 +21,7 @@
 | 203 | crm-core, crm-kassa, crm-schedule | Абонементы: сохранение, рассрочка на всю сумму, метки (после 202) | `docs/tasks/203-plans-installment-labels.md` | ✅ готово (8c029e4) |
 | 204 | ui, crm-leads, bp, crm-schedule, feed, zamery | Визуал по макету: светлая тема, поломки тёмной, воронка и БП, предел 1000, профиль, лента, проверка цветов (после 203) | `docs/tasks/204-visual-light-theme-mockup.md` | ✅ готово |
 | 205 | tasks, ui, service | Канбан задач и окно задачи по макету, колонки на доске (после 204) | `docs/tasks/205-tasks-board-mockup.md` | ✅ готово |
-| 206 | team-chat, logins, crm-core, crm-schedule, ui | Поломки: чат всем и настройки чатов, «Написать», идеи, архив абонементов, пробные (после 205, SQL-206) | `docs/tasks/206-hotfix-chat-access-breakages.md` | ⏳ ждёт |
+| 206 | team-chat, logins, crm-core, crm-schedule, ui | Поломки: чат всем и настройки чатов, «Написать», идеи, архив абонементов, пробные (после 205, SQL-206) | `docs/tasks/206-hotfix-chat-access-breakages.md` | ✅ готово |
 | 207 | ui, feed, service, crm-schedule | Переходы из ленты, подвал, порядок панели, раздел меток (после 206) | `docs/tasks/207-feed-links-menu-labels.md` | ⏳ ждёт |
 | 208 | service, crm-schedule, tasks | Метки по аппаратам, серый столбик, сокращения, отчёт сервиса (после 207, SQL-208) | `docs/tasks/208-service-device-labels-report.md` | ⏳ ждёт |
 | 209 | crm-schedule, crm-core | Один перенос на запись, метки клиента в записи, меню справа (после 208, SQL-209) | `docs/tasks/209-schedule-reschedule-labels.md` | ⏳ ждёт |

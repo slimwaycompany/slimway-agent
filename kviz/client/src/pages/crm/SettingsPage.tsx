@@ -11,6 +11,7 @@ import { useTips } from '../../lib/tipsContext';
 import { showConfirm } from '../../lib/confirm';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { parseLookinBodyCSV } from '../../utils/parseLookinBodyCSV';
+import { Tip } from '../../components/Tip';
 import { GroupedNav } from '../../components/ui/GroupedNav';
 import type { GroupedNavGroup } from '../../components/ui/GroupedNav';
 import { SETTINGS_SYNONYMS } from '../../lib/settingsSections';
@@ -60,7 +61,7 @@ async function api(method: string, url: string, body?: unknown) {
   if (body) { opts.headers = { 'Content-Type': 'application/json' }; opts.body = JSON.stringify(body); }
   const r = await fetch(url, opts);
   const d = await r.json().catch(() => ({}));
-  return { ok: r.ok, data: d };
+  return { ok: r.ok, status: r.status, data: d };
 }
 
 function fmtPrice(n: number) { return n.toLocaleString('ru-RU') + ' ₸'; }
@@ -569,7 +570,7 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
   const [editPlan, setEditPlan] = useState<Plan | null | 'new'>(null);
   const [localItems, setLocalItems] = useState<LocalItem[]>([]);
   const [crossSessions, setCrossSessions] = useState(16);
-  const [confirm, setConfirm]  = useState<{ message: string; action: () => void } | null>(null);
+  const [confirm, setConfirm]  = useState<{ message: string; action: () => void; label?: string } | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [err, setErr]     = useState('');
   const [loading, setLoading] = useState(false);
@@ -745,9 +746,18 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
   }
 
   async function doDelete(plan: Plan) {
-    const { ok, data } = await api('DELETE', `/kviz/api/crm/plans/${plan.id}`);
-    if (!ok) toast.error(data.error || 'Ошибка'); else load();
-    setConfirm(null);
+    const { ok, data, status } = await api('DELETE', `/kviz/api/crm/plans/${plan.id}`);
+    if (!ok) {
+      if (status === 409) {
+        setConfirm({ message: (data as { error?: string }).error || 'Нельзя удалить', label: 'В архив', action: () => { doArchive(plan); setConfirm(null); } });
+      } else {
+        toast.error((data as { error?: string }).error || 'Ошибка');
+        setConfirm(null);
+      }
+    } else {
+      load();
+      setConfirm(null);
+    }
   }
 
   const title = kind === 'abonement' ? 'Абонементы' : 'Услуги';
@@ -788,9 +798,11 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
                     </button>
                   )}
                   {!p.is_system && (
-                    <button style={S.delBtn} onClick={() => setConfirm({ message: `Удалить «${p.name}» навсегда?`, action: () => doDelete(p) })}>
-                      Удалить
-                    </button>
+                    <Tip id="settings.plan-delete">
+                      <button style={S.delBtn} onClick={() => setConfirm({ message: `Удалить «${p.name}» навсегда?`, action: () => doDelete(p) })}>
+                        Удалить
+                      </button>
+                    </Tip>
                   )}
                 </div>
               </div>
@@ -1037,7 +1049,7 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
         </Modal>
       )}
 
-      {confirm && <ConfirmModal message={confirm.message} onConfirm={confirm.action} onClose={() => setConfirm(null)} />}
+      {confirm && <ConfirmModal message={confirm.message} confirmLabel={confirm.label} onConfirm={confirm.action} onClose={() => setConfirm(null)} />}
     </div>
   );
 }
@@ -7761,7 +7773,7 @@ function ClassesSection() {
           <div style={S.subTitle}>Пробные записи</div>
           <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column' as const, gap: 8 }}>
             <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, cursor: 'pointer' }}>
-              <input type="checkbox" name="trial_enabled" defaultChecked={bool('schedule.trial_enabled', false)} />
+              <input type="checkbox" name="trial_enabled" defaultChecked={bool('schedule.trial_enabled', true)} />
               Выделять пробные записи на расписании
             </label>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 4 }}>

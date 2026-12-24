@@ -994,6 +994,34 @@
     if (window.SW_HAS_SUMMARY)   { var sb = $('rail-btn-summary');   if (sb) sb.style.display = ''; }
     if (window.SW_HAS_IDEAS)     { var idb = $('rail-btn-ideas');    if (idb) idb.style.display = ''; }
 
+    // Ideas button — opens full popup overlay with iframe (not rail section)
+    window.openIdeasPopup = function () {
+      var existing = document.getElementById('ideas-popup-overlay');
+      if (existing) { existing.style.display = 'flex'; return; }
+      var ov = document.createElement('div');
+      ov.id = 'ideas-popup-overlay';
+      ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:9100';
+      var box = document.createElement('div');
+      box.style.cssText = 'position:relative;width:95vw;height:95dvh;border-radius:16px;overflow:hidden;background:var(--surface);box-shadow:var(--shadow-modal,0 8px 48px rgba(0,0,0,.35))';
+      var closeBtn = document.createElement('button');
+      closeBtn.textContent = '✕';
+      closeBtn.style.cssText = 'position:absolute;top:10px;right:12px;z-index:1;background:none;border:none;cursor:pointer;font-size:18px;color:var(--text-2);line-height:1';
+      closeBtn.onclick = function () { ov.style.display = 'none'; };
+      var fr = document.createElement('iframe');
+      fr.src = '/kviz/crm/ideas';
+      fr.style.cssText = 'width:100%;height:100%;border:none';
+      fr.setAttribute('allow', 'clipboard-write');
+      box.appendChild(closeBtn); box.appendChild(fr);
+      ov.appendChild(box);
+      ov.addEventListener('click', function (e) { if (e.target === ov) ov.style.display = 'none'; });
+      document.addEventListener('keydown', function (e) { if (e.key === 'Escape') ov.style.display = 'none'; });
+      document.body.appendChild(ov);
+    };
+    var ideasBtn = $('rail-btn-ideas');
+    if (ideasBtn) {
+      ideasBtn.addEventListener('click', function (e) { e.stopPropagation(); window.openIdeasPopup(); }, true);
+    }
+
     // Team chat button — sends postMessage to active iframe (opens full overlay)
     var tcBtn = $('rail-btn-team-chat');
     if (tcBtn) {
@@ -1139,11 +1167,32 @@
       document.body.removeChild(ov);
       if (person.id) openProfileOverlay('/kviz/crm/profile/' + person.id, person.name || null);
     };
-    var chatBtn = document.createElement('button');
-    chatBtn.title = 'Скоро';
-    chatBtn.textContent = 'Написать';
-    chatBtn.style.cssText = 'flex:1;padding:9px 0;border-radius:9px;border:1px solid var(--border);background:var(--surface-2);color:var(--text-3);font-weight:600;font-size:13px;cursor:default;font-family:inherit';
-    btns.appendChild(profileBtn); btns.appendChild(chatBtn);
+    // «Написать» — не показываем себе самому
+    if (person.id && person.id !== window.SW_USER_ID) {
+      var chatBtn = document.createElement('button');
+      chatBtn.textContent = 'Написать';
+      chatBtn.style.cssText = 'flex:1;padding:9px 0;border-radius:9px;border:none;background:var(--surface-2);color:var(--text);font-weight:600;font-size:13px;cursor:pointer;font-family:inherit;border:1px solid var(--border)';
+      window.ui && window.ui.tip && window.ui.tip(chatBtn, 'Открыть личный чат с этим сотрудником.');
+      chatBtn.onclick = function () {
+        document.body.removeChild(ov);
+        // Open DM chat with this person in the active React iframe
+        var active = document.querySelector('.pane:not(.hidden) iframe.frame');
+        if (!active || !active.contentWindow) {
+          // Fallback: switch to feed tab (always React) and open there
+          var feedTab = document.querySelector('[data-tab="feed"]');
+          if (feedTab) feedTab.click();
+          setTimeout(function () {
+            var fr = document.getElementById('feed-iframe');
+            if (fr && fr.contentWindow) fr.contentWindow.postMessage({ type: 'sw-chat-open', partner_id: person.id }, origin);
+          }, 300);
+        } else {
+          active.contentWindow.postMessage({ type: 'sw-chat-open', partner_id: person.id }, origin);
+        }
+      };
+      btns.appendChild(profileBtn); btns.appendChild(chatBtn);
+    } else {
+      btns.appendChild(profileBtn);
+    }
     card.appendChild(btns);
     ov.appendChild(card);
     document.body.appendChild(ov);
@@ -1388,7 +1437,7 @@
       { id: 'drawer-bell-extra',   label: 'Уведомления',     badgeId: 'bell',      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-bell'); closeDrawer(); }, show: true },
       { id: 'drawer-kb-extra',     label: 'База знаний',                           icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-kb'); closeDrawer(); }, show: true },
       { id: 'drawer-sum-extra',    label: 'Итоги дня',                             icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-summary'); closeDrawer(); }, show: !!window.SW_HAS_SUMMARY },
-      { id: 'drawer-ideas-extra',  label: 'Идеи',            badgeId: 'ideas',     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a7 7 0 0 1 7 7c0 2.6-1.4 4.9-3.5 6.2V17a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-1.8C6.4 13.9 5 11.6 5 9a7 7 0 0 1 7-7z"/><path d="M9 21h6"/><path d="M9 18h6"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-ideas'); closeDrawer(); }, show: !!window.SW_HAS_IDEAS },
+      { id: 'drawer-ideas-extra',  label: 'Идеи',            badgeId: 'ideas',     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a7 7 0 0 1 7 7c0 2.6-1.4 4.9-3.5 6.2V17a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-1.8C6.4 13.9 5 11.6 5 9a7 7 0 0 1 7-7z"/><path d="M9 21h6"/><path d="M9 18h6"/></svg>', action: function(){ window.openIdeasPopup && window.openIdeasPopup(); closeDrawer(); }, show: !!window.SW_HAS_IDEAS },
       { id: 'drawer-people-extra', label: 'Коллеги в сети',                        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-people'); closeDrawer(); }, show: true },
       { id: 'drawer-chat-extra',   label: 'Чат сотрудников', badgeId: 'team-chat', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>', action: function(){ var active = document.querySelector('.pane:not(.hidden) iframe.frame'); if (active && active.contentWindow) { try { active.contentWindow.postMessage({ type: 'sw-chat-open' }, origin); } catch(ee) {} } closeDrawer(); }, show: true },
     ];
@@ -2441,8 +2490,12 @@
       }
       if (n.link) {
         var h = n.link.replace(/^#/, '');
-        if (h && ['feed','manager','agent','schedule','clients','funnel','chats','cashier','bp','sklad','measure','reports','settings','ideas'].indexOf(h.split('/')[0]) >= 0) {
-          showTab(h.split('/')[0]);
+        var seg = h.split('/')[0];
+        if (seg === 'ideas') {
+          closeBellPanel();
+          window.openIdeasPopup && window.openIdeasPopup();
+        } else if (h && ['feed','manager','agent','schedule','clients','funnel','chats','cashier','bp','sklad','measure','reports','settings'].indexOf(seg) >= 0) {
+          showTab(seg);
         }
       }
       closeBellPanel();

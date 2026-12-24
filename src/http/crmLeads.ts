@@ -116,8 +116,9 @@ export function buildCrmLeadsRouter(): Router {
     try {
       const enabled = Boolean((req.body as Record<string, unknown>).enabled);
       if (enabled) { res.status(409).json({ error: 'Включение синхронизации отключено — воронки ведутся в своей CRM' }); return; }
+      const branchId = getActiveBranchId(await getSessionWithPerms(req));
       await supabase.from('crm_settings')
-        .upsert({ key: 'leads.fitbase_sync_enabled', value: false }, { onConflict: 'key' });
+        .upsert({ branch_id: branchId, key: 'leads.fitbase_sync_enabled', value: false }, { onConflict: 'branch_id,key' });
       res.json({ ok: true, enabled: false });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });

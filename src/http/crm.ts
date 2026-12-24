@@ -1223,13 +1223,9 @@ export function buildCrmRouter(): Router {
         // Handle is_active from client (maps to branch_active in SQL-176 mode)
         if (b.is_active !== undefined && b.branch_active === undefined) pbUpd.is_active = Boolean(b.is_active);
         if (Object.keys(pbUpd).length) {
-          const existing = await (supabase.from('crm_plan_branches') as any)
-            .select('id').eq('plan_id', req.params.id).eq('branch_id', branchId).maybeSingle();
-          if (existing?.data?.id) {
-            await (supabase.from('crm_plan_branches') as any).update(pbUpd).eq('id', existing.data.id);
-          } else {
-            await (supabase.from('crm_plan_branches') as any).insert({ plan_id: req.params.id, branch_id: branchId, ...pbUpd });
-          }
+          const { error: pbErr } = await (supabase.from('crm_plan_branches') as any)
+            .upsert({ plan_id: req.params.id, branch_id: branchId, ...pbUpd }, { onConflict: 'plan_id,branch_id' });
+          if (pbErr) console.error('[crm plan branch upsert]', pbErr.message);
         }
         // Bulk-update all branches from UI edit form
         if (Array.isArray(b.branches)) {
@@ -1321,7 +1317,17 @@ export function buildCrmRouter(): Router {
       const { data: plan } = await supabase.from('crm_plans').select('name, is_system').eq('id', req.params.id).single();
       if (!plan) { res.status(404).json({ error: 'Не найден' }); return; }
       if (plan.is_system) { res.status(409).json({ error: `Системный план «${plan.name}» нельзя удалять` }); return; }
-      await supabase.from('crm_plan_items').delete().eq('plan_id', req.params.id);
+      // Check usage before deleting anything
+      const [cpRes, siRes, bkRes] = await Promise.all([
+        supabase.from('crm_client_plans').select('id', { head: true, count: 'exact' }).eq('plan_id', req.params.id),
+        supabase.from('crm_sale_items').select('id', { head: true, count: 'exact' }).eq('plan_id', req.params.id),
+        supabase.from('crm_bookings').select('id', { head: true, count: 'exact' }).eq('plan_id', req.params.id),
+      ]);
+      const used = (cpRes.count ?? 0) + (siRes.count ?? 0) + (bkRes.count ?? 0);
+      if (used > 0) {
+        res.status(409).json({ error: 'Абонемент уже продавали или записывали по нему. Его можно только убрать в архив', archived: false });
+        return;
+      }
       await supabase.from('crm_promo_targets').delete().eq('target_type', 'plan').eq('target_id', req.params.id);
       const { error } = await supabase.from('crm_plans').delete().eq('id', req.params.id);
       if (error) { res.status(500).json({ error: error.message }); return; }
@@ -4072,7 +4078,11 @@ export function buildCrmRouter(): Router {
 
   r.get('/kviz/api/crm/settings/classes', async (req, res) => {
     const session = await getSessionWithPerms(req);
-    if (!requirePerm(req, res, 'settings.classes', 'view', session)) return;
+    if (!session) { res.status(401).json({ error: 'auth' }); return; }
+    // Allow anyone with schedule access (to read trial settings etc.)
+    if (session.role !== 'admin' && !can(session, 'settings.classes', 'view') && !can(session, 'schedule.main', 'view')) {
+      res.status(403).json({ error: 'Нет доступа' }); return;
+    }
     const branchId = getActiveBranchId(session);
     try {
       const { data } = await supabase.from('crm_settings').select('key,value').eq('branch_id', branchId).in('key', CLASSES_KEYS);
