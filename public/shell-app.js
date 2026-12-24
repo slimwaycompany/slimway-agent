@@ -686,6 +686,16 @@
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(pid)) return;
       openProfileOverlay('/kviz/crm/profile/' + pid, d.name || null);
     }
+    if (d.type === 'sw-tab') {
+      var tabName = String(d.tab || '');
+      if (!canTab(tabName)) { showToast('Нет доступа к разделу'); return; }
+      showTab(tabName);
+      return;
+    }
+    if (d.type === 'open-entity') {
+      if (d.kind && d.id) openEntity(String(d.kind), String(d.id));
+      return;
+    }
     if (d.type === 'logout') {
       try { sessionStorage.removeItem('sw-session'); } catch (e) {}
       location.href = '/login';
@@ -967,7 +977,7 @@
     window.addEventListener('popstate', function (e) { if (currentId) closeRail(); });
 
     // Keyboard navigation: up/down arrows cycle through visible rail buttons
-    var RAIL_BTN_ORDER = ['rail-btn-important', 'rail-btn-summary', 'bell-btn', 'rail-btn-kb', 'rail-btn-ideas'];
+    var RAIL_BTN_ORDER = ['bell-btn', 'rail-btn-summary', 'rail-btn-kb', 'rail-btn-ideas', 'rail-btn-important'];
     document.addEventListener('keydown', function (e) {
       if (!currentId) return;
       if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;

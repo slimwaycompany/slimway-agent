@@ -190,6 +190,18 @@
 
 ## Сделано
 
+### 24.12.2026 · task 207 · Переходы из ленты, подвал в боковом меню, порядок правой панели, раздел меток
+
+**`public/shell-app.js`** — добавлены обработчики `sw-tab` (переключает вкладку через `showTab()`, показывает тост при отсутствии доступа) и `open-entity` (вызывает `openEntity(kind, id)`); переставлен порядок в `RAIL_BTN_ORDER`: bell → summary → kb → ideas → important.
+
+**`src/http/shell.ts`** — CSS-сетка `#work-area` в режимах `nav-panel`/`nav-groups`: добавлен ряд `auto` и область `"footer footer"` на всю ширину под основным содержимым, добавлено правило `.nav-panel #shell-footer,.nav-groups #shell-footer{grid-area:footer}`. Порядок кнопок `#rail` изменён: bell → summary → kb → ideas → important | sep | online | sep | team-chat → calc.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`** — создан `TrialSettingsBlock` (отдельная форма с кнопкой «Сохранить» для `schedule.trial_color/enabled`); создан `LabelsAllSection` (рендерит LabelsSection + DeviceLabelTypesSection + TrialSettingsBlock условно по правам); удалена секция «Пробные записи» из `ClassesSection`; в `NAV_GROUPS_DEF` убран раздел `device-labels` из группы «Студия», раздел `client-tags` заменён на `labels` с `anyPermKeys: ['settings.client_tags','settings.devices','settings.classes']`; логика `canSee` обновлена для поддержки `anyPermKeys`; `section === 'client-tags|device-labels|labels'` → `<LabelsAllSection />`.
+
+**`kviz/client/src/lib/settingsSections.ts`** — id `client-tags` → `labels`, убран permKey, добавлены синонимы: «метки обслуживания», «пробные», «device-labels».
+
+## Сделано
+
 ### 24.12.2026 · task 204 · Визуал по макету: светлая тема, воронка и БП, профиль, лента, проверка цветов
 
 **`public/ui/tokens.css`** — новые токены: `--bar-text`, `--bar-text-2`, `--bar-active-bg`, `--bar-active-text`, `--bar-hover`, `--seg-on-bg`, `--seg-on-text`, `--col`, `--line`, `--surface-muted`, `--shadow-card`, `--shadow-panel`, `--profile-bg`. Светлая тема полностью светлая: `--bar:#ffffff`, `--on-app:#0f1f33`. Тёмная тема: `--bar:#111b2c`.

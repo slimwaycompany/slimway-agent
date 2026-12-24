@@ -616,13 +616,14 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
 @media(min-width:1025px){
   .nav-panel #work-area,.nav-groups #work-area{
     display:grid;grid-template-columns:auto 1fr;
-    grid-template-rows:auto auto 1fr;
-    grid-template-areas:"lp topbar" "lp winbar" "lp mainrow"
+    grid-template-rows:auto auto 1fr auto;
+    grid-template-areas:"lp topbar" "lp winbar" "lp mainrow" "footer footer"
   }
   .nav-panel #top-bar,.nav-groups #top-bar{grid-area:topbar}
   .nav-panel #win-bar,.nav-groups #win-bar{grid-area:winbar}
   .nav-panel #left-panel,.nav-groups #left-panel{grid-area:lp}
   .nav-panel #main-row,.nav-groups #main-row{grid-area:mainrow;overflow:hidden}
+  .nav-panel #shell-footer,.nav-groups #shell-footer{grid-area:footer}
 }
 .lp-head{height:56px;display:flex;align-items:center;gap:8px;padding:0 10px 0 14px;flex-shrink:0;
   border-bottom:1px solid var(--line)}
@@ -833,18 +834,18 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
       </div>
     </section>
     <aside id="rail">
-      <button class="rail-btn" id="rail-btn-important" aria-label="Важное" style="display:none">${ICONS.important}<span class="rail-badge" id="rail-badge-important" style="display:none"></span></button>
-      <button class="rail-btn" id="rail-btn-summary" aria-label="Сводка" style="display:none">${ICONS.summary}<span class="rail-badge" id="rail-badge-summary" style="display:none"></span></button>
       <button class="rail-btn" id="bell-btn" aria-label="Уведомления">${ICONS.bell}<span class="rail-badge" id="bell-badge" style="display:none">0</span></button>
+      <button class="rail-btn" id="rail-btn-summary" aria-label="Сводка" style="display:none">${ICONS.summary}<span class="rail-badge" id="rail-badge-summary" style="display:none"></span></button>
       <button class="rail-btn" id="rail-btn-kb" aria-label="База знаний"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></button>
       <button class="rail-btn" id="rail-btn-ideas" aria-label="Идеи" style="display:none">${ICONS.ideas}<span class="rail-badge" id="rail-badge-ideas" style="display:none"></span></button>
-      <button class="rail-btn" id="rail-btn-team-chat" aria-label="Чат" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span class="rail-badge" id="rail-badge-team-chat" style="display:none"></span></button>
+      <button class="rail-btn" id="rail-btn-important" aria-label="Важное" style="display:none">${ICONS.important}<span class="rail-badge" id="rail-badge-important" style="display:none"></span></button>
       <div class="rail-sep"></div>
       <div id="rail-online">
         <div id="rail-people-list"></div>
         <div class="rail-online-label" id="rail-online-label"></div>
       </div>
       <div class="rail-sep"></div>
+      <button class="rail-btn" id="rail-btn-team-chat" aria-label="Чат" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span class="rail-badge" id="rail-badge-team-chat" style="display:none"></span></button>
       <button class="rail-btn" id="rail-btn-calc" aria-label="Калькулятор" title="Калькулятор"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="10" x2="10" y2="10"/><line x1="14" y1="10" x2="16" y2="10"/><line x1="8" y1="14" x2="10" y2="14"/><line x1="14" y1="14" x2="16" y2="14"/><line x1="8" y1="18" x2="10" y2="18"/><line x1="14" y1="18" x2="16" y2="18"/></svg></button>
     </aside>
   </div>

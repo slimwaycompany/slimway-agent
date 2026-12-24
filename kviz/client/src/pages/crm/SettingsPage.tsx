@@ -52,7 +52,7 @@ interface PromoCode { id: string; code: string; discount_type: string; discount_
 interface PaymentMethod { id: string; name: string; kind: string; is_system: boolean; is_active: boolean; sort: number }
 interface AdSource { id: string; name: string; requires_referrer: boolean; is_active: boolean; sort: number }
 
-type Section = 'appearance' |'sounds' | 'summary' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'branches' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'task-types' | 'tasks' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs' | 'monitoring';
+type Section = 'appearance' |'sounds' | 'summary' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'branches' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'labels' | 'task-types' | 'tasks' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs' | 'monitoring';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -6397,7 +6397,7 @@ function LeadRulesSection() {
   );
 }
 
-interface NavSectionDef { id: Section; label: string; Icon: LucideIcon; permKey?: string; tip?: string }
+interface NavSectionDef { id: Section; label: string; Icon: LucideIcon; permKey?: string; tip?: string; anyPermKeys?: string[] }
 // ── KassaPasswordsSection ─────────────────────────────────────────────────────
 
 function KassaPasswordsSection() {
@@ -7541,7 +7541,6 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
     { id: 'branches',  label: 'Филиалы (сеть)',        Icon: Building2,    permKey: 'settings.branches' },
     { id: 'cities',   label: 'Города',                 Icon: MapPin,       permKey: 'settings.cities' },
     { id: 'devices',  label: 'Аппараты',               Icon: Cpu,          permKey: 'settings.devices' },
-    { id: 'device-labels', label: 'Метки обслуживания', Icon: Cpu,         permKey: 'settings.devices' },
     { id: 'classes',  label: 'Занятия и расписание',   Icon: CalendarDays, permKey: 'settings.classes',   tip: 'Типы оборудования, аппараты, временная сетка и шаблоны расписания.' },
     { id: 'tv',       label: 'ТВ-экран',               Icon: Monitor,      permKey: 'settings.tv' },
     { id: 'docs',     label: 'Документы',              Icon: FileText,     permKey: 'settings.docs',      tip: 'Шаблоны договоров, анкет и актов; настройка полей и подписей.' },
@@ -7565,7 +7564,7 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
     { id: 'sources',       label: 'Рекламные источники',  Icon: Megaphone,     permKey: 'settings.sources' },
     { id: 'lost-reasons',  label: 'Причины отказа',       Icon: XCircle,       permKey: 'settings.lost_reasons' },
     { id: 'lead-tags',     label: 'Теги заявок',          Icon: Hash,          permKey: 'settings.lead_tags' },
-    { id: 'client-tags',   label: 'Метки',                Icon: Tag,           permKey: 'settings.client_tags', tip: 'Управление ярлыками для сегментации и фильтрации базы клиентов.' },
+    { id: 'labels',        label: 'Метки',                Icon: Tag,           anyPermKeys: ['settings.client_tags', 'settings.devices', 'settings.classes'], tip: 'Метки клиентов, метки обслуживания аппаратов и настройки пробных записей.' },
     /* task-types and lead-rules moved to TasksBoardSettingsPanel */
     { id: 'scriptolog',    label: 'Скриптолог',           Icon: MessageSquare, permKey: 'settings.scriptolog' },
   ]},
@@ -7596,6 +7595,79 @@ const SYNONYMS = SETTINGS_SYNONYMS;
 
 // All sections flat (for label lookup)
 const ALL_SECTIONS = NAV_GROUPS_DEF.flatMap(g => g.sections);
+
+// ── Trial Settings Block (used in LabelsAllSection) ────────────────────────────
+
+function TrialSettingsBlock() {
+  const [settings, setSettings] = useState<Record<string, unknown> | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    fetch('/kviz/api/crm/settings/classes', { credentials: 'include' })
+      .then(r => r.json())
+      .then(d => { if (d && !d.error) setSettings(d); });
+  }, []);
+
+  if (!settings) return <div style={{ padding: 16, color: 'var(--text-2)', fontSize: 13 }}>Загрузка…</div>;
+
+  const v = (key: string, def: unknown = '') => settings[key] !== undefined ? String(settings[key]) : String(def);
+  const bool = (key: string, def = false) => settings[key] !== undefined ? Boolean(settings[key]) : def;
+
+  async function save(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault(); setSaving(true);
+    const fd = new FormData(e.currentTarget);
+    const { ok, data } = await api('PUT', '/kviz/api/crm/settings/classes', {
+      'schedule.trial_color':   (fd.get('trial_color') as string) || null,
+      'schedule.trial_enabled': fd.get('trial_enabled') === 'on',
+    });
+    setSaving(false);
+    if (ok) toast.success('Сохранено'); else toast.error((data as { error?: string }).error || 'Ошибка');
+  }
+
+  return (
+    <div style={S.section}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+        <span style={S.subTitle}>Пробные записи</span>
+      </div>
+      <form onSubmit={save}>
+        <div style={{ display: 'flex', flexDirection: 'column' as const, gap: 8 }}>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, cursor: 'pointer' }}>
+            <input type="checkbox" name="trial_enabled" defaultChecked={bool('schedule.trial_enabled', true)} />
+            Выделять пробные записи на расписании
+          </label>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 4 }}>
+            <Tip id="schedule.trial_color"><label style={{ ...S.label, marginBottom: 0 }}>Цвет рамки пробной записи</label></Tip>
+            <input style={{ width: 44, height: 32, padding: 2, border: '1px solid var(--border)', borderRadius: 6, cursor: 'pointer' }}
+              type="color" name="trial_color_pick"
+              defaultValue={v('schedule.trial_color', '#02BDB6') || '#02BDB6'}
+              onChange={e => { const inp = e.currentTarget.form?.elements.namedItem('trial_color') as HTMLInputElement | null; if (inp) inp.value = e.target.value; }} />
+            <input style={{ ...S.inp, width: 100 }} name="trial_color"
+              defaultValue={v('schedule.trial_color', '#02BDB6') || '#02BDB6'}
+              placeholder="#02BDB6" pattern="#[0-9a-fA-F]{6}" />
+          </div>
+          <div style={{ fontSize: 11, color: 'var(--text-3,#94a3b8)' }}>Запись считается пробной, если абонемент содержит «проб» в названии.</div>
+        </div>
+        <button type="submit" style={{ ...S.saveBtn, marginTop: 16 }} disabled={saving}>{saving ? 'Сохранение…' : 'Сохранить'}</button>
+      </form>
+    </div>
+  );
+}
+
+// ── Labels All Section (Метки: клиентов + обслуживание + пробные) ───────────────
+
+function LabelsAllSection() {
+  const { role, perms } = useContext(PermContext);
+  const showClientTags  = role === 'admin' || !!perms['settings.client_tags'];
+  const showDeviceLabels = role === 'admin' || !!perms['settings.devices'];
+  const showTrial       = role === 'admin' || !!perms['settings.classes'];
+  return (
+    <>
+      {showClientTags  && <LabelsSection />}
+      {showDeviceLabels && <DeviceLabelTypesSection />}
+      {showTrial       && <TrialSettingsBlock />}
+    </>
+  );
+}
 
 // ── Classes Section ────────────────────────────────────────────────────────────
 
@@ -7664,8 +7736,6 @@ function ClassesSection() {
       'schedule.noshow_popup_minutes':  Number(fd.get('noshow_popup_minutes') || 60),
       'kassa.close_guard_enabled':      fd.get('close_guard_enabled') === 'on',
       'schedule.reschedule_reasons':    rescheduleReasons,
-      'schedule.trial_color':           (fd.get('trial_color') as string) || null,
-      'schedule.trial_enabled':         fd.get('trial_enabled') === 'on',
     };
     const { ok, data } = await api('PUT', '/kviz/api/crm/settings/classes', body);
     setSaving(false);
@@ -7766,27 +7836,6 @@ function ClassesSection() {
               <input type="checkbox" name="close_guard_enabled" defaultChecked={bool('kassa.close_guard_enabled', true)} />
               Проверять записи без статуса и неисполненные возвраты при закрытии смены
             </label>
-          </div>
-        </div>
-
-        <div style={{ marginBottom: 20 }}>
-          <div style={S.subTitle}>Пробные записи</div>
-          <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column' as const, gap: 8 }}>
-            <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, cursor: 'pointer' }}>
-              <input type="checkbox" name="trial_enabled" defaultChecked={bool('schedule.trial_enabled', true)} />
-              Выделять пробные записи на расписании
-            </label>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 4 }}>
-              <Tip id="schedule.trial_color"><label style={{ ...S.label, marginBottom: 0 }}>Цвет рамки пробной записи</label></Tip>
-              <input style={{ width: 44, height: 32, padding: 2, border: '1px solid var(--border)', borderRadius: 6, cursor: 'pointer' }}
-                type="color" name="trial_color_pick"
-                defaultValue={v('schedule.trial_color', '#02BDB6') || '#02BDB6'}
-                onChange={e => { const inp = e.currentTarget.form?.elements.namedItem('trial_color') as HTMLInputElement | null; if (inp) inp.value = e.target.value; }} />
-              <input style={{ ...S.inp, width: 100 }} name="trial_color"
-                defaultValue={v('schedule.trial_color', '#02BDB6') || '#02BDB6'}
-                placeholder="#02BDB6" pattern="#[0-9a-fA-F]{6}" />
-            </div>
-            <div style={{ fontSize: 11, color: 'var(--text-3,#94a3b8)' }}>Запись считается пробной, если абонемент содержит «проб» в названии.</div>
           </div>
         </div>
 
@@ -8842,9 +8891,14 @@ export default function SettingsPage() {
   const { role, perms } = useContext(PermContext);
 
   const visibleGroups: GroupedNavGroup[] = useMemo(() => {
-    const canSee = (permKey?: string) => !permKey || role === 'admin' || !!perms[permKey];
+    const canSee = (s: NavSectionDef) => {
+      if (role === 'admin') return true;
+      if (s.permKey && !!perms[s.permKey]) return true;
+      if (s.anyPermKeys && s.anyPermKeys.some(k => !!perms[k])) return true;
+      return !s.permKey && !s.anyPermKeys;
+    };
     return NAV_GROUPS_DEF
-      .map(g => ({ id: g.id, label: g.label, items: g.sections.filter(s => canSee(s.permKey)).map(s => ({ id: s.id, label: s.label, Icon: s.Icon, tip: s.tip })) }))
+      .map(g => ({ id: g.id, label: g.label, items: g.sections.filter(s => canSee(s)).map(s => ({ id: s.id, label: s.label, Icon: s.Icon, tip: s.tip })) }))
       .filter(g => g.items.length > 0);
   }, [role, perms]);
 
@@ -8911,7 +8965,7 @@ export default function SettingsPage() {
         {section === 'org'        && <OrgStructurePage />}
         {section === 'departments' && <OrgStructurePage />}
         {section === 'devices'    && <DevicesSection />}
-        {section === 'device-labels' && <DeviceLabelTypesSection />}
+        {section === 'device-labels' && <LabelsAllSection />}
         {section === 'abonements' && <PlansSection kind="abonement" />}
         {section === 'services'   && <PlansSection kind="service" />}
         {section === 'products'   && <ProductsSection />}
@@ -8928,7 +8982,7 @@ export default function SettingsPage() {
         {section === 'finance'    && <FinanceSection />}
         {section === 'funnels'    && <FunnelsSection />}
         {section === 'lead-tags'    && <LeadTagsSection />}
-        {section === 'client-tags'  && <LabelsSection />}
+        {(section === 'client-tags' || section === 'labels') && <LabelsAllSection />}
         {section === 'lost-reasons'  && <LostReasonsSection />}
         {section === 'expense-items' && <ExpenseItemsSection />}
         {section === 'fb-users'   && <FbUsersSection />}
