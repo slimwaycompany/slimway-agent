@@ -129,10 +129,13 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   const [allColumns, setAllColumns] = useState<ColItem[]>([]);
   const [allLabels, setAllLabels] = useState<LabelItem[]>([]);
   const [pickerType, setPickerType] = useState<PickerType>(null);
+  const [tabView, setTabView] = useState<'comments' | 'history'>('comments');
+  const [moreOpen, setMoreOpen] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
   const descRef  = useRef<HTMLTextAreaElement>(null);
   const commentRef = useRef<HTMLTextAreaElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLDivElement>(null);
 
   async function load() {
     const data = await apiGet<CardDetail>(`/api/tasks/cards/${cardId}`);
@@ -163,17 +166,16 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   useEffect(() => { if (editTitle && titleRef.current) titleRef.current.focus(); }, [editTitle]);
   useEffect(() => { if (editDesc && descRef.current) descRef.current.focus(); }, [editDesc]);
 
-  // close picker on outside click
+  // close pickers on outside click
   useEffect(() => {
-    if (!pickerType) return;
+    if (!pickerType && !moreOpen) return;
     function handler(e: MouseEvent) {
-      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
-        setPickerType(null);
-      }
+      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) setPickerType(null);
+      if (moreRef.current && !moreRef.current.contains(e.target as Node)) setMoreOpen(false);
     }
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
-  }, [pickerType]);
+  }, [pickerType, moreOpen]);
 
   async function patch(body: Record<string, unknown>) {
     const res = await apiPatch<{ ok: boolean }>(`/api/tasks/cards/${cardId}`, body);
@@ -258,6 +260,21 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
       .catch(() => toast.error('Не удалось сохранить шаблон'));
   }
 
+  async function startCard() {
+    const inProgressCol = allColumns.find(c => /в\s*работ/i.test(c.name));
+    if (!inProgressCol || card!.column_id === inProgressCol.id) return;
+    await patch({ column_id: inProgressCol.id });
+  }
+
+  async function finishCard() {
+    const doneCol = allColumns.find(c => c.is_done);
+    if (doneCol && card!.column_id !== doneCol.id) {
+      await patch({ column_id: doneCol.id });
+    } else {
+      await patch({ is_done: !card!.is_done });
+    }
+  }
+
   async function toggleAssignee(staffId: string) {
     if (!card) return;
     const ids = card.assignees.map(a => a.id);
@@ -309,6 +326,12 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
     ? (card.description ?? '').slice(0, DESC_COLLAPSE_LEN) + '…'
     : (card.description ?? '');
 
+  const inProgressCol = allColumns.find(c => /в\s*работ/i.test(c.name));
+  const doneCol = allColumns.find(c => c.is_done);
+  const isAlreadyInProgress = inProgressCol && card.column_id === inProgressCol.id;
+  const isAlreadyDone = card.is_done || (doneCol && card.column_id === doneCol.id);
+  const showStart = !!inProgressCol && !isAlreadyInProgress && !isAlreadyDone && canStatus;
+
   const staffName = (s: StaffMember) => s.display_name ?? s.login;
 
   return (
@@ -330,27 +353,8 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
             zIndex: 1000,
           }}
         >
-          {/* ── Header ── */}
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, padding: '18px 20px 14px', borderBottom: '1px solid var(--line)', flexShrink: 0 }}>
-            {/* Done toggle */}
-            <Tip id="tasks.card.done">
-              <button
-                onClick={toggleDone}
-                disabled={!canStatus}
-                style={{
-                  marginTop: 2, flexShrink: 0, width: 24, height: 24, borderRadius: '50%',
-                  border: `2px solid ${card.is_done ? 'var(--primary)' : 'var(--line)'}`,
-                  background: card.is_done ? 'var(--primary)' : 'transparent',
-                  cursor: canStatus ? 'pointer' : 'default',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  transition: 'background .15s, border-color .15s', flexGrow: 0,
-                }}
-              >
-                {card.is_done && <Icon icon={Check} size={13} style={{ color: '#fff' }} />}
-              </button>
-            </Tip>
-
-            {/* Title */}
+          {/* ── Header: title + close ── */}
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, padding: '18px 20px 10px', borderBottom: '1px solid var(--line)', flexShrink: 0 }}>
             <div style={{ flex: 1, minWidth: 0 }}>
               {editTitle ? (
                 <input
@@ -359,187 +363,27 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
                   onChange={e => setTitleVal(e.target.value)}
                   onKeyDown={e => { if (e.key === 'Enter') saveTitle(); if (e.key === 'Escape') { setEditTitle(false); setTitleVal(card.title); } }}
                   onBlur={saveTitle}
-                  style={{ width: '100%', fontSize: 19, fontWeight: 800, padding: '2px 6px', border: '1.5px solid var(--primary)', borderRadius: 7, background: 'var(--input-bg)', color: 'var(--text)', fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box' }}
+                  style={{ width: '100%', fontSize: 20, fontWeight: 800, padding: '2px 6px', border: '1.5px solid var(--primary)', borderRadius: 7, background: 'var(--input-bg)', color: 'var(--text)', fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box' }}
                 />
               ) : (
                 <h2
                   onClick={() => canEdit && setEditTitle(true)}
-                  style={{ margin: 0, fontSize: 19, fontWeight: 800, color: card.is_done ? 'var(--text-3)' : 'var(--text)', cursor: canEdit ? 'pointer' : 'default', textDecoration: card.is_done ? 'line-through' : 'none', lineHeight: 1.3, wordBreak: 'break-word' }}
+                  style={{ margin: 0, fontSize: 20, fontWeight: 800, color: card.is_done ? 'var(--text-3)' : 'var(--text)', cursor: canEdit ? 'pointer' : 'default', textDecoration: card.is_done ? 'line-through' : 'none', lineHeight: 1.3, wordBreak: 'break-word' }}
                 >
                   {card.title}
                 </h2>
               )}
               {card.lead_name && <div style={{ fontSize: 12, color: 'var(--primary)', fontWeight: 500, marginTop: 3 }}>{card.lead_name}</div>}
-              {card.created_by_name && <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 2 }}>Создал: {card.created_by_name}</div>}
             </div>
-
-            {/* Actions */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, marginTop: 1 }}>
-              {canStatus && (
-                <button
-                  onClick={toggleDone}
-                  style={{ ...btnPrimary, fontSize: 13, padding: '6px 14px', opacity: card.is_done ? 0.7 : 1 }}
-                >
-                  {card.is_done ? 'Снять' : 'Готово'}
-                </button>
-              )}
-              {canEdit && (
-                <div style={{ position: 'relative' }} ref={pickerType === 'move' ? pickerRef : undefined}>
-                  <Tip id="tasks.card.move">
-                    <button
-                      onClick={() => togglePicker('move')}
-                      style={{ ...btnSecondary, fontSize: 13, padding: '6px 12px', display: 'flex', alignItems: 'center', gap: 4 }}
-                    >
-                      <Icon icon={Move} size={13} />
-                      Переместить
-                      <Icon icon={ChevronDown} size={12} style={{ transform: pickerType === 'move' ? 'rotate(180deg)' : 'none', transition: 'transform .15s' }} />
-                    </button>
-                  </Tip>
-                  {pickerType === 'move' && (
-                    <div style={pickerPanel}>
-                      {allColumns.filter(c => c.id !== card.column_id).map(c => (
-                        <button key={c.id} onClick={() => moveToColumn(c.id)} style={pickerItemStyle}>
-                          {c.name}
-                          {c.is_done && <span style={{ fontSize: 10, color: 'var(--primary)', marginLeft: 4 }}>✓</span>}
-                        </button>
-                      ))}
-                      {allColumns.filter(c => c.id !== card.column_id).length === 0 && (
-                        <div style={{ fontSize: 12, color: 'var(--text-3)', padding: '6px 10px' }}>Нет других колонок</div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-              <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)', padding: 4, borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <Icon icon={X} size={18} />
-              </button>
-            </div>
+            <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)', padding: 4, borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <Icon icon={X} size={18} />
+            </button>
           </div>
 
           {/* ── Body ── */}
           <div className="card-window-body">
             {/* Left main column */}
-            <div style={{ flex: 1, overflowY: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
-
-              {/* Props row */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 1, border: '1px solid var(--line)', borderRadius: 10, overflow: 'visible' }}>
-                <PropRow
-                  label="Исполнители"
-                  active={pickerType === 'assignee'}
-                  onClick={() => canEdit && togglePicker('assignee')}
-                  pickerRef={pickerType === 'assignee' ? pickerRef : undefined}
-                  picker={pickerType === 'assignee' ? (
-                    <div style={pickerPanel}>
-                      {staff.map(s => {
-                        const sel = card.assignees.some(a => a.id === s.id);
-                        return (
-                          <button key={s.id} onClick={() => toggleAssignee(s.id)} style={{ ...pickerItemStyle, fontWeight: sel ? 700 : 400, color: sel ? 'var(--primary)' : 'var(--text)' }}>
-                            {sel && <Icon icon={Check} size={12} style={{ marginRight: 4, flexShrink: 0 }} />}
-                            {staffName(s)}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-                >
-                  {card.assignees.length > 0
-                    ? card.assignees.map(a => a.name).join(', ')
-                    : <span style={{ color: 'var(--text-3)' }}>—</span>}
-                </PropRow>
-
-                <PropRow
-                  label="Наблюдатели"
-                  active={pickerType === 'watcher'}
-                  onClick={() => togglePicker('watcher')}
-                  pickerRef={pickerType === 'watcher' ? pickerRef : undefined}
-                  picker={pickerType === 'watcher' ? (
-                    <div style={pickerPanel}>
-                      {staff.map(s => {
-                        const sel = card.watchers.some(w => w.id === s.id);
-                        return (
-                          <button key={s.id} onClick={() => toggleWatcher(s.id)} style={{ ...pickerItemStyle, fontWeight: sel ? 700 : 400, color: sel ? 'var(--primary)' : 'var(--text)' }}>
-                            {sel && <Icon icon={Check} size={12} style={{ marginRight: 4, flexShrink: 0 }} />}
-                            {staffName(s)}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-                >
-                  {card.watchers.length > 0
-                    ? card.watchers.map(w => w.name).join(', ')
-                    : <span style={{ color: 'var(--text-3)' }}>—</span>}
-                </PropRow>
-
-                <PropRow
-                  label="Метки"
-                  active={pickerType === 'label'}
-                  onClick={() => canEdit && togglePicker('label')}
-                  pickerRef={pickerType === 'label' ? pickerRef : undefined}
-                  picker={pickerType === 'label' ? (
-                    <div style={pickerPanel}>
-                      {allLabels.map(l => {
-                        const sel = card.labels.some(cl => cl.id === l.id);
-                        return (
-                          <button key={l.id} onClick={() => toggleLabel(l.id)} style={{ ...pickerItemStyle, display: 'flex', alignItems: 'center', gap: 7, fontWeight: sel ? 700 : 400 }}>
-                            <span style={{ width: 12, height: 12, borderRadius: 3, background: l.color, flexShrink: 0, display: 'inline-block' }} />
-                            {l.title}
-                            {sel && <Icon icon={Check} size={12} style={{ marginLeft: 'auto', color: 'var(--primary)' }} />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-                >
-                  {card.labels.length > 0 ? (
-                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                      {card.labels.map(l => (
-                        <span key={l.id} style={{ background: l.color, color: '#fff', borderRadius: 6, padding: '2px 8px', fontSize: 11, fontWeight: 700 }}>{l.title}</span>
-                      ))}
-                    </div>
-                  ) : <span style={{ color: 'var(--text-3)' }}>—</span>}
-                </PropRow>
-
-                <PropRow
-                  label="Срок"
-                  active={pickerType === 'due'}
-                  onClick={() => canEdit && togglePicker('due')}
-                  pickerRef={pickerType === 'due' ? pickerRef : undefined}
-                  picker={pickerType === 'due' ? (
-                    <div style={{ ...pickerPanel, padding: 10, minWidth: 220 }}>
-                      <input
-                        type="date"
-                        autoFocus
-                        defaultValue={card.due_at ? card.due_at.slice(0, 10) : ''}
-                        onChange={e => { patch({ due_at: e.target.value || null }); setPickerType(null); }}
-                        style={{ width: '100%', padding: '6px 10px', borderRadius: 8, border: '1.5px solid var(--primary)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 13, fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box' }}
-                      />
-                      {card.due_at && (
-                        <button onClick={() => { patch({ due_at: null }); setPickerType(null); }} style={{ marginTop: 6, ...btnSecondary, width: '100%', fontSize: 12, padding: '5px 0' }}>Убрать срок</button>
-                      )}
-                    </div>
-                  ) : null}
-                >
-                  {card.due_at
-                    ? <span>{new Date(card.due_at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' })}</span>
-                    : <span style={{ color: 'var(--text-3)' }}>—</span>}
-                </PropRow>
-
-                <PropRow label="Приоритет" onClick={() => {}} active={false}>
-                  <Tip id="tasks.card.priority">
-                    <select
-                      value={card.priority}
-                      onChange={e => canEdit && patch({ priority: e.target.value })}
-                      disabled={!canEdit}
-                      style={{ padding: '3px 6px', borderRadius: 6, border: '1px solid var(--line)', background: 'transparent', color: PRIORITY_COLORS[card.priority] ?? 'var(--text)', fontSize: 12, fontFamily: 'inherit', cursor: canEdit ? 'pointer' : 'default', fontWeight: 700, outline: 'none' }}
-                    >
-                      <option value="low">Низкий</option>
-                      <option value="medium">Средний</option>
-                      <option value="high">Высокий</option>
-                    </select>
-                  </Tip>
-                </PropRow>
-              </div>
+            <div style={{ flex: 1, overflowY: 'auto', padding: '14px 20px', display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
 
               {/* Description */}
               <section>
@@ -642,84 +486,253 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
                 </section>
               ))}
 
-              {/* Archive / template */}
-              {canEdit && (
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', paddingTop: 4 }}>
-                  <button onClick={toggleWatch}
-                    style={{ ...btnSecondary, padding: '5px 10px', fontSize: 12, display: 'flex', alignItems: 'center', gap: 5, borderColor: card.watching ? 'var(--primary)' : undefined, color: card.watching ? 'var(--primary)' : undefined }}>
-                    <Icon icon={card.watching ? EyeOff : Eye} size={13} />
-                    {card.watching ? 'Отписаться' : 'Следить'}
-                  </button>
-                  <button onClick={archiveCard} style={{ ...btnSecondary, padding: '5px 10px', fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
-                    <Icon icon={Archive} size={13} /> В архив
-                  </button>
-                  {canTemplates && (
-                    <Tip id="tasks.template.save">
-                      <button onClick={saveAsTemplate} style={{ ...btnSecondary, padding: '5px 10px', fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
-                        <Icon icon={Copy} size={13} /> Сохранить как шаблон
+              {/* Action buttons: Начать / Завершить / Ещё */}
+              {(canStatus || canEdit) && (
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' as const, paddingTop: 4 }}>
+                  {showStart && (
+                    <Tip id="tasks.card.start">
+                      <button onClick={startCard} style={{ ...btnPrimary, fontSize: 13, padding: '8px 18px' }}>
+                        Начать
                       </button>
                     </Tip>
                   )}
+                  {canStatus && (
+                    <Tip id="tasks.card.done">
+                      <button
+                        onClick={finishCard}
+                        style={{ ...btnPrimary, fontSize: 13, padding: '8px 18px', background: isAlreadyDone ? 'var(--text-2)' : 'var(--success, #22c55e)' }}
+                      >
+                        {isAlreadyDone ? 'Снять с готовых' : 'Завершить'}
+                      </button>
+                    </Tip>
+                  )}
+                  {canEdit && (
+                    <div style={{ position: 'relative' }} ref={moreRef}>
+                      <button
+                        onClick={() => setMoreOpen(o => !o)}
+                        style={{ ...btnSecondary, fontSize: 13, padding: '8px 14px', display: 'flex', alignItems: 'center', gap: 4 }}
+                      >
+                        Ещё <Icon icon={ChevronDown} size={12} />
+                      </button>
+                      {moreOpen && (
+                        <div style={{ ...pickerPanel, left: 0, minWidth: 200 }}>
+                          <button onClick={() => { setMoreOpen(false); togglePicker('move'); }} style={pickerItemStyle}>
+                            <Icon icon={Move} size={13} style={{ marginRight: 6 }} /> Переместить…
+                          </button>
+                          <button onClick={() => { setMoreOpen(false); void toggleWatch(); }} style={{ ...pickerItemStyle, color: card.watching ? 'var(--primary)' : 'var(--text)' }}>
+                            <Icon icon={card.watching ? EyeOff : Eye} size={13} style={{ marginRight: 6 }} />
+                            {card.watching ? 'Отписаться' : 'Следить'}
+                          </button>
+                          <button onClick={() => { setMoreOpen(false); void archiveCard(); }} style={pickerItemStyle}>
+                            <Icon icon={Archive} size={13} style={{ marginRight: 6 }} /> В архив
+                          </button>
+                          {canTemplates && (
+                            <button onClick={() => { setMoreOpen(false); void saveAsTemplate(); }} style={pickerItemStyle}>
+                              <Icon icon={Copy} size={13} style={{ marginRight: 6 }} /> Сохранить как шаблон
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {/* Move picker popover (triggered from Ещё > Переместить) */}
+                  {pickerType === 'move' && (
+                    <div style={{ position: 'relative' }} ref={pickerRef}>
+                      <div style={{ ...pickerPanel, top: 0, left: 0, position: 'absolute', zIndex: 60 }}>
+                        {allColumns.filter(c => c.id !== card.column_id).map(c => (
+                          <button key={c.id} onClick={() => moveToColumn(c.id)} style={pickerItemStyle}>
+                            {c.name}
+                            {c.is_done && <span style={{ fontSize: 10, color: 'var(--primary)', marginLeft: 4 }}>✓</span>}
+                          </button>
+                        ))}
+                        {allColumns.filter(c => c.id !== card.column_id).length === 0 && (
+                          <div style={{ fontSize: 12, color: 'var(--text-3)', padding: '6px 10px' }}>Нет других колонок</div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
+              )}
+
+              {/* Tabs: Комментарии / История */}
+              <div style={{ borderBottom: '2px solid var(--line)', display: 'flex', gap: 0, marginTop: 8 }}>
+                {(['comments', 'history'] as const).map(t => (
+                  <button key={t} onClick={() => setTabView(t)}
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit',
+                      fontWeight: 700, fontSize: 13, padding: '6px 14px', color: tabView === t ? 'var(--primary)' : 'var(--text-3)',
+                      borderBottom: `2px solid ${tabView === t ? 'var(--primary)' : 'transparent'}`,
+                      marginBottom: -2 }}>
+                    {t === 'comments' ? `Комментарии${comments.length ? ` (${comments.length})` : ''}` : `История${events.length ? ` (${events.length})` : ''}`}
+                  </button>
+                ))}
+              </div>
+
+              {/* Comment/history content */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minHeight: 60 }}>
+                {tabView === 'comments' && <>
+                  {comments.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-3)', textAlign: 'center', paddingTop: 12 }}>Нет комментариев</div>}
+                  {comments.map(ev => (
+                    <div key={ev.id} style={{ display: 'flex', gap: 7, alignItems: 'flex-start' }}>
+                      <div style={{ width: 26, height: 26, borderRadius: '50%', background: 'color-mix(in srgb, var(--primary) 15%, var(--bg))', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                        <Icon icon={MessageSquare} size={12} style={{ color: 'var(--primary)' }} />
+                      </div>
+                      <div style={{ flex: 1, background: 'var(--bg)', borderRadius: 8, padding: '7px 10px' }}>
+                        <div style={{ fontSize: 11, color: 'var(--text-3)', marginBottom: 3, display: 'flex', justifyContent: 'space-between' }}>
+                          <b style={{ color: 'var(--text-2)' }}>{ev.user_name}</b>
+                          <span>{formatDate(ev.created_at)}</span>
+                        </div>
+                        <div style={{ fontSize: 12, color: 'var(--text)', whiteSpace: 'pre-wrap' }}>{ev.text}</div>
+                        <button onClick={() => deleteComment(ev.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)', fontSize: 11, padding: 0, fontFamily: 'inherit', marginTop: 4 }}>удалить</button>
+                      </div>
+                    </div>
+                  ))}
+                </>}
+                {tabView === 'history' && <>
+                  {events.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-3)', textAlign: 'center', paddingTop: 12 }}>Нет истории</div>}
+                  {events.map(ev => (
+                    <div key={ev.id} style={{ display: 'flex', gap: 7, alignItems: 'center', fontSize: 11, color: 'var(--text-3)' }}>
+                      <Icon icon={EVENT_KIND_ICONS[ev.kind] ?? Activity} size={12} style={{ color: 'var(--text-3)', flexShrink: 0 }} />
+                      <span><b style={{ color: 'var(--text-2)' }}>{ev.user_name}</b> · {ev.kind} · {formatDate(ev.created_at)}</span>
+                    </div>
+                  ))}
+                </>}
+              </div>
+
+              {/* Comment input */}
+              {tabView === 'comments' && (
+                <Tip id="tasks.card.comment">
+                  <div style={{ display: 'flex', gap: 6, paddingTop: 4 }}>
+                    <textarea
+                      ref={commentRef}
+                      value={comment}
+                      onChange={e => setComment(e.target.value)}
+                      onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) postComment(); }}
+                      placeholder="Комментарий… (Ctrl+Enter)"
+                      rows={2}
+                      style={{ flex: 1, padding: '7px 10px', borderRadius: 8, border: '1.5px solid var(--line)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 12, fontFamily: 'inherit', resize: 'none', outline: 'none' }}
+                    />
+                    <button onClick={postComment} disabled={commenting || !comment.trim()} style={{ ...btnSmall, alignSelf: 'flex-end', opacity: commenting || !comment.trim() ? 0.5 : 1 }}>
+                      <Icon icon={Send} size={13} />
+                    </button>
+                  </div>
+                </Tip>
               )}
             </div>
 
-            {/* Right column: discussion */}
-            <div className="card-window-right">
-              <div style={{ padding: '14px 16px 10px', fontWeight: 800, fontSize: 15, color: 'var(--text)', flexShrink: 0, borderBottom: '1px solid var(--line)' }}>
-                Обсуждение
-                {events.length > 0 && (
-                  <button onClick={() => setShowDetails(v => !v)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--primary)', fontSize: 11, fontFamily: 'inherit', marginLeft: 10, fontWeight: 400 }}>
-                    {showDetails ? 'Скрыть детали' : 'История'}
-                  </button>
-                )}
-              </div>
+            {/* Right column: properties */}
+            <div className="card-window-right" style={{ overflowY: 'auto', padding: '14px 0' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
 
-              {/* Scrollable events */}
-              <div style={{ flex: 1, overflowY: 'auto', padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {comments.map(ev => (
-                  <div key={ev.id} style={{ display: 'flex', gap: 7, alignItems: 'flex-start' }}>
-                    <div style={{ width: 26, height: 26, borderRadius: '50%', background: 'color-mix(in srgb, var(--primary) 15%, var(--bg))', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                      <Icon icon={MessageSquare} size={12} style={{ color: 'var(--primary)' }} />
+                {/* Status / колонка */}
+                <PropRow label="Статус" onClick={() => canEdit && togglePicker('move')}
+                  active={pickerType === 'move'}
+                  pickerRef={pickerType === 'move' ? pickerRef : undefined}
+                  picker={pickerType === 'move' ? (
+                    <div style={pickerPanel}>
+                      {allColumns.filter(c => c.id !== card.column_id).map(c => (
+                        <button key={c.id} onClick={() => moveToColumn(c.id)} style={pickerItemStyle}>
+                          {c.name}{c.is_done && <span style={{ fontSize: 10, color: 'var(--primary)', marginLeft: 4 }}>✓</span>}
+                        </button>
+                      ))}
                     </div>
-                    <div style={{ flex: 1, background: 'var(--bg)', borderRadius: 8, padding: '7px 10px' }}>
-                      <div style={{ fontSize: 11, color: 'var(--text-3)', marginBottom: 3, display: 'flex', justifyContent: 'space-between' }}>
-                        <b style={{ color: 'var(--text-2)' }}>{ev.user_name}</b>
-                        <span>{formatDate(ev.created_at)}</span>
-                      </div>
-                      <div style={{ fontSize: 12, color: 'var(--text)', whiteSpace: 'pre-wrap' }}>{ev.text}</div>
-                      <button onClick={() => deleteComment(ev.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)', fontSize: 11, padding: 0, fontFamily: 'inherit', marginTop: 4 }}>удалить</button>
-                    </div>
-                  </div>
-                ))}
-                {showDetails && events.map(ev => (
-                  <div key={ev.id} style={{ display: 'flex', gap: 7, alignItems: 'center', fontSize: 11, color: 'var(--text-3)' }}>
-                    <Icon icon={EVENT_KIND_ICONS[ev.kind] ?? Activity} size={12} style={{ color: 'var(--text-3)', flexShrink: 0 }} />
-                    <span><b style={{ color: 'var(--text-2)' }}>{ev.user_name}</b> · {ev.kind} · {formatDate(ev.created_at)}</span>
-                  </div>
-                ))}
-                {comments.length === 0 && !showDetails && (
-                  <div style={{ fontSize: 12, color: 'var(--text-3)', textAlign: 'center', paddingTop: 20 }}>Нет комментариев</div>
-                )}
-              </div>
+                  ) : null}
+                >
+                  <span style={{ fontWeight: 600, color: isAlreadyDone ? 'var(--success, #22c55e)' : 'var(--text)' }}>{card.column_title}</span>
+                </PropRow>
 
-              {/* Comment input at bottom */}
-              <Tip id="tasks.card.comment">
-                <div style={{ padding: '10px 14px', borderTop: '1px solid var(--line)', flexShrink: 0, display: 'flex', gap: 6 }}>
-                  <textarea
-                    ref={commentRef}
-                    value={comment}
-                    onChange={e => setComment(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) postComment(); }}
-                    placeholder="Комментарий… (Ctrl+Enter)"
-                    rows={2}
-                    style={{ flex: 1, padding: '7px 10px', borderRadius: 8, border: '1.5px solid var(--line)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 12, fontFamily: 'inherit', resize: 'none', outline: 'none' }}
-                  />
-                  <button onClick={postComment} disabled={commenting || !comment.trim()} style={{ ...btnSmall, alignSelf: 'flex-end', opacity: commenting || !comment.trim() ? 0.5 : 1 }}>
-                    <Icon icon={Send} size={13} />
-                  </button>
-                </div>
-              </Tip>
+                {/* Срок */}
+                <PropRow label="Срок" active={pickerType === 'due'} onClick={() => canEdit && togglePicker('due')}
+                  pickerRef={pickerType === 'due' ? pickerRef : undefined}
+                  picker={pickerType === 'due' ? (
+                    <div style={{ ...pickerPanel, padding: 10, minWidth: 220 }}>
+                      <input type="date" autoFocus defaultValue={card.due_at ? card.due_at.slice(0, 10) : ''}
+                        onChange={e => { void patch({ due_at: e.target.value || null }); setPickerType(null); }}
+                        style={{ width: '100%', padding: '6px 10px', borderRadius: 8, border: '1.5px solid var(--primary)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 13, fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box' }} />
+                      {card.due_at && <button onClick={() => { void patch({ due_at: null }); setPickerType(null); }} style={{ marginTop: 6, ...btnSecondary, width: '100%', fontSize: 12, padding: '5px 0' }}>Убрать срок</button>}
+                    </div>
+                  ) : null}
+                >
+                  {card.due_at ? <span>{new Date(card.due_at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' })}</span> : <span style={{ color: 'var(--text-3)' }}>—</span>}
+                </PropRow>
+
+                {/* Приоритет */}
+                <PropRow label="Приоритет" onClick={() => {}} active={false}>
+                  <Tip id="tasks.card.priority">
+                    <select value={card.priority} onChange={e => canEdit && patch({ priority: e.target.value })} disabled={!canEdit}
+                      style={{ padding: '3px 6px', borderRadius: 6, border: '1px solid var(--line)', background: 'transparent', color: PRIORITY_COLORS[card.priority] ?? 'var(--text)', fontSize: 12, fontFamily: 'inherit', cursor: canEdit ? 'pointer' : 'default', fontWeight: 700, outline: 'none' }}>
+                      <option value="low">Низкий</option>
+                      <option value="medium">Средний</option>
+                      <option value="high">Высокий</option>
+                    </select>
+                  </Tip>
+                </PropRow>
+
+                {/* Постановщик */}
+                {card.created_by_name && (
+                  <PropRow label="Постановщик" onClick={() => {}} active={false}>
+                    <span>{card.created_by_name}</span>
+                  </PropRow>
+                )}
+
+                {/* Исполнители */}
+                <PropRow label="Исполнители" active={pickerType === 'assignee'} onClick={() => canEdit && togglePicker('assignee')}
+                  pickerRef={pickerType === 'assignee' ? pickerRef : undefined}
+                  picker={pickerType === 'assignee' ? (
+                    <div style={pickerPanel}>
+                      {staff.map(s => {
+                        const sel = card.assignees.some(a => a.id === s.id);
+                        return <button key={s.id} onClick={() => toggleAssignee(s.id)} style={{ ...pickerItemStyle, fontWeight: sel ? 700 : 400, color: sel ? 'var(--primary)' : 'var(--text)' }}>
+                          {sel && <Icon icon={Check} size={12} style={{ marginRight: 4, flexShrink: 0 }} />}{staffName(s)}
+                        </button>;
+                      })}
+                    </div>
+                  ) : null}
+                >
+                  {card.assignees.length > 0 ? card.assignees.map(a => a.name).join(', ') : <span style={{ color: 'var(--text-3)' }}>—</span>}
+                </PropRow>
+
+                {/* Наблюдатели */}
+                <PropRow label="Наблюдатели" active={pickerType === 'watcher'} onClick={() => togglePicker('watcher')}
+                  pickerRef={pickerType === 'watcher' ? pickerRef : undefined}
+                  picker={pickerType === 'watcher' ? (
+                    <div style={pickerPanel}>
+                      {staff.map(s => {
+                        const sel = card.watchers.some(w => w.id === s.id);
+                        return <button key={s.id} onClick={() => toggleWatcher(s.id)} style={{ ...pickerItemStyle, fontWeight: sel ? 700 : 400, color: sel ? 'var(--primary)' : 'var(--text)' }}>
+                          {sel && <Icon icon={Check} size={12} style={{ marginRight: 4, flexShrink: 0 }} />}{staffName(s)}
+                        </button>;
+                      })}
+                    </div>
+                  ) : null}
+                >
+                  {card.watchers.length > 0 ? card.watchers.map(w => w.name).join(', ') : <span style={{ color: 'var(--text-3)' }}>—</span>}
+                </PropRow>
+
+                {/* Метки */}
+                <PropRow label="Метки" active={pickerType === 'label'} onClick={() => canEdit && togglePicker('label')}
+                  pickerRef={pickerType === 'label' ? pickerRef : undefined}
+                  picker={pickerType === 'label' ? (
+                    <div style={pickerPanel}>
+                      {allLabels.map(l => {
+                        const sel = card.labels.some(cl => cl.id === l.id);
+                        return <button key={l.id} onClick={() => toggleLabel(l.id)} style={{ ...pickerItemStyle, display: 'flex', alignItems: 'center', gap: 7, fontWeight: sel ? 700 : 400 }}>
+                          <span style={{ width: 12, height: 12, borderRadius: 3, background: l.color, flexShrink: 0, display: 'inline-block' }} />{l.title}
+                          {sel && <Icon icon={Check} size={12} style={{ marginLeft: 'auto', color: 'var(--primary)' }} />}
+                        </button>;
+                      })}
+                    </div>
+                  ) : null}
+                >
+                  {card.labels.length > 0
+                    ? <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' as const }}>{card.labels.map(l => <span key={l.id} style={{ background: l.color, color: '#fff', borderRadius: 6, padding: '2px 8px', fontSize: 11, fontWeight: 700 }}>{l.title}</span>)}</div>
+                    : <span style={{ color: 'var(--text-3)' }}>—</span>}
+                </PropRow>
+
+                {/* Дата создания */}
+                <PropRow label="Создано" onClick={() => {}} active={false}>
+                  <span style={{ fontSize: 12 }}>{formatDate(card.created_at ?? '')}</span>
+                </PropRow>
+              </div>
             </div>
           </div>
         </Dialog.Content>

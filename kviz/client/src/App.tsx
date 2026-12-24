@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, useCallback } from 'react'
 import { Routes, Route, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { isEmbedded } from './utils/iframe';
 import { PermContext } from './lib/permContext';
+import { setCurrentUser } from './lib/currentUser';
 import type { PermEntry, OrgUnit, AccessScope } from './lib/permContext';
 import { TipsContext } from './lib/tipsContext';
 import { Toaster } from './components/ui/Toaster';
@@ -148,6 +149,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
             else root.removeAttribute('data-theme');
             try { localStorage.setItem('sw-theme', d.ui_theme); } catch {}
           }
+          setCurrentUser(d.id ?? '');
           setState({
             ok: true, role: d.role ?? '', perms: d.perms ?? {}, display_name: d.display_name ?? '',
             departments: d.departments ?? [], head_of: d.head_of ?? [],

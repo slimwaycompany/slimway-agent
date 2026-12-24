@@ -1,7 +1,6 @@
-import { useState, useEffect, useContext } from 'react';
+import { useState, useEffect } from 'react';
 import { useLive } from '../../lib/live';
 import { usePerm } from '../../lib/permContext';
-import { PermContext } from '../../lib/permContext';
 import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
 import { PageFrame } from '../../components/ui/PageFrame';
@@ -283,34 +282,39 @@ export default function IdeasPage() {
         </div>
       </PageToolbar>
 
+      {/* Add idea modal */}
+      {formOpen && canEdit && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          onClick={e => { if (e.target === e.currentTarget) setFormOpen(false); }}>
+          <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,.35)' }} onClick={() => setFormOpen(false)} />
+          <div style={{ position: 'relative', background: 'var(--surface)', borderRadius: 16, padding: 24, width: 'min(480px,96vw)', boxShadow: '0 8px 40px rgba(0,0,0,.25)', zIndex: 1 }}>
+            <div style={{ fontWeight: 800, fontSize: 17, marginBottom: 16, color: 'var(--text)' }}>Новая идея</div>
+            <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Суть идеи (кратко)"
+              style={{ width: '100%', padding: '10px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', fontSize: 14, fontFamily: 'inherit', boxSizing: 'border-box' as const, marginBottom: 10 }} />
+            <textarea value={text} onChange={e => setText(e.target.value)} placeholder="Подробности, обоснование…" rows={4}
+              style={{ width: '100%', padding: '10px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', fontSize: 14, fontFamily: 'inherit', resize: 'vertical', boxSizing: 'border-box' as const, marginBottom: 12 }} />
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' as const, gap: 8 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--text)', cursor: 'pointer' }}>
+                <input type="checkbox" checked={isAnon} onChange={e => setIsAnon(e.target.checked)} style={{ accentColor: 'var(--primary)', width: 15, height: 15 }} />
+                Анонимно
+              </label>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button onClick={() => setFormOpen(false)}
+                  style={{ padding: '9px 16px', background: 'var(--border)', border: 'none', borderRadius: 10, cursor: 'pointer', fontSize: 13, color: 'var(--text)', fontFamily: 'inherit' }}>
+                  Отмена
+                </button>
+                <button onClick={submit} disabled={sending}
+                  style={{ padding: '9px 20px', background: 'var(--act)', color: 'var(--on-act)', border: 'none', borderRadius: 10, cursor: 'pointer', fontSize: 13, fontWeight: 700, fontFamily: 'inherit' }}>
+                  {sending ? '…' : 'Отправить'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div style={{ flex: 1, overflowY: 'auto', padding: '8px 16px 24px' }}>
         <div style={{ maxWidth: 680, margin: '0 auto' }}>
-
-          {/* Submit form */}
-          {formOpen && canEdit && (
-            <Card style={{ marginBottom: 12 }}>
-              <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Суть идеи (кратко)"
-                style={{ width: '100%', padding: '10px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', fontSize: 14, fontFamily: 'inherit', boxSizing: 'border-box' as const, marginBottom: 8 }} />
-              <textarea value={text} onChange={e => setText(e.target.value)} placeholder="Подробности, обоснование…" rows={3}
-                style={{ width: '100%', padding: '10px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', fontSize: 14, fontFamily: 'inherit', resize: 'vertical', boxSizing: 'border-box' as const, marginBottom: 10 }} />
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--text)', cursor: 'pointer' }}>
-                  <input type="checkbox" checked={isAnon} onChange={e => setIsAnon(e.target.checked)} style={{ accentColor: 'var(--primary)', width: 15, height: 15 }} />
-                  Анонимно
-                </label>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <button onClick={() => setFormOpen(false)}
-                    style={{ padding: '8px 14px', background: 'var(--border)', border: 'none', borderRadius: 9, cursor: 'pointer', fontSize: 13, color: 'var(--text)', fontFamily: 'inherit' }}>
-                    Отмена
-                  </button>
-                  <button onClick={submit} disabled={sending}
-                    style={{ padding: '8px 18px', background: 'var(--act)', color: 'var(--on-act)', border: 'none', borderRadius: 9, cursor: 'pointer', fontSize: 13, fontWeight: 700, fontFamily: 'inherit' }}>
-                    {sending ? '…' : 'Отправить'}
-                  </button>
-                </div>
-              </div>
-            </Card>
-          )}
 
           {/* List */}
           {loading ? (

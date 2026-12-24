@@ -2562,7 +2562,7 @@ function DeviceLabelsModal({ deviceId, canEdit, canStatus, onClose, onDone }: {
 
 const SS: Record<string, React.CSSProperties> = {
   page:    { height: '100dvh' as unknown as React.CSSProperties['height'], display: 'flex', flexDirection: 'column', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--bg)', overflow: 'hidden' },
-  dateNav: { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--surface)', borderBottom: '1px solid var(--border)', flexShrink: 0, flexWrap: 'wrap' },
+  dateNav: { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', flexShrink: 0, flexWrap: 'wrap' },
   navBtn:  { padding: '5px 12px', border: '1px solid var(--border)', borderRadius: 6, background: 'var(--surface)', color: 'var(--text)', cursor: 'pointer', fontSize: 13 },
   navBtnActive: { background: 'var(--primary)', color: '#fff', borderColor: 'var(--primary)' },
   dateInput: { border: '1px solid var(--border)', borderRadius: 6, padding: '4px 8px', fontSize: 13, background: 'var(--surface)', color: 'var(--text)' },

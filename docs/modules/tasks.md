@@ -76,6 +76,12 @@
 ## Сделано
 <!-- новые записи сверху -->
 
+### 24.12.2026 · task 215 · Доска: плавающий BottomPanel; CardWindow: стиль Битрикс24
+
+**`kviz/client/src/pages/crm/tasks/TasksPage.tsx`** — BottomPanel (переключатель видов) вынесен в `position:fixed, bottom:12, zIndex:50` по центру экрана; inner capsule получил `pointerEvents:auto` и `var(--sh-2)`; основной контент получил `paddingBottom:56` против перекрытия.
+
+**`kviz/client/src/pages/crm/tasks/CardWindow.tsx`** — полный рерайт в стиле Б24: левая часть содержит название (только) + описание + чеклисты с прогресс-барами + кнопки «Начать» / «Завершить» / «Ещё» (меню: Переместить/Следить/В архив/Шаблон) + вкладки «Комментарии/История» + лента событий + поле ввода комментария; правая колонка (330px) — все свойства как PropRow (Статус, Срок, Приоритет, Постановщик, Исполнители, Наблюдатели, Метки, Создано). `startCard()` ищет колонку `/в\s*работ/i` и перемещает туда; `finishCard()` ищет `is_done`-колонку. Добавлены `tabView`, `moreOpen`, `moreRef`, `inProgressCol`, `doneCol`.
+
 ### 24.12.2026 · task 208 · Двунаправленное закрытие метки и задачи
 
 **`src/http/tasks.ts`**: после установки `is_done=true` вызывает `closeDeviceLabelByTaskCard(cardId, userId, actorName)` из `src/core/deviceService.ts` — закрывает метку обслуживания, связанную с этой карточкой (через `crm_device_labels.task_card_id`). Вызов `fire-and-forget` (`.catch(()=>{})`), не блокирует ответ. Работает только если SQL-208 выполнен (guard внутри `closeDeviceLabelByTaskCard`).

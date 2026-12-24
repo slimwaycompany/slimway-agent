@@ -6016,7 +6016,8 @@ function AppearanceSection() {
       </div>
 
       <div style={{ marginTop: 28 }}>
-        <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', textTransform: 'uppercase' as const, letterSpacing: '0.07em', marginBottom: 12 }}>Фон</div>
+        <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', textTransform: 'uppercase' as const, letterSpacing: '0.07em', marginBottom: 4 }}>Фон</div>
+        <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 12 }}>Цветные фоны видны только в тёмной теме.</div>
         <AppBgPicker />
       </div>
     </div>

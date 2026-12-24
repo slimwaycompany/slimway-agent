@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useContext } from 'react';
 import { PermContext } from '../../lib/permContext';
+import { getCurrentUser } from '../../lib/currentUser';
 import { showConfirm } from '../../lib/confirm';
 import { Tip } from '../../components/Tip';
 
@@ -61,11 +62,28 @@ function fmtDate(iso: string): string {
   return new Date(iso).toLocaleDateString('ru', { day: '2-digit', month: 'long', year: 'numeric' });
 }
 
-function chatIcon(kind: ChatKind): string {
-  if (kind === 'dm') return '👤';
-  if (kind === 'group') return '👥';
-  if (kind === 'channel') return '📢';
-  return '📝';
+const AVATAR_COLORS = ['#087078','#263cd9','#9b59b6','#e67e22','#2980b9','#27ae60','#c0392b','#16a085'];
+
+function nameToColor(name: string): string {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) & 0xffff;
+  return AVATAR_COLORS[h % AVATAR_COLORS.length];
+}
+
+function nameInitials(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return name.slice(0, 2).toUpperCase();
+}
+
+function ChatAvatar({ name, size = 36 }: { name: string; size?: number }) {
+  return (
+    <div style={{ width: size, height: size, borderRadius: '50%', background: nameToColor(name),
+      flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+      fontSize: size * 0.38, fontWeight: 700, color: '#fff', userSelect: 'none' }}>
+      {nameInitials(name)}
+    </div>
+  );
 }
 
 async function apiFetch(url: string, opts?: RequestInit) {
@@ -81,7 +99,8 @@ async function getSignedUrl(chatId: string, filePath: string): Promise<string | 
   const key = `${chatId}/${filePath}`;
   const cached = urlCache.get(key);
   if (cached && cached.exp > Date.now()) return cached.url;
-  const r = await apiFetch(`/kviz/api/team-chat/chats/${chatId}/files/${encodeURIComponent(filePath)}`);
+  const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
+  const r = await apiFetch(`/kviz/api/team-chat/chats/${chatId}/files/${encodedPath}`);
   if (!r.ok) return null;
   const url = r.data.url as string;
   urlCache.set(key, { url, exp: Date.now() + 550_000 });
@@ -177,8 +196,8 @@ function useVoiceRecorder(onDone: (blob: Blob) => void) {
 
 // ── MessageBubble ─────────────────────────────────────────────────────────────
 
-function MessageBubble({ msg, isMine, chatId, myRole, onReply, onEdit, onDelete, onPin, onForward, onImageClick }: {
-  msg: Message; isMine: boolean; chatId: string; myRole: MemberRole;
+function MessageBubble({ msg, isMine, chatId, myRole, showName, onReply, onEdit, onDelete, onPin, onForward, onImageClick }: {
+  msg: Message; isMine: boolean; chatId: string; myRole: MemberRole; showName: boolean;
   onReply: (m: Message) => void;
   onEdit: (m: Message) => void;
   onDelete: (id: string) => void;
@@ -209,22 +228,23 @@ function MessageBubble({ msg, isMine, chatId, myRole, onReply, onEdit, onDelete,
   );
 
   return (
-    <div style={{ display: 'flex', justifyContent: isMine ? 'flex-end' : 'flex-start', marginBottom: 2, padding: '1px 8px' }}>
-      <div style={{ position: 'relative', maxWidth: '72%' }}>
+    <div style={{ display: 'flex', justifyContent: isMine ? 'flex-end' : 'flex-start', marginBottom: 2, padding: '1px 12px', gap: 6, alignItems: 'flex-end' }}>
+      {!isMine && <ChatAvatar name={msg.sender_name} size={28} />}
+      <div style={{ position: 'relative', maxWidth: '70%' }}>
         <div
           onContextMenu={e => { e.preventDefault(); setMenuOpen(true); }}
           style={{
-            background: isMine ? 'color-mix(in srgb, var(--accent) 18%, transparent)' : 'var(--card-glass)',
-            border: '1px solid var(--card-edge)',
-            borderRadius: isMine ? '12px 12px 2px 12px' : '12px 12px 12px 2px',
-            padding: '7px 11px',
+            background: isMine ? 'var(--accent)' : 'var(--surface)',
+            border: isMine ? 'none' : '1px solid var(--border)',
+            borderRadius: isMine ? '14px 14px 4px 14px' : '14px 14px 14px 4px',
+            padding: '8px 12px',
           }}>
-          {!isMine && <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--accent)', marginBottom: 2 }}>{msg.sender_name}</div>}
+          {!isMine && showName && <div style={{ fontSize: 11, fontWeight: 700, color: nameToColor(msg.sender_name), marginBottom: 3 }}>{msg.sender_name}</div>}
           {msg.is_deleted
             ? <span style={{ fontStyle: 'italic', color: 'var(--text-2)', fontSize: 13 }}>Сообщение удалено</span>
             : <>
                 {msg.kind === 'text' && (
-                  <div style={{ fontSize: 14, lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: 'var(--text)' }}>
+                  <div style={{ fontSize: 14, lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: isMine ? '#fff' : 'var(--text)' }}>
                     {msg.body}
                   </div>
                 )}
@@ -237,9 +257,9 @@ function MessageBubble({ msg, isMine, chatId, myRole, onReply, onEdit, onDelete,
               </>
           }
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 3, justifyContent: 'flex-end' }}>
-            {msg.is_edited && <span style={{ fontSize: 10, color: 'var(--text-2)' }}>изм.</span>}
+            {msg.is_edited && <span style={{ fontSize: 10, color: isMine ? 'rgba(255,255,255,.7)' : 'var(--text-2)' }}>изм.</span>}
             {msg.is_pinned && <span style={{ fontSize: 10 }}>📌</span>}
-            <span style={{ fontSize: 10, color: 'var(--text-2)' }}>{fmtTime(msg.created_at)}</span>
+            <span style={{ fontSize: 10, color: isMine ? 'rgba(255,255,255,.7)' : 'var(--text-2)' }}>{fmtTime(msg.created_at)}</span>
           </div>
         </div>
         {menuOpen && (
@@ -578,7 +598,8 @@ function SettingsPanel({ chatId, myRole, onClose, onUpdated }: {
 interface Props { open: boolean; onClose: () => void; initialPartnerId?: string | null; }
 
 export default function TeamChatWindow({ open, onClose, initialPartnerId }: Props) {
-  const { userId } = useContext(PermContext);
+  const { userId: ctxUserId } = useContext(PermContext);
+  const userId = ctxUserId || getCurrentUser();
   const [chats, setChats] = useState<ChatItem[]>([]);
   const [loadingChats, setLoadingChats] = useState(false);
   const [sqlMissing, setSqlMissing] = useState(false);
@@ -965,7 +986,7 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId }: Prop
                         background: active ? 'color-mix(in srgb, var(--accent) 12%, transparent)' : 'transparent',
                         borderLeft: '3px solid ' + (active ? 'var(--accent)' : 'transparent'),
                         cursor: 'pointer', borderBottom: '1px solid var(--border)' }}>
-                      <span style={{ fontSize: 22, flexShrink: 0 }}>{chatIcon(chat.kind)}</span>
+                      <ChatAvatar name={chat.display_name ?? (chat.kind === 'notes' ? 'Заметки' : chat.kind)} size={38} />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
                           <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -1004,7 +1025,7 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId }: Prop
               ) : (
                 <>
                   {/* Messages */}
-                  <div style={{ flex: 1, overflowY: 'auto', padding: '8px 0' }} onScroll={onScrollMessages}>
+                  <div style={{ flex: 1, overflowY: 'auto', padding: '8px 0', background: 'var(--surface-muted,var(--surface))' }} onScroll={onScrollMessages}>
                     {loadingMsgs && !messages.length && (
                       <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-2)', fontSize: 13 }}>Загрузка…</div>
                     )}
@@ -1033,6 +1054,7 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId }: Prop
                         result.push(
                           <MessageBubble key={msg.id} msg={msg} isMine={msg.sender_id === userId}
                             chatId={selectedId} myRole={myRole}
+                            showName={selectedChat?.kind === 'group' || selectedChat?.kind === 'channel'}
                             onReply={setReplyTo}
                             onEdit={m => { setEditMsg(m); setInputText(m.body ?? ''); textareaRef.current?.focus(); }}
                             onDelete={deleteMessage}
@@ -1088,14 +1110,13 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId }: Prop
 
                   {/* Input */}
                   {canSend && (
-                    <div style={{ borderTop: '1px solid var(--border)', padding: '8px 10px',
-                      display: 'flex', alignItems: 'flex-end', gap: 6, flexShrink: 0 }}>
+                    <div style={{ padding: '8px 10px', display: 'flex', alignItems: 'flex-end', gap: 6, flexShrink: 0 }}>
                       <input ref={fileInputRef} type="file" multiple style={{ display: 'none' }}
                         accept="image/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.zip,.rar"
                         onChange={e => { void handleFiles(e.target.files); e.target.value = ''; }} />
-                      <button onClick={() => fileInputRef.current?.click()}
-                        style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-2)', fontSize: 20, padding: '6px 4px', flexShrink: 0 }}>
-                        📎
+                      <button onClick={() => fileInputRef.current?.click()} title="Прикрепить файл"
+                        style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-2)', padding: '6px 4px', flexShrink: 0, display: 'flex', alignItems: 'center' }}>
+                        <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66L9.41 17.41a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>
                       </button>
                       <Tip id="team-chat.voice">
                         {voiceRecorder.recording ? (
@@ -1105,11 +1126,11 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId }: Prop
                             ⏹ {voiceRecorder.seconds}с
                           </button>
                         ) : (
-                          <button onClick={voiceRecorder.start} disabled={!!pendingVoice}
-                            style={{ background: 'none', border: 'none', cursor: 'pointer',
-                              color: 'var(--text-2)', fontSize: 20, padding: '6px 4px', flexShrink: 0,
+                          <button onClick={voiceRecorder.start} disabled={!!pendingVoice} title="Голосовое сообщение"
+                            style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center',
+                              color: 'var(--text-2)', padding: '6px 4px', flexShrink: 0,
                               opacity: pendingVoice ? .4 : 1 }}>
-                            🎤
+                            <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a3 3 0 0 1 3 3v7a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="22" /></svg>
                           </button>
                         )}
                       </Tip>
@@ -1117,8 +1138,8 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId }: Prop
                         onChange={e => onInputChange(e.target.value)} onPaste={onPaste}
                         onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void sendMessage(); } }}
                         placeholder="Сообщение…" rows={1}
-                        style={{ flex: 1, resize: 'none', padding: '8px 10px', borderRadius: 10,
-                          border: '1px solid var(--border)', background: 'var(--surface)',
+                        style={{ flex: 1, resize: 'none', padding: '9px 14px', borderRadius: 20,
+                          border: '1.5px solid var(--border)', background: 'var(--surface)',
                           color: 'var(--text)', fontSize: isPhone ? '16px' : '14px', outline: 'none',
                           fontFamily: 'inherit', lineHeight: 1.5, maxHeight: 120, overflowY: 'auto' }}
                         onInput={e => {
@@ -1128,10 +1149,14 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId }: Prop
                         }} />
                       <button onClick={() => void sendMessage()}
                         disabled={sending || (!inputText.trim() && !pendingVoice)}
-                        style={{ background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: 10,
-                          padding: '8px 14px', cursor: 'pointer', fontSize: 15, fontWeight: 600,
-                          flexShrink: 0, opacity: (sending || (!inputText.trim() && !pendingVoice)) ? .4 : 1 }}>
-                        {editMsg ? '✓' : '→'}
+                        title={editMsg ? 'Сохранить' : 'Отправить'}
+                        style={{ background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: '50%',
+                          width: 38, height: 38, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                          flexShrink: 0, opacity: (sending || (!inputText.trim() && !pendingVoice)) ? .4 : 1, transition: 'opacity .15s' }}>
+                        {editMsg
+                          ? <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+                          : <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></svg>
+                        }
                       </button>
                     </div>
                   )}

@@ -4,6 +4,10 @@
 
 ## Сделано
 
+### 24.12.2026 · task 215 · Окно идей: форма в модальном оверлее
+
+**`kviz/client/src/pages/crm/IdeasPage.tsx`** — форма добавления идеи вынесена из inline-карточки в `position:fixed` оверлей с полупрозрачным фоном; клик по фону закрывает форму. Список идей больше не содержит встроенного блока формы. Компонент использует только токены темы — нет жёстких rgba/hex.
+
 ### 24.12.2026 · task 210 · События на 3 месяца, автопоздравления, праздники
 
 **`src/http/feed.ts`** — `HolidayEntry` интерфейс и `DEFAULT_HOLIDAYS` (13 праздников КЗ: 11 ежегодных + Ораза и Курбан 2027); `getHolidays(branchId)` из `crm_settings` ключ `feed.holidays`; `holidaysInRange(holidays, todayMs, rangeDays, yyyy)` — разворачивает yearly по году с учётом переноса дня; виджет `/kviz/api/feed/widgets` расширен до 90 дней (birthdays, anniversaries, holidays); добавлены `widgetAnniversaries` из `staff_feed_posts` (kind=anniversary, 90 дней); `runFeedAuto()` — newcomer-поздравления (нанятые в окно ±7 дней, batch fetch позиций и филиалов, `auto_key='newcomer:<id>'`) и holiday-поздравления (match today MM-DD/YYYY-MM-DD, `auto_key='holiday:<date>:<code>'`, `FIRST_BRANCH_ID`); новые эндпоинты `GET/PUT /kviz/api/settings/holidays` (право `feed.moderate`, upsert в `crm_settings`).

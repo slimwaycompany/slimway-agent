@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Макет навигации CRM</title>
+<meta name="claude:search" content="Кликабельный макет навигации CRM студии: три варианта меню (вкладки сверху, левая панель с верхней полосой, левая панель с раскрывающимися группами). Человек переключает варианты, тему, фон и вид телефона, открывает разделы и выпадающие меню. Стеклянные панели на сине-бирюзовом фоне, данные вымышленные. Прототип интерфейса, как в Битрикс24.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap">
+<style>
+:root{color-scheme:light}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;display:flex;flex-direction:column;background:#0b1626;color:#fff;font:15px/1.45 Manrope,system-ui,sans-serif;overflow:hidden}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none;padding:0;text-align:left}
+h1,h2,p{margin:0}
+:focus-visible{outline:2px solid #ffd75e;outline-offset:2px}
+svg.i{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+[hidden]{display:none!important}
+
+/* панель макета */
+#mock{flex:none;display:flex;align-items:center;gap:8px 14px;padding:6px 14px;font-size:14px;overflow-x:auto;scrollbar-width:none}
+#mock>*{flex:none}
+#mock .seg{display:flex;background:#1b2a40;border-radius:10px;padding:3px}
+#mock button{min-height:36px;padding:0 12px;border-radius:8px;color:#c9d5e4;white-space:nowrap}
+#mock button.on{background:#fff;color:#0f1f33;font-weight:700}
+#mock .sw{width:36px;padding:0;border:2px solid transparent;border-radius:50%}
+#mock .sw.on{border-color:#ffd75e}
+#stage{flex:1;min-height:0;display:grid;place-items:stretch}
+#stage.ph{place-items:center;padding:10px}
+
+/* CRM */
+#app{--card:rgba(255,255,255,.94);--ink:#0f1f33;--ink2:#46566b;--line:rgba(15,31,51,.12);--soft:rgba(12,110,130,.1);--link:#0b6470;--bar:rgba(6,30,58,.46);--veil:rgba(5,24,50,.34);--menu:#fff;--hov:#eef4f6;--bad:#b3261e;--ok:#177a3d;--act:#ffcb3d;
+position:relative;container-type:inline-size;overflow:hidden;height:100%;width:100%;isolation:isolate}
+#app.dark{color-scheme:dark;--card:rgba(17,28,44,.9);--ink:#e8eef6;--ink2:#a9b7c9;--line:rgba(255,255,255,.13);--soft:rgba(70,210,205,.14);--link:#5fdcd6;--bar:rgba(4,11,23,.6);--veil:rgba(3,9,20,.66);--menu:#18263a;--hov:#24364f;--bad:#ff8f86;--ok:#6ddc95}
+.ph #app{width:min(390px,100%);height:min(844px,100%);border-radius:34px;box-shadow:0 0 0 8px #000,0 0 0 9px #3a4a60}
+#bg{position:absolute;inset:0;z-index:-2;width:100%;height:100%}
+#veil{position:absolute;inset:0;z-index:-1;background:var(--veil)}
+.shell{display:flex;height:100%}
+.glass{background:var(--bar);backdrop-filter:blur(18px) saturate(140%);-webkit-backdrop-filter:blur(18px) saturate(140%)}
+.left{flex:none;width:236px;display:flex;flex-direction:column;padding:10px;gap:2px;overflow-y:auto;scrollbar-width:none}
+.logo{display:flex;align-items:center;gap:10px;font-size:19px;font-weight:800;min-height:46px;margin-bottom:8px}
+.ib{width:44px;height:44px;flex:none;border-radius:11px;display:grid;place-items:center;position:relative;color:#fff}
+.ib:hover,.ib.on{background:rgba(255,255,255,.18)}
+.li{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:0 12px;border-radius:11px;color:#fff;font-weight:500}
+.li:hover{background:rgba(255,255,255,.12)}
+.li.on{background:rgba(255,255,255,.26);font-weight:700}
+.li span.t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.li .ch{width:16px;height:16px;transition:transform .15s}
+.li.open .ch{transform:rotate(180deg)}
+.kids{display:grid;gap:2px;margin:0 0 4px 21px;padding-left:10px;border-left:1px solid rgba(255,255,255,.25)}
+.kids .li{min-height:38px;font-size:14px}
+.nb{background:#e5484d;color:#fff;font-size:12px;font-weight:700;border-radius:99px;min-width:20px;padding:1px 6px;text-align:center;flex:none}
+.sp{flex:1}
+.mini .left{width:64px;align-items:center}
+.mini .left .t,.mini .left .ch,.mini .logo b{display:none}
+.mini .left .li{width:44px;padding:0;justify-content:center;position:relative}
+.mini .left .nb{position:absolute;top:2px;right:0;font-size:11px;padding:0 4px;min-width:17px}
+.main{flex:1;overflow-y:auto;display:flex;flex-direction:column}
+.head{flex:none;display:flex;align-items:center;gap:8px;min-height:58px;padding:6px 14px}
+.strip{flex:1;display:flex;gap:2px;overflow:hidden}
+.ci{display:flex;align-items:center;flex:none;border-radius:10px;color:#fff}
+.ci:hover{background:rgba(255,255,255,.12)}
+.ci.on{background:rgba(255,255,255,.26);font-weight:700}
+.ci>button:first-child{min-height:42px;padding:0 12px;white-space:nowrap}
+.ci>button+button{height:42px;width:26px;margin-left:-8px;display:grid;place-items:center;border-radius:10px}
+.ci svg{width:14px;height:14px}
+.shift{display:flex;align-items:center;gap:8px;flex:none;background:rgba(255,255,255,.18);border-radius:99px;padding:3px 3px 3px 14px;font-weight:700;min-height:42px;white-space:nowrap}
+.ava{border-radius:50%;display:grid;place-items:center;font-weight:700;color:#fff;flex:none;width:36px;height:36px;font-size:12px}
+.rail{flex:none;width:58px;padding:8px 7px;display:flex;flex-direction:column;align-items:center;gap:4px}
+.rail hr{width:26px;border:0;border-top:1px solid rgba(255,255,255,.35);margin:6px 0}
+.page{padding:14px 16px 28px;display:flex;flex-direction:column;gap:12px;flex:1}
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
+h1{font-size:25px;font-weight:800;line-height:1.15;margin-right:6px}
+h1 small{font-size:16px;font-weight:500;opacity:.9}
+.act{display:flex;background:var(--act);color:#1d1600;border-radius:11px;font-weight:800;overflow:hidden}
+.act button{min-height:44px;padding:0 16px;display:flex;align-items:center;gap:8px}
+.act button+button{padding:0 10px;border-left:1px solid rgba(0,0,0,.18)}
+.act svg{width:17px;height:17px;stroke-width:2.4}
+.act button:hover{background:rgba(255,255,255,.28)}
+.find{flex:1 1 230px;max-width:460px;display:flex;align-items:center;gap:8px;background:var(--bar);border:1px solid rgba(255,255,255,.28);border-radius:11px;padding:0 10px;min-height:44px}
+.find input{flex:1;background:none;border:0;outline:0;font-size:16px;color:#fff;width:60px;min-height:40px}
+.find input::placeholder{color:#d5e0ec}
+.find:focus-within{outline:2px solid #ffd75e}
+.chip{display:flex;align-items:center;gap:6px;background:rgba(255,255,255,.24);border-radius:8px;padding:0 10px;min-height:32px;font-size:14px;white-space:nowrap}
+.pills{display:flex;background:var(--bar);border-radius:11px;padding:3px;overflow-x:auto;scrollbar-width:none;max-width:100%}
+.pills button{min-height:38px;padding:0 14px;border-radius:9px;white-space:nowrap;font-size:14px;color:#fff;display:flex;align-items:center;gap:7px;flex:none}
+.pills button:hover{background:rgba(255,255,255,.12)}
+.pills button.on{background:#fff;color:#0f1f33;font-weight:700}
+.pills b{background:rgba(255,255,255,.25);border-radius:99px;padding:0 7px;font-size:13px}
+.pills .on b{background:#dfe8ec}
+
+.card{background:var(--card);color:var(--ink);border-radius:14px;padding:16px}
+.card h2{font-size:16px;font-weight:700;margin-bottom:10px}
+.sub{color:var(--ink2);font-size:14px}
+.row{display:flex;align-items:center;gap:10px}
+.kan{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:10px;align-items:start}
+.col{display:grid;gap:8px;align-content:start}
+.st{position:sticky;top:0;z-index:2;color:#0c1b2c;font-weight:700;font-size:14px;padding:9px 20px 9px 13px;border-radius:8px 0 0 8px;clip-path:polygon(0 0,calc(100% - 11px) 0,100% 50%,calc(100% - 11px) 100%,0 100%);display:flex;justify-content:space-between;gap:6px;white-space:nowrap}
+.st span:first-child{overflow:hidden;text-overflow:ellipsis}
+.sum{justify-self:center;font-size:15px;font-weight:600}
+.k{background:var(--card);color:var(--ink);border-radius:12px;padding:12px;display:grid;gap:3px;width:100%}
+.k:hover,.prod:hover{box-shadow:0 0 0 2px var(--act)}
+.k strong{font-weight:700}
+.tag{justify-self:start;background:var(--soft);color:var(--link);border-radius:7px;padding:2px 8px;font-size:13px;font-weight:600;margin-top:4px}
+.tag.bad{color:var(--bad);background:color-mix(in srgb,var(--bad) 13%,transparent)}
+.tag.ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 13%,transparent)}
+.add{min-height:38px;border-radius:10px;background:rgba(255,255,255,.14);display:grid;place-items:center;width:100%;font-size:14px}
+.add:hover{background:rgba(255,255,255,.26)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+th{font-size:13px;font-weight:600;color:var(--ink2);text-align:left;padding:6px 10px;white-space:nowrap}
+td{padding:11px 10px;border-top:1px solid var(--line)}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tbody tr:hover{background:var(--soft)}
+.day{display:grid;grid-template-columns:48px repeat(5,minmax(112px,1fr));grid-template-rows:34px repeat(18,27px);gap:0 6px;min-width:640px}
+.day .h{font-size:13px;color:var(--ink2);border-top:1px solid var(--line);grid-column:1/-1}
+.day .d{font-weight:700;font-size:14px}
+.ev{border-radius:9px;padding:4px 9px;margin:1px 0;font-size:13px;line-height:1.3;overflow:hidden;color:#0c1b2c;background:#bfe6ea;z-index:1;display:block}
+.ev b{display:block}
+.ev.tr{background:#fff;box-shadow:inset 0 0 0 2px #14a7ad}.ev.go{background:#bfe8c6}.ev.no{background:#f7cfcb}
+.g2{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:12px;align-items:start}
+.g3{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1.3fr);gap:12px;align-items:start}
+.stack{display:grid;gap:12px;align-content:start}
+.kv{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid var(--line)}
+.kv:first-of-type{border:0}
+.big{font-size:26px;font-weight:800;line-height:1.2}
+.prods{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
+.prod{background:var(--soft);border-radius:11px;padding:12px;color:var(--ink);display:grid;gap:4px;min-height:74px;align-content:space-between}
+.pri{background:var(--act);color:#1d1600;font-weight:800;border-radius:11px;min-height:46px;padding:0 18px;width:100%;text-align:center;margin-top:12px}
+.bars{display:grid;gap:8px}
+.bars div{display:grid;grid-template-columns:34px 1fr 78px;gap:10px;align-items:center;font-size:14px}
+.bars i{display:block;height:18px;border-radius:5px;background:#14979d}
+.bars span:last-child{text-align:right}
+.msg{max-width:78%;padding:9px 13px;border-radius:13px;background:var(--soft);justify-self:start}
+.msg.me{justify-self:end;background:#0b6f77;color:#fff}
+.chat{display:grid;grid-template-columns:minmax(0,280px) minmax(0,1fr);gap:12px}
+.who{display:flex;gap:10px;align-items:center;width:100%;padding:9px;border-radius:10px;color:var(--ink)}
+.who:hover,.who.on{background:var(--soft)}
+.sets{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px}
+.set{background:var(--card);color:var(--ink);border-radius:12px;padding:0 16px;min-height:54px;font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%}
+.set.on,.set:hover{box-shadow:0 0 0 2px var(--act)}
+.look{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.look button{color:var(--ink);border-radius:12px;padding:10px;border:2px solid var(--line);display:grid;gap:8px;font-weight:700}
+.look button.on{border-color:var(--act)}
+.look small{font-weight:500;color:var(--ink2);font-size:14px}
+.look svg{width:100%;height:auto;border-radius:7px;display:block}
+
+/* меню и панели */
+.menu{position:absolute;z-index:30;background:var(--menu);color:var(--ink);border-radius:16px;padding:8px;min-width:212px;max-width:300px;box-shadow:0 14px 44px rgba(3,14,32,.42);max-height:80%;overflow-y:auto}
+.menu button{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;min-height:40px;padding:7px 12px;border-radius:10px}
+.menu button:hover,.menu button.on{background:var(--hov)}
+.menu button.cur{font-weight:700;color:var(--link)}
+.menu svg{width:15px;height:15px;opacity:.6}
+.menu .in{padding-left:28px;font-size:14px}
+.side{position:absolute;z-index:20;top:0;bottom:0;right:58px;width:min(360px,100%);background:var(--menu);color:var(--ink);padding:18px;box-shadow:-16px 0 44px rgba(3,14,32,.4);overflow-y:auto}
+.side h2{font-size:20px;margin:4px 44px 12px 0;line-height:1.2}
+.side .x{position:absolute;top:10px;right:10px;color:inherit}
+.side .x:hover{background:var(--hov)}
+#toast{position:absolute;z-index:40;left:50%;bottom:22px;transform:translateX(-50%);background:#0f1f33;color:#fff;border-radius:12px;padding:12px 18px;width:max-content;max-width:calc(100% - 32px);box-shadow:0 8px 30px rgba(0,0,0,.45)}
+#shade{position:absolute;inset:0;z-index:18;background:rgba(2,9,20,.55)}
+.phone{display:none}
+
+@container (max-width:1180px){.g3{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.g3>:first-child{grid-column:1/-1}.shift span{display:none}.shift{padding:3px;background:none}}
+@container (max-width:860px){
+.phone{display:grid}
+.left{position:absolute;inset:0 auto 0 0;z-index:19;width:min(300px,86%);background:#0d2a47;transform:translateX(-102%);visibility:hidden;transition:transform .2s,visibility .2s}
+.drawer .left{transform:none;visibility:visible}
+.rail,.logo .ib,.act button+button{display:none}
+.head{flex-wrap:wrap;padding:6px 10px;gap:4px}
+.head .strip{order:9;flex:1 0 100%;overflow-x:auto;scrollbar-width:none}
+.head .ttl{flex:1;font-weight:800;font-size:18px;display:block}
+.page{padding:12px 12px 28px}
+.find{flex-basis:100%;max-width:none;order:5}
+.kan{grid-template-columns:repeat(var(--n),min(270px,76%));overflow-x:auto;scroll-snap-type:x mandatory;margin:0 -12px;padding:0 12px 6px;scroll-padding:12px}
+.col{scroll-snap-align:start}
+.g2,.g3,.chat,.look{grid-template-columns:minmax(0,1fr)}
+.side{right:0}
+.look button{grid-template-columns:96px 1fr;align-items:center}
+}
+@container (min-width:861px){.head .ttl{display:none}}
+@container (max-width:480px){td,th{padding-left:6px;padding-right:6px}table{font-size:14px}.hid{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="mock" aria-label="Управление макетом">
+<div class="seg" id="modes"></div>
+<div class="seg"><button data-phone="0">Компьютер</button><button data-phone="1">Телефон</button></div>
+<div class="seg"><button data-dark="0">Светлая</button><button data-dark="1">Тёмная</button></div>
+<div class="seg" id="bgs"></div>
+<span style="color:#a9b7c9">Данные вымышленные</span>
+</div>
+<div id="stage"><div id="app">
+<svg id="bg" preserveAspectRatio="xMidYMid slice" viewBox="0 0 1600 900" aria-hidden="true"></svg><div id="veil"></div>
+<div class="shell" id="shell"><nav class="left glass" id="left" aria-label="Разделы"></nav>
+<div class="main" id="main"><header class="head glass" id="head"></header><main class="page" id="page"></main></div>
+<aside class="rail glass" id="rail" aria-label="Быстрая панель"></aside></div>
+<div id="shade" hidden></div><section class="side" id="side" hidden></section>
+<div id="menu"></div><div id="toast" role="status" hidden></div>
+</div></div>
+<script>
+{
+const $=i=>document.getElementById(i), J=(a,f)=>a.map(f).join('');
+const IC={
+feed:'<path d="M4 5h16v14H4zM8 9h8M8 13h8M8 16h4"/>',crm:'<path d="M3 5h18l-7 8v6l-4 2v-8z"/>',kassa:'<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h3"/>',
+ops:'<path d="M12 3l9 5v8l-9 5-9-5V8zM3 8l9 5 9-5M12 13v8"/>',work:'<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>',an:'<path d="M5 20V10M12 20V4M19 20v-7"/>',
+set:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
+down:'<path d="M6 9l6 6 6-6"/>',right:'<path d="M9 6l6 6-6 6"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',plus:'<path d="M12 5v14M5 12h14"/>',menu:'<path d="M4 7h16M4 12h16M4 17h16"/>',
+search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',moon:'<path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/>',bell:'<path d="M6 9a6 6 0 0 1 12 0c0 6 2 7 2 7H4s2-1 2-7M10 20h4"/>',
+sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6L19 19M5 19l1.4-1.4M17.6 6.4L19 5"/>',book:'<path d="M4 5a2 2 0 0 1 2-2h14v18H6a2 2 0 0 1-2-2zM4 19a2 2 0 0 1 2-2h14"/>',
+calc:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"/>',chat:'<path d="M4 5h16v11H9l-5 4z"/>'};
+const ic=n=>`<svg class="i ${n=='down'?'ch':''}" viewBox="0 0 24 24" aria-hidden="true">${IC[n]}</svg>`;
+const money=n=>n.toLocaleString('ru-RU')+' ₸';
+
+/* структура: разделы слева, страницы сверху, m — выпадающее меню, v — таблетки */
+const S=[
+['feed','Лента',['lenta','vazhnoe','kb']],
+['crm','CRM',['funnel','clients','sched','chats'],5],
+['kassa','Касса',['sale','docs','safe']],
+['ops','Операции',['measure','sklad','service'],1],
+['work','Работа',['tasks','bp'],3],
+['an','Отчёты',['rmoney','rclients','rgoods','rnet']],
+['set','Настройки',['s0','s1','s2','s3','s4','s5','s6','s7']]];
+const setG=[['Моё',['Оформление','Звуки','Сводка','Безопасность','Сейф']],['Студия',['Филиал','Филиалы (сеть)','Города','Аппараты','Занятия и расписание','ТВ-экран','Документы']],['Что продаём',['Абонементы','Услуги','Промокоды','Товары','Статьи РКО и ПКО','Поставщики','Склады']],['Деньги',['Виды оплаты','Финансы','Пароли кассы']],['Заявки',['Воронки CRM','Рекламные источники','Причины отказа','Теги заявок','Метки','Скриптолог']],['Автоматизация',['Правила воронок','Важное по отделам']],['Команда',['Сотрудники','Структура компании','График смен','Контроль менеджеров']],['Связи и данные',['Синк с Fitbase','АТС','Данные InBody','Агрегатор WhatsApp']]];
+const P={
+lenta:{n:'Лента',a:'Написать',cr:['Сообщение','Событие','Опрос'],v:['Все','Мне','События','Опросы'],r:feed},
+vazhnoe:{n:'Важное',v:['Новое','Прочитано'],r:()=>table(['Что','Кому','Когда'],[['31 декабря работаем до 16:00','Всем','сегодня'],['Новый скрипт после пробного','Продажам','вчера'],['Z-отчёт сдавать до 20:30','Кассирам','21 дек']])},
+kb:{n:'База знаний',v:['СРМ','Оборудование','Скрипты','Обучение','Регламенты'],r:v=>`<div class="sets">${J(({'Оборудование':['VACU: запуск и уход','ROLL: чистка роликов','STEP: частые ошибки'],'Скрипты':['Звонок после пробного','Возражение «дорого»','Продление абонемента']})[v]||['С чего начать','Частые вопросы','Проверка знаний'],t=>tile(t))}</div>`},
+funnel:{n:'Воронка',b:3,a:'Заявка',cr:['Новая заявка','Импорт из файла'],v:['Канбан','Список','Касания'],c:[['Просрочено',2],['Без задачи',3]],f:'В работе',m:['Канбан','Список','Касания',['Настройка воронки',['Воронки CRM@s4','Причины отказа@s4','Теги заявок@s4','Рекламные источники@s4']]],r:v=>v=='Канбан'?kanban(FUN,1):v=='Касания'?table(['Время','Клиент','Что сделать'],[['12:30','Ирина К.','Позвонить после пробного'],['14:00','Самал Б.','Подтвердить запись'],['16:15','Лаура Ж.','Напомнить об оплате']]):table(['Клиент','Этап','Источник'],FUN.flatMap(c=>c[2].map(k=>[k[0],c[0],k[1]])))},
+clients:{n:'Клиенты',a:'Клиент',cr:['Новый клиент','Импорт из файла'],v:['Все','Активные','Заканчиваются','Давно не были'],f:'Астана',m:['Все','Активные','Заканчиваются','Давно не были',['Справочники',['Метки@s4','Абонементы@s2']]],r:clients},
+sched:{n:'Расписание',a:'Запись',cr:['Запись на занятие','Пробное','Заметка'],v:['День','Неделя','Список','Заметки'],m:['День','Неделя','Список','Заметки',['Настройка',['Аппараты@s1','Занятия и расписание@s1']]],r:sched},
+chats:{n:'Чаты',b:2,a:'Сообщение',v:['Все','Без ответа','Мои'],r:chats},
+sale:{n:'Продажа',a:'Предоплата',cr:['Предоплата','Рассрочка'],v:['Абонементы','Товары'],r:sale},
+docs:{n:'Документы',a:'Документ',cr:['ПКО','РКО'],v:['Все','ПКО','РКО'],r:v=>table(['Номер','Вид','Основание','Сумма'],[['214','ПКО','Продажа абонемента',86000],['213','РКО','Хозтовары',12500],['212','ПКО','Продажа товара',4500],['211','РКО','Инкассация',150000]].filter(x=>v=='Все'||x[1]==v))},
+safe:{n:'Сейф',a:'Инкассация',v:['Движения','Остаток'],r:v=>v=='Остаток'?`<div class="card"><p class="sub">В сейфе сейчас</p><p class="big">${money(410000)}</p></div>`:table(['Когда','Что','Сумма'],[['сегодня, 09:10','Инкассация из кассы',150000],['22 дек, 20:15','Инкассация из кассы',260000]])},
+measure:{n:'Замеры',a:'Новый замер',cr:['Новый замер','InBody скан','InBody импорт'],v:['Замеры сегодня','InBody'],m:['Замеры сегодня','InBody',['Добавить',['Новый замер','InBody скан','InBody импорт']]],r:v=>v=='InBody'?table(['Клиент','Вес, кг','Жир, %','Мышцы, кг'],[['Асель М.','68,4','29,1','26,2'],['Динара О.','74,0','33,5','25,8']]):table(['Клиент','Талия','Бёдра','К прошлому'],[['Асель М.','74 см','101 см','−3 см'],['Динара О.','82 см','108 см','−1 см'],['Гульнара Т.','79 см','104 см','первый замер']])},
+sklad:{n:'Склад',a:'Документ',cr:['Поступление','Перемещение','Списание','Переоценка'],v:['Остатки','Документы','Склады'],m:['Остатки',['Документы',['Поступление','Перемещение','Списание','Переоценка']],'Склады'],r:v=>v=='Остатки'?table(['Товар','Склад','Остаток, шт','Цена'],[['Костюм для VACU, M','Основной','14',9000],['Костюм для VACU, L','Основной','3',9000],['Вода 0,5 л','Зал','48',400],['Масло для тела','Основной','11',4500]]):v=='Склады'?table(['Склад','Для чего','Позиций'],[['Основной','Товары на продажу','32'],['Зал','Вода и мелочи','6'],['Хозяйственный','Расходники','18']]):table(['Номер','Вид','Дата','Сумма'],[['41','Поступление','23 дек',126000],['40','Перемещение','22 дек',19200],['39','Списание','20 дек',2400],['38','Переоценка','18 дек',9000]].filter(x=>v=='Документы'||x[1]==v))},
+service:{n:'Сервис',b:1,a:'Отчёт о работе',v:['Что горит','График ТО','Паспорта'],r:v=>table(['Аппарат',v=='Паспорта'?'Серийный номер':'Работа',v=='Паспорта'?'Гарантия до':'Срок'],v=='Паспорта'?[['VACU 1','VC-0001','март 2027'],['ROLL 1','RL-0001','июнь 2027'],['STEP 1','ST-0001','июнь 2027']]:v=='График ТО'?[['VACU 1','Масло','сегодня'],['VACU 2','Компрессор','28 дек'],['ROLL 1','Масло','4 янв']]:[['VACU 1','Масло','!сегодня']])},
+tasks:{n:'Задачи',b:1,a:'Задача',cr:['Задача','Из шаблона'],v:['Доска','Список','Календарь'],c:[['Просрочено',1]],f:'Мои',r:v=>v=='Доска'?kanban(TSK):table(['Задача','Колонка',v=='Календарь'?'День':'Кто'],TSK.flatMap(c=>c[2].map(k=>[k[0],c[0],v=='Календарь'?k[2]||'без срока':k[1]])))},
+bp:{n:'Бизнес-процессы',b:2,a:'Процесс',cr:['Отметка на смене','Z-отчёт','ЗРС','Заявление клиента'],v:['Отметки на смене','Z-отчёты','Приём смены','ЗРС','Заявления клиентов','Возвраты'],r:v=>kanban(BPS(v))},
+rmoney:{n:'Деньги',v:['Продажи','Ведомость по кассе','Движение ДС','Рассрочки','Возвраты','Предоплаты'],f:'16–22 декабря',r:report},
+rclients:{n:'Клиенты',v:['Новые клиенты','Посещения'],f:'Декабрь',r:v=>table(['Неделя',v],[['1–7 дек',v=='Посещения'?'204':'18'],['8–14 дек',v=='Посещения'?'221':'23'],['15–21 дек',v=='Посещения'?'238':'21']])},
+rgoods:{n:'Товары',v:['Остатки товаров','Движение товаров'],r:v=>table(['Товар','Пришло','Ушло','Остаток'],[['Костюм для VACU, M','20','6','14'],['Вода 0,5 л','96','48','48'],['Масло для тела','15','4','11']])},
+rnet:{n:'Сеть',v:['Сравнение филиалов'],r:()=>table(['Филиал','Продажи','Посещения'],[['Астана, центр',1000000,'238'],['Астана, левый берег',740000,'171']])}};
+setG.forEach((g,i)=>P['s'+i]={n:g[0],v:[],m:g[1],r:v=>settings(i,v)});
+P.sale.sec='kassa';
+S.forEach(s=>s[2].forEach(p=>P[p].s=s[0]));
+/* вариант 1: как сейчас. p = страница, s = весь раздел */
+const FLAT=[['s','feed'],['p','sched'],['p','clients'],['p','funnel'],['p','chats'],['s','kassa'],['p','tasks'],['p','bp'],['p','sklad'],['p','measure'],['p','service'],['s','an'],['s','set']];
+const FUN=[['Новая','#6fd0ff',[['Самал Б.','Instagram','Позвонить до 12:00'],['Жанна Р.','WhatsApp','!Просрочено'],['Ольга В.','Сайт'],['Айгерим С.','TikTok']]],['Связались','#5fe0d6',[['Лаура Ж.','Instagram','Ждёт ответа'],['Камила Т.','По совету']]],['Записана на пробное','#a5e57a',[['Гульнара Т.','WhatsApp','Сегодня, 13:00'],['Мадина Е.','Instagram','Завтра, 11:30'],['Наталья П.','Сайт','Пт, 18:00']]],['Пробное прошла','#ffd25a',[['Ирина К.','Instagram','!Нет касания'],['Динара О.','По совету','Думает до пятницы']]],['Купила','#ffab7a',[['Асель М.','VACU, 12 занятий','+86 000 ₸'],['Алма Н.','ROLL, 8 занятий','+62 000 ₸']]]];
+const TSK=[['Новые','#6fd0ff',[['Заказать воду','Алия','24 дек'],['Обновить прайс на стойке','Мадина']]],['В работе','#ffd25a',[['Обзвонить тех, кто давно не был','Алия','сегодня'],['Фото витрины','Алия','!Просрочено'],['График на январь','Дана','26 дек']]],['На проверке','#c6b4ff',[['Регламент закрытия кассы','Мадина','сегодня']]],['Готово','#a5e57a',[['Проверить костюмы L','Алия','+22 дек'],['Тест по скрипту','Мадина','+21 дек']]]];
+const BPS=v=>[['Новые','#6fd0ff',[[v+' №128','Алия, сегодня','Ждёт вашей реакции']]],['На проверке','#ffd25a',[[v+' №127','Мадина, вчера'],[v+' №126','Дана, 21 дек','!Вернули с вопросом']]],['Успех','#a5e57a',[[v+' №125','Алия, 21 дек','+Ровно'],[v+' №124','Мадина, 20 дек','+Ровно']]],['Отказ','#ffab9f',[[v+' №121','Дана, 18 дек']]]];
+
+const tag=t=>!t?'':t[0]=='!'?`<span class="tag bad">${t.slice(1)}</span>`:t[0]=='+'?`<span class="tag ok">${t.slice(1)}</span>`:`<span class="tag">${t}</span>`;
+const tile=t=>`<button class="set f" data-card="${t}">${t}${ic('right')}</button>`;
+function kanban(cs,sum){return `<div class="kan" style="--n:${cs.length}">${J(cs,c=>`<div class="col"><div class="st" style="background:${c[1]}"><span>${c[0]}</span><span>${c[2].length}</span></div>${sum&&c[0]=='Купила'?'<div class="sum">148 000 ₸</div>':''}<button class="add" data-say="Здесь откроется быстрое создание в «${c[0]}»" aria-label="Добавить в ${c[0]}">+</button>${J(c[2],k=>`<button class="k f" data-card="${k[0]}"><strong>${k[0]}</strong><span class="sub">${k[1]}</span>${tag(k[2])}</button>`)}</div>`)}</div>`}
+function table(h,rows){const num=i=>rows.length&&rows.every(r=>typeof r[i]=='number'||/^[\d,]+$/.test(r[i]));return `<div class="card scroll"><table><thead><tr>${J(h,(t,i)=>`<th class="${num(i)?'n':''}">${t}</th>`)}</tr></thead><tbody>${J(rows,r=>`<tr class="f">${J(r,(c,i)=>`<td class="${num(i)?'n':''}">${typeof c=='number'?money(c):c[0]=='!'?tag(c):c}</td>`)}</tr>`)}</tbody></table></div>`}
+function clients(v){const r=[['Асель М.','VACU, 12 занятий','6 из 12','сегодня'],['Динара О.','VACU, 8 занятий','2 из 8','вчера'],['Алма Н.','ROLL, 8 занятий','7 из 8','20 дек'],['Гульнара Т.','Пробное','1 из 1','сегодня'],['Сауле К.','Безлимит, месяц','без счёта','22 дек'],['Инна Л.','Нет абонемента','0','14 ноя']];
+return table(['Клиент','Абонемент','Осталось','Была'],v=='Все'?r:v=='Активные'?r.slice(0,5):v=='Заканчиваются'?[r[1]]:[r[5]])}
+function sched(v){
+if(v=='Неделя')return table(['День','Записей','Пробных','Свободно, мест'],[['Пн, 21','28','3','17'],['Вт, 22','30','2','15'],['Ср, 23','31','4','14'],['Чт, 24','22','2','23'],['Пт, 25','19','3','26'],['Сб, 26','16','1','29']]);
+if(v=='Список')return table(['Время','Клиент','Аппарат'],[['09:00','Сауле К.','VACU 1'],['10:00','Динара О.','ROLL 1'],['12:00','Асель М.','VACU 1'],['13:00','Гульнара Т.','VACU 2']]);
+if(v=='Заметки')return `<div class="sets">${J(['VACU 1: масло до вечера','Асель просила костюм L','В 15:00 приедет поставщик'],tile)}</div>`;
+const D=['VACU 1','VACU 2','STEP 1','SHAPE 1','ROLL 1'],E=[[1,2,2,'Сауле К.','Пришла','go'],[1,8,2,'Асель М.','7 из 12',''],[1,13,2,'Лейла А.','3 из 8',''],[2,4,2,'Жанар И.','Пришла','go'],[2,10,3,'Гульнара Т.','Пробное','tr'],[3,3,2,'Инна Л.','Не пришла','no'],[3,9,2,'Вера С.','5 из 8',''],[4,6,2,'Айнур Д.','Пришла','go'],[4,12,2,'Мадина Е.','2 из 8',''],[5,4,2,'Динара О.','Пришла','go'],[5,9,3,'Алма Н.','8 из 8','']];
+return `<div class="card scroll"><div class="day"><span></span>${J(D,(d,i)=>`<span class="d" style="grid-area:1/${i+2}">${d}</span>`)}${J([...Array(9)],(_,i)=>`<span class="h" style="grid-row:${i*2+2}/span 2">${String(9+i).padStart(2,'0')}:00</span>`)}${J(E,e=>`<button class="ev f ${e[5]}" data-card="${e[3]}" style="grid-area:${e[1]}/${e[0]+1}/span ${e[2]}"><b>${e[3]}</b>${e[4]}</button>`)}</div></div>`}
+function chats(){return `<div class="chat"><div class="card">${J([['Лаура Ж.','А в субботу есть время?','2'],['Самал Б.','Спасибо!'],['Ирина К.','Подумаю и напишу']],(c,i)=>`<button class="who f ${i?'':'on'}" data-card="${c[0]}"><span class="ava" style="background:${['#a3486b','#0b7c83','#7a5a12'][i]}">${c[0][0]}</span><span style="flex:1"><strong>${c[0]}</strong><br><span class="sub">${c[1]}</span></span>${c[2]?`<span class="nb">${c[2]}</span>`:''}</button>`)}</div><div class="card"><h2>Лаура Ж.</h2><div class="stack"><p class="msg">Здравствуйте! Сколько стоит пробное?</p><p class="msg me">Здравствуйте, Лаура! Пробное занятие можно взять на любой аппарат. Когда вам удобно?</p><p class="msg">А в субботу есть время?</p></div></div></div>`}
+function feed(){return `<div class="g2"><div class="stack"><div class="card"><strong style="font-size:17px">31 декабря работаем до 16:00</strong><p>Последняя запись на 15:00. Предупредите клиентов, у кого занятие вечером.</p></div>${J([['Дана','#a3486b','10:40','Новый скрипт для звонка после пробного уже в базе знаний. Прочитайте до пятницы.'],['Мадина','#7a5a12','09:15','Z-отчёт за вчера отправлен на проверку.'],['Алия','#0b7c83','08:20','Смену открыла, касса сходится.']],p=>`<article class="card f"><div class="row" style="margin-bottom:8px"><span class="ava" style="background:${p[1]}">${p[0][0]}</span><div><strong>${p[0]}</strong><br><span class="sub">сегодня, ${p[2]}</span></div></div><p>${p[3]}</p></article>`)}</div><div class="stack"><div class="card"><h2>Дальше по плану</h2><p class="kv"><span>Асель М., VACU</span><b>12:00</b></p><p class="kv"><span>Позвонить Ирине К.</span><b>12:30</b></p><p class="kv"><span>Гульнара Т., пробное</span><b>13:00</b></p></div><div class="card"><h2>Мои задачи</h2><p class="kv"><span>Делаю</span><b>2</b></p><p class="kv"><span>Просрочено</span><b style="color:var(--bad)">1</b></p></div></div></div>`}
+let cart=[['VACU, 12 занятий',86000]];
+function sale(v){const g=v=='Товары'?[['Костюм для VACU',9000],['Масло для тела',4500],['Вода 0,5 л',400]]:[['VACU, 12 занятий',86000],['VACU, 8 занятий',64000],['ROLL, 8 занятий',62000],['Пробное занятие',3000]];
+return `<div class="g3"><div class="card"><h2>Смена открыта</h2><p class="kv"><span>Наличные</span><b>${money(94500)}</b></p><p class="kv"><span>Безнал</span><b>${money(91500)}</b></p><p class="kv"><span>Всего</span><b>${money(186000)}</b></p></div><div class="card"><h2>${v}</h2><div class="prods">${J(g,x=>`<button class="prod f" data-buy="${x[0]}|${x[1]}"><strong>${x[0]}</strong>${money(x[1])}</button>`)}</div></div><div class="card"><h2>Корзина</h2>${J(cart,x=>`<p class="kv"><span>${x[0]}</span><b>${money(x[1])}</b></p>`)||'<p class="sub">Нажмите на товар, он появится здесь.</p>'}<p class="big" style="margin-top:12px">${money(cart.reduce((a,x)=>a+x[1],0))}</p><button class="pri" data-pay>Оплатить</button></div></div>`}
+function report(v){if(v!='Продажи')return table(['Дата','Документ','Сумма'],[['22 дек',v+' №18',64000],['21 дек',v+' №17',38000],['19 дек',v+' №16',12500]]);
+const d=[['Ср',142],['Чт',98],['Пт',186],['Сб',210],['Вс',80],['Пн',120],['Вт',164]],t=d.reduce((a,x)=>a+x[1],0)*1000;
+return `<div class="g2"><div class="card"><p class="sub">Продажи за неделю</p><p class="big" style="margin-bottom:14px">${money(t)}</p><div class="bars">${J(d,x=>`<div><span>${x[0]}</span><i style="width:${x[1]/2.1}%"></i><span>${x[1]} тыс.</span></div>`)}</div></div><div class="card"><h2>Что продали</h2><p class="kv"><span>Абонементы VACU</span><b>${money(520000)}</b></p><p class="kv"><span>Абонементы ROLL</span><b>${money(310000)}</b></p><p class="kv"><span>Товары</span><b>${money(170000)}</b></p></div></div>`}
+const MODES=[['tabs','Вкладки сверху','Как сейчас: все разделы в одном ряду'],['panel','Слева и сверху','Слева разделы, сверху то, что внутри'],['groups','Слева с группами','Всё слева, группы раскрываются']];
+const mini=i=>`<svg viewBox="0 0 120 70" aria-hidden="true"><path fill="#1c7fa3" d="M0 0h120v70H0z"/><path fill="#0a2c4c" d="${['M0 0h120v12H0z','M0 0h28v70H0zM28 0h92v11H28z','M0 0h34v70H0z'][i]}"/><path stroke="#fff" stroke-width="3" d="${['M6 6h12M23 6h12M40 6h12M57 6h12M74 6h12M91 6h12','M5 9h17M5 18h17M5 27h17M5 36h17M35 6h14M55 6h14M75 6h14','M5 9h22M10 17h17M10 25h17M5 34h22M5 43h22'][i]}"/><path fill="#fff" opacity=".9" d="${['M8 20h32v42H8zM45 20h32v42H45zM82 20h30v42H82z','M35 20h24v42H35zM64 20h24v42H64zM93 20h20v42H93z','M41 10h22v52H41zM68 10h22v52H68zM95 10h19v52H95z'][i]}"/></svg>`;
+function settings(i,v){return `<div class="sets">${J(setG[i][1],t=>`<button class="set f ${t==v?'on':''}" data-go="s${i}|${t}">${t}</button>`)}</div>`+(v=='Оформление'?`<div class="card"><h2>Где показывать меню</h2><div class="look">${J(MODES,(m,k)=>`<button data-mode="${m[0]}" class="${st.mode==m[0]?'on':''}">${mini(k)}<span>${m[1]}<br><small>${m[2]}</small></span></button>`)}</div></div>`:v&&setG[i][1].includes(v)?`<div class="card"><h2>${v}</h2><p class="sub">Здесь будет экран настройки «${v}», такой же, как сейчас в CRM.</p></div>`:'')}
+
+/* состояние */
+const st={mode:'panel',p:'funnel',v:'Канбан',dark:false,phone:false,mini:false,bg:0,open:{crm:1},f:true};
+try{Object.assign(st,JSON.parse(localStorage.navmock||'{}'))}catch{}
+const h0=location.hash.slice(1);if(MODES.some(m=>m[0]==h0))st.mode=h0;
+if(!P[st.p]){st.p='funnel';st.v='Канбан'}
+const sec=id=>S.find(s=>s[0]==id), narrow=()=>$('app').clientWidth<=860;
+/* меню: «Подпись@страница» ведёт на другую страницу */
+const item=(p,x)=>Array.isArray(x)?{l:x[0],g:P[p].v.includes(x[0])?p+'|'+x[0]:'',c:x[1].map(y=>item(p,y))}:(([l,q])=>({l,g:(q||p)+'|'+l}))(x.split('@'));
+const pm=p=>(P[p].m||(P[p].v.length>1?P[p].v:[])).map(x=>item(p,x));
+let more=[];
+const lists={p:pm,s:id=>sec(id)[2].map(p=>({l:P[p].n,g:p+'|',c:pm(p)})),more:()=>more.map(p=>({l:P[p].n,g:p+'|',c:pm(p)})),cr:p=>P[p].cr.map(l=>({l,say:l}))};
+const BG=[['Волна','#19a3a6,#2a4fc4'],['Сумерки','#7a4bc0,#1f2f86'],['Лагуна','#0f766e,#0b3b5c']];
+function bg(){const [a,b]=BG[st.bg][1].split(',');const w=(y,o,k)=>`<path d="M-50 ${y} C ${300+k*60} ${y-330}, ${560+k*50} ${y+260}, ${930+k*30} ${y-80} S 1420 ${y-420}, 1680 ${y-160} L1680 ${y+90} C 1400 ${y-230}, 1200 ${y+230}, ${940+k*20} ${y+190} S 420 ${y-60}, -50 ${y+210}Z" fill="url(#gl)" stroke="#fff" stroke-opacity="${o}" stroke-width="2.5"/>`;
+$('bg').innerHTML=`<defs><linearGradient id="gg" x2="1" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient><linearGradient id="gl" x2="1" y2=".6"><stop stop-color="#fff" stop-opacity=".04"/><stop offset=".55" stop-color="#bff" stop-opacity=".3"/><stop offset="1" stop-color="#fff" stop-opacity=".06"/></linearGradient><radialGradient id="gr"><stop stop-color="#dff" stop-opacity=".5"/><stop offset="1" stop-color="#8ef" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="url(#gg)"/><circle cx="1180" cy="430" r="330" fill="url(#gr)"/>${w(430,.35,0)}${w(610,.5,2)}${w(800,.3,-1)}`}
+function tree(){return J(S,s=>{const on=P[st.p].s==s[0],o=st.open[s[0]];return `<button class="li ${o?'open':''}" data-tog="${s[0]}" aria-expanded="${!!o}">${ic(s[0])}<span class="t">${s[1]}</span>${s[3]&&!o?`<span class="nb">${s[3]}</span>`:''}${ic('down')}</button>${o?`<div class="kids">${J(s[2],p=>`<button class="li ${p==st.p?'on':''}" data-go="${p}|" data-hov="p:${p}"><span class="t">${P[p].n}</span>${P[p].b?`<span class="nb">${P[p].b}</span>`:''}</button>`)}</div>`:''}`})}
+const ci=(on,go,m,l)=>`<div class="ci ${on?'on':''}" data-hov="${m}"><button data-go="${go}" ${on?'aria-current="page"':''}>${l}</button>${m?`<button data-menu="${m}" aria-label="Открыть меню: ${l}">${ic('down')}</button>`:''}</div>`;
+function draw(){
+const pg=P[st.p],s=sec(pg.s),nar=narrow(),tabs=st.mode=='tabs';
+$('app').className=st.dark?'dark':'';$('stage').className=st.phone?'ph':'';
+$('shell').className='shell'+(st.mini&&!nar?' mini':'')+(st.drawer&&nar?' drawer':'');$('shade').hidden=!(st.drawer&&nar);
+$('left').hidden=tabs&&!nar;
+$('left').innerHTML=`<div class="logo"><button class="ib" data-mini aria-label="Свернуть панель">${ic('menu')}</button><b>SlimWay</b></div>`+
+((st.mode=='groups'||nar)&&!(st.mini&&!nar)?tree():J(S,x=>`${x[0]=='set'?'<span class="sp"></span>':''}<button class="li ${x[0]==s[0]?'on':''}" data-go="${x[2][0]}|" ${st.mode=='groups'||st.mini?`data-hov="s:${x[0]}"`:''} title="${x[1]}">${ic(x[0])}<span class="t">${x[1]}</span>${x[3]?`<span class="nb">${x[3]}</span>`:''}</button>`));
+const strip=tabs?J(FLAT,([k,id])=>k=='p'?ci(st.p==id,id+'|',pm(id).length?'p:'+id:'',P[id].n):ci(s[0]==id,sec(id)[2][0]+'|','s:'+id,sec(id)[1])):st.mode=='groups'&&!nar?'':J(s[2],p=>ci(p==st.p,p+'|',pm(p).length?'p:'+p:'',P[p].n));
+$('head').innerHTML=`<button class="ib phone" data-drawer aria-label="Открыть меню">${ic('menu')}</button>${tabs&&!nar?'<b style="font-size:19px;margin-right:6px">SlimWay</b>':''}<span class="ttl">${s[1]}</span><div class="strip" id="strip">${strip}</div>
+<button class="ib" data-find aria-label="Поиск">${ic('search')}</button><button class="ib" data-dark="${st.dark?0:1}" aria-label="Сменить тему">${ic('moon')}</button><button class="shift" data-side="Моя смена"><span>На смене 4:20</span><span class="ava" style="background:#0b7c83;display:grid">АК</span></button>`;
+fit();
+const inV=pg.v.includes(st.v);
+$('page').innerHTML=`<div class="tools"><h1>${pg.n}${!inV&&st.v?` <small>${st.v}</small>`:''}</h1>${pg.a?`<div class="act"><button data-say="Здесь откроется окно «${pg.a}»">${ic('plus')}${pg.a}</button>${pg.cr?`<button data-menu="cr:${st.p}" aria-label="Что создать">${ic('down')}</button>`:''}</div>`:''}
+<div class="find">${pg.f&&st.f?`<button class="chip" data-unf aria-label="Убрать отбор ${pg.f}">${pg.f}<svg class="i" style="width:14px;height:14px" viewBox="0 0 24 24">${IC.x}</svg></button>`:''}<input id="q" placeholder="Поиск" aria-label="Поиск на странице"></div></div>
+${pg.v.length>1||pg.c?`<div class="tools"><div class="pills">${J(pg.v,v=>`<button data-go="${st.p}|${v}" class="${v==st.v?'on':''}">${v}</button>`)}</div>${pg.c?`<div class="pills">${J(pg.c,c=>`<button data-cnt="${c[0]}" class="${st.cnt==c[0]?'on':''}"><b>${c[1]}</b>${c[0]}</button>`)}</div>`:''}</div>`:''}<div id="body">${pg.r(st.v)}</div>`;
+if($('body').children.length>1)$('body').className='stack';
+flt();
+$('modes').innerHTML=J(MODES,m=>`<button data-mode="${m[0]}" class="${st.mode==m[0]?'on':''}">${m[1]}</button>`);
+$('bgs').innerHTML=J(BG,(b,i)=>`<button class="sw ${i==st.bg?'on':''}" data-bg="${i}" aria-label="Фон: ${b[0]}" title="Фон: ${b[0]}" style="background:linear-gradient(135deg,${b[1]})"></button>`);
+document.querySelectorAll('[data-phone]').forEach(b=>b.classList.toggle('on',+b.dataset.phone==+st.phone));
+document.querySelectorAll('#mock [data-dark]').forEach(b=>b.classList.toggle('on',+b.dataset.dark==+st.dark));
+try{const {mode,p,v,dark,mini,bg,open}=st;localStorage.navmock=JSON.stringify({mode,p,v,dark,mini,bg,open})}catch{}
+}
+/* что не влезло, уходит в «Ещё» */
+function fit(){more=[];const e=$('strip');if(narrow()){e.querySelector('.on')?.scrollIntoView({inline:'center',block:'nearest'});return}
+if(st.mode=='groups'||e.scrollWidth<=e.clientWidth)return;
+const all=[...e.children];e.insertAdjacentHTML('beforeend',`<div class="ci" data-hov="more:1"><button data-menu="more:1">Ещё</button><button data-menu="more:1" aria-label="Открыть остальные">${ic('down')}</button></div>`);
+while(e.scrollWidth>e.clientWidth&&all.length>1){let i=all.length-1;if(all[i].classList.contains('on'))i--;const [x]=all.splice(i,1);more.unshift(x.querySelector('[data-go]').dataset.go.split('|')[0]);x.remove()}
+if(st.mode=='tabs')moreFlat()}
+function moreFlat(){const ps=more.slice();more=ps}
+lists.more=()=>more.map(p=>{const s=sec(P[p].s),whole=st.mode=='tabs'&&['feed','kassa','an','set'].includes(s[0]);return whole?{l:s[1],g:p+'|',c:lists.s(s[0]).map(({l,g})=>({l,g}))}:{l:P[p].n,g:p+'|',c:pm(p)}});
+function flt(){const q=($('q')?.value||'').toLowerCase(),c=st.cnt;document.querySelectorAll('#body .f').forEach(e=>{const t=e.textContent.toLowerCase();e.hidden=!t.includes(q)||(c=='Просрочено'&&!e.querySelector('.bad'))||(c=='Без задачи'&&!!e.querySelector('.tag'))})}
+function go(p,v){st.p=p;st.v=v||P[p].v[0]||(p=='s0'?'Оформление':'');st.cnt='';st.f=true;st.drawer=false;st.open[P[p].s]=1;close();side();draw();$('main').scrollTop=0}
+/* выпадающие меню */
+let cur=[],tm,anc,mute=null;
+const mh=(it,k,sub)=>J(it,(x,i)=>`<button class="${sub?'in ':''}${x.g==st.p+'|'+st.v||(x.g==st.p+'|'&&k!='sub')?'cur':''}" ${x.c?.length&&!narrow()?`data-sub="${i}"`:''} ${x.g?`data-go="${x.g}"`:x.say?`data-say="Здесь откроется окно «${x.say}»"`:''}>${x.l}${x.c?.length&&!narrow()?ic('right'):''}</button>${x.c?.length&&narrow()?mh(x.c,'sub',1):''}`);
+function place(m,r,right){const a=$('app').getBoundingClientRect();let x=right?r.right-a.left+4:r.left-a.left,y=right?r.top-a.top-8:r.bottom-a.top+6;
+if(x+m.offsetWidth>a.width-8)x=right?r.left-a.left-m.offsetWidth-4:a.width-m.offsetWidth-8;
+m.style.left=Math.max(8,x)+'px';m.style.top=Math.max(8,Math.min(y,a.height-m.offsetHeight-8))+'px'}
+function show(el,key){const [k,id]=key.split(':');cur=lists[k](id);if(!cur.length)return;close();anc=el;$('menu').innerHTML=`<div class="menu" id="m1">${mh(cur)}</div>`;place($('m1'),el.getBoundingClientRect(),!!el.closest('#left'))}
+function subm(b){$('m2')?.remove();$('m1').querySelectorAll('.on').forEach(e=>e.classList.remove('on'));b.classList.add('on');$('menu').insertAdjacentHTML('beforeend',`<div class="menu" id="m2">${mh(cur[b.dataset.sub].c,'sub')}</div>`);place($('m2'),b.getBoundingClientRect(),true)}
+function close(){clearTimeout(tm);$('menu').innerHTML='';anc=null}
+function say(t){$('toast').textContent=t;$('toast').hidden=false;clearTimeout(say.t);say.t=setTimeout(()=>$('toast').hidden=true,2600)}
+const SIDE={'Сводка':['Продажи сегодня|186 000 ₸','Пришли|14 из 31','Пробные|2 из 4'],'Уведомления':['Z-отчёт ждёт проверки|10:05','Лаура Ж. написала в чат|09:50','VACU 1: пора менять масло|08:00'],'База знаний':['Звонок после пробного|скрипт','VACU: запуск и уход|инструкция'],'Моя смена':['Начало|07:52','Конец|20:00','Прошло|4 ч 20 мин']};
+function side(t,h){const e=$('side');e.hidden=!t;if(!t)return;e.innerHTML=`<button class="ib x" data-close aria-label="Закрыть">${ic('x')}</button><h2>${t}</h2>${h||J(SIDE[t]||[],x=>{const [a,b]=x.split('|');return `<p class="kv"><span>${a}</span><b>${b}</b></p>`})}`}
+$('rail').innerHTML=J([['sun','Сводка'],['bell','Уведомления',3],['book','База знаний']],x=>`<button class="ib" data-side="${x[1]}" aria-label="${x[1]}" title="${x[1]}">${ic(x[0])}${x[2]?`<span class="nb" style="position:absolute;top:0;right:-2px;font-size:11px;padding:0 5px;min-width:17px">${x[2]}</span>`:''}</button>`)+'<hr>'+J([['Д','#a3486b','Дана'],['М','#7a5a12','Мадина']],x=>`<button class="ib" data-say="${x[2]}: откроется карточка сотрудника" aria-label="${x[2]}" title="${x[2]}"><span class="ava" style="background:${x[1]}">${x[0]}</span></button>`)+`<span class="sp"></span><button class="ib" data-say="Здесь откроется калькулятор" aria-label="Калькулятор" title="Калькулятор">${ic('calc')}</button><button class="ib" data-say="Здесь откроется чат сотрудников" aria-label="Чат сотрудников" title="Чат сотрудников">${ic('chat')}</button>`;
+
+document.addEventListener('click',e=>{
+const b=e.target.closest('button');
+if(!b){if(!e.target.closest('.menu'))close();if(e.target.id=='shade'){st.drawer=false;draw()}return}
+const d=b.dataset;if(d.go)mute=[e.clientX,e.clientY];
+if('sub' in d&&!d.go){subm(b);return}
+if(d.go){const [p,v]=d.go.split('|');go(p,v)}
+else if(d.menu)show(b.closest('.ci,.act')||b,d.menu);
+else if(d.mode){st.mode=d.mode;close();side();try{history.replaceState(null,'','#'+d.mode)}catch{}draw()}
+else if(d.phone){st.phone=+d.phone==1;st.drawer=false;close();side();draw()}
+else if(d.dark){st.dark=+d.dark==1;close();draw()}
+else if(d.bg){st.bg=+d.bg;bg();draw()}
+else if(d.tog){st.open[d.tog]=st.open[d.tog]?0:1;draw()}
+else if('mini' in d){st.mini=!st.mini;close();draw()}
+else if('drawer' in d){st.drawer=true;draw()}
+else if('unf' in d){st.f=false;draw()}
+else if(d.cnt){st.cnt=st.cnt==d.cnt?'':d.cnt;draw()}
+else if('find' in d)$('q').focus();
+else if(d.say){close();say(d.say)}
+else if(d.side)side(d.side);
+else if('close' in d)side();
+else if(d.buy){const [n,c]=d.buy.split('|');cart.push([n,+c]);draw()}
+else if('pay' in d){if(cart.length){cart=[];draw();say('Продажа проведена, корзина пустая')}}
+else if(d.card)side(d.card,`<p class="sub" style="margin-bottom:12px">Карточка открывается сбоку, страница под ней остаётся на месте.</p><p class="kv"><span>Раздел</span><b>${P[st.p].n}</b></p><p class="kv"><span>Ответственный</span><b>Алия</b></p>`);
+});
+document.addEventListener('input',e=>{if(e.target.id=='q')flt()});
+document.addEventListener('keydown',e=>{if(e.key=='Escape'){close();side();if(st.drawer){st.drawer=false;draw()}}});
+/* наведение мышью */
+document.addEventListener('pointerover',e=>{if(e.pointerType!='mouse'||narrow())return;
+const m=e.target.closest('.menu'),h=e.target.closest('[data-hov]');clearTimeout(tm);
+if(m){const b=e.target.closest('button');if(b&&m.id=='m1'){if('sub' in b.dataset){if(!b.classList.contains('on'))subm(b)}else{$('m2')?.remove();m.querySelectorAll('.on').forEach(x=>x.classList.remove('on'))}}return}
+/* сразу после клика меню не открываем, пока мышь не ушла */
+if(mute&&Math.abs(e.clientX-mute[0])<60&&Math.abs(e.clientY-mute[1])<24)return;mute=null;
+if(h&&h.dataset.hov){if(h!=anc)tm=setTimeout(()=>h.isConnected&&show(h,h.dataset.hov),anc?60:140);return}
+if($('m1')&&!e.target.closest('.act'))tm=setTimeout(close,260)});
+addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(MODES.some(m=>m[0]==h)){st.mode=h;draw()}});
+let lw=0;const ro=new ResizeObserver(()=>{const w=$('app').clientWidth;if(w!=lw){lw=w;close();draw()}});
+bg();draw();ro.observe($('app'));
+}
+</script>
+</body>
+</html>

@@ -168,9 +168,9 @@ html,body{height:100%;overflow:hidden;font-family:'Manrope',system-ui,sans-serif
 html.embed,html.embed body{background:transparent!important}
 #app-bg{position:fixed;inset:0;z-index:0;background:var(--app-bg)}
 #app-bg-veil{position:fixed;inset:0;z-index:1;background:var(--veil);pointer-events:none}
-#app-bg.bg-lagoon{background:radial-gradient(ellipse 100% 60% at 10% 100%,rgba(2,189,182,.4) 0,transparent 60%),radial-gradient(ellipse 60% 80% at 95% 5%,rgba(38,60,217,.5) 0,transparent 60%),linear-gradient(160deg,#0d4f6e 0%,#0c2340 60%,#071529 100%)}
-#app-bg.bg-wave{background:radial-gradient(ellipse 120% 30% at 50% 80%,rgba(2,189,182,.35) 0,transparent 55%),radial-gradient(ellipse 80% 50% at 0% 50%,rgba(38,60,217,.4) 0,transparent 60%),linear-gradient(170deg,#1e3a5f 0%,#0f1f33 100%)}
-#app-bg.bg-dusk{background:radial-gradient(ellipse 80% 60% at 80% 10%,rgba(150,100,230,.5) 0,transparent 60%),radial-gradient(ellipse 60% 80% at 10% 90%,rgba(38,60,217,.4) 0,transparent 60%),linear-gradient(160deg,#2d1b4e 0%,#1a1030 60%,#0a0a1f 100%)}
+[data-theme="dark"] #app-bg.bg-lagoon{background:radial-gradient(ellipse 100% 60% at 10% 100%,rgba(2,189,182,.4) 0,transparent 60%),radial-gradient(ellipse 60% 80% at 95% 5%,rgba(38,60,217,.5) 0,transparent 60%),linear-gradient(160deg,#0d4f6e 0%,#0c2340 60%,#071529 100%)}
+[data-theme="dark"] #app-bg.bg-wave{background:radial-gradient(ellipse 120% 30% at 50% 80%,rgba(2,189,182,.35) 0,transparent 55%),radial-gradient(ellipse 80% 50% at 0% 50%,rgba(38,60,217,.4) 0,transparent 60%),linear-gradient(170deg,#1e3a5f 0%,#0f1f33 100%)}
+[data-theme="dark"] #app-bg.bg-dusk{background:radial-gradient(ellipse 80% 60% at 80% 10%,rgba(150,100,230,.5) 0,transparent 60%),radial-gradient(ellipse 60% 80% at 10% 90%,rgba(38,60,217,.4) 0,transparent 60%),linear-gradient(160deg,#2d1b4e 0%,#1a1030 60%,#0a0a1f 100%)}
 
 /* Work area */
 #work-area{display:flex;flex-direction:column;height:100vh;height:100dvh;position:relative;z-index:1}
@@ -717,10 +717,10 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
 /* Win-bar: close-all button */
 #win-bar{position:relative}
 .wb-close-all{margin-left:auto;height:22px;padding:0 10px;border-radius:11px;
-  background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);font-size:11px;
-  font-weight:700;color:rgba(255,255,255,.75);cursor:pointer;font-family:inherit;flex-shrink:0;
-  white-space:nowrap;transition:background .12s}
-.wb-close-all:hover{background:rgba(255,255,255,.2);color:var(--on-app)}
+  background:var(--border);border:1px solid var(--border);font-size:11px;
+  font-weight:700;color:var(--bar-text-2);cursor:pointer;font-family:inherit;flex-shrink:0;
+  white-space:nowrap;transition:background .12s,color .12s}
+.wb-close-all:hover{background:var(--bar-active-bg);color:var(--on-app)}
 </style>
 </head>
 <body>

@@ -57,6 +57,22 @@
 - **React (`TeamChatWindow.tsx`):** оверлей 95%vw×95%vh; список чатов (поиск, закреп, непрочитанные, иконки по виду); окно переписки с пагинацией; отправка текста; редактирование/удаление/закрепление сообщений; ответ с цитатой; медиа (фото/файл/аудио) через `SignedMedia`; лайтбокс; голосовое через `MediaRecorder`; модал создания чата; панель участников; SSE live-обновление; индикатор «печатает…»; мобильный вид.
 - **Tips:** 7 подсказок в `tips.ts`: create, dm, group, channel, notes, pin-chat, voice.
 
+### 24.12.2026 · task 215 · Telegram-стиль, userId fix, файловый баг, безопасность
+
+**`kviz/client/src/lib/currentUser.ts`** (новый) — модульный store `setCurrentUser(id)` / `getCurrentUser()` для передачи userId в компоненты вне PermContext.
+
+**`kviz/client/src/App.tsx`** — после успешного `checkAuth` вызывается `setCurrentUser(d.id)`, чтобы `TeamChatWindow` (смонтирован вне `PermContext.Provider`) знал текущего пользователя.
+
+**`kviz/client/src/pages/crm/TeamChatWindow.tsx`**:
+- `userId`: `const userId = ctxUserId || getCurrentUser()` — фикс «все сообщения слева» для окна вне PermContext.
+- Файловый баг: `filePath.split('/').map(encodeURIComponent).join('/')` вместо `encodeURIComponent(filePath)` — маршрут Express `/files/*` теперь правильно совпадает.
+- Telegram-стиль: своё сообщение справа + `var(--accent)` фон, чужое слева + нейтральный; `border-radius` с хвостиком; имя отправителя только в группах/каналах; группировка подряд идущих сообщений; `ChatAvatar` с инициалами/цветом (хеш из имени) вместо эмодзи.
+- Строка ввода: скруглённый `borderRadius:20` textarea; скрепка и микрофон — SVG Lucide; круглая кнопка отправки; микрофон скрыт при наличии текста.
+- Список чатов: `ChatAvatar` вместо `chatIcon()`.
+- Фон сообщений: `var(--surface-muted, var(--surface))`.
+
+**`src/http/teamChat.ts`** — проверка `filePath.startsWith(req.params.id + '/')` предотвращает доступ к файлам чужих чатов по подписанному URL.
+
 ## Открытые баги
 - Нет
 

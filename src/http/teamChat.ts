@@ -766,6 +766,8 @@ export function mountTeamChatRoutes(app: Application): void {
     if (!(await isMember(req.params.id, session.id))) return res.status(403).json({ error: 'Нет доступа' });
 
     const filePath = req.params[0] as string;
+    // Security: file path starts with chatId — prevents cross-chat access
+    if (!filePath.startsWith(req.params.id + '/')) return res.status(403).json({ error: 'Нет доступа' });
     const { data, error } = await supabase.storage.from('team-chat').createSignedUrl(filePath, 600);
     if (error || !data?.signedUrl) return res.status(404).json({ error: 'Файл не найден' });
     res.json({ url: data.signedUrl });

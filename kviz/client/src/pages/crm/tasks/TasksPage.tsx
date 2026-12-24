@@ -652,8 +652,8 @@ export default function TasksPage() {
           </div>
         )}
 
-        {/* Main content area */}
-        <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+        {/* Main content area — padding-bottom reserves space for the fixed BottomPanel capsule */}
+        <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', paddingBottom: 56 }}>
           {bottomView === 'calendar' && canCalendar ? (
             <div style={{ padding: '12px 16px', flex: 1, overflowY: 'auto' }}>
               <TaskCalendar mode={effectiveMode} onCardClick={id => setOpenCard({ id } as Card)} onClose={() => setBottomView('board')} />
@@ -798,13 +798,11 @@ function BottomPanel({ view, canCalendar, onMyTasks, onCalendar, onBoard, onOthe
   ];
   return (
     <div style={{
-      display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 4,
-      padding: '6px 12px 8px',
-      borderTop: '1px solid var(--border)',
-      background: 'var(--surface)',
-      flexShrink: 0,
+      position: 'fixed', bottom: 12, left: 0, right: 0, zIndex: 50,
+      display: 'flex', justifyContent: 'center', alignItems: 'center',
+      pointerEvents: 'none',
     }}>
-      <div style={{ display: 'inline-flex', background: 'var(--surface-muted)', border: '1px solid var(--border)', borderRadius: 11, padding: 3, gap: 2 }}>
+      <div style={{ display: 'inline-flex', background: 'var(--surface-muted)', border: '1px solid var(--border)', borderRadius: 11, padding: 3, gap: 2, pointerEvents: 'auto', boxShadow: 'var(--sh-2)' }}>
         {items.map(item => (
           <Tip key={item.id} id={`tasks.bottom.${item.id}`}>
             <button

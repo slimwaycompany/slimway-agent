@@ -190,6 +190,16 @@
 
 ## Сделано
 
+### 24.12.2026 · task 215 · Светлая тема, переключатели, профиль, SettingsPage, shell
+
+**`src/http/shell.ts`** — правила `#app-bg.bg-lagoon/.bg-wave/.bg-dusk` обёрнуты в `[data-theme="dark"]` → цветные фоны активны только в тёмной теме, в светлой показывается `--app-bg` (#e9eef4). `.wb-close-all` переведена с `rgba(255,255,255,...)` на `var(--border)`, `var(--bar-text-2)`, hover → `var(--bar-active-bg)`, `var(--on-app)`.
+
+**`kviz/client/src/components/ui/PageToolbar.tsx`** — все `rgba(255,255,255,...)` заменены на токены темы: `--text-2` (счётчик, кнопка очистки поиска, невыбранные пилюли), `--border` (рамка поиска); активные пилюли — `var(--seg-on-bg)` / `var(--seg-on-text)`.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`** — в блоке «Фон» добавлена подпись: «Цветные фоны видны только в тёмной теме.»
+
+**`kviz/client/src/pages/crm/ProfilePage.tsx`** — удалены `maxWidth:1100, margin:'0 auto'` из всех трёх состояний (loading, not-found, main), страница теперь занимает 100% ширины окна.
+
 ### 24.12.2026 · task 207 · Переходы из ленты, подвал в боковом меню, порядок правой панели, раздел меток
 
 **`public/shell-app.js`** — добавлены обработчики `sw-tab` (переключает вкладку через `showTab()`, показывает тост при отсутствии доступа) и `open-entity` (вызывает `openEntity(kind, id)`); переставлен порядок в `RAIL_BTN_ORDER`: bell → summary → kb → ideas → important.

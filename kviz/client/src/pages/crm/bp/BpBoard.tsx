@@ -294,7 +294,7 @@ export default function BpBoard({ cfg }: { cfg: BpProcessConfig }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', fontFamily: "'Manrope',system-ui,sans-serif" }}>
       {/* Toolbar */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 16px', borderBottom: showFilters ? 'none' : '1px solid var(--border)', flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 16px', flexWrap: 'wrap' }}>
         <span style={{ fontWeight: 700, fontSize: 15, color: 'var(--text)' }}>{cfg.label}</span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}>
           <label style={{ fontSize: 12, color: 'var(--text-2)' }}>с</label>
@@ -338,7 +338,7 @@ export default function BpBoard({ cfg }: { cfg: BpProcessConfig }) {
       </div>
 
       {showFilters && cfg.key !== 'checkin' && (
-        <div style={{ display: 'flex', gap: 10, padding: '10px 16px', borderBottom: '1px solid var(--border)', flexWrap: 'wrap', alignItems: 'flex-end', background: 'var(--surface)' }}>
+        <div style={{ display: 'flex', gap: 10, padding: '10px 16px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
           <FilterInput label="Поиск" value={fQ} onChange={v => setFilter('f_q', v)} />
           {cfg.stages.length > 1 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>

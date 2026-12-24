@@ -38,7 +38,7 @@ export function PageToolbar({ title, titleCount, action, search, pills, children
         <h1 style={{ fontSize: 25, fontWeight: 800, color: 'var(--on-app,var(--text))', margin: 0, lineHeight: 1.1, flex: '0 0 auto' }}>
           {title}
           {titleCount != null && (
-            <span style={{ fontSize: 14, fontWeight: 600, color: 'rgba(255,255,255,.55)', marginLeft: 8 }}>{titleCount}</span>
+            <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-2)', marginLeft: 8 }}>{titleCount}</span>
           )}
         </h1>
 
@@ -94,13 +94,13 @@ export function PageToolbar({ title, titleCount, action, search, pills, children
               onChange={e => search.onChange(e.target.value)}
               placeholder={search.placeholder ?? 'Поиск'}
               style={{ width: '100%', height: 44, paddingLeft: 36, paddingRight: search.value ? 36 : 12,
-                background: 'var(--bar)', border: '1px solid rgba(255,255,255,.18)', borderRadius: 11,
+                background: 'var(--bar)', border: '1px solid var(--border)', borderRadius: 11,
                 color: 'var(--on-app,var(--text))', fontFamily: 'var(--font)', fontSize: 14, outline: 'none',
                 boxSizing: 'border-box' as const }} />
             {search.value && (
               <button onClick={() => search.onChange('')} aria-label="Сбросить"
                 style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)',
-                  background: 'none', border: 'none', cursor: 'pointer', color: 'rgba(255,255,255,.6)', padding: 4 }}>
+                  background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-2)', padding: 4 }}>
                 <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round">
                   <line x1={18} y1={6} x2={6} y2={18} /><line x1={6} y1={6} x2={18} y2={18} />
                 </svg>
@@ -135,8 +135,8 @@ export function PageToolbar({ title, titleCount, action, search, pills, children
           <div style={{ display: 'inline-flex', background: 'var(--bar)', borderRadius: 11, padding: 3, gap: 2, minWidth: 'max-content' }}>
             {pills.map(p => (
               <button key={p.id} onClick={p.onClick}
-                style={{ background: p.active ? '#fff' : 'transparent',
-                  color: p.active ? 'var(--text)' : 'rgba(255,255,255,.75)',
+                style={{ background: p.active ? 'var(--seg-on-bg)' : 'transparent',
+                  color: p.active ? 'var(--seg-on-text)' : 'var(--text-2)',
                   border: 'none', cursor: 'pointer', fontFamily: 'var(--font)', fontWeight: p.active ? 700 : 600,
                   fontSize: 13, height: 32, padding: '0 14px', borderRadius: 9,
                   display: 'flex', alignItems: 'center', gap: 5,

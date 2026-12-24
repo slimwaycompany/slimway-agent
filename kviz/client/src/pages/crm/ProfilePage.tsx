@@ -855,18 +855,18 @@ export default function ProfilePage() {
 
   if (loading) return (
     <PageFrame>
-      <div style={{ maxWidth: 1100, margin: '0 auto', padding: '24px 16px', color: 'var(--text-3)', textAlign: 'center', paddingTop: 48 }}>Загрузка…</div>
+      <div style={{ padding: '24px 16px', color: 'var(--text-3)', textAlign: 'center', paddingTop: 48 }}>Загрузка…</div>
     </PageFrame>
   );
   if (!profile) return (
     <PageFrame>
-      <div style={{ maxWidth: 1100, margin: '0 auto', padding: '24px 16px', color: 'var(--text-3)', textAlign: 'center', paddingTop: 48 }}>Профиль не найден</div>
+      <div style={{ padding: '24px 16px', color: 'var(--text-3)', textAlign: 'center', paddingTop: 48 }}>Профиль не найден</div>
     </PageFrame>
   );
 
   return (
     <PageFrame>
-      <div style={{ maxWidth: 1100, margin: '0 auto', padding: '24px 16px' }}>
+      <div style={{ padding: '24px 16px' }}>
 
         {/* Tab bar */}
         <div style={{ position: 'relative', marginBottom: 20 }}>
