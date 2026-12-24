@@ -654,6 +654,7 @@ export default function TasksPage() {
   const canView      = useCan('tasks.cards', 'view');
   const canCreate    = useCan('tasks.cards', 'create');
   const canEdit      = useCan('tasks.cards', 'edit');
+  const canEditCols  = useCan('tasks.columns', 'edit');
   const canStatus    = useCan('tasks.cards', 'status');
   const canSeeAllVal = useSeeAll('tasks.cards');
   const canCalendar  = useCan('tasks.calendar', 'view');
@@ -757,21 +758,28 @@ export default function TasksPage() {
   }, [addingCol]);
 
   async function archiveCardById(cardId: string) {
-    const res = await apiPatch<{ ok: boolean }>(`/api/tasks/cards/${cardId}`, { is_archived: true });
-    if (res?.ok) load(); else toast.error('Не удалось архивировать');
+    try {
+      await apiPatch(`/api/tasks/cards/${cardId}`, { is_archived: true });
+      load();
+    } catch (e) { toast.error((e as Error).message || 'Не удалось архивировать'); }
   }
 
   async function saveNewCard(keepOpen: boolean) {
     if (!addTitle.trim() || !addColId) return;
     setAddSaving(true);
-    const res = await apiPost<{ id: string }>('/api/tasks/cards', { column_id: addColId, title: addTitle.trim() });
-    setAddSaving(false);
-    if (res?.id) {
-      setAddTitle('');
-      if (!keepOpen) setAddColId(null);
-      load();
-      if (keepOpen) addInputRef.current?.focus();
-    } else toast.error('Не удалось создать задачу');
+    try {
+      const res = await apiPost<{ id: string }>('/api/tasks/cards', { column_id: addColId, title: addTitle.trim() });
+      if (res?.id) {
+        setAddTitle('');
+        if (!keepOpen) setAddColId(null);
+        load();
+        if (keepOpen) addInputRef.current?.focus();
+      }
+    } catch (e) {
+      toast.error((e as Error).message || 'Не удалось создать задачу');
+    } finally {
+      setAddSaving(false);
+    }
   }
 
   async function handleColReorder(srcId: string, tgtId: string) {
@@ -790,32 +798,43 @@ export default function TasksPage() {
     const newSort = prevSort === 0 ? nextSort / 2 : (prevSort + nextSort) / 2;
 
     setColumns(prev => prev.map(c => c.id === srcId ? { ...c, sort: newSort } : c));
-    const res = await apiPatch<{ ok: boolean }>(`/api/tasks/columns/${srcId}`, { sort: newSort });
-    if (!res?.ok) { toast.error('Не удалось переместить колонку'); load(); }
+    try {
+      await apiPatch(`/api/tasks/columns/${srcId}`, { sort: newSort });
+    } catch (e) { toast.error((e as Error).message || 'Не удалось переместить колонку'); load(); }
   }
 
   async function archiveColumn(colId: string) {
-    const res = await apiPatch<{ ok: boolean }>(`/api/tasks/columns/${colId}`, { is_archived: true });
-    if (res?.ok) load(); else toast.error('Не удалось удалить колонку');
+    try {
+      await apiPatch(`/api/tasks/columns/${colId}`, { is_archived: true });
+      load();
+    } catch (e) { toast.error((e as Error).message || 'Не удалось удалить колонку'); }
   }
 
   async function saveColName() {
     if (!editColId) return;
     if (!editColName.trim()) { setEditColId(null); return; }
-    const res = await apiPatch<{ ok: boolean }>(`/api/tasks/columns/${editColId}`, { name: editColName.trim() });
-    if (res?.ok) {
+    try {
+      await apiPatch(`/api/tasks/columns/${editColId}`, { name: editColName.trim() });
       setColumns(prev => prev.map(c => c.id === editColId ? { ...c, title: editColName.trim() } : c));
-    } else toast.error('Не удалось переименовать');
+    } catch (e) { toast.error((e as Error).message || 'Не удалось переименовать'); }
     setEditColId(null);
   }
 
   async function createColumn() {
     if (!newColName.trim()) return;
     setAddColSaving(true);
-    const res = await apiPost<{ column: { id: string; title: string } }>('/api/tasks/columns', { name: newColName.trim() });
-    setAddColSaving(false);
-    if (res?.column) { setAddingCol(false); setNewColName(''); load(); }
-    else toast.error('Не удалось создать колонку');
+    try {
+      const res = await apiPost<{ column: { id: string; title: string } }>('/api/tasks/columns', {
+        name: newColName.trim(),
+        ...(currentBoard && currentBoard.id !== 'default' ? { board_id: currentBoard.id } : {}),
+      });
+      if (res?.column) { setAddingCol(false); setNewColName(''); load(); }
+      else toast.error('Не удалось создать колонку');
+    } catch (e) {
+      toast.error((e as Error).message || 'Не удалось создать колонку');
+    } finally {
+      setAddColSaving(false);
+    }
   }
 
   function handleDragOver(e: DragOverEvent) {
@@ -873,9 +892,10 @@ export default function TasksPage() {
     const maxSort = targetCards.reduce((m, c) => Math.max(m, (c as unknown as Record<string,number>).sort ?? 0), 0);
     const sort = maxSort + 65536;
 
-    const res = await apiPatch<{ ok: boolean }>(`/api/tasks/cards/${activeId}/move`, { column_id: targetColId, sort });
-    if (!res?.ok) {
-      toast.error('Не удалось переместить карточку');
+    try {
+      await apiPatch(`/api/tasks/cards/${activeId}/move`, { column_id: targetColId, sort });
+    } catch (e) {
+      toast.error((e as Error).message || 'Не удалось переместить карточку');
       if (snapshot) setCards(snapshot); else load();
     }
   }
@@ -1007,7 +1027,7 @@ export default function TasksPage() {
                 })}
 
                 {/* + Колонка */}
-                {canEdit && (
+                {canEditCols && (
                   addingCol ? (
                     <div style={{ flex: '0 0 220px', minWidth: 220, flexShrink: 0, scrollSnapAlign: 'start', display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 12px', background: 'var(--col)', borderRadius: 16, border: '2px dashed var(--primary)' }}>
                       <input

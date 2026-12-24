@@ -155,27 +155,27 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   const moreRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  async function load() {
-    setLoading(true);
-    setLoadError(null);
+  async function load(silent = false) {
+    if (!silent) { setLoading(true); setLoadError(null); }
     try {
       const data = await apiGet<CardDetail>(`/api/tasks/cards/${cardId}`);
       if (data) {
         setCard(data);
-        setTitleVal(data.title);
-        setDescVal(data.description ?? '');
+        // Don't overwrite user's in-progress edits
+        setTitleVal(prev => editTitle ? prev : data.title);
+        setDescVal(prev => editDesc ? prev : (data.description ?? ''));
         if (data.board_id) {
           apiGet<{ columns: ColItem[] }>(`/api/tasks/columns?board_id=${data.board_id}`)
             .then(r => { if (r?.columns) setAllColumns(r.columns.filter(c => !c.is_archived)); })
             .catch(() => {});
         }
-      } else {
+      } else if (!silent) {
         setLoadError('Не удалось загрузить задачу');
       }
     } catch (e) {
-      setLoadError((e as Error).message || 'Ошибка загрузки');
+      if (!silent) setLoadError((e as Error).message || 'Ошибка загрузки');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }
 
@@ -204,9 +204,10 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   }, [pickerType, moreOpen]);
 
   async function patch(body: Record<string, unknown>) {
-    const res = await apiPatch<{ ok: boolean }>(`/api/tasks/cards/${cardId}`, body);
-    if (!res?.ok) { toast.error('Не удалось сохранить'); return false; }
-    await load();
+    try {
+      await apiPatch(`/api/tasks/cards/${cardId}`, body);
+    } catch (e) { toast.error((e as Error).message || 'Не удалось сохранить'); return false; }
+    await load(true);
     return true;
   }
 
@@ -231,14 +232,14 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
     setCommenting(true);
     const res = await apiPost<{ ok: boolean }>(`/api/tasks/cards/${cardId}/events`, { kind: 'comment', body: comment.trim() });
     setCommenting(false);
-    if (res?.ok) { setComment(''); load(); } else toast.error('Не удалось отправить');
+    if (res?.ok) { setComment(''); load(true); } else toast.error('Не удалось отправить');
   }
 
   async function deleteComment(eventId: string) {
     const ok = await showConfirm('Удалить комментарий?');
     if (!ok) return;
     const res = await apiDelete<{ ok: boolean }>(`/api/tasks/events/${eventId}`);
-    if (res?.ok) load(); else toast.error('Не удалось удалить');
+    if (res?.ok) load(true); else toast.error('Не удалось удалить');
   }
 
   async function toggleWatch() {
@@ -248,12 +249,12 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
     } else {
       await apiPost(`/api/tasks/cards/${cardId}/watch`, {});
     }
-    load();
+    load(true);
   }
 
   async function toggleCheckItem(_clId: string, itemId: string, done: boolean) {
     await apiPatch(`/api/tasks/items/${itemId}`, { done });
-    load();
+    load(true);
   }
 
   async function addChecklistItem(clId: string) {
@@ -261,7 +262,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
     if (!text) return;
     await apiPost<{ ok: boolean }>(`/api/tasks/checklists/${clId}/items`, { text });
     setNewItemTexts(p => ({ ...p, [clId]: '' }));
-    load();
+    load(true);
   }
 
   async function addChecklist() {
@@ -269,7 +270,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
     setAddingChecklist(true);
     const res = await apiPost<{ ok: boolean }>(`/api/tasks/cards/${cardId}/checklists`, { title: newChecklistTitle.trim() });
     setAddingChecklist(false);
-    if (res?.ok) { setNewChecklistTitle(''); setShowChecklistInput(false); load(); }
+    if (res?.ok) { setNewChecklistTitle(''); setShowChecklistInput(false); load(true); }
     else toast.error('Не удалось создать чеклист');
   }
 
@@ -329,7 +330,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
         const err = await res.json().catch(() => ({})) as { error?: string };
         toast.error(err.error ?? 'Ошибка загрузки');
       } else {
-        await load();
+        await load(true);
       }
     } catch { toast.error('Ошибка загрузки'); }
     finally { setUploading(false); }
@@ -351,7 +352,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
     if (!ok) return;
     const fname = filePath.split('/').pop()!;
     const res = await apiDelete<{ ok: boolean }>(`/api/tasks/cards/${cardId}/files/${fname}`);
-    if (res?.ok) load(); else toast.error('Не удалось удалить');
+    if (res?.ok) load(true); else toast.error('Не удалось удалить');
   }
 
   async function moveToColumn(colId: string) {
