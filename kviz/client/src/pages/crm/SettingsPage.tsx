@@ -7539,6 +7539,8 @@ function ClassesSection() {
       'schedule.noshow_popup_minutes':  Number(fd.get('noshow_popup_minutes') || 60),
       'kassa.close_guard_enabled':      fd.get('close_guard_enabled') === 'on',
       'schedule.reschedule_reasons':    rescheduleReasons,
+      'schedule.trial_color':           (fd.get('trial_color') as string) || null,
+      'schedule.trial_enabled':         fd.get('trial_enabled') === 'on',
     };
     const { ok, data } = await api('PUT', '/kviz/api/crm/settings/classes', body);
     setSaving(false);
@@ -7639,6 +7641,27 @@ function ClassesSection() {
               <input type="checkbox" name="close_guard_enabled" defaultChecked={bool('kassa.close_guard_enabled', true)} />
               Проверять записи без статуса и неисполненные возвраты при закрытии смены
             </label>
+          </div>
+        </div>
+
+        <div style={{ marginBottom: 20 }}>
+          <div style={S.subTitle}>Пробные записи</div>
+          <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column' as const, gap: 8 }}>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, cursor: 'pointer' }}>
+              <input type="checkbox" name="trial_enabled" defaultChecked={bool('schedule.trial_enabled', false)} />
+              Выделять пробные записи на расписании
+            </label>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 4 }}>
+              <Tip id="schedule.trial_color"><label style={{ ...S.label, marginBottom: 0 }}>Цвет рамки пробной записи</label></Tip>
+              <input style={{ width: 44, height: 32, padding: 2, border: '1px solid var(--border)', borderRadius: 6, cursor: 'pointer' }}
+                type="color" name="trial_color_pick"
+                defaultValue={v('schedule.trial_color', '#02BDB6') || '#02BDB6'}
+                onChange={e => { const inp = e.currentTarget.form?.elements.namedItem('trial_color') as HTMLInputElement | null; if (inp) inp.value = e.target.value; }} />
+              <input style={{ ...S.inp, width: 100 }} name="trial_color"
+                defaultValue={v('schedule.trial_color', '#02BDB6') || '#02BDB6'}
+                placeholder="#02BDB6" pattern="#[0-9a-fA-F]{6}" />
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--text-3,#94a3b8)' }}>Запись считается пробной, если абонемент содержит «проб» в названии.</div>
           </div>
         </div>
 

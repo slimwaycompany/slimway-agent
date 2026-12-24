@@ -12,6 +12,8 @@ import { type BpProcessConfig, type BpStage, type BpTransition, BP_STAGE_LABELS,
 import BpCardModal from './BpCardModal';
 import BpCreateModal from './BpCreateModal';
 import CheckinShiftBar from './CheckinShiftBar';
+import { StageArrowHeader, textColorForBg } from '../BoardShared';
+import { CtxMenu } from '../../../components/ui/CtxMenu';
 
 type Card = Record<string, unknown>;
 
@@ -41,7 +43,7 @@ function CardChip({ card, onClick }: { card: Card; onClick: () => void }) {
   const leftEarlyMin = shift ? Number(shift.left_early_minutes ?? 0) : 0;
   return (
     <div onClick={onClick} style={{
-      background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10,
+      background: 'var(--card-glass)', border: '1px solid var(--card-edge, var(--border))', borderRadius: 'var(--r-card, 10px)',
       padding: '10px 12px', cursor: 'pointer', fontSize: 13, lineHeight: 1.4,
       boxShadow: 'var(--shadow)', transition: 'transform .1s', userSelect: 'none',
     }}
@@ -62,34 +64,42 @@ function CardChip({ card, onClick }: { card: Card; onClick: () => void }) {
   );
 }
 
-function DraggableCard({ card, canDrag, onClick }: { card: Card; canDrag: boolean; onClick: () => void }) {
+function DraggableCard({ card, canDrag, onClick, onNextStage }: { card: Card; canDrag: boolean; onClick: () => void; onNextStage?: () => void }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: String(card.id), disabled: !canDrag });
   return (
-    <div ref={setNodeRef} {...attributes} {...listeners} style={{ opacity: isDragging ? 0.3 : 1 }}>
-      <CardChip card={card} onClick={onClick} />
-    </div>
+    <CtxMenu items={[
+      { label: 'Открыть', onClick },
+      ...(onNextStage ? [{ label: 'Дальше по этапу', onClick: onNextStage }] : []),
+    ]}>
+      <div ref={setNodeRef} {...attributes} {...listeners} style={{ opacity: isDragging ? 0.3 : 1 }}>
+        <CardChip card={card} onClick={onClick} />
+      </div>
+    </CtxMenu>
   );
 }
 
-function DroppableCol({ stage, color, label, cards, canDrag, onCardClick, isOver }: {
+function DroppableCol({ stage, color, label, cards, canDrag, onCardClick, isOver, onAdd, canAdd, onNextStage }: {
   stage: BpStage; color: string; label: string;
   cards: Card[]; canDrag: boolean; onCardClick: (c: Card) => void; isOver: boolean;
+  onAdd?: () => void; canAdd?: boolean; onNextStage?: (c: Card) => void;
 }) {
   const { setNodeRef } = useDroppable({ id: stage });
+  void textColorForBg; // used via StageArrowHeader
   return (
     <div ref={setNodeRef} style={{
-      flex: '0 0 240px', background: isOver ? 'var(--primary-soft)' : 'var(--bar)',
-      borderRadius: 12, padding: '0 0 16px', display: 'flex', flexDirection: 'column',
+      flex: '0 0 240px', background: isOver ? 'var(--primary-soft)' : 'transparent',
+      borderRadius: 12, display: 'flex', flexDirection: 'column', overflow: 'hidden',
       border: isOver ? '2px dashed var(--primary)' : '2px solid transparent', transition: 'background .15s, border .15s',
     }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 12px 10px', position: 'sticky', top: 0, background: 'inherit', zIndex: 1 }}>
-        <div style={{ width: 10, height: 10, borderRadius: '50%', background: color, flexShrink: 0 }} />
-        <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--on-app)' }}>{label}</span>
-        <span style={{ marginLeft: 'auto', background: 'var(--border)', borderRadius: 999, padding: '1px 7px', fontSize: 12, color: 'var(--text-2)', fontWeight: 600 }}>{cards.length}</span>
-      </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '0 10px', flex: 1, minHeight: 60 }}>
+      <StageArrowHeader name={label} color={color} count={cards.length} />
+      {canAdd && onAdd && (
+        <button onClick={onAdd} style={{ width: '100%', padding: '4px 0', border: 'none', background: 'var(--bar, var(--surface-2))', color: 'var(--text-2)', cursor: 'pointer', fontSize: 13, fontFamily: 'inherit', borderBottom: '1px solid var(--border)' }}>
+          + Создать
+        </button>
+      )}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '8px 10px 16px', flex: 1, minHeight: 60, overflowY: 'auto', background: 'var(--bar, var(--surface-2))' }}>
         {cards.map(c => (
-          <DraggableCard key={String(c.id)} card={c} canDrag={canDrag} onClick={() => onCardClick(c)} />
+          <DraggableCard key={String(c.id)} card={c} canDrag={canDrag} onClick={() => onCardClick(c)} onNextStage={onNextStage ? () => onNextStage(c) : undefined} />
         ))}
       </div>
     </div>
@@ -236,6 +246,21 @@ export default function BpBoard({ cfg }: { cfg: BpProcessConfig }) {
     load();
   }
 
+  function nextStageFor(card: Card): (() => void) | undefined {
+    if (!canDragCard(card)) return undefined;
+    const fromStage = String(card.stage) as BpStage;
+    const tx = (cfg.transitions[fromStage] ?? [])[0];
+    if (!tx) return undefined;
+    if (tx.requireResult || tx.requireComment || tx.requireFile) {
+      return () => { openCard(card); toast.info('Укажите данные для перехода на следующий этап'); };
+    }
+    return async () => {
+      const r = await apiPost(`/api/bp/cards/${card.id}/move`, { to_stage: tx.to });
+      if (r?.error) toast.error(r.error);
+      else { toast.success('Стадия обновлена'); load(); }
+    };
+  }
+
   async function openFilters() {
     setShowFilters(v => !v);
     if (!filterUsers.length) {
@@ -306,9 +331,9 @@ export default function BpBoard({ cfg }: { cfg: BpProcessConfig }) {
           )}
           {(canBase || canApprove || role === 'admin') && cfg.key !== 'checkin' && (
             <button onClick={() => setShowCreate(true)} style={{
-              background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 8,
+              background: 'var(--act, #f59e0b)', color: 'var(--on-act, #1a1a2e)', border: 'none', borderRadius: 8,
               padding: '7px 14px', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit',
-            }}>+ Новая</button>
+            }}>+ Процесс</button>
           )}
         </div>
       </div>
@@ -383,6 +408,9 @@ export default function BpBoard({ cfg }: { cfg: BpProcessConfig }) {
                       canDrag={canApprove || canBase}
                       onCardClick={openCard}
                       isOver={overStage === s.key}
+                      canAdd={cfg.key !== 'checkin' && (canBase || canApprove || role === 'admin') && !cfg.terminalStages.includes(s.key)}
+                      onAdd={() => setShowCreate(true)}
+                      onNextStage={nextStageFor}
                     />
                   ))}
                 </div>

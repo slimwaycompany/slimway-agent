@@ -7,6 +7,22 @@
 
 ## Сделано
 
+### 24.12.2026 · task 195 · Вид воронки и досок БП, окно заявки, пробные, меню правой кнопки
+
+**`kviz/client/src/pages/crm/BoardShared.tsx`** (новый) — `textColorForBg(hex)` (контрастный цвет текста), `StageArrowHeader` (38px липкий заголовок колонки со стрелкой SVG, цвет из настроек этапа). Используется в FunnelPage, BpBoard, BpPage.
+
+**`kviz/client/src/pages/crm/LeadDrawer.tsx`**: ширина 920px; убраны поля Email/Telegram из UI (данные в базе не стираются); блок задачи → кнопка «+ задача», форма раскрывается по клику; убраны кнопки «В архив» и «Удалить» (перенесены в контекстное меню); `Tip` на «+ задача».
+
+**`kviz/client/src/pages/crm/FunnelPage.tsx`**: `StageArrowHeader` в заголовке колонки; `LeadCard` на `--card-glass`; под шапкой — сумма бюджетов + таблетки «Просрочено» / «Без задачи» с `colOverdueFilter` / `colNoTaskFilter`; контекстное меню на картах (открыть, сменить этап, позвонить, в архив, удалить); функции `archiveLead`, `deleteLead`.
+
+**`kviz/client/src/pages/crm/bp/BpBoard.tsx`**: `StageArrowHeader`, `CardChip` на `--card-glass`; контекстное меню (открыть, дальше по этапу); функция `nextStageFor`.
+
+**`kviz/client/src/pages/crm/BpPage.tsx`**: `StageArrowHeader`, `RqChip` на `--card-glass`; контекстное меню «Открыть» на карточках возвратов; вкладки типов процессов.
+
+**`kviz/client/src/components/ui/CtxMenu.tsx`** (новый) — универсальный контекстный компонент: правая кнопка на десктопе, 500 мс долгое нажатие на тач; позиционирование в пределах вьюпорта; `danger` + `confirm` для опасных действий; не перехватывает contextmenu в полях ввода.
+
+**`kviz/client/src/tips/tips.ts`**: `lead.task-add`, `funnel.col.overdue`, `funnel.col.no_task`, `schedule.trial_color`, `context-menu`.
+
 ### 23.12.2026 · task 190 · Воронка: лимит 5000, дубли, фильтр, ошибка загрузки; автоматизация fb_created_at
 
 **`src/http/crmLeads.ts`:** `GET /kviz/api/crm/leads` — лимит поднят до 5000; `nullsFirst: false` для `fb_created_at` (пустые в конец); добавлено вычисление `is_duplicate` (отдельный лёгкий запрос `select phone where is_archived=false`, телефоны с count>1 — дубли); фильтр `only_duplicates=1` на сервере; ответ включает поле `is_duplicate`.

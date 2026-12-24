@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useContext } from 'react';
 import { Tip } from '../../components/Tip';
+import { CtxMenu, type CtxItem } from '../../components/ui/CtxMenu';
+import { StageArrowHeader } from './BoardShared';
 import { useOpenEntity } from '../../lib/useOpenEntity';
 import {
   DndContext, DragEndEvent, DragOverlay, DragStartEvent,
@@ -14,6 +16,7 @@ import { useRole, usePerm, PermContext } from '../../lib/permContext';
 import { useCachedApi } from '../../lib/useCachedApi';
 import { useLive } from '../../lib/live';
 import { dcGet, dcSet } from '../../lib/dataCache';
+import { toast } from '../../lib/toast';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -101,26 +104,35 @@ function utc5Today(daysAgo = 0) {
 
 // ── Drag & Drop card ───────────────────────────────────────────────────────────
 
-function DraggableCard({ lead, onClick, isDragging, onMoveClick }: { lead: Lead; onClick: () => void; isDragging?: boolean; onMoveClick?: () => void }) {
+function DraggableCard({ lead, onClick, isDragging, onMoveClick, onArchive, onDelete, isAdmin }: { lead: Lead; onClick: () => void; isDragging?: boolean; onMoveClick?: () => void; onArchive?: () => void; onDelete?: () => void; isAdmin?: boolean }) {
   const { attributes, listeners, setNodeRef, transform } = useDraggable({ id: lead.id });
   const style: React.CSSProperties = {
     transform: transform ? `translate(${transform.x}px,${transform.y}px)` : undefined,
     opacity: isDragging ? 0.5 : 1,
     touchAction: 'none',
   };
+  const ctxItems: CtxItem[] = [
+    { label: 'Открыть', onClick },
+    ...(onMoveClick ? [{ label: 'Сменить этап', onClick: onMoveClick }] : []),
+    ...(lead.phone ? [{ label: 'Позвонить', onClick: () => { window.location.href = 'tel:' + lead.phone; } }] : []),
+    ...(onArchive ? [{ label: 'В архив', separator: true, confirm: 'Переместить заявку в архив?', onClick: onArchive }] : []),
+    ...(isAdmin && onDelete ? [{ label: 'Удалить', danger: true, confirm: 'Удалить заявку? Это действие необратимо.', onClick: onDelete }] : []),
+  ];
   return (
-    <div ref={setNodeRef} style={style} {...attributes} {...listeners}>
-      <LeadCard lead={lead} onClick={onClick} onMoveClick={onMoveClick} />
-    </div>
+    <CtxMenu items={ctxItems}>
+      <div ref={setNodeRef} style={style} {...attributes} {...listeners}>
+        <LeadCard lead={lead} onClick={onClick} onMoveClick={onMoveClick} />
+      </div>
+    </CtxMenu>
   );
 }
 
 function LeadCard({ lead, onClick, onMoveClick }: { lead: Lead; onClick: () => void; onMoveClick?: () => void }) {
-  const bg = lead.is_overdue ? 'var(--danger-soft)' : 'var(--surface)';
+  const isOverdue = lead.is_overdue;
   const isMobile = typeof window !== 'undefined' && window.innerWidth <= 640;
   return (
     <div
-      style={{ background: bg, borderRadius: 10, padding: '10px 12px', marginBottom: 8, boxShadow: '0 1px 4px rgba(0,0,0,0.07)', cursor: 'pointer', border: '1px solid var(--border)', userSelect: 'none' }}
+      style={{ background: isOverdue ? 'var(--danger-soft)' : 'var(--card-glass)', borderRadius: 'var(--r-card, 10px)', padding: '10px 12px', marginBottom: 8, boxShadow: 'var(--shadow)', cursor: 'pointer', border: `1px solid ${isOverdue ? 'var(--danger)' : 'var(--card-edge, var(--border))'}`, userSelect: 'none' }}
       onClick={onClick}
     >
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
@@ -163,26 +175,45 @@ function LeadCard({ lead, onClick, onMoveClick }: { lead: Lead; onClick: () => v
 
 // ── Stage column ───────────────────────────────────────────────────────────────
 
-function StageColumn({ stage, leads, onCardClick, onMoveClick }: { stage: Stage; leads: Lead[]; onCardClick: (l: Lead) => void; onMoveClick: (l: Lead) => void }) {
+function StageColumn({ stage, leads, onCardClick, onMoveClick, onAdd, overdueFilter, noTaskFilter, onToggleOverdue, onToggleNoTask, onArchiveLead, onDeleteLead, isAdmin }: {
+  stage: Stage; leads: Lead[];
+  onCardClick: (l: Lead) => void; onMoveClick: (l: Lead) => void;
+  onAdd?: () => void;
+  overdueFilter?: boolean; noTaskFilter?: boolean;
+  onToggleOverdue?: () => void; onToggleNoTask?: () => void;
+  onArchiveLead?: (l: Lead) => void; onDeleteLead?: (l: Lead) => void; isAdmin?: boolean;
+}) {
   const { isOver, setNodeRef } = useDroppable({ id: stage.id });
-  const colBg = isOver ? 'rgba(2,189,182,0.06)' : 'transparent';
-  const budgetSum = leads.reduce((s, l) => s + (Number(l.budget) || 0), 0);
   const isMobile = typeof window !== 'undefined' && window.innerWidth <= 640;
+  const budgetSum = leads.reduce((s, l) => s + (Number(l.budget) || 0), 0);
+  const overdueCount = leads.filter(l => l.is_overdue).length;
+  const noTaskCount  = leads.filter(l => !l.next_touch_at).length;
+
   return (
     <div
       ref={setNodeRef}
-      style={{ minWidth: isMobile ? 'calc(100vw - 32px)' : 220, maxWidth: isMobile ? 'calc(100vw - 32px)' : 280, flex: '0 0 240px', display: 'flex', flexDirection: 'column', background: colBg, borderRadius: 12, transition: 'background 0.15s', height: '100%', scrollSnapAlign: isMobile ? 'start' : undefined }}
+      style={{ minWidth: isMobile ? 'calc(100vw - 32px)' : 220, flex: '0 0 240px', display: 'flex', flexDirection: 'column', background: isOver ? 'rgba(2,189,182,0.06)' : 'transparent', borderRadius: 12, transition: 'background 0.15s', height: '100%', scrollSnapAlign: isMobile ? 'start' : undefined, overflow: 'hidden' }}
     >
-      <div style={{ padding: '10px 10px 6px', display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-        {stage.color && <span style={{ width: 8, height: 8, borderRadius: '50%', background: stage.color, flexShrink: 0, display: 'inline-block' }} />}
-        <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text)', textTransform: 'uppercase' as const, letterSpacing: '0.04em', flex: 1 }}>{stage.name}</span>
-        <span style={{ fontSize: 11, color: 'var(--text-3)', background: 'var(--surface-2)', borderRadius: 10, padding: '1px 7px', fontWeight: 600, whiteSpace: 'nowrap' }}>
-          {leads.length}{budgetSum > 0 ? ` · ${budgetSum.toLocaleString('ru-RU')} ₸` : ''}
-        </span>
+      <StageArrowHeader name={stage.name} color={stage.color} count={leads.length} onAdd={onAdd} />
+      {/* Sub-header: sum + filter pills */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '4px 10px 4px', flexShrink: 0, flexWrap: 'wrap', background: 'var(--bar, var(--surface-2))' }}>
+        {budgetSum > 0 && (
+          <span style={{ fontSize: 11, color: 'var(--primary)', fontWeight: 600 }}>{budgetSum.toLocaleString('ru-RU')} ₸</span>
+        )}
+        {overdueCount > 0 && (
+          <button onClick={onToggleOverdue} style={{ padding: '1px 7px', border: 'none', borderRadius: 10, fontSize: 10, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', background: overdueFilter ? 'var(--danger)' : 'var(--danger-soft)', color: overdueFilter ? '#fff' : 'var(--danger)' }}>
+            🕐 {overdueCount}
+          </button>
+        )}
+        {noTaskCount > 0 && (
+          <button onClick={onToggleNoTask} style={{ padding: '1px 7px', border: 'none', borderRadius: 10, fontSize: 10, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', background: noTaskFilter ? 'var(--text-2)' : 'var(--surface-2)', color: noTaskFilter ? '#fff' : 'var(--text-3)' }}>
+            ○ {noTaskCount}
+          </button>
+        )}
       </div>
-      <div style={{ flex: 1, overflowY: 'auto', padding: '0 8px 8px', minHeight: 60 }}>
+      <div style={{ flex: 1, overflowY: 'auto', padding: '8px 8px 8px', minHeight: 60 }}>
         {leads.map(l => (
-          <DraggableCard key={l.id} lead={l} onClick={() => onCardClick(l)} onMoveClick={() => onMoveClick(l)} />
+          <DraggableCard key={l.id} lead={l} onClick={() => onCardClick(l)} onMoveClick={() => onMoveClick(l)} onArchive={onArchiveLead ? () => onArchiveLead(l) : undefined} onDelete={onDeleteLead ? () => onDeleteLead(l) : undefined} isAdmin={isAdmin} />
         ))}
         {leads.length === 0 && <div style={{ color: 'var(--border)', fontSize: 12, textAlign: 'center', padding: '16px 0' }}>пусто</div>}
       </div>
@@ -892,6 +923,18 @@ export default function FunnelPage() {
     else loadLeads(); // refresh to pick up auto-moves
   }
 
+  async function archiveLead(lead: Lead) {
+    const { ok, data } = await api('PATCH', `/kviz/api/crm/leads/${lead.id}`, { is_archived: true });
+    if (ok) setLeads(prev => prev.filter(l => l.id !== lead.id));
+    else toast.error((data as { error?: string })?.error || 'Ошибка');
+  }
+
+  async function deleteLead(lead: Lead) {
+    const { ok, data } = await api('DELETE', `/kviz/api/crm/leads/${lead.id}`);
+    if (ok) setLeads(prev => prev.filter(l => l.id !== lead.id));
+    else toast.error((data as { error?: string })?.error || 'Ошибка');
+  }
+
   const funnel = funnels.find(f => f.id === selFunnelId);
   const stages = (funnel?.stages ?? [])
     .filter(s => !s.is_archived)
@@ -904,8 +947,15 @@ export default function FunnelPage() {
   const boardStages     = stages.filter(s => s.kind !== 'success' && s.kind !== 'fail' || showKinds.has(s.kind));
   const hiddenTerminal  = terminalStages.filter(s => !showKinds.has(s.kind));
 
+  // Per-column filter pills (overdue / no-task)
+  const [colOverdueFilter, setColOverdueFilter] = useState<Record<string, boolean>>({});
+  const [colNoTaskFilter,  setColNoTaskFilter]  = useState<Record<string, boolean>>({});
+
   function getStageLeads(stageId: string) {
-    return leads.filter(l => l.stage_id === stageId);
+    let result = leads.filter(l => l.stage_id === stageId);
+    if (colOverdueFilter[stageId]) result = result.filter(l => l.is_overdue);
+    if (colNoTaskFilter[stageId])  result = result.filter(l => !l.next_touch_at);
+    return result;
   }
 
   const isMobile = typeof window !== 'undefined' && window.innerWidth <= 640;
@@ -1049,6 +1099,14 @@ export default function FunnelPage() {
                   leads={getStageLeads(stage.id)}
                   onCardClick={l => setOpenLead(l)}
                   onMoveClick={l => setMobileMoveLead(l)}
+                  onAdd={() => setShowCreate(true)}
+                  overdueFilter={!!colOverdueFilter[stage.id]}
+                  noTaskFilter={!!colNoTaskFilter[stage.id]}
+                  onToggleOverdue={() => setColOverdueFilter(prev => ({ ...prev, [stage.id]: !prev[stage.id] }))}
+                  onToggleNoTask={() => setColNoTaskFilter(prev => ({ ...prev, [stage.id]: !prev[stage.id] }))}
+                  onArchiveLead={archiveLead}
+                  onDeleteLead={deleteLead}
+                  isAdmin={isAdmin}
                 />
               </div>
             ))}

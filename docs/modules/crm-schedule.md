@@ -25,6 +25,12 @@
 
 ## Сделано
 
+### 24.12.2026 · task 195 · Пробные занятия и короткие имена колонок
+
+**`kviz/client/src/pages/crm/SchedulePage.tsx`**: `BookingCard` получил проп `trialColor?: string | null`; `isTrial = kind==='free' && plan_name.includes('проб')`; при `isTrial` — рамка `2px solid trialColor`. Загрузка `schedule.trial_color` и `schedule.trial_enabled` из `GET /kviz/api/crm/settings/classes` через `useCachedApi`. Колонки аппаратов: `type_code.toLowerCase() + ' ' + number` (полное название в `title`).
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`** (`ClassesSection`): секция «Пробные записи» — чекбокс `schedule.trial_enabled` + color picker `schedule.trial_color`; сохраняются вместе с остальными настройками через `PUT /kviz/api/crm/settings/classes`.
+
 ### 23.12.2026 · ТЗ 188 · Метки обслуживания — расписание
 `SchedulePage.tsx`: интерфейс `DeviceInfo` добавлены `blocked_at`, `labels[]`. Кнопка с цветными точками меток открывает `DeviceLabelsModal`; иконка замка на заблокированном аппарате; тост при попытке записи. `useLive(['service'])` → перезагрузка дня при эвалуации. Ошибка `DEVICE_BLOCKED` при подтверждении формы. В `crm.ts`: `realByType` включает `blocked_at`; labels embed в schedule/day с guard checkSql188 + triggerEvaluate.
 

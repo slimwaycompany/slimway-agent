@@ -5,6 +5,7 @@ import { showConfirm } from '../../lib/confirm';
 import { toast } from '../../lib/toast';
 import StagePopup, { type PopupStage } from './StagePopup';
 import ClientPickerModal from './ClientPickerModal';
+import { Tip } from '../../components/Tip';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -127,6 +128,7 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onUpdate
   const [taskDesc, setTaskDesc]   = useState('');
   const [taskDue, setTaskDue]     = useState('');
   const [taskTypeId, setTaskTypeId] = useState('');
+  const [taskFormOpen, setTaskFormOpen] = useState(false);
   const isAdmin = useRole() === 'admin';
   const [origin, setOrigin]       = useState('');
   const [toastMsg, setToastMsg]   = useState('');
@@ -376,7 +378,7 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onUpdate
         ref={drawerRef}
         style={{
           position: 'fixed', top: 0, right: 0,
-          width: 'min(100vw, 480px)',
+          width: 'min(96vw, 920px)',
           height: '100dvh',
           background: 'var(--surface)', zIndex: 101,
           display: 'flex', flexDirection: 'column',
@@ -497,11 +499,7 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onUpdate
                   <input style={S.inp} value={phone} onChange={e => setPhone(e.target.value)} type="tel" />
                   {lead.phone && <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 2 }}>{formatPhone(lead.phone)}</div>}
                 </Field>
-                <Field label="Email"><input style={S.inp} value={email} onChange={e => setEmail(e.target.value)} type="email" /></Field>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                  <Field label="Instagram"><input style={S.inp} value={instagram} onChange={e => setInstagram(e.target.value)} /></Field>
-                  <Field label="Telegram"><input style={S.inp} value={telegram} onChange={e => setTelegram(e.target.value)} /></Field>
-                </div>
+                <Field label="Instagram"><input style={S.inp} value={instagram} onChange={e => setInstagram(e.target.value)} /></Field>
                 <Field label="Описание">
                   <textarea style={{ ...S.inp, minHeight: 60, resize: 'vertical' }} value={description} onChange={e => setDesc(e.target.value)} />
                 </Field>
@@ -557,22 +555,31 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onUpdate
                   {tasks.map(t => (
                     <TaskItem key={t.id} task={t} onToggle={() => handleTaskToggle(t)} onDelete={() => handleTaskDelete(t.id)} />
                   ))}
-                  {/* New task form */}
-                  <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <input
-                      style={{ ...S.inp, fontSize: 12 }} placeholder="Описание задачи"
-                      value={taskDesc} onChange={e => setTaskDesc(e.target.value)}
-                      onKeyDown={e => { if (e.key === 'Enter') handleTaskCreate(); }}
-                    />
-                    <input style={{ ...S.inp, fontSize: 12 }} type="date" value={taskDue} onChange={e => setTaskDue(e.target.value)} />
-                    {taskTypes.length > 0 && (
-                      <select style={{ ...S.inp, fontSize: 12 }} value={taskTypeId} onChange={e => setTaskTypeId(e.target.value)}>
-                        <option value="">Тип задачи</option>
-                        {taskTypes.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-                      </select>
-                    )}
-                    <button onClick={handleTaskCreate} style={{ ...S.addBtn, fontSize: 12, padding: '5px 10px' }}>+ Задача</button>
-                  </div>
+                  {/* New task form — toggled by "+ задача" button */}
+                  {taskFormOpen ? (
+                    <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                      <input
+                        style={{ ...S.inp, fontSize: 12 }} placeholder="Описание задачи" autoFocus
+                        value={taskDesc} onChange={e => setTaskDesc(e.target.value)}
+                        onKeyDown={e => { if (e.key === 'Enter') { handleTaskCreate(); setTaskFormOpen(false); } if (e.key === 'Escape') setTaskFormOpen(false); }}
+                      />
+                      <input style={{ ...S.inp, fontSize: 12 }} type="date" value={taskDue} onChange={e => setTaskDue(e.target.value)} />
+                      {taskTypes.length > 0 && (
+                        <select style={{ ...S.inp, fontSize: 12 }} value={taskTypeId} onChange={e => setTaskTypeId(e.target.value)}>
+                          <option value="">Тип задачи</option>
+                          {taskTypes.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                        </select>
+                      )}
+                      <div style={{ display: 'flex', gap: 5 }}>
+                        <button onClick={() => { handleTaskCreate(); setTaskFormOpen(false); }} style={{ ...S.addBtn, fontSize: 12, padding: '5px 10px', flex: 1 }}>Создать</button>
+                        <button onClick={() => setTaskFormOpen(false)} style={{ padding: '5px 8px', background: 'none', border: '1px solid var(--border)', borderRadius: 7, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit', color: 'var(--text-2)' }}>✕</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <Tip id="lead.task-add">
+                      <button onClick={() => setTaskFormOpen(true)} style={{ ...S.addBtn, fontSize: 12, padding: '5px 10px', marginTop: 6 }}>+ задача</button>
+                    </Tip>
+                  )}
                 </div>
 
                 {/* Activity */}
@@ -610,16 +617,6 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onUpdate
               <button onClick={handleSave} disabled={saving} style={{ ...S.saveBtn, flex: 1 }}>
                 {saving ? 'Сохранение...' : 'Сохранить'}
               </button>
-              <button onClick={handleArchive} disabled={saving}
-                style={{ padding: '8px 14px', background: 'none', border: '1px solid var(--border)', borderRadius: 8, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit', color: 'var(--text-2)', fontWeight: 500 }}>
-                {lead.is_archived ? 'Восстановить' : 'В архив'}
-              </button>
-              {isAdmin && (
-                <button onClick={handleDelete}
-                  style={{ padding: '8px 14px', background: 'none', border: '1px solid var(--danger)', borderRadius: 8, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit', color: 'var(--danger)', fontWeight: 500 }}>
-                  Удалить
-                </button>
-              )}
             </div>
             <div style={{ display: 'flex', gap: 8, padding: '0 16px 10px', flexShrink: 0, flexWrap: 'wrap' }}>
               <button

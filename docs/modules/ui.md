@@ -190,6 +190,12 @@
 
 ## Сделано
 
+### 24.12.2026 · task 195 · Компонент CtxMenu и BoardShared
+
+**`kviz/client/src/components/ui/CtxMenu.tsx`** (новый) — универсальный контекстный компонент: правая кнопка на десктопе + 500 мс долгое нажатие на тач; `display:contents`-обёртка; авто-позиционирование в пределах вьюпорта; `danger`+`confirm` для опасных пунктов; не открывается при right-click в полях ввода. Используется в FunnelPage, BpBoard, BpPage.
+
+**`kviz/client/src/pages/crm/BoardShared.tsx`** (новый) — `textColorForBg` + `StageArrowHeader` (38px липкий заголовок колонки со стрелкой). Используется в FunnelPage, BpBoard, BpPage.
+
 ### 23.12.2026 · fb66e35/c8ae3ea/Commit3 · task 193 · Плавающие блоки, фоны, CheckinModal, карточка сотрудника, калькулятор
 Три новых токена: `--act #ffcb3d`, `--on-act #1d1600`, `--veil` (тёмный слой). Три фоновых варианта (`bg-lagoon/wave/dusk`) плюс `default` — CSS-градиенты без картинок; хранятся в `ui_prefs.app_bg`, выбор в «Настройки → Оформление»; переключаются `postMessage({type:'sw-app-bg'})`. `#app-bg-veil` — фиксированный слой контраста. Экран ожидания: логотип `max-width:min(880px,90vw)`, теглайн `clamp(18px,5vw,63px)`. React-iframe получает `embed` на `<html>` → тело прозрачное, фон шелла просвечивает через iframe; Лента сохраняет `background:var(--bg)` явно. MeasureLayout: убраны жёсткие `--bg` фоны. Новый компонент `PageToolbar.tsx` — заголовок+жёлтая кнопка+поиск+таблетки. CheckinModal (Part 2): диалог вокруг CheckinShiftBar с `embedded=true`; `sw-checkin-open` postMessage из ua-menu. Part 3: клик по аватару в правой панели → карточка сотрудника с кнопками «Профиль» / «Написать». Part 4: калькулятор на кнопке в рейле (floating, draggable, localStorage позиция), кнопка «Комната агента» в футере. Tips: `checkin.shift-btn`, `checkin.for-who`, `calculator`, `agent-room`, `settings.appearance.app-bg`.
 

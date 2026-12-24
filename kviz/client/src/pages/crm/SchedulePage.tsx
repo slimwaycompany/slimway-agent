@@ -199,9 +199,9 @@ function fmtDateDMY(iso: string | null): string | null {
   return `${d}.${m}.${y}`;
 }
 
-function BookingCard({ b, showTime, isWide, showPlan, onStatusChange }: {
+function BookingCard({ b, showTime, isWide, showPlan, onStatusChange, trialColor }: {
   b: BookingData; showTime?: boolean; isWide?: boolean; showPlan?: boolean;
-  onStatusChange?: () => void;
+  onStatusChange?: () => void; trialColor?: string | null;
 }) {
   // Name color by status
   const nameColor = b.status === 'attended'
@@ -281,12 +281,13 @@ function BookingCard({ b, showTime, isWide, showPlan, onStatusChange }: {
     );
   }
 
+  const isTrial = !!trialColor && b.kind === 'free' && !!(b.plan_name?.toLowerCase().includes('проб'));
   const cardEl = (
     <div className="booking-card" style={{
       '--card-bg': cardBg, '--card-sat': leftStripe ?? 'transparent',
       background: 'color-mix(in srgb, var(--card-bg) 85%, transparent)',
       backdropFilter: 'blur(6px)',
-      borderRadius: 9, border: '1px solid var(--glass-border)',
+      borderRadius: 9, border: isTrial ? `2px solid ${trialColor}` : '1px solid var(--glass-border)',
       boxShadow: 'var(--sh-1)', height: '100%', boxSizing: 'border-box' as const,
       overflow: 'hidden', cursor: 'pointer', position: 'relative',
     } as React.CSSProperties}>
@@ -1503,8 +1504,17 @@ export default function SchedulePage() {
 
   const { data: uiPrefsData } = useCachedApi<Partial<UiPrefs>>(display_name, 'ui-prefs', '/kviz/api/me/ui-prefs');
   const { data: nameColorsData } = useCachedApi<NameColors>(display_name, 'name-colors', '/kviz/api/crm/settings/name-colors');
+  const { data: schedSettingsData } = useCachedApi<Record<string,unknown>>(display_name, 'sched-settings', '/kviz/api/crm/settings/classes');
+  const [trialColor, setTrialColor] = useState<string | null>(null);
   useEffect(() => { if (uiPrefsData)     setUiPrefs(p => ({ ...p, ...uiPrefsData }));     }, [uiPrefsData]);
   useEffect(() => { if (nameColorsData)  setNameColors(nameColorsData);                    }, [nameColorsData]);
+  useEffect(() => {
+    if (schedSettingsData) {
+      const enabled = schedSettingsData['schedule.trial_enabled'];
+      const color   = schedSettingsData['schedule.trial_color'];
+      setTrialColor(enabled !== false && typeof color === 'string' && color ? color : null);
+    }
+  }, [schedSettingsData]);
 
   const userNameRef = useRef(display_name);
   userNameRef.current = display_name;
@@ -2082,7 +2092,7 @@ export default function SchedulePage() {
                                 : <><span style={{ fontWeight: 700 }}>Доп. {dev.number}</span><span style={{ fontSize: 9, fontWeight: 400, color: 'var(--text-3)' }}>сверх</span></>
                               : (isDynamic && !devBookings.length)
                                 ? <span style={{ fontWeight: 700, fontSize: 9 }} title={`${block.name} ${dev.number}`}>{dev.number}</span>
-                                : <><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }} title={`${block.name} ${dev.number}`}>{block.name} {dev.number}</span>
+                                : <><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }} title={`${block.name} ${dev.number}`}>{block.type_code.toLowerCase()} {dev.number}</span>
                                     {isRepair && !dev.blocked_at && <span style={{ fontSize: 9, fontWeight: 400 }}>Ремонт</span>}
                                     {dev.blocked_at && <Tip id="schedule.device.lock"><span style={{ fontSize: 9, fontWeight: 600, color: 'var(--error,#e53e3e)', cursor: 'pointer' }} onClick={e => { e.stopPropagation(); if (canServiceView) setDeviceLabelModal(dev.id); }}>🔒 ТО</span></Tip>}</>
                             }
@@ -2133,7 +2143,7 @@ export default function SchedulePage() {
                                       title="ЛКМ — открыть, ПКМ — меню"
                                       onClick={e => { e.stopPropagation(); setDetail(b); }}
                                     >
-                                      <BookingCard b={b} showTime={isNonSlot} isWide={isWide} showPlan={uiPrefs.show_plan !== false} onStatusChange={() => loadDay(date)} />
+                                      <BookingCard b={b} showTime={isNonSlot} isWide={isWide} showPlan={uiPrefs.show_plan !== false} onStatusChange={() => loadDay(date)} trialColor={trialColor} />
                                     </div>
                                   </ContextMenu.Trigger>
                                   <ContextMenu.Portal>

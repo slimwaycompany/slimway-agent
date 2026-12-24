@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useOpenEntity } from '../../lib/useOpenEntity';
 import { usePerm, useRole } from '../../lib/permContext';
+import { StageArrowHeader } from './BoardShared';
+import { CtxMenu } from '../../components/ui/CtxMenu';
 import { toast } from '../../lib/toast';
 import { ErrorBoundary } from '../../components/ui/ErrorBoundary';
 import { BP_PROCESSES, BP_PROCESS_MAP, type BpProcess } from './bp/BpConfig';
@@ -277,7 +279,7 @@ function RqChip({ rq, onClick, isDragging }: { rq: RefundRequest; onClick: () =>
   const amount = rq.approved_amount !== null ? rq.approved_amount : rq.calc_amount;
   return (
     <div onClick={onClick} style={{
-      background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10,
+      background: 'var(--card-glass)', border: '1px solid var(--card-edge, var(--border))', borderRadius: 'var(--r-card, 10px)',
       padding: '10px 12px', cursor: 'pointer', fontSize: 13, lineHeight: 1.4,
       boxShadow: isDragging ? 'var(--shadow-lg,0 4px 20px rgba(0,0,0,0.15))' : 'var(--shadow)',
       opacity: isDragging ? 0.8 : 1, userSelect: 'none',
@@ -297,9 +299,11 @@ function RqChip({ rq, onClick, isDragging }: { rq: RefundRequest; onClick: () =>
 function DraggableRq({ rq, canDrag, onClick }: { rq: RefundRequest; canDrag: boolean; onClick: () => void }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: rq.id, disabled: !canDrag });
   return (
-    <div ref={setNodeRef} {...attributes} {...listeners} style={{ opacity: isDragging ? 0.3 : 1 }}>
-      <RqChip rq={rq} onClick={onClick} />
-    </div>
+    <CtxMenu items={[{ label: 'Открыть', onClick }]}>
+      <div ref={setNodeRef} {...attributes} {...listeners} style={{ opacity: isDragging ? 0.3 : 1 }}>
+        <RqChip rq={rq} onClick={onClick} />
+      </div>
+    </CtxMenu>
   );
 }
 
@@ -309,16 +313,12 @@ function DroppableRqCol({ colId, label, color, rqs, canDrag, onRqClick, isOver }
   const { setNodeRef } = useDroppable({ id: colId });
   return (
     <div ref={setNodeRef} style={{
-      flex: '0 0 220px', background: isOver ? 'var(--primary-soft)' : 'var(--bar)',
-      borderRadius: 12, padding: '0 0 16px', display: 'flex', flexDirection: 'column',
+      flex: '0 0 220px', background: isOver ? 'var(--primary-soft)' : 'transparent',
+      borderRadius: 12, display: 'flex', flexDirection: 'column', overflow: 'hidden',
       border: isOver ? '2px dashed var(--primary)' : '2px solid transparent', transition: 'background .15s, border .15s',
     }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 12px 10px', position: 'sticky', top: 0, background: 'inherit', zIndex: 1 }}>
-        <div style={{ width: 10, height: 10, borderRadius: '50%', background: color, flexShrink: 0 }} />
-        <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--on-app)' }}>{label}</span>
-        <span style={{ marginLeft: 'auto', background: 'var(--border)', borderRadius: 999, padding: '1px 7px', fontSize: 12, color: 'var(--text-2)', fontWeight: 600 }}>{rqs.length}</span>
-      </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '0 10px', flex: 1, minHeight: 60 }}>
+      <StageArrowHeader name={label} color={color} count={rqs.length} />
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '8px 10px 16px', flex: 1, minHeight: 60, overflowY: 'auto', background: 'var(--bar, var(--surface-2))' }}>
         {rqs.map(rq => <DraggableRq key={rq.id} rq={rq} canDrag={canDrag} onClick={() => onRqClick(rq)} />)}
       </div>
     </div>
@@ -408,7 +408,7 @@ function RefundsKanban() {
       <div style={{ display: 'flex', alignItems: 'center', padding: '10px 16px', borderBottom: '1px solid var(--border)', gap: 10, flexShrink: 0 }}>
         <span style={{ fontWeight: 700, fontSize: 15, color: 'var(--text)', flex: 1 }}>Возвраты</span>
         {canCreate && (
-          <button onClick={() => setShowCreate(true)} style={{ padding: '7px 14px', borderRadius: 8, border: 'none', background: 'var(--primary)', color: '#fff', fontWeight: 600, cursor: 'pointer', fontSize: 13, fontFamily: 'inherit' }}>
+          <button onClick={() => setShowCreate(true)} style={{ padding: '7px 14px', borderRadius: 8, border: 'none', background: 'var(--act, #f59e0b)', color: 'var(--on-act, #1a1a2e)', fontWeight: 700, cursor: 'pointer', fontSize: 13, fontFamily: 'inherit' }}>
             + Заявка
           </button>
         )}
@@ -534,6 +534,21 @@ export default function BpPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', fontFamily: "'Manrope',system-ui,sans-serif", color: 'var(--text)' }}>
+      {/* Process type tabs */}
+      <div style={{ display: 'flex', overflowX: 'auto', gap: 6, padding: '8px 12px', flexShrink: 0, background: 'var(--surface)', borderBottom: '1px solid var(--border)', scrollbarWidth: 'none' }}>
+        {NAV_ITEMS.map(item => {
+          const isActive = active?.key === item.key;
+          return (
+            <button
+              key={item.key}
+              onClick={() => navigate(item.path)}
+              style={{ flexShrink: 0, padding: '5px 14px', borderRadius: 20, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: isActive ? 700 : 500, fontFamily: 'inherit', background: isActive ? 'var(--primary)' : 'var(--surface-2)', color: isActive ? '#fff' : 'var(--text-2)', transition: 'background .15s' }}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
       {/* Content */}
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
         {active?.key === 'refunds' && <ErrorBoundary name="bp-refunds"><RefundsKanban /></ErrorBoundary>}

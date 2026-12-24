@@ -60,6 +60,12 @@
 
 ## Сделано
 
+### 24.12.2026 · task 195 · Новый вид досок, контекстное меню
+
+**`kviz/client/src/pages/crm/bp/BpBoard.tsx`**: `CardChip` на `--card-glass`; `DroppableCol` использует `StageArrowHeader` из `BoardShared`; `DraggableCard` обёрнут в `CtxMenu` с пунктами «Открыть» и «Дальше по этапу»; функция `nextStageFor(card)` вычисляет первый доступный переход.
+
+**`kviz/client/src/pages/crm/BpPage.tsx`**: `StageArrowHeader` в `DroppableRqCol`; вкладки типов процессов; `DraggableRq` обёрнут в `CtxMenu` с «Открыть».
+
 ### 23.12.2026 · task 193 · CheckinShiftBar embedded-режим, CheckinModal
 `CheckinShiftBar` принял проп `embedded?: boolean` — при `true` убирает `background` и `borderBottom` внешнего контейнера. Создан `CheckinModal.tsx` — диалог 440px с заголовком «Отметка на смене» и `<CheckinShiftBar embedded />` внутри. Открывается через `App.tsx` при получении `sw-checkin-open` postMessage от оболочки.
 

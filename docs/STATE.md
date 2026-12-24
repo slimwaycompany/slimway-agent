@@ -15,7 +15,7 @@
 | Склад | `modules/sklad.md` | Спроектировать модуль Склад | 🟡 | 23.12.2026 | ТЗ 187.1 этап 1: stock-at через resolveBranches, многофилиальность, sklad.money; ждёт SQL-176 |
 | Агент воронки Fitbase | `modules/agent.md` | Агент и овчарка | 🟢 | 01.12.2026 | task 119: fitbase.disabled — все Fitbase-задачи уважают флаг; fitbaseSalesMirror — зеркало продаж каждые 15 мин |
 | Овчарка (окно уведомлений) | `modules/ovcharka.md` | Агент и овчарка | 🟢 | 19.11.2026 | task 72: sw.js не перехватывает navigate-запросы — FetchEvent network error исправлен |
-| Бизнес-процессы (BP) | `modules/bp.md` | CRM: касса | 🟢 | 23.12.2026 | task 190: кнопка «Изменить» по can_edit_fields, «Пересчёт купюр», BP_STAGE_EDITABLE data.comment для z_report |
+| Бизнес-процессы (BP) | `modules/bp.md` | CRM: касса | 🟢 | 24.12.2026 | task 195: StageArrowHeader, CardChip на --card-glass, CtxMenu на карточках |
 | Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 05.12.2026 | task 131: кнопки смены удалены из ManagerPage, ссылка на /crm/bp/checkin |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 23.12.2026 | task 178: recalcStudioResultForClient пишет branch_id в studio_results (после SQL-178) |
@@ -24,11 +24,11 @@
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
 | CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 22.12.2026 | task 180: apply_to_sold — применить дни/часы абонемента к уже проданным |
 | CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 23.12.2026 | task 194: SaleScreen 3 панели, жёлтая «Оплатить», заявление на возврат из карточки клиента, колонка «Заявление» в отчёте |
-| CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 22.12.2026 | task 180: checkPlanTime без обхода, основной абонемент через DB-RPC, NEED_MAIN_CONFIRM, AbortController+debounce loadDay, стрелки ← → |
-| CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 23.12.2026 | task 190: лимит 5000, is_duplicate, only_duplicates, fb_created_at в авто-лиде, защита от дублей по телефону |
+| CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 24.12.2026 | task 195: пробные занятия с рамкой, schedule.trial_color/enabled, короткие имена колонок |
+| CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 24.12.2026 | task 195: StageArrowHeader+фильтр-таблетки, LeadDrawer 920px, BoardShared, CtxMenu |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |
 | Агрегатор мессенджеров | `modules/aggregator.md` | Агрегатор мессенджеров | 🟡 | 30.11.2026 | task 118.2: отправка 404 (fix route), channel_id из чата, реалтайм SSE, инкрементальные сообщения, кнопка «Повторить»; ждёт SQL+env |
-| UX/UI (дизайн-система, оболочка, мобильная) | `modules/ui.md` | UX/UI | 🟢 | 23.12.2026 | task 193: --act/--on-act/--veil, фоны lagoon/wave/dusk, embed-iframe прозрачность, PageToolbar, CheckinModal, карточка сотрудника, калькулятор, комната агента |
+| UX/UI (дизайн-система, оболочка, мобильная) | `modules/ui.md` | UX/UI | 🟢 | 24.12.2026 | task 195: CtxMenu.tsx + BoardShared.tsx — новые общие компоненты |
 | Бизнес-процессы (возвраты) | `modules/bp.md` | CRM: касса | 🟢 | 05.12.2026 | task 131: теперь в bp.md; возвраты — отдельный раздел в BpPage через crm.ts refund-requests |
 | Контроль менеджеров | `modules/control.md` | Контроль | 🟡 | 19.12.2026 | ТЗ 174: computeAttendance единый расчёт опоздания; staffSchedule.ts → canDo вместо role; ждёт SQL-160 |
 | Telegram-бот клиентов | `modules/telegram-bot.md` | Telegram-бот клиентов | 🟡 | 17.11.2026 | task 60: InBody детальный экран — 4 блока (состав/до цели/с прошлого/со старта), навигация ‹/›, ideal_weight |
