@@ -1437,7 +1437,9 @@ export function mountTasksRoutes(app: Application): void {
       return res.status(500).json({ error: msg });
     }
 
-    const existing = (c.files as Record<string, unknown>[] | null) ?? [];
+    // Re-read files list to avoid overwriting concurrent uploads (read-modify-write race)
+    const { data: fresh } = await supabase.from('staff_cards').select('files').eq('id', req.params.id).maybeSingle();
+    const existing = ((fresh as Record<string, unknown> | null)?.files as Record<string, unknown>[] | null) ?? [];
     const fileEntry = { path, name: originalname, mime: mimetype, size: buffer.length, by: session.id, at: new Date().toISOString() };
     const newFiles = [...existing, fileEntry];
     await supabase.from('staff_cards').update({ files: newFiles }).eq('id', req.params.id);
