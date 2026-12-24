@@ -15,6 +15,15 @@ async function checkSQL165(): Promise<boolean> {
   return _sql165;
 }
 
+// Lazy check: returns true once SQL-198 (staff_boards + board_id on columns) is applied
+let _sql198: boolean | null = null;
+async function checkSQL198(): Promise<boolean> {
+  if (_sql198 !== null) return _sql198;
+  const { error } = await supabase.from('staff_boards').select('id').limit(1);
+  _sql198 = !error;
+  return _sql198;
+}
+
 function todayStr(): string {
   const d = almatyNow();
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
@@ -31,6 +40,68 @@ function participantFilter(userId: string) {
 }
 
 export function mountTasksRoutes(app: Application): void {
+  // ── Boards ───────────────────────────────────────────────────────────────────
+
+  app.get('/kviz/api/tasks/boards', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSQL198())) {
+      return res.json({ boards: [{ id: 'default', name: 'Основная', background: null, member_ids: [] }] });
+    }
+    const { data, error } = await supabase.from('staff_boards')
+      .select('id,name,background,member_ids').eq('is_archived', false).order('created_at');
+    if (error) return res.status(500).json({ error: error.message });
+    const isSupervisor = session.role === 'admin' || can(session, 'tasks.boards', 'view');
+    const boards = (data ?? []).filter((b: Record<string, unknown>) =>
+      isSupervisor || !(b.member_ids as string[])?.length || (b.member_ids as string[]).includes(session.id)
+    );
+    res.json({ boards });
+  });
+
+  app.post('/kviz/api/tasks/boards', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (session.role !== 'admin' && !can(session, 'tasks.boards', 'edit'))
+      return res.status(403).json({ error: 'forbidden' });
+    if (!(await checkSQL198())) return res.status(503).json({ error: 'SQL-198 не выполнен' });
+    const { name, background, member_ids } = req.body as Record<string, unknown>;
+    if (!name) return res.status(400).json({ error: 'name required' });
+    const { data, error } = await supabase.from('staff_boards').insert({
+      name: String(name).trim(), background: background ?? null,
+      member_ids: (member_ids as string[]) ?? [], created_by: session.id,
+    }).select('id').single();
+    if (error) return res.status(500).json({ error: error.message });
+    emitLive({ topic: 'tasks' });
+    res.json({ id: data.id });
+  });
+
+  app.patch('/kviz/api/tasks/boards/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (session.role !== 'admin' && !can(session, 'tasks.boards', 'edit'))
+      return res.status(403).json({ error: 'forbidden' });
+    if (!(await checkSQL198())) return res.status(503).json({ error: 'SQL-198 не выполнен' });
+    const patch = req.body as Record<string, unknown>;
+    const safe: Record<string, unknown> = {};
+    for (const k of ['name', 'background', 'member_ids']) if (k in patch) safe[k] = patch[k];
+    const { error } = await supabase.from('staff_boards').update(safe).eq('id', req.params.id);
+    if (error) return res.status(500).json({ error: error.message });
+    emitLive({ topic: 'tasks' });
+    res.json({ ok: true });
+  });
+
+  app.delete('/kviz/api/tasks/boards/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (session.role !== 'admin' && !can(session, 'tasks.boards', 'edit'))
+      return res.status(403).json({ error: 'forbidden' });
+    if (!(await checkSQL198())) return res.status(503).json({ error: 'SQL-198 не выполнен' });
+    const { error } = await supabase.from('staff_boards').update({ is_archived: true }).eq('id', req.params.id);
+    if (error) return res.status(500).json({ error: error.message });
+    emitLive({ topic: 'tasks' });
+    res.json({ ok: true });
+  });
+
   // ── Columns ─────────────────────────────────────────────────────────────────
 
   app.get('/kviz/api/tasks/columns', async (req, res) => {
@@ -148,9 +219,14 @@ export function mountTasksRoutes(app: Application): void {
     const q_assignee = req.query.assignee ? String(req.query.assignee) : null;
     const q_overdue = req.query.overdue === '1';
     const q_done = req.query.done === '1';
+    const q_board_id = req.query.board_id ? String(req.query.board_id) : null;
+
+    const sql198 = await checkSQL198();
+    let colsQ = supabase.from('staff_board_columns').select('id,name,color,sort,is_done,is_collapsed_default').eq('is_archived', false).order('sort');
+    if (sql198 && q_board_id && q_board_id !== 'default') colsQ = (colsQ as any).eq('board_id', q_board_id);
 
     const [colsRes, labelsRes] = await Promise.all([
-      supabase.from('staff_board_columns').select('id,name,color,sort,is_done,is_collapsed_default').eq('is_archived', false).order('sort'),
+      colsQ,
       supabase.from('staff_card_labels').select('id,name,color,sort').eq('is_archived', false).order('sort'),
     ]);
 
@@ -197,18 +273,19 @@ export function mountTasksRoutes(app: Application): void {
       .eq('branch_id', branchId).eq('is_archived', false).eq('is_done', false);
     const noTmpl = (q: any) => sql165 ? q.neq('is_template', true) : q;
 
-    const [assigned, created, watching, all] = await Promise.all([
+    const [assigned, created, watching, all, overdue] = await Promise.all([
       noTmpl(baseCountQ()).contains('assignee_ids', [session.id]),
       noTmpl(baseCountQ()).eq('created_by', session.id),
       noTmpl(baseCountQ()).contains('watcher_ids', [session.id]),
       seeAll ? noTmpl(baseCountQ()) : Promise.resolve({ count: null }),
+      noTmpl(baseCountQ()).contains('assignee_ids', [session.id]).lt('due_at', todayStr()).not('due_at', 'is', null),
     ]);
 
     res.json({
       columns: (colsRes.data ?? []).map(c => ({ ...c, title: c.name })),
       labels: (labelsRes.data ?? []).map(l => ({ ...l, title: l.name })),
       cards: grouped,
-      counts: { assigned: assigned.count ?? 0, created: created.count ?? 0, watching: watching.count ?? 0, all: all.count ?? 0 },
+      counts: { assigned: assigned.count ?? 0, created: created.count ?? 0, watching: watching.count ?? 0, all: all.count ?? 0, overdue: overdue.count ?? 0 },
     });
   });
 

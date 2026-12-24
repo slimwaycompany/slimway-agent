@@ -10,7 +10,7 @@
 | Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 23.12.2026 | task 192: оболочка — #left-panel, #section-bar, три режима навигации, SW_NAV_PREFS |
 | Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 24.12.2026 | task 197: 8 вкладок профиля, документы сотрудника (staff-docs), buildMyMonth для Эффективности, supervisor/subordinates |
 | Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 22.12.2026 | task 179: writeAuditLog, audit log columns actor/details, friendly storage errors |
-| Задачи (канбан) | `modules/tasks.md` | Спроектировать канбан и базу знаний | 🟢 | 24.12.2026 | task 196: кнопка «Перенести чек-листы» (admin) — manager_task_templates → staff_cards с repeat_rule |
+| Задачи (канбан) | `modules/tasks.md` | Спроектировать канбан и базу знаний | 🟢 | 24.12.2026 | task 198: StageArrowHeader-колонки, --card-glass карточки, нижняя панель, несколько досок (SQL-198 guard), CardWindow 2 колонки, настройки внутри канбана |
 | База знаний и обучение | `modules/kb.md` | Спроектировать канбан и базу знаний | 🟢 | 05.12.2026 | task 132: 5 вкладок, типы статей, картинки/галерея/вложения, 40+ статей (оборудование, скрипты, обучение Хармози, регламенты/СОП/бланки) |
 | Склад | `modules/sklad.md` | Спроектировать модуль Склад | 🟡 | 23.12.2026 | ТЗ 187.1 этап 1: stock-at через resolveBranches, многофилиальность, sklad.money; ждёт SQL-176 |
 | Агент воронки Fitbase | `modules/agent.md` | Агент и овчарка | 🟢 | 24.12.2026 | task 196: вкладка «Агент» удалена; watch_alerts → «Важное» с кнопкой «Принял»; ack/unack эндпоинты |

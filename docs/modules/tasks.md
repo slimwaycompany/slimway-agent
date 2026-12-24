@@ -11,6 +11,8 @@
 - **Compat:** `src/core/tasksCompat.ts` — `hasOpenTask()`, `openTasksForLead()` — проверяют оба источника (`staff_cards` + `crm_lead_tasks`).
 - **Клиент:** `kviz/client/src/pages/crm/tasks/TasksPage.tsx` — Trello-доска (@dnd-kit/core DnD).
 - **Клиент:** `kviz/client/src/pages/crm/tasks/CardWindow.tsx` — окно карточки (детали, чеклисты, комментарии, наблюдение, архивирование).
+- **Клиент:** `kviz/client/src/pages/crm/tasks/BoardsModal.tsx` — выбор/создание/удаление досок (SQL-198).
+- **Клиент:** `kviz/client/src/pages/crm/tasks/TasksBoardSettingsPanel.tsx` — настройки доски внутри канбана (право tasks.boards).
 - **Маршрут:** `/kviz/crm/tasks` → `TasksPage` в `App.tsx`.
 
 ## Таблицы
@@ -20,6 +22,7 @@
 - `staff_card_checklists` — чеклисты (card_id, title, sort).
 - `staff_card_checklist_items` — пункты чеклиста (checklist_id, title, is_done, sort double).
 - `staff_card_events` — события и комментарии (card_id, kind, body, author_id, author_name, created_at).
+- **SQL-198 (опционально):** `staff_boards` — доски (id, name, background text, member_ids uuid[], created_by, created_at); `staff_board_columns.board_id` FK → staff_boards. Без SQL работает один синтетический «Основная» board.
 
 ## Ключевые решения
 - **Мобильная версия — сразу в каждой задаче (04.11.2026).**
@@ -73,6 +76,22 @@
 ## Сделано
 <!-- новые записи сверху -->
 
+### 24.12.2026 · task 198 · Канбан 2: вид по образцу, несколько досок
+
+**`src/http/tasks.ts`**: `checkSQL198()` — ленивый probe (`staff_boards` exists), кэш на время процесса. CRUD досок: `GET /kviz/api/tasks/boards` (без SQL — синтетический «Основная»), `POST/PATCH/DELETE` с guard. `GET /kviz/api/tasks/board` принимает `?board_id=`. Счётчик `overdue` добавлен в `counts` ответа.
+
+**`kviz/client/src/pages/crm/tasks/BoardsModal.tsx`** (новый): список/поиск/создание/удаление досок; `BG_OPTIONS` (green/blue/purple/orange/red/grey); экспортирует `Board`, `bgToColor`.
+
+**`kviz/client/src/pages/crm/tasks/TasksBoardSettingsPanel.tsx`** (новый): настройки доски (колонки, метки, автоархив, миграция чек-листов) в модалке внутри канбана; право `tasks.boards`. Удалена навигационная ссылка из `SettingsPage` (код `TasksBoardSection` остался).
+
+**`kviz/client/src/pages/crm/tasks/TasksPage.tsx`**: `StageArrowHeader` вместо кастомной шапки колонок; карточки на `--card-glass`/`--card-edge`; `CtxMenu` на карточках (В архив через `apiPatch`); нижняя панель `BottomPanel` («Мои задачи | Календарь | Доска | Другая доска…»); `PageToolbar` с жёлтой «+ Задача»; `boardBg` — градиент фона по цвету текущей доски; `COL_PALETTE` для колонок без цвета в БД.
+
+**`kviz/client/src/pages/crm/tasks/CardWindow.tsx`**: два столбца (`Modal wide`); левый — круглый чекбокс (50%), крупный заголовок (20px), ряд кнопок «+ Добавить / Метки / Даты / Чек-лист / Участники», описание с collapse > 400 симв. Правый 300 px — мета + комментарии; на мобиле скрыт — мета показывается в `SidebarSummary` (класс `card-sidebar-mobile`). Комментарии отделены от событий истории.
+
+**`kviz/client/src/index.css`**: `.card-sidebar-meta { display:none }` и `.card-sidebar-mobile { display:flex }` при ≤640px.
+
+**`kviz/client/src/tips/tips.ts`**: 11 новых ключей (bottom.my/calendar/board/other_board, card.column, card.action.*, card.comment).
+
 ### 24.12.2026 · task 196 · «Перенести чек-листы» в Настройках → Задачи
 
 **`src/http/manager.ts`**: новый `POST /kviz/api/manager/migrate-checklists` (admin) — читает активные шаблоны из `manager_task_templates`, проверяет существующие `staff_cards` с `source='manager_checklist'`, добавляет новые с `is_template=true` и `repeat_rule={freq:'weekly',day_of_week:N}` / `{freq:'daily'}`. Повторный запуск не создаёт дублей; возвращает `{ok, added, already}`.
@@ -125,7 +144,6 @@
 
 ## Следующее
 - **23.12.2026 — список Сергея (50 пунктов), записано, ТЗ не собирать до «собирай».** План, причины, вопросы: `docs/plan-2026-12-23-tz.md`.
-  - ТЗ 198: п.31 канбан по скринам доски и открытой карточки, ждём скрины.
 - **19.12.2026 — список Сергея (43 пункта), записано, ТЗ не собирать до «собирай».** План и ответы: `docs/plan-2026-12-19-tz.md`.
   - п.22 Канбан 2: визуал доски и модалки задачи сильно отличаются от образца; нет создания других досок; все настройки канбана — внутри канбана (видят уполномоченные); ПКМ для модалки. Сергей пришлёт скриншоты — ТЗ после них. п.31 цикличные задачи (дейлики, виклики, месячные) — из чек-листа Менеджера, создаются только в окне задачи, без настроек в Настройках.
 - Перетаскивание порядка колонок.

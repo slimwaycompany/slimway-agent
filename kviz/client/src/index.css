@@ -1246,6 +1246,12 @@ img, video, svg, iframe { max-width: 100%; }
   .free-editor-body > *:last-child { width: 100% !important; border-left: none !important; border-top: 1px solid var(--border); }
 }
 
+/* CardWindow — two columns collapse to one on mobile */
+@media (max-width: 640px) {
+  .card-sidebar-meta { display: none !important; }
+  .card-sidebar-mobile { display: flex !important; }
+}
+
 /* ── Toast (Radix) ───────────────────────────────────── */
 .ui-toast-viewport {
   position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
