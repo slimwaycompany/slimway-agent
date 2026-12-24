@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { apiGet, apiPost, apiPatch, apiDelete } from '../../../api';
 import { toast } from '../../../lib/toast';
@@ -70,7 +70,9 @@ interface StaffMember {
 interface ColItem {
   id: string;
   name: string;
+  sort?: number;
   is_done?: boolean;
+  is_archived?: boolean;
 }
 
 interface LabelItem {
@@ -125,6 +127,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   const [addingChecklist, setAddingChecklist] = useState(false);
   const [showChecklistInput, setShowChecklistInput] = useState(false);
   const [newItemTexts, setNewItemTexts] = useState<Record<string, string>>({});
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [allColumns, setAllColumns] = useState<ColItem[]>([]);
   const [allLabels, setAllLabels] = useState<LabelItem[]>([]);
@@ -138,19 +141,27 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   const moreRef = useRef<HTMLDivElement>(null);
 
   async function load() {
-    const data = await apiGet<CardDetail>(`/api/tasks/cards/${cardId}`);
-    if (data) {
-      setCard(data);
-      setTitleVal(data.title);
-      setDescVal(data.description ?? '');
-      // load columns for move picker once we have board_id
-      if (data.board_id) {
-        apiGet<ColItem[]>(`/api/tasks/columns?board_id=${data.board_id}`)
-          .then(cols => { if (Array.isArray(cols)) setAllColumns(cols); })
-          .catch(() => {});
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const data = await apiGet<CardDetail>(`/api/tasks/cards/${cardId}`);
+      if (data) {
+        setCard(data);
+        setTitleVal(data.title);
+        setDescVal(data.description ?? '');
+        if (data.board_id) {
+          apiGet<{ columns: ColItem[] }>(`/api/tasks/columns?board_id=${data.board_id}`)
+            .then(r => { if (r?.columns) setAllColumns(r.columns.filter(c => !c.is_archived)); })
+            .catch(() => {});
+        }
+      } else {
+        setLoadError('Не удалось загрузить задачу');
       }
+    } catch (e) {
+      setLoadError((e as Error).message || 'Ошибка загрузки');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }
 
   useEffect(() => {
@@ -261,18 +272,15 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   }
 
   async function startCard() {
-    const inProgressCol = allColumns.find(c => /в\s*работ/i.test(c.name));
+    const sortedNonDone = [...allColumns].filter(c => !c.is_done).sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0));
+    const inProgressCol = sortedNonDone[1]; // second non-done column
     if (!inProgressCol || card!.column_id === inProgressCol.id) return;
-    await patch({ column_id: inProgressCol.id });
+    await patch({ column_id: inProgressCol.id, start_at: new Date().toISOString() });
   }
 
   async function finishCard() {
-    const doneCol = allColumns.find(c => c.is_done);
-    if (doneCol && card!.column_id !== doneCol.id) {
-      await patch({ column_id: doneCol.id });
-    } else {
-      await patch({ is_done: !card!.is_done });
-    }
+    // Server moves card to is_done column (or back to first) based on the PATCH
+    await patch({ is_done: !card!.is_done });
   }
 
   async function toggleAssignee(staffId: string) {
@@ -306,15 +314,26 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
     setPickerType(prev => prev === type ? null : type);
   }, []);
 
-  if (loading || !card) return (
+  const dialogShell = (children: React.ReactNode) => (
     <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
       <Dialog.Portal>
         <Dialog.Overlay style={{ position: 'fixed', inset: 0, background: 'var(--overlay)', zIndex: 999 }} />
-        <Dialog.Content style={{ position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%,-50%)', zIndex: 1000, padding: 32, background: 'var(--surface)', borderRadius: 20, boxShadow: 'var(--shadow-modal)', color: 'var(--text-2)' }}>
-          Загрузка…
+        <Dialog.Content style={{ position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%,-50%)', zIndex: 1000, padding: 32, background: 'var(--surface)', borderRadius: 20, boxShadow: 'var(--shadow-modal)', color: 'var(--text-2)', textAlign: 'center', minWidth: 260 }}>
+          {children}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+
+  if (loading) return dialogShell('Загрузка…');
+  if (loadError || !card) return dialogShell(
+    <>
+      <div style={{ color: 'var(--danger,#ef4444)', marginBottom: 12 }}>{loadError || 'Задача не найдена'}</div>
+      <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
+        <button className="btn-primary" onClick={load}>Повторить</button>
+        <button className="btn-ghost" onClick={onClose}>Закрыть</button>
+      </div>
+    </>
   );
 
   const doneChk = card.checklists.flatMap(c => c.items).filter(i => i.done).length;
@@ -326,11 +345,12 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
     ? (card.description ?? '').slice(0, DESC_COLLAPSE_LEN) + '…'
     : (card.description ?? '');
 
-  const inProgressCol = allColumns.find(c => /в\s*работ/i.test(c.name));
-  const doneCol = allColumns.find(c => c.is_done);
-  const isAlreadyInProgress = inProgressCol && card.column_id === inProgressCol.id;
-  const isAlreadyDone = card.is_done || (doneCol && card.column_id === doneCol.id);
-  const showStart = !!inProgressCol && !isAlreadyInProgress && !isAlreadyDone && canStatus;
+  const sortedNonDoneCols = [...allColumns].filter(c => !c.is_done).sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0));
+  const firstCol = sortedNonDoneCols[0];
+  const inProgressCol = sortedNonDoneCols[1];
+  const isAlreadyDone = card.is_done;
+  // Show "Начать" only when in first column and there is a second column to move to
+  const showStart = !!inProgressCol && card.column_id === firstCol?.id && !isAlreadyDone && canStatus;
 
   const staffName = (s: StaffMember) => s.display_name ?? s.login;
 

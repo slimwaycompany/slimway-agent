@@ -345,6 +345,103 @@ function BoardColumn(p: BoardColumnProps) {
   );
 }
 
+interface MyCard {
+  id: string; title: string; due_at: string | null; is_done: boolean;
+  priority: string; assignee_ids: string[]; created_by: string; created_by_name?: string | null;
+  board_name?: string | null; label_ids?: string[];
+}
+const GROUP_LABELS: Record<string, string> = {
+  overdue: 'Просрочено', today: 'Сегодня', tomorrow: 'Завтра',
+  week: 'На этой неделе', later: 'Позже', no_due: 'Без срока', done: 'Готовые за 7 дней',
+};
+const GROUP_ORDER = ['overdue', 'today', 'tomorrow', 'week', 'later', 'no_due', 'done'];
+
+function MyTasksPanel({ staffMap, onCardClick }: { staffMap: Record<string, string>; onCardClick: (id: string) => void }) {
+  const [role, setRole] = useState<'assignee' | 'creator' | 'watcher'>('assignee');
+  const [groups, setGroups] = useState<Record<string, MyCard[]> | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [doneOpen, setDoneOpen] = useState(false);
+
+  useEffect(() => {
+    setGroups(null); setErr(null);
+    apiGet<{ groups: Record<string, MyCard[]> }>(`/api/tasks/my?role=${role}`)
+      .then(r => setGroups(r?.groups ?? {}))
+      .catch(e => setErr((e as Error).message || 'Ошибка'));
+  }, [role]);
+
+  const ROLE_LABELS: Record<string, string> = { assignee: 'Мне', creator: 'Поставил я', watcher: 'Наблюдаю' };
+
+  return (
+    <div style={{ flex: 1, overflowY: 'auto', padding: '8px 16px 60px' }}>
+      {/* Role switcher */}
+      <div style={{ display: 'flex', gap: 4, marginBottom: 12, flexWrap: 'wrap' }}>
+        {(['assignee', 'creator', 'watcher'] as const).map(r => (
+          <button key={r} onClick={() => setRole(r)}
+            style={{ padding: '5px 14px', borderRadius: 20, border: '1.5px solid', fontFamily: 'inherit', fontSize: 13, fontWeight: role === r ? 700 : 500, cursor: 'pointer', transition: 'all .15s',
+              borderColor: role === r ? 'var(--primary)' : 'var(--border)',
+              background: role === r ? 'var(--primary)' : 'transparent',
+              color: role === r ? '#fff' : 'var(--text-2)' }}>
+            {ROLE_LABELS[r]}
+          </button>
+        ))}
+      </div>
+
+      {!groups && !err && <div style={{ color: 'var(--text-3)', textAlign: 'center', paddingTop: 32 }}>Загрузка…</div>}
+      {err && <div style={{ color: 'var(--danger,#ef4444)', textAlign: 'center', paddingTop: 32 }}>{err}</div>}
+
+      {groups && GROUP_ORDER.filter(k => k !== 'done').map(key => {
+        const items = groups[key];
+        if (!items?.length) return null;
+        return (
+          <div key={key} style={{ marginBottom: 20 }}>
+            <div style={{ fontWeight: 700, fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.5, color: key === 'overdue' ? 'var(--danger,#ef4444)' : 'var(--text-3)', marginBottom: 6 }}>
+              {GROUP_LABELS[key]} · {items.length}
+            </div>
+            {items.map(c => <MyTaskRow key={c.id} card={c} staffMap={staffMap} onClick={() => onCardClick(c.id)} />)}
+          </div>
+        );
+      })}
+
+      {groups?.done?.length ? (
+        <div style={{ marginTop: 8 }}>
+          <button onClick={() => setDoneOpen(v => !v)}
+            style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, fontWeight: 700, color: 'var(--text-3)', padding: '4px 0', textTransform: 'uppercase', letterSpacing: 0.5 }}>
+            <span style={{ transform: doneOpen ? 'rotate(90deg)' : '', display: 'inline-block', transition: 'transform .15s', fontSize: 10 }}>▶</span>
+            Готовые за 7 дней · {groups.done.length}
+          </button>
+          {doneOpen && groups.done.map(c => <MyTaskRow key={c.id} card={c} staffMap={staffMap} onClick={() => onCardClick(c.id)} />)}
+        </div>
+      ) : null}
+
+      {groups && !Object.keys(groups).length && (
+        <div style={{ color: 'var(--text-3)', textAlign: 'center', paddingTop: 32, fontSize: 14 }}>Нет задач</div>
+      )}
+    </div>
+  );
+}
+
+function MyTaskRow({ card, staffMap, onClick }: { card: MyCard; staffMap: Record<string, string>; onClick: () => void }) {
+  const creatorName = card.created_by_name ?? staffMap[card.created_by] ?? '';
+  const dueDate = card.due_at ? new Date(card.due_at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : null;
+  const isOverdue = card.due_at && !card.is_done && new Date(card.due_at).getTime() < Date.now();
+  return (
+    <div onClick={onClick} style={{ display: 'flex', alignItems: 'flex-start', gap: 10, padding: '8px 10px', borderRadius: 10, cursor: 'pointer', border: '1px solid var(--line)', background: 'var(--surface)', marginBottom: 4, opacity: card.is_done ? 0.6 : 1 }}
+      onMouseEnter={e => (e.currentTarget.style.borderColor = 'var(--primary)')}
+      onMouseLeave={e => (e.currentTarget.style.borderColor = 'var(--line)')}>
+      <div style={{ width: 18, height: 18, borderRadius: '50%', border: `2px solid ${card.is_done ? 'var(--primary)' : 'var(--border)'}`, background: card.is_done ? 'var(--primary)' : 'transparent', flexShrink: 0, marginTop: 1 }} />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text)', textDecoration: card.is_done ? 'line-through' : 'none', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{card.title}</div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: 11, color: 'var(--text-3)', marginTop: 2 }}>
+          {card.board_name && <span style={{ color: 'var(--primary)' }}>{card.board_name}</span>}
+          {dueDate && <span style={{ color: isOverdue ? 'var(--danger,#ef4444)' : 'var(--text-3)' }}>{dueDate}</span>}
+          {card.priority === 'high' && <span style={{ color: 'var(--danger,#ef4444)', fontWeight: 700 }}>Важная</span>}
+          {creatorName && <span>от {creatorName}</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function TasksPage() {
   const canView      = useCan('tasks.cards', 'view');
   const canCreate    = useCan('tasks.cards', 'create');
@@ -654,7 +751,9 @@ export default function TasksPage() {
 
         {/* Main content area — padding-bottom reserves space for the fixed BottomPanel capsule */}
         <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', paddingBottom: 56 }}>
-          {bottomView === 'calendar' && canCalendar ? (
+          {bottomView === 'my' ? (
+            <MyTasksPanel staffMap={staffMap} onCardClick={id => setOpenCard({ id } as Card)} />
+          ) : bottomView === 'calendar' && canCalendar ? (
             <div style={{ padding: '12px 16px', flex: 1, overflowY: 'auto' }}>
               <TaskCalendar mode={effectiveMode} onCardClick={id => setOpenCard({ id } as Card)} onClose={() => setBottomView('board')} />
             </div>
