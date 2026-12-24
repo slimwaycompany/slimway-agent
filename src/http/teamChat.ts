@@ -83,8 +83,9 @@ export function mountTeamChatRoutes(app: Application): void {
     const session = await getSessionWithPerms(req);
     if (!session) return res.status(401).json({ error: 'auth' });
     if (!(await checkSql199())) return res.json({ users: [] });
-    const { data } = await supabase.from('app_users')
-      .select('id, display_name').eq('is_active', true).is('fired_at', null).order('display_name');
+    const { data, error: usersErr } = await supabase.from('app_users')
+      .select('id, display_name').eq('is_active', true).order('display_name');
+    if (usersErr) return res.status(500).json({ error: 'Ошибка загрузки сотрудников' });
     res.json({ users: data ?? [] });
   });
 
@@ -113,8 +114,9 @@ export function mountTeamChatRoutes(app: Application): void {
     // Get all members for name resolution (dm chats need partner name)
     const { data: allMembers } = await supabase.from('team_chat_members')
       .select('chat_id, user_id').in('chat_id', chatIds);
-    const { data: users } = await supabase.from('app_users')
-      .select('id, display_name').eq('is_fired', false);
+    const { data: users, error: usersErr } = await supabase.from('app_users')
+      .select('id, display_name');
+    if (usersErr) return res.status(500).json({ error: 'Ошибка загрузки пользователей' });
 
     const userMap = new Map<string, string>();
     for (const u of (users ?? []) as { id: string; display_name: string }[]) {
@@ -249,7 +251,7 @@ export function mountTeamChatRoutes(app: Application): void {
     const { data: chat, error } = await supabase.from('team_chats')
       .insert({ kind, name: name || null, created_by: session.id })
       .select().single();
-    if (error || !chat) return res.status(500).json({ error: error?.message ?? 'Ошибка' });
+    if (error || !chat) return res.status(500).json({ error: 'Не удалось создать чат' });
 
     // Add creator as owner + other members
     const chatId = (chat as Row).id as string;
@@ -260,11 +262,11 @@ export function mountTeamChatRoutes(app: Application): void {
     for (const uid of otherIds) {
       memberRows.push({ chat_id: chatId, user_id: uid, role: 'member' });
     }
-    await supabase.from('team_chat_members').insert(memberRows);
-
-    const users = await Promise.resolve(
-      supabase.from('app_users').select('id,display_name').in('id', memberRows.map(m => m.user_id))
-    );
+    const { error: membErr } = await supabase.from('team_chat_members').insert(memberRows);
+    if (membErr) {
+      await supabase.from('team_chats').delete().eq('id', chatId);
+      return res.status(500).json({ error: 'Не удалось добавить участников, чат не создан' });
+    }
     emitLive({ topic: 'team-chat', action: 'chat.new', users: memberRows.map(m => m.user_id) });
     res.json({ chat });
   });
@@ -278,11 +280,13 @@ export function mountTeamChatRoutes(app: Application): void {
     if (!(await isMember(req.params.id, session.id))) {
       return res.status(403).json({ error: 'Нет доступа' });
     }
-    const { data: chat } = await supabase.from('team_chats')
+    const { data: chat, error: chatErr } = await supabase.from('team_chats')
       .select('*').eq('id', req.params.id).single();
-    const { data: members } = await supabase.from('team_chat_members')
+    if (chatErr || !chat) return res.status(404).json({ error: 'Чат не найден' });
+    const { data: members, error: membersErr } = await supabase.from('team_chat_members')
       .select('user_id, role, joined_at, is_pinned')
       .eq('chat_id', req.params.id);
+    if (membersErr) return res.status(500).json({ error: 'Ошибка загрузки участников' });
     const memberIds = (members ?? []).map((m: Row) => m.user_id as string);
     const { data: users } = await supabase.from('app_users')
       .select('id, display_name').in('id', memberIds);
@@ -332,7 +336,7 @@ export function mountTeamChatRoutes(app: Application): void {
 
     const rows = user_ids.map(uid => ({ chat_id: chatId, user_id: uid, role: 'member' }));
     const { error } = await supabase.from('team_chat_members').upsert(rows, { onConflict: 'chat_id,user_id', ignoreDuplicates: true });
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return res.status(500).json({ error: 'Не удалось добавить участников' });
 
     // System message: кто добавлен
     const { data: addedUsers } = await supabase.from('app_users')
