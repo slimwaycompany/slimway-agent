@@ -5,13 +5,23 @@ import { toast } from '../../../lib/toast';
 import { showConfirm } from '../../../lib/confirm';
 import { Icon } from '../../../components/ui/Icon';
 import { Tip } from '../../../components/Tip';
+import { DocLinkText, copyDocLink } from '../../../components/DocLinkChip';
 import type { LucideIcon } from 'lucide-react';
 import {
   Check, X, Send, Eye, EyeOff, Archive, Copy, Activity,
   MessageSquare, PlusCircle, Move, UserPlus, Calendar,
   Edit2, CheckSquare, CheckCircle, Paperclip, Tag,
-  AlignLeft, ChevronDown, ChevronRight,
+  AlignLeft, ChevronDown, ChevronRight, Trash2, Link2,
 } from 'lucide-react';
+
+interface CardFile {
+  path: string;
+  name: string;
+  mime: string;
+  size: number;
+  by: string;
+  at: string;
+}
 
 interface CardDetail {
   id: string;
@@ -31,7 +41,9 @@ interface CardDetail {
   lead_name: string | null;
   created_by: string;
   created_by_name?: string;
+  created_at?: string;
   source: string;
+  files?: CardFile[];
   assignees: { id: string; name: string }[];
   labels: { id: string; title: string; color: string }[];
   checklists: Checklist[];
@@ -128,6 +140,8 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   const [showChecklistInput, setShowChecklistInput] = useState(false);
   const [newItemTexts, setNewItemTexts] = useState<Record<string, string>>({});
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [allColumns, setAllColumns] = useState<ColItem[]>([]);
   const [allLabels, setAllLabels] = useState<LabelItem[]>([]);
@@ -139,6 +153,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   const commentRef = useRef<HTMLTextAreaElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   async function load() {
     setLoading(true);
@@ -302,6 +317,41 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
     const ids = card.labels.map(l => l.id);
     const next = ids.includes(labelId) ? ids.filter(id => id !== labelId) : [...ids, labelId];
     await patch({ label_ids: next });
+  }
+
+  async function uploadFile(file: File) {
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch(`/kviz/api/tasks/cards/${cardId}/files`, { method: 'POST', body: fd, credentials: 'include' });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({})) as { error?: string };
+        toast.error(err.error ?? 'Ошибка загрузки');
+      } else {
+        await load();
+      }
+    } catch { toast.error('Ошибка загрузки'); }
+    finally { setUploading(false); }
+  }
+
+  async function downloadFile(filePath: string, name: string) {
+    const fname = filePath.split('/').pop()!;
+    const res = await apiGet<{ url: string }>(`/api/tasks/cards/${cardId}/files/${fname}`);
+    if (res?.url) {
+      const a = document.createElement('a');
+      a.href = res.url;
+      a.download = name;
+      a.click();
+    }
+  }
+
+  async function deleteFile(filePath: string, name: string) {
+    const ok = await showConfirm(`Удалить файл «${name}»?`);
+    if (!ok) return;
+    const fname = filePath.split('/').pop()!;
+    const res = await apiDelete<{ ok: boolean }>(`/api/tasks/cards/${cardId}/files/${fname}`);
+    if (res?.ok) load(); else toast.error('Не удалось удалить');
   }
 
   async function moveToColumn(colId: string) {
@@ -506,6 +556,50 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
                 </section>
               ))}
 
+              {/* Вложения */}
+              <Tip id="tasks.card.files">
+                <section
+                  onDragOver={e => { e.preventDefault(); setDragOver(true); }}
+                  onDragLeave={() => setDragOver(false)}
+                  onDrop={e => { e.preventDefault(); setDragOver(false); const f = e.dataTransfer.files[0]; if (f && canEdit) uploadFile(f); }}
+                  style={{ border: `2px dashed ${dragOver ? 'var(--primary)' : 'transparent'}`, borderRadius: 10, transition: 'border-color .15s', padding: dragOver ? 6 : 0 }}
+                >
+                  <SectionHead icon={Paperclip} label={`Вложения${(card.files?.length ?? 0) > 0 ? ` (${card.files!.length})` : ''}`} extra={
+                    canEdit ? (
+                      <button onClick={() => fileInputRef.current?.click()} disabled={uploading}
+                        style={{ background: 'none', border: 'none', cursor: uploading ? 'default' : 'pointer', color: 'var(--primary)', fontSize: 12, padding: '2px 6px', borderRadius: 5, fontFamily: 'inherit', display: 'flex', alignItems: 'center', gap: 4, opacity: uploading ? 0.6 : 1 }}>
+                        {uploading ? 'Загрузка…' : '+ Прикрепить'}
+                      </button>
+                    ) : undefined
+                  } />
+                  <input ref={fileInputRef} type="file" style={{ display: 'none' }} onChange={e => { const f = e.target.files?.[0]; if (f) uploadFile(f); e.target.value = ''; }} />
+                  {(card.files ?? []).length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                      {(card.files ?? []).map(f => (
+                        <div key={f.path} style={{ display: 'flex', alignItems: 'center', gap: 7, padding: '4px 6px', borderRadius: 7, background: 'var(--bg)' }}>
+                          <Icon icon={Paperclip} size={12} style={{ color: 'var(--text-3)', flexShrink: 0 }} />
+                          <button onClick={() => downloadFile(f.path, f.name)}
+                            style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', fontSize: 12, color: 'var(--primary)', fontFamily: 'inherit', padding: 0, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {f.name}
+                          </button>
+                          <span style={{ fontSize: 11, color: 'var(--text-3)', flexShrink: 0 }}>{formatBytes(f.size)}</span>
+                          {canEdit && (
+                            <button onClick={() => deleteFile(f.path, f.name)}
+                              style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)', padding: 2, display: 'flex', borderRadius: 4 }}>
+                              <Icon icon={Trash2} size={12} />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 12, color: 'var(--text-3)', padding: '2px 2px' }}>
+                      {canEdit ? 'Перетащите или нажмите «+ Прикрепить»' : 'Нет вложений'}
+                    </div>
+                  )}
+                </section>
+              </Tip>
+
               {/* Action buttons: Начать / Завершить / Ещё */}
               {(canStatus || canEdit) && (
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' as const, paddingTop: 4 }}>
@@ -538,6 +632,9 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
                         <div style={{ ...pickerPanel, left: 0, minWidth: 200 }}>
                           <button onClick={() => { setMoreOpen(false); togglePicker('move'); }} style={pickerItemStyle}>
                             <Icon icon={Move} size={13} style={{ marginRight: 6 }} /> Переместить…
+                          </button>
+                          <button onClick={() => { setMoreOpen(false); void copyDocLink('task', cardId).then(() => toast.success('Ссылка скопирована')); }} style={pickerItemStyle}>
+                            <Icon icon={Link2} size={13} style={{ marginRight: 6 }} /> Копировать ссылку
                           </button>
                           <button onClick={() => { setMoreOpen(false); void toggleWatch(); }} style={{ ...pickerItemStyle, color: card.watching ? 'var(--primary)' : 'var(--text)' }}>
                             <Icon icon={card.watching ? EyeOff : Eye} size={13} style={{ marginRight: 6 }} />
@@ -601,7 +698,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
                           <b style={{ color: 'var(--text-2)' }}>{ev.user_name}</b>
                           <span>{formatDate(ev.created_at)}</span>
                         </div>
-                        <div style={{ fontSize: 12, color: 'var(--text)', whiteSpace: 'pre-wrap' }}>{ev.text}</div>
+                        <div style={{ fontSize: 12, color: 'var(--text)', whiteSpace: 'pre-wrap' }}><DocLinkText text={ev.text ?? ''} /></div>
                         <button onClick={() => deleteComment(ev.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)', fontSize: 11, padding: 0, fontFamily: 'inherit', marginTop: 4 }}>удалить</button>
                       </div>
                     </div>
@@ -794,6 +891,12 @@ function SectionHead({ icon, label, extra }: { icon: LucideIcon; label: string; 
       {extra && <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--text-3)' }}>{extra}</span>}
     </div>
   );
+}
+
+function formatBytes(n: number) {
+  if (n < 1024) return n + ' Б';
+  if (n < 1048576) return Math.round(n / 1024) + ' КБ';
+  return (n / 1048576).toFixed(1) + ' МБ';
 }
 
 const pickerPanel: React.CSSProperties = {

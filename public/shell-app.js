@@ -469,7 +469,7 @@
   var _swOpenQueues = {}; // tabName → [{kind,id}] — pending while frame not ready
   var _swPending    = {}; // tabName → {kind,id}   — sent but not yet sw-opened
   var _swNavQueue   = {}; // tabName → pending sw-nav/sw-navigate message
-  var KIND_TAB = { client: 'clients', lead: 'funnel', sale: 'cashier', task: 'tasks', bp: 'bp', booking: 'schedule', employee: 'settings', fin_doc: 'cashier', sklad_doc: 'sklad', refund: 'cashier' };
+  var KIND_TAB = { client: 'clients', lead: 'funnel', sale: 'cashier', task: 'tasks', bp: 'bp', booking: 'schedule', employee: 'settings', fin_doc: 'cashier', sklad_doc: 'sklad', refund: 'cashier', rko: 'cashier', pko: 'cashier', measure: 'measure' };
 
   function openEntity(kind, id) {
     var tabName = KIND_TAB[kind] || kind;
@@ -493,6 +493,20 @@
     }
   }
   window.openEntity = openEntity;
+
+  // ── URL ?open=kind:id on initial load ──────────────────────────────────────
+  (function () {
+    var sp = new URLSearchParams(location.search);
+    var openParam = sp.get('open');
+    if (!openParam) return;
+    var parts = openParam.split(':');
+    var okind = parts[0]; var oid = parts[1];
+    if (!okind || !oid || !/^[0-9a-f-]{36}$/.test(oid)) return;
+    // defer so the shell is fully initialised
+    setTimeout(function () { openEntity(okind, oid); }, 600);
+    // clean up URL without reload
+    try { history.replaceState({}, '', location.pathname); } catch (e) {}
+  })();
 
   // ── postMessage from iframes ────────────────────────────────────────────────
   window.addEventListener('message', function (e) {
@@ -690,10 +704,6 @@
       var tabName = String(d.tab || '');
       if (!canTab(tabName)) { showToast('Нет доступа к разделу'); return; }
       showTab(tabName);
-      return;
-    }
-    if (d.type === 'open-entity') {
-      if (d.kind && d.id) openEntity(String(d.kind), String(d.id));
       return;
     }
     if (d.type === 'logout') {
