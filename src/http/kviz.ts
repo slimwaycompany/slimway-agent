@@ -40,6 +40,7 @@ import { getBranchControl } from '../core/branchControl';
 import { checkSql167Available, invalidateUserCache } from './auth';
 import { studioToday } from '../core/studioToday';
 import { dbAls } from '../core/dbContext';
+import { countMyActiveTasks } from '../core/tasks';
 
 const CLIENT_DIST = path.resolve(process.cwd(), 'kviz', 'client', 'dist');
 
@@ -282,9 +283,7 @@ function buildRouter(): Router {
         ? supabase.from('crm_refund_requests').select('id', { count: 'exact', head: true }).eq('branch_id', branchId).eq('status', 'new')
         : Promise.resolve({ count: 0 }),
       hasTasks
-        ? supabase.from('staff_cards').select('id', { count: 'exact', head: true })
-            .eq('branch_id', branchId).eq('is_archived', false).eq('is_done', false).neq('is_template', true)
-            .contains('assignee_ids', [session.id]).or(`due_at.lte.${today},due_at.is.null`)
+        ? countMyActiveTasks(session.id, branchId).then(n => ({ count: n }))
         : Promise.resolve({ count: 0 }),
       supabase.from('app_notifications').select('id', { count: 'exact', head: true }).eq('user_id', session.id).is('read_at', null),
     ]);

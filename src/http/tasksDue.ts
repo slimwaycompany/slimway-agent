@@ -2,7 +2,7 @@ import { supabase } from '../db/supabase';
 import { notify } from '../lib/notify';
 import { emitLive } from '../core/liveBus';
 
-interface RepeatRule {
+export interface RepeatRule {
   kind: 'daily' | 'weekly' | 'weekdays' | 'monthly' | 'every_n_days';
   days?: number[];       // 0=Sun..6=Sat for weekly
   day_of_month?: number; // for monthly
@@ -11,6 +11,9 @@ interface RepeatRule {
   // legacy format support
   freq?: string;
 }
+
+function utc5Day(d: Date): number { return new Date(d.getTime() + 5 * 3600_000).getUTCDay(); }
+function utc5Date(d: Date): number { return new Date(d.getTime() + 5 * 3600_000).getUTCDate(); }
 
 function normalizeRule(raw: RepeatRule): RepeatRule {
   // convert old {freq:'daily'|'weekly'|...} to new {kind:...}
@@ -25,7 +28,7 @@ function normalizeRule(raw: RepeatRule): RepeatRule {
   return raw;
 }
 
-function nextRunAt(rule: RepeatRule, fromDate: Date): Date | null {
+export function nextRunAt(rule: RepeatRule, fromDate: Date): Date | null {
   const r = normalizeRule(rule);
   if (!r.kind) return null;
   const d = new Date(fromDate);
@@ -44,7 +47,7 @@ function nextRunAt(rule: RepeatRule, fromDate: Date): Date | null {
       candidate = new Date(d);
       candidate.setUTCDate(candidate.getUTCDate() + 1);
       for (let i = 0; i < 8; i++) {
-        if (targetDays.includes(candidate.getUTCDay())) break;
+        if (targetDays.includes(utc5Day(candidate))) break;
         candidate.setUTCDate(candidate.getUTCDate() + 1);
       }
       break;
@@ -52,10 +55,10 @@ function nextRunAt(rule: RepeatRule, fromDate: Date): Date | null {
     case 'weekdays':
       candidate = new Date(d);
       candidate.setUTCDate(candidate.getUTCDate() + 1);
-      while ([0, 6].includes(candidate.getUTCDay())) candidate.setUTCDate(candidate.getUTCDate() + 1);
+      while ([0, 6].includes(utc5Day(candidate))) candidate.setUTCDate(candidate.getUTCDate() + 1);
       break;
     case 'monthly': {
-      const dom = r.day_of_month ?? d.getUTCDate();
+      const dom = r.day_of_month ?? utc5Date(d);
       candidate = new Date(d);
       candidate.setUTCMonth(candidate.getUTCMonth() + 1);
       candidate.setUTCDate(Math.min(dom, new Date(candidate.getUTCFullYear(), candidate.getUTCMonth() + 1, 0).getUTCDate()));
@@ -153,16 +156,17 @@ export async function runTasksDue(): Promise<{ reminded: number; overdue: number
   }
 
   // ── 3. Repeat card creation ───────────────────────────────────────────────────
-  // page through to avoid 1000-row limit
-  let repeatOffset = 0;
-  while (true) {
+  // Always read from offset 0: successfully processed cards get next_run_at pushed
+  // forward and drop out of the query. Cap at 20 iterations to prevent an infinite
+  // loop if copy consistently fails (failed cards stay in the queue for next cron run).
+  for (let _iter = 0; _iter < 20; _iter++) {
     const { data: repeatCards } = await supabase.from('staff_cards')
       .select('id,column_id,title,description,assignee_ids,watcher_ids,label_ids,priority,repeat_rule,created_by,branch_id,due_at,created_at')
       .eq('is_archived', false)
       .neq('is_template', true)
       .not('repeat_rule', 'is', null)
       .lte('next_run_at', nowIso)
-      .range(repeatOffset, repeatOffset + 99);
+      .range(0, 99);
 
     if (!repeatCards?.length) break;
 
@@ -175,7 +179,7 @@ export async function runTasksDue(): Promise<{ reminded: number; overdue: number
       const branchId = (c.branch_id as string | null) ?? null;
 
       // Find first column of card's board (via column_id → board_id; staff_cards has no board_id)
-      let colQ = supabase.from('staff_board_columns').select('id').eq('is_archived', false).order('sort').limit(1);
+      let colQ = supabase.from('staff_board_columns').select('id').eq('is_archived', false).eq('is_done', false).order('sort').limit(1);
       if (c.column_id) {
         const { data: col, error: colErr } = await supabase.from('staff_board_columns')
           .select('board_id').eq('id', c.column_id as string).maybeSingle();
@@ -245,17 +249,16 @@ export async function runTasksDue(): Promise<{ reminded: number; overdue: number
         if (toNotify.length) {
           await notify(toNotify, { kind: 'task_assigned', title: 'Вам назначена задача', body: c.title as string, link: `#tasks/${newCard.id}` });
         }
-      }
 
-      // Update next_run_at on the original card regardless of copy success
-      const next = nextRunAt(rule, now);
-      await supabase.from('staff_cards').update({ next_run_at: next ? next.toISOString() : null }).eq('id', c.id as string);
-      repeated++;
+        // Advance next_run_at only after successful copy so the repeat isn't lost on error
+        const next = nextRunAt(rule, now);
+        await supabase.from('staff_cards').update({ next_run_at: next ? next.toISOString() : null }).eq('id', c.id as string);
+        repeated++;
+      }
     }
 
     if (repeatCards.length < 100) break;
-    repeatOffset += 100;
-  }
+  } // end repeat loop
 
   // ── 4. Auto-archive done cards ────────────────────────────────────────────────
   const { data: flagRow } = await supabase.from('app_system_flags')

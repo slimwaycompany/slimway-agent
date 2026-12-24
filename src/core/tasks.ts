@@ -30,13 +30,13 @@ export async function createCard(opts: CreateCardOpts): Promise<string> {
   if (!column_id) {
     if (opts.board_id) {
       const { data: col } = await supabase.from('staff_board_columns')
-        .select('id').eq('board_id', opts.board_id).eq('is_archived', false)
+        .select('id').eq('board_id', opts.board_id).eq('is_archived', false).eq('is_done', false)
         .order('sort').limit(1).maybeSingle();
       column_id = col?.id;
     } else {
       const { data: mainBoard } = await supabase.from('staff_boards')
         .select('id').eq('is_default', true).eq('is_archived', false).limit(1).maybeSingle();
-      let colQ = supabase.from('staff_board_columns').select('id').eq('is_archived', false).order('sort').limit(1);
+      let colQ = supabase.from('staff_board_columns').select('id').eq('is_archived', false).eq('is_done', false).order('sort').limit(1);
       if (mainBoard?.id) colQ = (colQ as any).eq('board_id', mainBoard.id);
       const { data: col } = await colQ.maybeSingle();
       column_id = col?.id;
@@ -48,8 +48,8 @@ export async function createCard(opts: CreateCardOpts): Promise<string> {
     .eq('column_id', column_id).order('sort', { ascending: false }).limit(1).maybeSingle();
   const sort = ((maxRow?.sort as number | null) ?? 0) + 65536;
 
-  // If no assignees supplied and there is a real creator (not system), auto-assign to creator
-  const assignee_ids: string[] = opts.assignee_ids !== undefined
+  // If no assignees supplied (or empty array) and there is a real creator, auto-assign to creator
+  const assignee_ids: string[] = (opts.assignee_ids && opts.assignee_ids.length > 0)
     ? opts.assignee_ids
     : (opts.created_by ? [opts.created_by] : []);
 
@@ -127,7 +127,8 @@ export async function moveCard(
     patch.done_by = null;
   }
 
-  await supabase.from('staff_cards').update(patch).eq('id', cardId);
+  const { error: updErr } = await supabase.from('staff_cards').update(patch).eq('id', cardId);
+  if (updErr) throw new Error(updErr.message);
 
   if (prevColumnId !== targetColumnId) {
     await supabase.from('staff_card_events').insert({
@@ -136,6 +137,18 @@ export async function moveCard(
       text: null, data: { from_column: prevColumnId, to_column: targetCol.name ?? targetColumnId },
     });
   }
+}
+
+/** Count all incomplete tasks where userId is an assignee, by active branch. */
+export async function countMyActiveTasks(userId: string, branchId: string): Promise<number> {
+  const { count } = await supabase.from('staff_cards')
+    .select('id', { count: 'exact', head: true })
+    .eq('branch_id', branchId)
+    .eq('is_archived', false)
+    .eq('is_done', false)
+    .neq('is_template', true)
+    .contains('assignee_ids', [userId]);
+  return count ?? 0;
 }
 
 export async function createTaskForBooking(args: {

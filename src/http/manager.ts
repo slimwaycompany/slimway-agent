@@ -6,6 +6,7 @@ import { computePayroll } from './payroll';
 import { TRIAL_SERVICE_NAMES, VISIT_CANCELLED_STATUSES, isTrialServiceName } from '../config';
 import { getReportSource } from '../lib/reportData';
 import { FIRST_BRANCH_ID, getActiveBranchId } from '../core/branch';
+import { createCard } from '../core/tasks';
 
 const YEK_MS = 5 * 3600_000;
 
@@ -1002,10 +1003,6 @@ export function buildManagerRouter(): Router {
       .eq('is_template', true);
     const existingTitles = new Set((existing || []).map((c: Record<string, unknown>) => String(c.title)));
 
-    // Need a column_id for the insert (staff_cards.column_id is not null)
-    const { data: firstCol } = await supabase.from('staff_board_columns')
-      .select('id').eq('is_archived', false).order('sort').limit(1).maybeSingle();
-
     let added = 0; let already = 0;
     for (const t of (templates || []) as Record<string, unknown>[]) {
       if (existingTitles.has(String(t.title))) { already++; continue; }
@@ -1013,17 +1010,14 @@ export function buildManagerRouter(): Router {
       const repeatRule = weekdays && weekdays.length === 1
         ? { freq: 'weekly', day_of_week: weekdays[0] }
         : { freq: 'daily' };
-      await supabase.from('staff_cards').insert({
-        branch_id: FIRST_BRANCH_ID,
-        column_id: (firstCol as Record<string, unknown> | null)?.id ?? null,
-        title: t.title,
-        source: 'manual',
-        is_template: true,
-        is_done: false,
-        is_archived: false,
-        repeat_rule: repeatRule,
-      });
-      added++;
+      try {
+        const id = await createCard({
+          title: String(t.title), source: 'manual',
+          branch_id: FIRST_BRANCH_ID, created_by: null,
+        });
+        await supabase.from('staff_cards').update({ is_template: true, repeat_rule: repeatRule }).eq('id', id);
+        added++;
+      } catch { /* skip on error */ }
     }
     res.json({ ok: true, added, already });
   });
