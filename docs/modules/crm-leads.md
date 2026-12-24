@@ -7,6 +7,29 @@
 
 ## Сделано
 
+### 24.12.2026 · task 212 · Сверка с Fitbase, дубли по телефону, произвольные поля
+
+**`src/http/crmLeads.ts`** — 10 новых эндпоинтов:
+- `GET/POST/PATCH /kviz/api/crm/custom-field-defs` — CRUD определений произвольных полей заявки (таблица `crm_custom_field_defs`).
+- `PATCH /kviz/api/crm/leads/:id/custom-fields` — сохранение значений в `crm_leads.custom_fields` (jsonb `{field_id,name,value}[]`).
+- `POST /kviz/api/crm/leads/reconcile/preview` — строит группы а/б/в/г: (а) закрыты в FB, открыты у нас; (б) открыты в FB, закрыты у нас; (в) есть у нас, нет в FB; (г) есть в FB, нет у нас; использует `buildFbLeadRow` + `FbLeadMaps`.
+- `POST /kviz/api/crm/leads/reconcile/apply` — применяет выбранные действия (archive_a, unarchive_b, archive_c, create_d); пишет запись в `crm_lead_reconcile`.
+- `POST /kviz/api/crm/leads/reconcile/undo` — откатывает последнюю незаотменённую сверку по `branch_id`.
+- `POST /kviz/api/crm/leads/reconcile/export.xlsx` — Excel с четырьмя листами (группы а–г) через ExcelJS.
+- `GET /kviz/api/crm/leads/phone-duplicates` — находит активные лиды с одинаковым телефоном.
+- `POST /kviz/api/crm/leads/phone-duplicates/merge` — переносит задачи/активности на выбранный лид, остальные архивирует.
+- Guard `checkSql212()` — возвращает `[]`/503 до выполнения SQL-212 (паттерн как у checkSql208).
+
+**`kviz/client/src/pages/crm/FunnelsSettings.tsx`** — кнопка «Сверить с Fitbase» (только `admin`); `ReconcileLeadsModal` с двумя вкладками: группы а/б/в/г с чекбоксами, кнопки «Применить», «Отменить последнюю», «Экспорт xlsx»; `PhoneDuplicatesTab` — радио-группа на каждую группу, кнопка «Объединить».
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`** — новый раздел «Поля заявки» (`lead-fields`) в группе воронок; `CustomFieldDefsSection` — CRUD определений с видами: Текст, Число, Дата, Список (опции textarea), Флажок.
+
+**`kviz/client/src/pages/crm/LeadDrawer.tsx`** — вкладка «Поля» стала рабочей: Fitbase-поля показываются read-only, наши — редактируются по типу, кнопка «Сохранить».
+
+**`kviz/client/src/tips/tips.ts`** — 11 новых подсказок: `funnel.reconcile`, `reconcile.group.[a-d]`, `cfd.kind.[text/number/date/select/checkbox]`, `lead.custom-fields.save`.
+
+**Таблицы:** `crm_custom_field_defs`, `crm_lead_reconcile` (SQL-212, Сергей выполняет вручную). `crm_leads.custom_fields` — уже существующий jsonb.
+
 ### 24.12.2026 · task 204 · Лимит 1000: пагинация, batchIn, open_tasks_count
 
 **`src/http/crmLeads.ts`** — убран `.limit(5000)`, добавлена пагинация: цикл `.range(pg*1000, pg*1000+999)` до пустой страницы. Новый helper `batchIn<T>(ids, make)` — разбивает большой `.in()` на чанки по 1000 и мержит результаты. Все вложенные запросы по ID лидов (активности, дубли, имена клиентов) перенесены через `batchIn`. Добавлено вычисление `open_tasks_count`: объединяет `staff_cards` (is_done=false, is_archived=false) + `crm_lead_tasks` (status='open') через два `batchIn`, мержит в Map; ответ включает `open_tasks_count`.

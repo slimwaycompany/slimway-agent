@@ -10,6 +10,8 @@ import { useLive } from '../../lib/live';
 import { Icon } from '../../components/ui/Icon';
 import { SlidersHorizontal } from 'lucide-react';
 import StageWindowEditor from './StageWindowEditor';
+import { useRole } from '../../lib/permContext';
+import { Tip } from '../../components/Tip';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -291,6 +293,320 @@ interface PreviewGroup {
   fb_funnel: string; fb_stage: string; fb_stage_id: number; count: number; target_stage_id: string | null;
 }
 
+// ── ReconcileLeadsModal ───────────────────────────────────────────────────────
+
+interface RecLeadInfo { id: string; name: string; phone: string | null; fitbase_id: number | null; stage_id: string | null; group: string; fb_stage_name?: string; fb_funnel_name?: string; target_stage_id?: string | null; target_kind?: string; d_original?: 'a' | 'b' }
+interface ReconcilePreview { a: RecLeadInfo[]; b: RecLeadInfo[]; c: RecLeadInfo[]; d: RecLeadInfo[]; fetch_ok: boolean; error?: string }
+
+const G_META: Record<string, { title: string; color: string }> = {
+  a: { title: 'А — Закрыты в Fitbase, у нас открыты', color: 'var(--warning)' },
+  b: { title: 'Б — Нет в Fitbase, у нас открыты', color: 'var(--danger)' },
+  c: { title: 'В — Есть в Fitbase, нет у нас', color: 'var(--success)' },
+  d: { title: 'Г — Наши правки (выберите вручную)', color: 'var(--primary)' },
+};
+
+function RecGroupSection({ g, items, tip }: { g: string; items: RecLeadInfo[]; tip: string }) {
+  const [open, setOpen] = useState(false);
+  if (!items.length) return null;
+  const { title, color } = G_META[g] ?? { title: g, color: 'var(--text)' };
+  return (
+    <div style={{ marginBottom: 10, border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden' }}>
+      <Tip id={`reconcile.group.${g}`}>
+        <button onClick={() => setOpen(o => !o)} style={{ width: '100%', textAlign: 'left', padding: '8px 12px', background: 'var(--surface-2)', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, fontFamily: 'inherit' }}>
+          <span style={{ width: 8, height: 8, borderRadius: '50%', background: color, flexShrink: 0 }} />
+          <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)', flex: 1 }}>{title}</span>
+          <span style={{ fontSize: 13, fontWeight: 700, color }}>{items.length}</span>
+          <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{tip}</span>
+          <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{open ? '▲' : '▼'}</span>
+        </button>
+      </Tip>
+      {open && (
+        <div style={{ maxHeight: 200, overflowY: 'auto', padding: '4px 0' }}>
+          {items.slice(0, 50).map((l, i) => (
+            <div key={l.id || i} style={{ padding: '5px 12px', fontSize: 12, borderBottom: '1px solid var(--border)', display: 'flex', gap: 8 }}>
+              <span style={{ flex: 1, fontWeight: 600 }}>{l.name}</span>
+              <span style={{ color: 'var(--text-2)', flexShrink: 0 }}>{l.phone ?? '—'}</span>
+              {l.fb_stage_name && <span style={{ color: 'var(--text-3)', flexShrink: 0 }}>{l.fb_stage_name}</span>}
+            </div>
+          ))}
+          {items.length > 50 && <div style={{ padding: '4px 12px', fontSize: 11, color: 'var(--text-3)' }}>...ещё {items.length - 50}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RecGroupD({ items, selected, onToggle }: { items: RecLeadInfo[]; selected: Set<string>; onToggle: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  if (!items.length) return null;
+  const { title, color } = G_META.d;
+  return (
+    <div style={{ marginBottom: 10, border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden' }}>
+      <Tip id="reconcile.group.d">
+        <button onClick={() => setOpen(o => !o)} style={{ width: '100%', textAlign: 'left', padding: '8px 12px', background: 'var(--surface-2)', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, fontFamily: 'inherit' }}>
+          <span style={{ width: 8, height: 8, borderRadius: '50%', background: color, flexShrink: 0 }} />
+          <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)', flex: 1 }}>{title}</span>
+          <span style={{ fontSize: 13, fontWeight: 700, color }}>{items.length}</span>
+          <span style={{ fontSize: 11, color: 'var(--text-3)' }}>есть наши правки</span>
+          <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{open ? '▲' : '▼'}</span>
+        </button>
+      </Tip>
+      {open && (
+        <div style={{ maxHeight: 240, overflowY: 'auto', padding: '4px 0' }}>
+          {items.map((l, i) => (
+            <label key={l.id || i} style={{ padding: '5px 12px', fontSize: 12, borderBottom: '1px solid var(--border)', display: 'flex', gap: 8, cursor: 'pointer', alignItems: 'center' }}>
+              <input type="checkbox" checked={selected.has(l.id)} onChange={() => onToggle(l.id)} />
+              <span style={{ flex: 1, fontWeight: 600 }}>{l.name}</span>
+              <span style={{ color: 'var(--text-2)', flexShrink: 0 }}>{l.phone ?? '—'}</span>
+              <span style={{ color: 'var(--text-3)', flexShrink: 0, fontSize: 11 }}>{l.d_original === 'a' ? 'закрыть' : 'архив'}</span>
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── PhoneDuplicates tab ───────────────────────────────────────────────────────
+
+interface DupLead { id: string; display_name: string; phone: string; origin: string; updated_at: string }
+interface DupGroup { phone: string; leads: DupLead[] }
+
+function PhoneDuplicatesTab() {
+  const [groups, setGroups] = useState<DupGroup[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [keepMap, setKeepMap] = useState<Record<string, string>>({}); // phone → kept lead id
+  const [merging, setMerging] = useState<string | null>(null);
+
+  async function load() {
+    setLoading(true);
+    const r = await api('GET', '/kviz/api/crm/leads/phone-duplicates');
+    setLoading(false);
+    if (r.ok) {
+      const gs = r.data as DupGroup[];
+      setGroups(gs);
+      const init: Record<string, string> = {};
+      for (const g of gs) init[g.phone] = g.leads[0]?.id ?? '';
+      setKeepMap(init);
+    } else toast.error(r.data?.error ?? 'Ошибка');
+  }
+
+  useEffect(() => { load(); }, []);
+
+  async function merge(phone: string) {
+    const group = groups.find(g => g.phone === phone);
+    if (!group) return;
+    const keepId = keepMap[phone];
+    if (!keepId) { toast.error('Выберите оставляемую заявку'); return; }
+    const archiveIds = group.leads.filter(l => l.id !== keepId).map(l => l.id);
+    if (!archiveIds.length) { toast.info('Нечего объединять'); return; }
+    if (!await showConfirm(`Объединить дубли по ${phone}? ${archiveIds.length} заявка(ок) уйдёт в архив, задачи и комментарии перенесутся.`)) return;
+    setMerging(phone);
+    const r = await api('POST', '/kviz/api/crm/leads/phone-duplicates/merge', { keep_id: keepId, archive_ids: archiveIds });
+    setMerging(null);
+    if (r.ok) { toast.success('Объединено'); load(); }
+    else toast.error(r.data?.error ?? 'Ошибка');
+  }
+
+  if (loading) return <div style={{ textAlign: 'center', padding: 32, color: 'var(--text-2)', fontSize: 14 }}>Загрузка...</div>;
+
+  if (!groups.length) return (
+    <div style={{ textAlign: 'center', padding: 32, color: 'var(--text-3)', fontSize: 14 }}>
+      Дублей по телефону не найдено
+    </div>
+  );
+
+  return (
+    <div style={{ flex: 1, overflowY: 'auto' }}>
+      {groups.map(g => (
+        <div key={g.phone} style={{ marginBottom: 12, border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden' }}>
+          <div style={{ padding: '8px 12px', background: 'var(--surface-2)', display: 'flex', alignItems: 'center', gap: 8, borderBottom: '1px solid var(--border)' }}>
+            <span style={{ fontSize: 13, fontWeight: 700, flex: 1 }}>{g.phone}</span>
+            <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{g.leads.length} заявки</span>
+          </div>
+          {g.leads.map(l => (
+            <label key={l.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 12px', borderBottom: '1px solid var(--border)', cursor: 'pointer', fontSize: 13 }}>
+              <input type="radio" name={`dup-${g.phone}`} checked={keepMap[g.phone] === l.id} onChange={() => setKeepMap(m => ({ ...m, [g.phone]: l.id }))} />
+              <span style={{ flex: 1 }}>{l.display_name}</span>
+              <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{l.origin === 'manual' ? 'Вручную' : 'Fitbase'}</span>
+              <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{new Date(l.updated_at).toLocaleDateString('ru-RU')}</span>
+            </label>
+          ))}
+          <div style={{ padding: '8px 12px', display: 'flex', justifyContent: 'flex-end' }}>
+            <button onClick={() => merge(g.phone)} disabled={merging === g.phone}
+              style={{ padding: '6px 14px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 7, cursor: 'pointer', fontSize: 12, fontWeight: 700, fontFamily: 'inherit' }}>
+              {merging === g.phone ? 'Объединяем...' : 'Объединить'}
+            </button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function ReconcileLeadsModal({ onClose }: { onClose: () => void }) {
+  const [modalTab, setModalTab] = useState<'reconcile' | 'duplicates'>('reconcile');
+  const [phase, setPhase] = useState<'idle' | 'loading' | 'preview' | 'applying' | 'done' | 'error'>('idle');
+  const [preview, setPreview] = useState<ReconcilePreview | null>(null);
+  const [applyA, setApplyA] = useState(true);
+  const [applyB, setApplyB] = useState(true);
+  const [applyC, setApplyC] = useState(false);
+  const [selectedD, setSelectedD] = useState<Set<string>>(new Set());
+  const [err, setErr] = useState('');
+  const [result, setResult] = useState<{ changed_a: number; changed_b: number; added_c: number } | null>(null);
+
+  async function loadPreview() {
+    setPhase('loading'); setErr('');
+    const r = await api('POST', '/kviz/api/crm/leads/reconcile/preview');
+    if (!r.ok) { setPhase('error'); setErr(r.data?.error ?? 'Ошибка загрузки Fitbase'); return; }
+    setPreview(r.data as ReconcilePreview);
+    setPhase('preview');
+  }
+
+  async function apply() {
+    if (!preview) return;
+    setPhase('applying');
+    const r = await api('POST', '/kviz/api/crm/leads/reconcile/apply', {
+      apply_a: applyA, apply_b: applyB, apply_c: applyC,
+      apply_d_ids: [...selectedD],
+    });
+    if (!r.ok) { setPhase('preview'); setErr(r.data?.error ?? 'Ошибка применения'); return; }
+    setResult(r.data as { changed_a: number; changed_b: number; added_c: number });
+    setPhase('done');
+  }
+
+  async function undo() {
+    if (!await showConfirm('Отменить последнюю сверку? Все изменения вернутся назад.')) return;
+    const r = await api('POST', '/kviz/api/crm/leads/reconcile/undo');
+    if (!r.ok) { toast.error(r.data?.error ?? 'Нет сверки для отмены'); return; }
+    toast.success(`Сверка отменена (${(r.data as Record<string,unknown>)?.reversed ?? 0} операций)`);
+    onClose();
+  }
+
+  async function exportXlsx() {
+    if (!preview) return;
+    try {
+      const resp = await fetch('/kviz/api/crm/leads/reconcile/export.xlsx', {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ a: preview.a, b: preview.b, c: preview.c, d: preview.d }),
+      });
+      if (!resp.ok) { toast.error('Ошибка экспорта'); return; }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a'); link.href = url; link.download = 'reconcile.xlsx'; link.click();
+      URL.revokeObjectURL(url);
+    } catch { toast.error('Ошибка экспорта'); }
+  }
+
+  const toggleD = (id: string) => setSelectedD(prev => { const s = new Set(prev); if (s.has(id)) s.delete(id); else s.add(id); return s; });
+
+  const modalStyle: React.CSSProperties = { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 };
+  const boxStyle: React.CSSProperties = { background: 'var(--surface)', borderRadius: 14, padding: 24, width: '100%', maxWidth: 600, maxHeight: '90vh', display: 'flex', flexDirection: 'column', boxShadow: '0 8px 32px rgba(0,0,0,0.2)' };
+
+  return (
+    <div style={modalStyle} onClick={onClose}>
+      <div style={boxStyle} onClick={e => e.stopPropagation()}>
+        <div style={{ display: 'flex', alignItems: 'center', marginBottom: 12 }}>
+          <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, flex: 1 }}>Сверка и дубли</h3>
+          <button onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', color: 'var(--text-2)' }}>✕</button>
+        </div>
+        <div style={{ display: 'flex', borderBottom: '1px solid var(--border)', marginBottom: 14 }}>
+          {(['reconcile', 'duplicates'] as const).map(t => (
+            <button key={t} onClick={() => setModalTab(t)}
+              style={{ padding: '8px 16px', border: 'none', background: 'none', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, fontWeight: modalTab === t ? 700 : 500, color: modalTab === t ? 'var(--primary)' : 'var(--text-2)', borderBottom: modalTab === t ? '2px solid var(--primary)' : '2px solid transparent', marginBottom: -1 }}>
+              {t === 'reconcile' ? 'Сверка с Fitbase' : 'Дубли по телефону'}
+            </button>
+          ))}
+        </div>
+
+        {modalTab === 'duplicates' && <PhoneDuplicatesTab />}
+
+        {modalTab === 'reconcile' && (<>
+        {err && <div style={{ background: 'var(--danger-soft,#fee2e2)', color: 'var(--danger)', padding: '8px 12px', borderRadius: 8, fontSize: 13, marginBottom: 12 }}>{err}</div>}
+
+        {phase === 'idle' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--text-2)' }}>
+              Загрузит все заявки из Fitbase и сравнит с нашей базой. Предпросмотр не меняет данные.
+            </p>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'space-between' }}>
+              <button onClick={undo} style={{ padding: '7px 14px', background: 'none', border: '1.5px solid var(--border)', borderRadius: 7, cursor: 'pointer', fontSize: 13, fontFamily: 'inherit', color: 'var(--text)' }}>
+                Отменить последнюю сверку
+              </button>
+              <button onClick={loadPreview} style={{ padding: '7px 16px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 7, cursor: 'pointer', fontSize: 13, fontWeight: 700, fontFamily: 'inherit' }}>
+                Загрузить предпросмотр
+              </button>
+            </div>
+          </div>
+        )}
+
+        {phase === 'loading' && <div style={{ textAlign: 'center', padding: 32, fontSize: 14, color: 'var(--text-2)' }}>Загружаем заявки из Fitbase...</div>}
+        {phase === 'applying' && <div style={{ textAlign: 'center', padding: 32, fontSize: 14, color: 'var(--text-2)' }}>Применяем изменения...</div>}
+
+        {phase === 'error' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--danger)' }}>Ошибка: {err}</p>
+            <button onClick={() => setPhase('idle')} style={{ alignSelf: 'flex-start', padding: '7px 14px', border: '1.5px solid var(--border)', borderRadius: 7, background: 'var(--surface)', cursor: 'pointer', fontSize: 13, fontFamily: 'inherit' }}>← Назад</button>
+          </div>
+        )}
+
+        {phase === 'done' && result && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ background: 'var(--success-soft,#dcfce7)', color: 'var(--success)', padding: '12px 16px', borderRadius: 8, fontSize: 14, fontWeight: 600 }}>
+              Готово! Закрыто: {result.changed_a}, в архив: {result.changed_b}, добавлено: {result.added_c}
+            </div>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button onClick={undo} style={{ padding: '7px 14px', background: 'none', border: '1.5px solid var(--border)', borderRadius: 7, cursor: 'pointer', fontSize: 13, fontFamily: 'inherit' }}>Отменить</button>
+              <button onClick={onClose} style={{ padding: '7px 16px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 7, cursor: 'pointer', fontSize: 13, fontWeight: 700, fontFamily: 'inherit' }}>Закрыть</button>
+            </div>
+          </div>
+        )}
+
+        {phase === 'preview' && preview && (
+          <>
+            <div style={{ flex: 1, overflowY: 'auto', marginBottom: 14 }}>
+              <RecGroupSection g="a" items={preview.a} tip="→ закрыть" />
+              <RecGroupSection g="b" items={preview.b} tip="→ в архив" />
+              <RecGroupSection g="c" items={preview.c} tip="→ добавить" />
+              <RecGroupD items={preview.d} selected={selectedD} onToggle={toggleD} />
+              {!preview.a.length && !preview.b.length && !preview.c.length && !preview.d.length && (
+                <div style={{ textAlign: 'center', padding: 24, fontSize: 14, color: 'var(--text-3)' }}>Расхождений не найдено</div>
+              )}
+            </div>
+            <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={applyA} onChange={e => setApplyA(e.target.checked)} />
+                  <span>А — закрыть ({preview.a.length})</span>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={applyB} onChange={e => setApplyB(e.target.checked)} />
+                  <span>Б — в архив ({preview.b.length})</span>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={applyC} onChange={e => setApplyC(e.target.checked)} />
+                  <span>В — добавить ({preview.c.length})</span>
+                </label>
+              </div>
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'space-between', alignItems: 'center' }}>
+                <button onClick={exportXlsx} style={{ padding: '7px 12px', background: 'none', border: '1.5px solid var(--border)', borderRadius: 7, cursor: 'pointer', fontSize: 12, fontFamily: 'inherit' }}>
+                  Скачать xlsx
+                </button>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button onClick={() => setPhase('idle')} style={{ padding: '7px 14px', background: 'none', border: '1.5px solid var(--border)', borderRadius: 7, cursor: 'pointer', fontSize: 13, fontFamily: 'inherit' }}>Отмена</button>
+                  <button onClick={apply} style={{ padding: '7px 16px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 7, cursor: 'pointer', fontSize: 13, fontWeight: 700, fontFamily: 'inherit' }}>Применить</button>
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+        </>)}
+      </div>
+    </div>
+  );
+}
+
 export function FbImportModal({ funnels, onClose }: { funnels: CrmFunnel[]; onClose: () => void }) {
   const [phase, setPhase] = useState<'loading' | 'mapping' | 'running' | 'done' | 'error'>('loading');
   const [preview, setPreview] = useState<PreviewGroup[]>([]);
@@ -477,8 +793,11 @@ export function FunnelsSettings() {
   const [deleteFunnelMigrateTo, setDeleteFunnelMigrateTo] = useState('');
   const [deleteFunnelLeadCount, setDeleteFunnelLeadCount] = useState(0);
   const [fbImportOpen, setFbImportOpen] = useState(false);
+  const [reconcileOpen, setReconcileOpen] = useState(false);
   const [showStageHelper, setShowStageHelper] = useState(false);
   const [editorStage, setEditorStage] = useState<CrmStage | null>(null);
+
+  const role = useRole();
 
   const isMobile = typeof window !== 'undefined' && window.innerWidth <= 640;
 
@@ -695,11 +1014,19 @@ export function FunnelsSettings() {
       )}
 
       {/* Global setting: show helper panel to managers */}
-      <div style={{ marginBottom: 12, display: 'flex', alignItems: 'center', gap: 10 }}>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--text)', cursor: 'pointer', userSelect: 'none' }}>
+      <div style={{ marginBottom: 12, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--text)', cursor: 'pointer', userSelect: 'none', flex: 1 }}>
           <input type="checkbox" checked={showStageHelper} onChange={e => toggleShowHelper(e.target.checked)} />
           Показывать панель «Подсказка» менеджерам при смене этапа
         </label>
+        {role === 'admin' && (
+          <Tip id="funnel.reconcile">
+            <button onClick={() => setReconcileOpen(true)}
+              style={{ padding: '7px 14px', background: 'none', border: '1.5px solid var(--primary)', borderRadius: 7, color: 'var(--primary)', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', flexShrink: 0 }}>
+              Сверить с Fitbase
+            </button>
+          </Tip>
+        )}
       </div>
 
       {/* Delete stage migration dialog */}
@@ -882,6 +1209,7 @@ export function FunnelsSettings() {
       </div>
 
       {fbImportOpen && <FbImportModal funnels={funnels} onClose={() => setFbImportOpen(false)} />}
+      {reconcileOpen && <ReconcileLeadsModal onClose={() => setReconcileOpen(false)} />}
 
       {editorStage && selFunnel && (
         <StageWindowEditor

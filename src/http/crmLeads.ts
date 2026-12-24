@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { supabase } from '../db/supabase';
 import { getSession, requireAuth, requireAdmin, getSessionWithPerms, can, canDo } from './auth';
 import { createCrmClient } from './crm';
-import { runCrmLeadsSync, isFitbaseSyncEnabled } from '../jobs/crmLeadsSync';
+import { runCrmLeadsSync, isFitbaseSyncEnabled, BRANCH_ID as SYNC_BRANCH_ID, SKIP_FUNNEL_FB_IDS as SYNC_SKIP, buildFbLeadRow, type FbLeadMaps } from '../jobs/crmLeadsSync';
+import ExcelJS from 'exceljs';
 import { previewFitbaseLeadsImport, runFitbaseLeadsImportBg, importRunStatus } from '../jobs/fitbaseLeadsImport';
 import { acquireLock, releaseLock } from '../core/lock';
 import { rawGet, paginateGet } from './fitbase';
@@ -1762,6 +1763,448 @@ export function buildCrmLeadsRouter(): Router {
         .select('id,display_name,role').order('display_name');
       if (error) { res.status(500).json({ error: error.message }); return; }
       cacheSet('app-users', data || []); res.json(data || []);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── SQL-212: custom field defs guard ──────────────────────────────────────────
+
+  async function checkSql212(): Promise<boolean> {
+    try { const { error } = await supabase.from('crm_custom_field_defs').select('id').limit(1); return !error; } catch { return false; }
+  }
+
+  // ── Custom field defs ─────────────────────────────────────────────────────────
+
+  r.get('/kviz/api/crm/custom-field-defs', async (req, res) => {
+    if (!requireAuth(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
+    if (!await checkSql212()) { res.json([]); return; }
+    try {
+      const { data, error } = await supabase.from('crm_custom_field_defs')
+        .select('*').eq('branch_id', branchId).eq('entity', 'lead')
+        .order('sort').order('created_at');
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      res.json(data || []);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.post('/kviz/api/crm/custom-field-defs', async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    const branchId = getActiveBranchId(session);
+    if (!await checkSql212()) { res.status(503).json({ error: 'SQL-212 не выполнен' }); return; }
+    const { name, kind, options, sort } = req.body;
+    if (!String(name ?? '').trim()) { res.status(400).json({ error: 'Укажите название поля' }); return; }
+    const VALID_KINDS = ['text', 'number', 'date', 'select', 'checkbox'];
+    if (!VALID_KINDS.includes(kind)) { res.status(400).json({ error: 'Недопустимый тип поля' }); return; }
+    try {
+      const { data, error } = await supabase.from('crm_custom_field_defs').insert({
+        branch_id: branchId, entity: 'lead',
+        name: String(name).trim(), kind,
+        options: Array.isArray(options) ? options : [],
+        sort: Number(sort ?? 0),
+      }).select().single();
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      res.json(data);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.patch('/kviz/api/crm/custom-field-defs/:id', async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    if (!await checkSql212()) { res.status(503).json({ error: 'SQL-212 не выполнен' }); return; }
+    const { name, kind, options, sort, is_archived } = req.body;
+    const patch: Record<string, unknown> = {};
+    if (name !== undefined) patch.name = String(name).trim();
+    if (kind !== undefined) {
+      const VALID_KINDS = ['text', 'number', 'date', 'select', 'checkbox'];
+      if (!VALID_KINDS.includes(kind)) { res.status(400).json({ error: 'Недопустимый тип' }); return; }
+      patch.kind = kind;
+    }
+    if (options !== undefined) patch.options = Array.isArray(options) ? options : [];
+    if (sort !== undefined) patch.sort = Number(sort);
+    if (is_archived !== undefined) patch.is_archived = Boolean(is_archived);
+    if (!Object.keys(patch).length) { res.status(400).json({ error: 'Нечего менять' }); return; }
+    try {
+      const { data, error } = await supabase.from('crm_custom_field_defs')
+        .update(patch).eq('id', req.params.id).select().single();
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      res.json(data);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // Save custom field values on a lead
+  r.patch('/kviz/api/crm/leads/:id/custom-fields', async (req, res) => {
+    if (!requireAuth(req, res)) return;
+    const session = getSession(req)!;
+    const { fields } = req.body;
+    if (!Array.isArray(fields)) { res.status(400).json({ error: 'fields: массив' }); return; }
+    try {
+      const { error } = await supabase.from('crm_leads').update({ custom_fields: fields }).eq('id', req.params.id);
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      await writeAudit('lead', req.params.id, 'custom_fields_update', session.display_name);
+      emitLive({ topic: 'leads' });
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Reconcile ─────────────────────────────────────────────────────────────────
+  // Groups: a=closed in FB/open in ours, b=not in FB/open in ours, c=in FB not in ours,
+  //         d=а or б but have human activity — shown with per-lead checkboxes
+
+  type ReconcileGroup = 'a' | 'b' | 'c' | 'd';
+
+  interface RecLeadInfo { id: string; name: string; phone: string | null; fitbase_id: number | null; stage_id: string | null; group: ReconcileGroup; fb_stage_name?: string; target_stage_id?: string | null; target_kind?: string; fb_funnel_name?: string; activity_count?: number; d_original?: 'a' | 'b' }
+  interface ReconcilePreview { a: RecLeadInfo[]; b: RecLeadInfo[]; c: RecLeadInfo[]; d: RecLeadInfo[]; fetch_ok: boolean; error?: string }
+
+  async function buildReconcilePreview(): Promise<ReconcilePreview> {
+    if (!SYNC_BRANCH_ID) return { a: [], b: [], c: [], d: [], fetch_ok: false, error: 'BRANCH_ID не задан' };
+
+    // Load FB leads — throws on fetch error (paginateGet behaviour)
+    const fbLeads = await paginateGet('/lead', { page_size: 100 }, 'reconcile-preview');
+    const fbFunnels = await paginateGet('/purchase-funnel', { page_size: 100 }, 'reconcile-prev-funnels');
+
+    const fbFunnelNames = new Map<number, string>();
+    for (const f of fbFunnels) {
+      const fb = f as Record<string, unknown>;
+      fbFunnelNames.set(Number(fb.id), String(fb.name ?? ''));
+    }
+
+    // Build stage info from our DB (fitbase_id → kind, name, our_id)
+    const { data: ourStages } = await supabase.from('crm_funnel_stages')
+      .select('id,fitbase_id,kind,name').eq('branch_id', SYNC_BRANCH_ID);
+    const fbStageInfo = new Map<number, { kind: string; our_id: string; name: string }>();
+    for (const s of ourStages || []) {
+      if (s.fitbase_id != null) fbStageInfo.set(Number(s.fitbase_id), { kind: s.kind as string, our_id: s.id as string, name: s.name as string });
+    }
+
+    // System terminal stages
+    const { data: sysSt } = await supabase.from('crm_funnel_stages')
+      .select('id,kind').eq('branch_id', SYNC_BRANCH_ID).is('funnel_id', null);
+    const successStageId = (sysSt || []).find(s => s.kind === 'success')?.id ?? null;
+    const failStageId    = (sysSt || []).find(s => s.kind === 'fail')?.id ?? null;
+
+    // Parse FB leads — skip test funnels
+    type FbLead = { fbId: number; fbStageId: number | null; fbFunnelId: number | null; name: string; phone: string | null; fbStageName: string };
+    const fbLeadMap = new Map<number, FbLead>();
+    for (const lead of fbLeads) {
+      const l = lead as Record<string, unknown>;
+      const fbId = Number(l.id);
+      const step = l.funnel_step as Record<string, unknown> | null;
+      const fbStageId = step?.id != null ? Number(step.id) : null;
+      const pf = step ? (step.purchase_funnel as Record<string, unknown> | null) : null;
+      const pfId = pf?.id != null ? Number(pf.id) : null;
+      if (pfId != null && SYNC_SKIP.has(pfId)) continue;
+      const name = [`${l.name ?? ''}`, `${l.surname ?? ''}`].filter(Boolean).join(' ') || String(l.title ?? '') || `#${fbId}`;
+      const phone = normPhone(l.phone);
+      const fbStName = fbStageId != null ? (fbStageInfo.get(fbStageId)?.name ?? String(fbStageId)) : '—';
+      fbLeadMap.set(fbId, { fbId, fbStageId, fbFunnelId: pfId, name, phone, fbStageName: fbStName });
+    }
+
+    // Load our open leads with origin=fitbase
+    const { data: ourLeads } = await supabase.from('crm_leads')
+      .select('id,fitbase_id,name,surname,title,phone,stage_id,is_archived,origin').eq('branch_id', SYNC_BRANCH_ID).eq('is_archived', false).eq('origin', 'fitbase').not('fitbase_id', 'is', null);
+
+    const ourLeadByFbId = new Map<number, Record<string, unknown>>();
+    for (const l of ourLeads || []) ourLeadByFbId.set(Number(l.fitbase_id), l as Record<string, unknown>);
+
+    // Group a: closed in FB, open in ours
+    const rawA: RecLeadInfo[] = [];
+    for (const [fbId, fl] of fbLeadMap) {
+      const stageInfo = fl.fbStageId != null ? fbStageInfo.get(fl.fbStageId) : null;
+      if (!stageInfo || (stageInfo.kind !== 'success' && stageInfo.kind !== 'fail')) continue;
+      const ours = ourLeadByFbId.get(fbId);
+      if (!ours) continue;
+      const targetStageId = stageInfo.kind === 'success' ? successStageId : failStageId;
+      const lname = [`${ours.name ?? ''}`, `${ours.surname ?? ''}`].filter(Boolean).join(' ') || String(ours.title ?? '') || `#${fbId}`;
+      rawA.push({ id: ours.id as string, name: lname, phone: ours.phone as string | null, fitbase_id: fbId, stage_id: ours.stage_id as string | null, group: 'a', fb_stage_name: fl.fbStageName, target_stage_id: targetStageId, target_kind: stageInfo.kind });
+    }
+
+    // Group b: not in FB, our open with origin=fitbase
+    const rawB: RecLeadInfo[] = [];
+    for (const [fbId, ours] of ourLeadByFbId) {
+      if (fbLeadMap.has(fbId)) continue; // still in FB
+      // Skip if already in group a (would be caught above, but double-check)
+      const lname = [`${ours.name ?? ''}`, `${ours.surname ?? ''}`].filter(Boolean).join(' ') || String(ours.title ?? '') || `#${fbId}`;
+      rawB.push({ id: ours.id as string, name: lname, phone: ours.phone as string | null, fitbase_id: fbId, stage_id: ours.stage_id as string | null, group: 'b' });
+    }
+
+    // Group c: in FB, not in ours
+    const { data: allOurFbLeads } = await supabase.from('crm_leads')
+      .select('fitbase_id').eq('branch_id', SYNC_BRANCH_ID).not('fitbase_id', 'is', null);
+    const allOurFbIds = new Set((allOurFbLeads || []).map(l => Number(l.fitbase_id)));
+    const groupC: RecLeadInfo[] = [];
+    for (const [fbId, fl] of fbLeadMap) {
+      if (allOurFbIds.has(fbId)) continue;
+      const funnelName = fl.fbFunnelId != null ? (fbFunnelNames.get(fl.fbFunnelId) ?? '') : '';
+      groupC.push({ id: '', name: fl.name, phone: fl.phone, fitbase_id: fbId, stage_id: null, group: 'c', fb_stage_name: fl.fbStageName, fb_funnel_name: funnelName });
+    }
+
+    // Detect "touched" leads from a & b (group d)
+    const abIds = [...rawA, ...rawB].map(l => l.id);
+    let touchedIds = new Set<string>();
+    if (abIds.length) {
+      // Activity by humans (not Fitbase/Система)
+      const actChunks = await batchIn<{ lead_id: string }>(abIds, chunk =>
+        supabase.from('crm_lead_activity').select('lead_id').in('lead_id', chunk).not('author', 'in', '("Fitbase","Система")')
+      );
+      for (const a of actChunks) touchedIds.add(a.lead_id);
+      // Any tasks
+      const taskChunks = await batchIn<{ lead_id: string }>(abIds, chunk =>
+        supabase.from('crm_lead_tasks').select('lead_id').in('lead_id', chunk)
+      );
+      for (const t of taskChunks) touchedIds.add(t.lead_id);
+    }
+
+    const groupD: RecLeadInfo[] = [];
+    const groupA: RecLeadInfo[] = [];
+    const groupB: RecLeadInfo[] = [];
+
+    for (const l of rawA) {
+      if (touchedIds.has(l.id)) groupD.push({ ...l, group: 'd', d_original: 'a' });
+      else groupA.push(l);
+    }
+    for (const l of rawB) {
+      if (touchedIds.has(l.id)) groupD.push({ ...l, group: 'd', d_original: 'b' });
+      else groupB.push(l);
+    }
+
+    return { a: groupA, b: groupB, c: groupC, d: groupD, fetch_ok: true };
+  }
+
+  r.post('/kviz/api/crm/leads/reconcile/preview', async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    if (!SYNC_BRANCH_ID) { res.status(500).json({ error: 'BRANCH_ID не задан' }); return; }
+    try {
+      const preview = await buildReconcilePreview();
+      res.json(preview);
+    } catch (e) {
+      res.status(500).json({ error: `Ошибка загрузки Fitbase: ${String(e)}` });
+    }
+  });
+
+  r.post('/kviz/api/crm/leads/reconcile/apply', async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    if (!SYNC_BRANCH_ID) { res.status(500).json({ error: 'BRANCH_ID не задан' }); return; }
+    const session = getSession(req)!;
+    const { apply_a, apply_b, apply_c, apply_d_ids } = req.body as { apply_a?: boolean; apply_b?: boolean; apply_c?: boolean; apply_d_ids?: string[] };
+    const dIds = new Set<string>(Array.isArray(apply_d_ids) ? apply_d_ids : []);
+
+    try {
+      const preview = await buildReconcilePreview();
+      if (!preview.fetch_ok) { res.status(500).json({ error: preview.error || 'Ошибка Fitbase' }); return; }
+
+      const now = new Date().toISOString();
+      const undoActions: Record<string, unknown>[] = [];
+
+      // Group a: move to success/fail stage
+      const toA = apply_a ? preview.a : preview.d.filter(l => dIds.has(l.id) && l.d_original === 'a');
+      for (const l of toA) {
+        if (!l.target_stage_id) continue;
+        const { data: prev } = await supabase.from('crm_leads').select('stage_id').eq('id', l.id).single();
+        await supabase.from('crm_leads').update({ stage_id: l.target_stage_id, stage_changed_at: now }).eq('id', l.id);
+        await writeActivity(l.id, SYNC_BRANCH_ID, 'stage_change', `Сверка с Fitbase: закрыта (${l.target_kind === 'success' ? 'успех' : 'отказ'})`, session.display_name);
+        undoActions.push({ type: 'stage_change', lead_id: l.id, prev_stage_id: (prev as Record<string, unknown> | null)?.stage_id ?? null });
+      }
+
+      // Group b: archive
+      const toB = apply_b ? preview.b : [];
+      const dBLeads = preview.d.filter(l => dIds.has(l.id) && l.d_original === 'b');
+      for (const l of [...toB, ...dBLeads]) {
+        await supabase.from('crm_leads').update({ is_archived: true, archived_at: now }).eq('id', l.id);
+        await writeActivity(l.id, SYNC_BRANCH_ID, 'system', 'Сверка с Fitbase: заявка убрана в архив (нет в FB)', session.display_name);
+        undoActions.push({ type: 'archive', lead_id: l.id });
+      }
+
+      // Group c: add new leads
+      let addedCount = 0;
+      if (apply_c && preview.c.length > 0) {
+        const [fbLeads, { data: stagesData }, { data: adSrcs }, { data: userMap }, { data: clients }] = await Promise.all([
+          paginateGet('/lead', { page_size: 100 }, 'reconcile-apply-c'),
+          supabase.from('crm_funnel_stages').select('id,fitbase_id,funnel_id,kind').eq('branch_id', SYNC_BRANCH_ID),
+          supabase.from('crm_ad_sources').select('id,fitbase_id'),
+          supabase.from('crm_fitbase_user_map').select('fitbase_user_id,fitbase_full_name,user_id'),
+          supabase.from('crm_clients').select('id,fitbase_client_id').not('fitbase_client_id', 'is', null),
+        ]);
+        const { data: defFunnel } = await supabase.from('crm_funnels').select('id').eq('branch_id', SYNC_BRANCH_ID).ilike('name', '%новые заявки%').limit(1).maybeSingle();
+        const defaultFunnelId: string | null = (defFunnel as { id?: string } | null)?.id ?? null;
+
+        const stageMap = new Map<number, { id: string; funnel_id: string | null }>();
+        for (const s of stagesData || []) stageMap.set(Number(s.fitbase_id), { id: s.id as string, funnel_id: s.funnel_id as string | null });
+
+        const adMap = new Map<number, string>();
+        for (const a of adSrcs || []) if (a.fitbase_id != null) adMap.set(Number(a.fitbase_id), a.id as string);
+        const userByFbId = new Map<number, string>(); const userByName = new Map<string, string>();
+        for (const u of userMap || []) {
+          const uid = (u as Record<string, unknown>).user_id as string | null;
+          if (uid && u.fitbase_user_id != null) userByFbId.set(Number(u.fitbase_user_id), uid);
+          if (uid && u.fitbase_full_name) userByName.set(String(u.fitbase_full_name).trim(), uid);
+        }
+        const clientMap = new Map<number, string>();
+        for (const c of clients || []) if (c.fitbase_client_id != null) clientMap.set(Number(c.fitbase_client_id), c.id as string);
+
+        const maps = { adMap, userByFbId, userByName, clientMap };
+        const cFbIds = new Set(preview.c.map(l => l.fitbase_id));
+        const addRows: Record<string, unknown>[] = [];
+
+        for (const lead of fbLeads) {
+          const l = lead as Record<string, unknown>;
+          const fbId = Number(l.id);
+          if (!cFbIds.has(fbId)) continue;
+          const step = l.funnel_step as Record<string, unknown> | null;
+          const fbStageId = step?.id != null ? Number(step.id) : null;
+          const pf = step ? (step.purchase_funnel as Record<string, unknown> | null) : null;
+          const pfId = pf?.id != null ? Number(pf.id) : null;
+          if (pfId != null && SYNC_SKIP.has(pfId)) continue;
+          if (fbStageId == null) continue;
+          const stageInfo = stageMap.get(fbStageId) ?? null;
+          if (!stageInfo) continue;
+          const funnelId = stageInfo.funnel_id ?? defaultFunnelId;
+          const row = buildFbLeadRow(l, stageInfo.id, funnelId, fbStageId, maps as FbLeadMaps, null, now);
+          addRows.push(row);
+        }
+
+        for (let i = 0; i < addRows.length; i += 100) {
+          const { data: inserted } = await supabase.from('crm_leads')
+            .upsert(addRows.slice(i, i + 100), { onConflict: 'fitbase_id' }).select('id');
+          addedCount += (inserted || []).length;
+          for (const r2 of inserted || []) {
+            undoActions.push({ type: 'added', lead_id: (r2 as Record<string, unknown>).id as string });
+          }
+        }
+      }
+
+      // Store undo record
+      if (undoActions.length > 0) {
+        await supabase.from('crm_lead_reconcile').insert({
+          branch_id: SYNC_BRANCH_ID, created_by: session.display_name, actions: undoActions,
+        });
+      }
+
+      emitLive({ topic: 'leads' });
+      res.json({ ok: true, changed_a: toA.length, changed_b: toB.length + dBLeads.length, added_c: addedCount });
+    } catch (e) {
+      res.status(500).json({ error: `Ошибка при применении: ${String(e)}` });
+    }
+  });
+
+  r.post('/kviz/api/crm/leads/reconcile/undo', async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    if (!SYNC_BRANCH_ID) { res.status(500).json({ error: 'BRANCH_ID не задан' }); return; }
+    const session = getSession(req)!;
+    try {
+      const { data: last } = await supabase.from('crm_lead_reconcile')
+        .select('*').eq('branch_id', SYNC_BRANCH_ID).is('undone_at', null).order('created_at', { ascending: false }).limit(1).maybeSingle();
+      if (!last) { res.status(404).json({ error: 'Нет сверки для отмены' }); return; }
+      const rec = last as Record<string, unknown>;
+      const actions = Array.isArray(rec.actions) ? rec.actions as Record<string, unknown>[] : [];
+
+      for (const act of actions) {
+        if (act.type === 'stage_change') {
+          await supabase.from('crm_leads').update({ stage_id: act.prev_stage_id ?? null, stage_changed_at: null }).eq('id', act.lead_id);
+        } else if (act.type === 'archive') {
+          await supabase.from('crm_leads').update({ is_archived: false, archived_at: null }).eq('id', act.lead_id);
+        } else if (act.type === 'added') {
+          await supabase.from('crm_leads').update({ is_archived: true }).eq('id', act.lead_id);
+        }
+      }
+
+      await supabase.from('crm_lead_reconcile').update({ undone_at: new Date().toISOString(), undone_by: session.display_name }).eq('id', rec.id as string);
+      emitLive({ topic: 'leads' });
+      res.json({ ok: true, reversed: actions.length });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.post('/kviz/api/crm/leads/reconcile/export.xlsx', async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const { a = [], b = [], c = [], d = [] } = req.body as { a?: RecLeadInfo[]; b?: RecLeadInfo[]; c?: RecLeadInfo[]; d?: RecLeadInfo[] };
+    try {
+      const wb = new ExcelJS.Workbook();
+      const ws = wb.addWorksheet('Сверка заявок');
+      ws.columns = [
+        { header: 'Группа', key: 'group', width: 10 },
+        { header: 'Имя', key: 'name', width: 28 },
+        { header: 'Телефон', key: 'phone', width: 16 },
+        { header: 'Fitbase ID', key: 'fb_id', width: 14 },
+        { header: 'Этап Fitbase', key: 'fb_stage', width: 22 },
+        { header: 'Воронка Fitbase', key: 'fb_funnel', width: 22 },
+        { header: 'Действие', key: 'action', width: 32 },
+      ];
+      const GROUP_LABELS: Record<string, string> = {
+        a: 'А — закрыть', b: 'Б — в архив', c: 'В — добавить', d: 'Г — наши правки',
+      };
+      const ACTION_LABELS: Record<string, string> = {
+        a: 'Перевести в закрытый этап', b: 'Убрать в архив', c: 'Добавить в нашу воронку', d: 'Показано с выбором',
+      };
+      ws.getRow(1).font = { bold: true };
+      for (const [grp, items] of [['a', a], ['b', b], ['c', c], ['d', d]] as [string, RecLeadInfo[]][]) {
+        for (const l of items) {
+          ws.addRow({ group: GROUP_LABELS[grp], name: l.name, phone: l.phone ?? '', fb_id: l.fitbase_id ?? '', fb_stage: l.fb_stage_name ?? '', fb_funnel: l.fb_funnel_name ?? '', action: ACTION_LABELS[grp] });
+        }
+      }
+      const buf = await wb.xlsx.writeBuffer();
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', 'attachment; filename="reconcile.xlsx"');
+      res.send(Buffer.from(buf));
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Phone duplicates ──────────────────────────────────────────────────────────
+
+  r.get('/kviz/api/crm/leads/phone-duplicates', async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Не авторизован' }); return; }
+    const branchId = getActiveBranchId(session);
+    try {
+      const { data: leads } = await supabase.from('crm_leads')
+        .select('id,name,surname,title,phone,origin,stage_id,updated_at,is_archived').eq('branch_id', branchId).eq('is_archived', false).not('phone', 'is', null);
+      if (!leads) { res.json([]); return; }
+
+      const phoneGroups = new Map<string, typeof leads>();
+      for (const l of leads) {
+        const p = String(l.phone ?? '');
+        if (!p) continue;
+        if (!phoneGroups.has(p)) phoneGroups.set(p, []);
+        phoneGroups.get(p)!.push(l);
+      }
+      const groups = [];
+      for (const [phone, group] of phoneGroups) {
+        if (group.length < 2) continue;
+        // Sort: manual first, then by updated_at desc — default "keep" = last updated
+        const sorted = [...group].sort((a, b) => {
+          if (a.origin === 'manual' && b.origin !== 'manual') return -1;
+          if (a.origin !== 'manual' && b.origin === 'manual') return 1;
+          return new Date(b.updated_at as string).getTime() - new Date(a.updated_at as string).getTime();
+        });
+        groups.push({ phone, leads: sorted.map(l => ({ ...l, display_name: [`${l.name ?? ''}`, `${l.surname ?? ''}`].filter(Boolean).join(' ') || String(l.title ?? '') || l.id })) });
+      }
+      res.json(groups);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.post('/kviz/api/crm/leads/phone-duplicates/merge', async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Не авторизован' }); return; }
+    const branchId = getActiveBranchId(session);
+    const { keep_id, archive_ids } = req.body as { keep_id: string; archive_ids: string[] };
+    if (!keep_id || !Array.isArray(archive_ids) || !archive_ids.length) {
+      res.status(400).json({ error: 'keep_id и archive_ids обязательны' }); return;
+    }
+    try {
+      const now = new Date().toISOString();
+      // Move tasks and activity from archived leads to kept lead, then archive them
+      for (let i = 0; i < archive_ids.length; i += 100) {
+        const chunk = archive_ids.slice(i, i + 100);
+        await supabase.from('crm_lead_tasks').update({ lead_id: keep_id }).in('lead_id', chunk);
+        await supabase.from('crm_lead_activity').update({ lead_id: keep_id }).in('lead_id', chunk);
+        await supabase.from('crm_leads').update({ is_archived: true, archived_at: now }).in('id', chunk);
+      }
+      // Activity on kept lead
+      await writeActivity(keep_id, branchId, 'system', `Объединено дублей: ${archive_ids.length} заявка(и) переведены в архив`, session.display_name);
+      await writeAudit('lead', keep_id, 'duplicate_merge', session.display_name, { archived: archive_ids });
+      emitLive({ topic: 'leads' });
+      res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

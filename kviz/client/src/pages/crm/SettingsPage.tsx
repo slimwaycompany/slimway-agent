@@ -52,7 +52,7 @@ interface PromoCode { id: string; code: string; discount_type: string; discount_
 interface PaymentMethod { id: string; name: string; kind: string; is_system: boolean; is_active: boolean; sort: number }
 interface AdSource { id: string; name: string; requires_referrer: boolean; is_active: boolean; sort: number }
 
-type Section = 'appearance' |'sounds' | 'summary' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'branches' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'labels' | 'task-types' | 'tasks' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs' | 'monitoring' | 'holidays' | 'important' | 'sounds-policy';
+type Section = 'appearance' |'sounds' | 'summary' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'branches' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'labels' | 'task-types' | 'tasks' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs' | 'monitoring' | 'holidays' | 'important' | 'sounds-policy' | 'lead-fields';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -2519,6 +2519,115 @@ function FinExpensesTab() {
         <ConfirmModal message={`Удалить «${confirmDel.name}»? Это действие необратимо.`} onConfirm={doDel} onClose={() => setConfirmDel(null)} />
       )}
     </>
+  );
+}
+
+// ── CRM: Custom Field Defs ───────────────────────────────────────────────────
+
+interface CfdDef { id: string; name: string; kind: string; options: string[]; sort: number; is_archived: boolean }
+const CFD_KIND_LABELS: Record<string, string> = { text: 'Текст', number: 'Число', date: 'Дата', select: 'Список', checkbox: 'Флажок' };
+
+function CustomFieldDefsSection() {
+  const [defs, setDefs] = useState<CfdDef[]>([]);
+  const [err, setErr] = useState('');
+  const [showArchived, setShowArchived] = useState(false);
+  const [editing, setEditing] = useState<CfdDef | 'new' | null>(null);
+  const [form, setForm] = useState({ name: '', kind: 'text', options: '', sort: '0' });
+
+  async function load() {
+    const r = await fetch('/kviz/api/crm/custom-field-defs', { credentials: 'include' });
+    if (r.ok) setDefs(await r.json());
+  }
+  useEffect(() => { load(); }, []);
+
+  function openEdit(d: CfdDef | 'new') {
+    if (d === 'new') {
+      setForm({ name: '', kind: 'text', options: '', sort: String(defs.length) });
+    } else {
+      setForm({ name: d.name, kind: d.kind, options: Array.isArray(d.options) ? d.options.join('\n') : '', sort: String(d.sort) });
+    }
+    setEditing(d); setErr('');
+  }
+
+  async function save() {
+    const body = { name: form.name.trim(), kind: form.kind, options: form.kind === 'select' ? form.options.split('\n').map((s: string) => s.trim()).filter(Boolean) : [], sort: Number(form.sort) };
+    if (!body.name) { setErr('Укажите название'); return; }
+    const url = editing === 'new' ? '/kviz/api/crm/custom-field-defs' : `/kviz/api/crm/custom-field-defs/${(editing as CfdDef).id}`;
+    const { ok, data } = await api(editing === 'new' ? 'POST' : 'PATCH', url, body);
+    if (!ok) { setErr((data as Record<string,unknown>)?.error as string ?? 'Ошибка'); return; }
+    setEditing(null); load();
+  }
+
+  async function archive(d: CfdDef) {
+    const { ok, data } = await api('PATCH', `/kviz/api/crm/custom-field-defs/${d.id}`, { is_archived: !d.is_archived });
+    if (!ok) { toast.error((data as Record<string,unknown>)?.error as string ?? 'Ошибка'); return; }
+    load();
+  }
+
+  const visible = showArchived ? defs : defs.filter(d => !d.is_archived);
+
+  return (
+    <div style={S.section}>
+      <div style={S.subheader}>
+        <span style={S.subTitle}>Поля заявки</span>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <ArchiveToggle show={showArchived} onToggle={() => setShowArchived(s => !s)} />
+          <button style={S.addBtn} onClick={() => openEdit('new')}>+ Поле</button>
+        </div>
+      </div>
+      <p style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 14 }}>
+        Произвольные поля видны во вкладке «Произвольные поля» в окне заявки.
+      </p>
+
+      {!visible.length && <div style={S.empty}>Поля не заданы</div>}
+      {visible.length > 0 && (
+        <div style={S.list}>
+          {visible.map((d) => (
+            <div key={d.id} style={{ ...S.row, opacity: d.is_archived ? 0.5 : 1 }}>
+              <div>
+                <Tip id={`cfd.kind.${d.kind}`}>
+                  <span style={{ fontWeight: 600, fontSize: 13 }}>{d.name}</span>
+                </Tip>
+                <span style={{ marginLeft: 8, fontSize: 11, color: 'var(--text-3)', background: 'var(--surface-2)', borderRadius: 4, padding: '1px 6px' }}>{CFD_KIND_LABELS[d.kind] ?? d.kind}</span>
+                {d.kind === 'select' && Array.isArray(d.options) && d.options.length > 0 && (
+                  <span style={{ marginLeft: 6, fontSize: 11, color: 'var(--text-3)' }}>{d.options.join(', ')}</span>
+                )}
+              </div>
+              <div style={S.rowActions}>
+                <button style={S.editBtn} onClick={() => openEdit(d)}>Изменить</button>
+                <button style={S.editBtn} onClick={() => archive(d)}>{d.is_archived ? 'Восстановить' : 'В архив'}</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {editing && (
+        <Modal title={editing === 'new' ? 'Новое поле' : 'Изменить поле'} onClose={() => setEditing(null)}>
+          {err && <div style={S.errBox}>{err}</div>}
+          <Field label="Название">
+            <input style={S.inp} value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} placeholder="Например: Откуда узнали" />
+          </Field>
+          <Field label="Тип">
+            <select style={S.inp} value={form.kind} onChange={e => setForm(f => ({ ...f, kind: e.target.value }))}>
+              {Object.entries(CFD_KIND_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+          </Field>
+          {form.kind === 'select' && (
+            <Field label="Варианты (каждый с новой строки)">
+              <textarea style={{ ...S.inp, height: 80, resize: 'vertical' } as React.CSSProperties} value={form.options} onChange={e => setForm(f => ({ ...f, options: e.target.value }))} placeholder={'Вариант 1\nВариант 2'} />
+            </Field>
+          )}
+          <Field label="Порядок сортировки">
+            <input style={S.inp} type="number" value={form.sort} onChange={e => setForm(f => ({ ...f, sort: e.target.value }))} />
+          </Field>
+          <div style={S.mBtns}>
+            <button style={S.cancelBtn} onClick={() => setEditing(null)}>Отмена</button>
+            <button style={S.saveBtn} onClick={save}>Сохранить</button>
+          </div>
+        </Modal>
+      )}
+    </div>
   );
 }
 
@@ -7567,6 +7676,7 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
   ]},
   { id: 'leads',  label: 'Заявки',        sections: [
     { id: 'funnels',       label: 'Воронки CRM',          Icon: Filter,        permKey: 'settings.funnels' },
+    { id: 'lead-fields',   label: 'Поля заявки',          Icon: Hash,          permKey: 'settings.funnels', tip: 'Произвольные поля для заявок: текст, число, дата, список, флажок.' },
     { id: 'sources',       label: 'Рекламные источники',  Icon: Megaphone,     permKey: 'settings.sources' },
     { id: 'lost-reasons',  label: 'Причины отказа',       Icon: XCircle,       permKey: 'settings.lost_reasons' },
     { id: 'lead-tags',     label: 'Теги заявок',          Icon: Hash,          permKey: 'settings.lead_tags' },
@@ -8986,7 +9096,8 @@ export default function SettingsPage() {
         {section === 'cities'     && <CitiesSection />}
         {section === 'service'    && <ServiceSection />}
         {section === 'finance'    && <FinanceSection />}
-        {section === 'funnels'    && <FunnelsSection />}
+        {section === 'funnels'      && <FunnelsSection />}
+        {section === 'lead-fields'  && <CustomFieldDefsSection />}
         {section === 'lead-tags'    && <LeadTagsSection />}
         {(section === 'client-tags' || section === 'labels') && <LabelsAllSection />}
         {section === 'lost-reasons'  && <LostReasonsSection />}

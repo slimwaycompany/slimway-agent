@@ -142,6 +142,17 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onUpdate
   const [createAdSourceId, setCreateAdSourceId] = useState('');
   const [clientLoading, setClientLoading] = useState(false);
   const drawerRef = useRef<HTMLDivElement>(null);
+  // Custom field defs (from crm_custom_field_defs)
+  const [fieldDefs, setFieldDefs] = useState<{ id: string; name: string; kind: string; options: string[] }[]>([]);
+  const [customValues, setCustomValues] = useState<Record<string, unknown>>({});
+  const [savingCustom, setSavingCustom] = useState(false);
+
+  useEffect(() => {
+    fetch('/kviz/api/crm/custom-field-defs', { credentials: 'include' })
+      .then(r => r.ok ? r.json() : [])
+      .then((defs: { id: string; name: string; kind: string; options: string[] }[]) => setFieldDefs(defs))
+      .catch(() => {});
+  }, []);
 
   // form fields (controlled)
   const [title, setTitle]         = useState('');
@@ -169,6 +180,14 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onUpdate
       if (ld.ok) {
         const l: Lead = ld.data;
         setLead(l);
+        // Build customValues map from lead.custom_fields (our format: {field_id, value})
+        const cfMap: Record<string, unknown> = {};
+        if (Array.isArray(l.custom_fields)) {
+          for (const cf of l.custom_fields as Record<string, unknown>[]) {
+            if (cf.field_id) cfMap[String(cf.field_id)] = cf.value ?? '';
+          }
+        }
+        setCustomValues(cfMap);
         setTitle(l.title ?? '');
         setName(l.name ?? '');
         setSurname(l.surname ?? '');
@@ -412,25 +431,72 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onUpdate
 
         {lead && tab === 'custom' && (
           <div style={{ padding: 16, flex: 1, overflowY: 'auto' }}>
-            {Array.isArray(lead.custom_fields) && (lead.custom_fields as unknown[]).length > 0 ? (
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                <tbody>
-                  {(lead.custom_fields as Record<string, unknown>[]).map((f, i) => (
-                    <tr key={i} style={{ borderBottom: '1px solid var(--border)' }}>
-                      <td style={{ padding: '7px 10px 7px 0', fontWeight: 600, color: 'var(--text-2)', width: '40%', verticalAlign: 'top' }}>
-                        {String(f.name ?? f.label ?? f.key ?? `Поле ${i + 1}`)}
-                      </td>
-                      <td style={{ padding: '7px 0', color: 'var(--text)', wordBreak: 'break-word' }}>
-                        {String(f.value ?? f.val ?? '—')}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
+            {/* Fitbase-only fields (no matching field_id in our defs) */}
+            {Array.isArray(lead.custom_fields) && (lead.custom_fields as Record<string, unknown>[]).some(f => !f.field_id) && (
+              <div style={{ marginBottom: 16 }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-3)', textTransform: 'uppercase', marginBottom: 6 }}>Поля из Fitbase</div>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <tbody>
+                    {(lead.custom_fields as Record<string, unknown>[]).filter(f => !f.field_id).map((f, i) => (
+                      <tr key={i} style={{ borderBottom: '1px solid var(--border)' }}>
+                        <td style={{ padding: '6px 10px 6px 0', fontWeight: 600, color: 'var(--text-2)', width: '40%' }}>{String(f.name ?? f.label ?? f.key ?? `Поле ${i + 1}`)}</td>
+                        <td style={{ padding: '6px 0', color: 'var(--text)', wordBreak: 'break-word' }}>{String(f.value ?? f.val ?? '—')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {/* Our custom field defs */}
+            {fieldDefs.length === 0 && (
               <div style={{ color: 'var(--text-3)', fontSize: 13, textAlign: 'center', marginTop: 24 }}>
-                Произвольные поля не заданы.<br />
-                <span style={{ fontSize: 12 }}>Для добавления полей нужна таблица <code>crm_custom_field_defs</code> (SQL — в отчёте задачи 108В).</span>
+                Поля не настроены.<br />
+                <span style={{ fontSize: 12 }}>Добавьте поля в Настройки → Поля заявки.</span>
+              </div>
+            )}
+            {fieldDefs.length > 0 && (
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-3)', textTransform: 'uppercase', marginBottom: 10 }}>Произвольные поля</div>
+                {fieldDefs.map(def => (
+                  <div key={def.id} style={{ marginBottom: 12 }}>
+                    <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 4 }}>{def.name}</label>
+                    {def.kind === 'text' && (
+                      <input style={S.inp} value={String(customValues[def.id] ?? '')} onChange={e => setCustomValues(v => ({ ...v, [def.id]: e.target.value }))} />
+                    )}
+                    {def.kind === 'number' && (
+                      <input style={S.inp} type="number" value={String(customValues[def.id] ?? '')} onChange={e => setCustomValues(v => ({ ...v, [def.id]: e.target.value }))} />
+                    )}
+                    {def.kind === 'date' && (
+                      <input style={S.inp} type="date" value={String(customValues[def.id] ?? '')} onChange={e => setCustomValues(v => ({ ...v, [def.id]: e.target.value }))} />
+                    )}
+                    {def.kind === 'checkbox' && (
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                        <input type="checkbox" checked={Boolean(customValues[def.id])} onChange={e => setCustomValues(v => ({ ...v, [def.id]: e.target.checked }))} />
+                        <span style={{ fontSize: 13 }}>{def.name}</span>
+                      </label>
+                    )}
+                    {def.kind === 'select' && (
+                      <select style={S.inp} value={String(customValues[def.id] ?? '')} onChange={e => setCustomValues(v => ({ ...v, [def.id]: e.target.value }))}>
+                        <option value="">— не выбрано —</option>
+                        {(Array.isArray(def.options) ? def.options : []).map((opt: string) => <option key={opt} value={opt}>{opt}</option>)}
+                      </select>
+                    )}
+                  </div>
+                ))}
+                <div style={{ marginTop: 16 }}>
+                  <Tip id="lead.custom-fields.save">
+                    <button onClick={async () => {
+                      setSavingCustom(true);
+                      const fields = fieldDefs.map(def => ({ field_id: def.id, name: def.name, value: customValues[def.id] ?? null }));
+                      const r = await api('PATCH', `/kviz/api/crm/leads/${leadId}/custom-fields`, { fields });
+                      setSavingCustom(false);
+                      if (r.ok) toast.success('Сохранено');
+                      else toast.error((r.data as Record<string, unknown>)?.error as string ?? 'Ошибка');
+                    }} disabled={savingCustom} style={{ padding: '7px 16px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 7, fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
+                      {savingCustom ? 'Сохранение...' : 'Сохранить поля'}
+                    </button>
+                  </Tip>
+                </div>
               </div>
             )}
           </div>
