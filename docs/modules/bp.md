@@ -60,6 +60,9 @@
 
 ## Сделано
 
+### 24.12.2026 · task 201 · Выпадашки BP во всех режимах меню
+`public/shell-app.js`: `getSbMenuItems` для `bp` теперь читает `window.SW_TAB_ITEMS.bp` (экспортировано из IIFE) и фильтрует по правам — выпадающий список процессов работает в режимах «Панель» и «Группы».
+
 ### 24.12.2026 · task 195 · Новый вид досок, контекстное меню
 
 **`kviz/client/src/pages/crm/bp/BpBoard.tsx`**: `CardChip` на `--card-glass`; `DroppableCol` использует `StageArrowHeader` из `BoardShared`; `DraggableCard` обёрнут в `CtxMenu` с пунктами «Открыть» и «Дальше по этапу»; функция `nextStageFor(card)` вычисляет первый доступный переход.

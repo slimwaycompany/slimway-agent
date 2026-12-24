@@ -605,6 +605,18 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
   display:none;flex-direction:column;overflow:hidden;z-index:10;transition:width .18s ease}
 .nav-panel #left-panel,.nav-groups #left-panel{display:flex}
 @media(max-width:1024px){.nav-panel #left-panel,.nav-groups #left-panel{display:none!important}}
+/* Full-height panel: grid layout so left panel spans topbar+winbar+mainrow */
+@media(min-width:1025px){
+  .nav-panel #work-area,.nav-groups #work-area{
+    display:grid;grid-template-columns:auto 1fr;
+    grid-template-rows:auto auto 1fr;
+    grid-template-areas:"lp topbar" "lp winbar" "lp mainrow"
+  }
+  .nav-panel #top-bar,.nav-groups #top-bar{grid-area:topbar}
+  .nav-panel #win-bar,.nav-groups #win-bar{grid-area:winbar}
+  .nav-panel #left-panel,.nav-groups #left-panel{grid-area:lp}
+  .nav-panel #main-row,.nav-groups #main-row{grid-area:mainrow;overflow:hidden}
+}
 .lp-head{height:56px;display:flex;align-items:center;gap:8px;padding:0 10px 0 14px;flex-shrink:0;
   border-bottom:1px solid rgba(255,255,255,.1)}
 .lp-logo{width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,var(--brand),var(--accent));
@@ -639,6 +651,12 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
 .lp-sub:hover{background:rgba(255,255,255,.1);color:var(--on-app)}
 .lp-sub.active{color:var(--on-app);font-weight:700}
 .lp-expand{margin-left:auto;opacity:.5;font-size:10px;flex-shrink:0;transition:transform .15s}
+/* Groups 3rd-level (tab sub-items for bp/sklad/measure) */
+.lp-sub2{min-height:34px;border-radius:8px;display:flex;align-items:center;padding:0 12px 0 48px;
+  cursor:pointer;border:none;background:none;width:100%;font-family:inherit;font-size:12px;
+  font-weight:600;color:rgba(255,255,255,.55);transition:background .12s,color .12s;text-align:left;white-space:nowrap}
+.lp-sub2:hover{background:rgba(255,255,255,.08);color:var(--on-app)}
+.lp-sub2.active{color:var(--on-app)}
 /* Mini hover popover */
 .lp-hover-pop{position:fixed;left:72px;background:var(--surface);border:1px solid var(--border);
   border-radius:12px;padding:6px;min-width:180px;z-index:5100;box-shadow:0 4px 20px rgba(4,16,34,.2);
@@ -656,7 +674,8 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
 #section-bar::-webkit-scrollbar{display:none}
 .nav-panel .tabs{display:none!important}
 .nav-groups .tabs{display:none!important}
-.nav-panel #section-bar{display:flex!important}
+.nav-panel #section-bar,.nav-groups #section-bar{display:flex!important}
+.nav-groups .sb-section-name{font-size:14px;font-weight:700;color:var(--on-app);padding:0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0}
 .sb-chip{background:none;border:none;cursor:pointer;padding:7px 12px;border-radius:8px;
   font-size:13px;font-weight:600;font-family:inherit;color:rgba(255,255,255,.75);
   display:inline-flex;align-items:center;gap:5px;transition:background .15s,color .15s;
@@ -744,14 +763,14 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
     </div>
   </div>
   <div id="win-bar"></div>
-  <div id="main-row">
-    <div id="left-panel">
-      <div class="lp-head">
-        <div class="lp-logo lp-logo-text">SW</div>
-        <button id="lp-toggle" aria-label="Свернуть меню" title="Свернуть меню"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>
-      </div>
-      <div class="lp-items" id="lp-items"></div>
+  <div id="left-panel">
+    <div class="lp-head">
+      <div class="lp-logo lp-logo-text">SW</div>
+      <button id="lp-toggle" aria-label="Свернуть меню" title="Свернуть меню"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>
     </div>
+    <div class="lp-items" id="lp-items"></div>
+  </div>
+  <div id="main-row">
     <div id="lp-hover-pop" class="lp-hover-pop"></div>
     <div id="sb-menu-box" class="sb-menu"></div>
     <div id="panes">

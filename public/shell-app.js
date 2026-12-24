@@ -468,6 +468,7 @@
   // ── openEntity: open a tab and send sw-open to its iframe ───────────────────
   var _swOpenQueues = {}; // tabName → [{kind,id}] — pending while frame not ready
   var _swPending    = {}; // tabName → {kind,id}   — sent but not yet sw-opened
+  var _swNavQueue   = {}; // tabName → pending sw-nav/sw-navigate message
   var KIND_TAB = { client: 'clients', lead: 'funnel', sale: 'cashier', task: 'tasks', bp: 'bp', booking: 'schedule', employee: 'settings', fin_doc: 'cashier', sklad_doc: 'sklad', refund: 'cashier' };
 
   function openEntity(kind, id) {
@@ -521,6 +522,15 @@
               var pnd = _swPending[tabId];
               try { frames[rfi].contentWindow.postMessage({ type: 'sw-open', kind: pnd.kind, id: pnd.id }, origin); } catch (ee) {}
             }
+            // Flush pending sw-nav message (e.g. section navigation queued before frame was ready)
+            if (_swNavQueue[tabId]) {
+              var navMsg = _swNavQueue[tabId];
+              delete _swNavQueue[tabId];
+              try { frames[rfi].contentWindow.postMessage(navMsg, origin); } catch (ee2) {}
+            }
+            // Send current nav mode so iframe can apply its styles
+            var nm = window._swCurrentNavMode || (window.SW_NAV_PREFS && window.SW_NAV_PREFS.nav_mode) || 'panel';
+            try { frames[rfi].contentWindow.postMessage({ type: 'sw-nav-mode', nav_mode: nm }, origin); } catch (ee3) {}
             break;
           }
         } catch (e2) {}
@@ -2622,6 +2632,9 @@
       if (tabsEl) tabsEl.addEventListener('scroll', function () { if (menu.classList.contains('open')) positionMenu(); });
     }
 
+    // Expose for panel/groups menu
+    window.SW_TAB_ITEMS = { bp: BP_ITEMS, sklad: SKLAD_ITEMS, measure: MEASURE_ITEMS };
+
     setupDropdown('tab-btn-bp', 'bp', BP_ITEMS);
     setupDropdown('tab-btn-sklad', 'sklad', SKLAD_ITEMS);
     setupDropdown('tab-btn-measure', 'measure', MEASURE_ITEMS);
@@ -3470,7 +3483,7 @@
       else if (kind === 'lead')    { showTab('funnel');  setTimeout(function() { postToFrame('funnel',  { type: 'open-lead', id: id }); }, 150); }
       else if (kind === 'task')    { showTab('tasks');   setTimeout(function() { postToFrame('tasks',   { type: 'open-card', id: id }); }, 150); }
       else if (kind === 'staff')   { window.swNavigate && window.swNavigate('/kviz/settings/staff/' + id); }
-      else if (kind === 'settings'){ showTab('settings'); setTimeout(function() { postToFrame('settings', { type: 'sw-nav', section: id }); }, 150); }
+      else if (kind === 'settings'){ showTab('settings'); _activeSettingsSection = id; sendOrQueueNav('settings', { type: 'sw-nav', section: id }); }
       else if (kind === 'kb')      { openKb && openKb(id); }
       else if (kind === 'sale')    { postToFrame('cashier', { type: 'win:sale', id: id }); }
       else if (kind === 'finance_doc') { postToFrame('cashier', { type: 'win:finance_doc', id: id }); }
@@ -3483,6 +3496,17 @@
       if (!pane) return;
       var fr = pane.querySelector('iframe');
       if (fr && fr.contentWindow) fr.contentWindow.postMessage(msg, origin);
+    }
+
+    function sendOrQueueNav(tabName, msg) {
+      var pane = $(tabName + '-pane');
+      if (!pane) return;
+      var fr = pane.querySelector('iframe');
+      if (fr && fr.dataset.swReady === '1' && fr.contentWindow) {
+        try { fr.contentWindow.postMessage(msg, origin); } catch(e2) {}
+      } else {
+        _swNavQueue[tabName] = msg;
+      }
     }
 
     // ── Keyboard navigation ──────────────────────────────────────────────────
@@ -3640,6 +3664,7 @@
 
     var sectionLastTab = {};
     var openSects = {}; // groups mode: sectionId → expanded
+    var openTabs  = {}; // groups mode: tabName → 3rd-level expanded (bp/sklad/measure)
 
     try {
       var savedOpen = JSON.parse(localStorage.getItem('sw-nav-open') || '[]');
@@ -3691,6 +3716,7 @@
       if (mini) body.classList.add('lp-mini'); else body.classList.remove('lp-mini');
       if (sideBtn && window.innerWidth > 1024) body.classList.add('sw-side-buttons');
       else body.classList.remove('sw-side-buttons');
+      window._swCurrentNavMode = mode;
     }
 
     // ── Render left panel ────────────────────────────────────────────────────
@@ -3733,24 +3759,70 @@
         return btn;
       }
 
+      function getTabSubItems(tabName) {
+        // Returns visible sub-items for tabs that have 3rd-level nav (bp/sklad/measure)
+        var its = window.SW_TAB_ITEMS && window.SW_TAB_ITEMS[tabName];
+        if (!its) return [];
+        var perms = window.SW_PERMS || {};
+        return its.filter(function(it) { return !it.perm || !!perms[it.perm]; });
+      }
+
+      function appendSubList(container2, avail) {
+        var subList = document.createElement('div');
+        subList.className = 'lp-sublist';
+        avail.forEach(function(tabName) {
+          var tabItems = getTabSubItems(tabName);
+          var hasItems = tabItems.length > 0;
+          var sub = document.createElement('button');
+          sub.className = 'lp-sub' + (currentTab === tabName ? ' active' : '');
+          sub.setAttribute('data-lp-tab', tabName);
+          if (hasItems) {
+            var labelEl = document.createElement('span');
+            labelEl.textContent = TAB_LABEL_NAV[tabName] || tabName;
+            labelEl.style.flex = '1';
+            var arrowEl = document.createElement('span');
+            arrowEl.className = 'lp-expand';
+            arrowEl.textContent = openTabs[tabName] ? '▴' : '▾';
+            sub.appendChild(labelEl);
+            sub.appendChild(arrowEl);
+            if (window.ui && window.ui.tip) window.ui.tip(arrowEl, 'Показать / скрыть пункты');
+            arrowEl.addEventListener('click', function(ev) {
+              ev.stopPropagation();
+              openTabs[tabName] = !openTabs[tabName];
+              renderLP();
+            });
+            sub.addEventListener('click', function(ev) {
+              if (ev.target === arrowEl) return;
+              showTab(tabName); closeMobileDrawerIfOpen();
+            });
+          } else {
+            sub.textContent = TAB_LABEL_NAV[tabName] || tabName;
+            sub.addEventListener('click', function() { showTab(tabName); closeMobileDrawerIfOpen(); });
+          }
+          subList.appendChild(sub);
+          if (hasItems && openTabs[tabName]) {
+            tabItems.forEach(function(item) {
+              var sub2 = document.createElement('button');
+              sub2.className = 'lp-sub2';
+              sub2.textContent = item.label;
+              sub2.addEventListener('click', function() {
+                showTab(tabName);
+                sendOrQueueNav(tabName, { type: 'sw-navigate', path: item.path });
+                closeMobileDrawerIfOpen();
+              });
+              subList.appendChild(sub2);
+            });
+          }
+        });
+        container2.appendChild(subList);
+      }
+
       SECTS.forEach(function(sect) {
         var avail = getAvailTabs(sect);
         if (!avail.length) return;
         var btn = makeItem(sect, avail, false);
         container.appendChild(btn);
-        if (mode === 'groups' && openSects[sect.id]) {
-          var subList = document.createElement('div');
-          subList.className = 'lp-sublist';
-          avail.forEach(function(tabName) {
-            var sub = document.createElement('button');
-            sub.className = 'lp-sub' + (currentTab === tabName ? ' active' : '');
-            sub.setAttribute('data-lp-tab', tabName);
-            sub.textContent = TAB_LABEL_NAV[tabName] || tabName;
-            sub.addEventListener('click', function() { showTab(tabName); closeMobileDrawerIfOpen(); });
-            subList.appendChild(sub);
-          });
-          container.appendChild(subList);
-        }
+        if (mode === 'groups' && openSects[sect.id]) appendSubList(container, avail);
       });
 
       var spacer = document.createElement('div');
@@ -3762,19 +3834,7 @@
         if (!avail.length) return;
         var btn = makeItem(sect, avail, true);
         container.appendChild(btn);
-        if (mode === 'groups' && openSects[sect.id]) {
-          var subList2 = document.createElement('div');
-          subList2.className = 'lp-sublist';
-          avail.forEach(function(tabName) {
-            var sub = document.createElement('button');
-            sub.className = 'lp-sub' + (currentTab === tabName ? ' active' : '');
-            sub.setAttribute('data-lp-tab', tabName);
-            sub.textContent = TAB_LABEL_NAV[tabName] || tabName;
-            sub.addEventListener('click', function() { showTab(tabName); closeMobileDrawerIfOpen(); });
-            subList2.appendChild(sub);
-          });
-          container.appendChild(subList2);
-        }
+        if (mode === 'groups' && openSects[sect.id]) appendSubList(container, avail);
       });
     }
 
@@ -3821,6 +3881,7 @@
     var sbMenuTimeout = null;
     var sbMenuOpen = false;
     var sbMenuForTab = null;
+    var _activeSettingsSection = null;
 
     // Tabs with sub-page dropdowns
     var DROPDOWN_TABS = { bp:true, sklad:true, measure:true, reports:true, settings:true };
@@ -3829,7 +3890,24 @@
       var bar = document.getElementById('section-bar');
       if (!bar) return;
       bar.innerHTML = '';
-      if (mode !== 'panel') return;
+      if (mode !== 'panel' && mode !== 'groups') return;
+      if (mode === 'groups') {
+        // Show current section name in top-bar
+        var gSectId = activeSectId();
+        if (gSectId) {
+          var gAllS = SECTS.concat(SECTS_BOTTOM);
+          for (var gsi = 0; gsi < gAllS.length; gsi++) {
+            if (gAllS[gsi].id === gSectId) {
+              var nm2 = document.createElement('span');
+              nm2.className = 'sb-section-name';
+              nm2.textContent = gAllS[gsi].label;
+              bar.appendChild(nm2);
+              break;
+            }
+          }
+        }
+        return;
+      }
       var asSectId = activeSectId();
       if (!asSectId) return;
       var allSects = SECTS.concat(SECTS_BOTTOM);
@@ -3885,7 +3963,9 @@
         (group.items || [group]).forEach(function(item) {
           if (item.label === undefined) return; // skip group wrappers
           var mi = document.createElement('button');
-          mi.className = 'sb-menu-item' + (location.hash === '#' + tabName && item.path && item.path.indexOf(location.hash) >= 0 ? ' active' : '');
+          var isActive = (item.path && location.hash === '#' + tabName && item.path.indexOf(location.hash) >= 0) ||
+            (item.section && item.section === _activeSettingsSection);
+          mi.className = 'sb-menu-item' + (isActive ? ' active' : '');
           mi.textContent = item.label;
           mi.addEventListener('click', function() {
             closeSbMenu();
@@ -3895,6 +3975,10 @@
               if (fr && fr.contentWindow) {
                 try { fr.contentWindow.postMessage({ type: 'sw-navigate', path: item.path }, origin); } catch(e2) {}
               }
+            } else if (item.section) {
+              showTab(tabName);
+              _activeSettingsSection = item.section;
+              sendOrQueueNav(tabName, { type: 'sw-nav', section: item.section });
             } else {
               showTab(tabName);
             }
@@ -3924,14 +4008,12 @@
     }
 
     function getSbMenuItems(tabName) {
-      if (tabName === 'bp') {
-        return window.BP_ITEMS ? [{ items: window.BP_ITEMS }] : null;
-      }
-      if (tabName === 'sklad') {
-        return window.SKLAD_ITEMS ? [{ items: window.SKLAD_ITEMS }] : null;
-      }
-      if (tabName === 'measure') {
-        return window.MEASURE_ITEMS ? [{ items: window.MEASURE_ITEMS }] : null;
+      if (tabName === 'bp' || tabName === 'sklad' || tabName === 'measure') {
+        var its = window.SW_TAB_ITEMS && window.SW_TAB_ITEMS[tabName];
+        if (!its) return null;
+        var perms = window.SW_PERMS || {};
+        var vis = its.filter(function(it) { return !it.perm || !!perms[it.perm]; });
+        return vis.length ? [{ items: vis }] : null;
       }
       if (tabName === 'reports') {
         return [
@@ -4035,7 +4117,7 @@
       // Section bar: re-render when section changes
       if (sectId !== _navPrevSect) {
         _navPrevSect = sectId;
-        if (mode === 'panel') renderSectionBar();
+        if (mode === 'panel' || mode === 'groups') renderSectionBar();
       } else {
         // Update chip active state
         var chips = document.querySelectorAll('[data-sb-tab]');

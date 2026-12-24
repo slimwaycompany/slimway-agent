@@ -5603,17 +5603,38 @@ function AppearanceSection() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
     document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'
   );
-  const [navMode, setNavMode] = useState<'tabs' | 'panel' | 'groups'>(() => {
-    try { const p = JSON.parse((window as Window & { SW_NAV_PREFS?: string }).SW_NAV_PREFS || '{}'); return (['tabs','panel','groups'].includes(p.nav_mode) ? p.nav_mode : 'panel') as 'tabs'|'panel'|'groups'; } catch { return 'panel'; }
-  });
-  const [navMini, setNavMini] = useState<boolean>(() => {
-    try { return !!(JSON.parse((window as Window & { SW_NAV_PREFS?: string }).SW_NAV_PREFS || '{}')).nav_mini; } catch { return false; }
-  });
-  const [sideButtons, setSideButtons] = useState<boolean>(() => {
-    try { return !!(JSON.parse((window as Window & { SW_NAV_PREFS?: string }).SW_NAV_PREFS || '{}')).side_buttons; } catch { return false; }
-  });
+  const [navMode, setNavMode] = useState<'tabs' | 'panel' | 'groups'>('panel');
+  const [navMini, setNavMini] = useState(false);
+  const [sideButtons, setSideButtons] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savingNav, setSavingNav] = useState(false);
+
+  // Load nav prefs from server (window.SW_NAV_PREFS is in the shell's window, not this iframe)
+  useEffect(() => {
+    fetch('/kviz/api/me/ui-prefs', { credentials: 'include' })
+      .then(r => r.json())
+      .then((d: { nav_mode?: string; nav_mini?: boolean; side_buttons?: boolean }) => {
+        if (d.nav_mode && ['tabs','panel','groups'].includes(d.nav_mode)) setNavMode(d.nav_mode as 'tabs'|'panel'|'groups');
+        if (typeof d.nav_mini === 'boolean') setNavMini(d.nav_mini);
+        if (typeof d.side_buttons === 'boolean') setSideButtons(d.side_buttons);
+      })
+      .catch(() => {});
+  }, []);
+
+  // Listen for nav mode from shell and apply class to document root for CSS
+  useEffect(() => {
+    function onMsg(e: MessageEvent) {
+      if (!e.data || e.data.type !== 'sw-nav-mode') return;
+      if (e.data.nav_mode) {
+        const m = e.data.nav_mode as string;
+        setNavMode(m as 'tabs'|'panel'|'groups');
+        document.documentElement.classList.remove('html-nav-tabs','html-nav-panel','html-nav-groups');
+        document.documentElement.classList.add('html-nav-' + m);
+      }
+    }
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, []);
 
   async function chooseTheme(val: 'light' | 'dark') {
     if (saving || val === theme) return;
@@ -5645,13 +5666,25 @@ function AppearanceSection() {
   async function saveNavPrefs(nm: string, mini: boolean, sb: boolean) {
     setSavingNav(true);
     try {
-      await fetch('/kviz/api/me/ui-prefs', {
+      const r = await fetch('/kviz/api/me/ui-prefs', {
         method: 'PUT', credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ nav_mode: nm, nav_mini: mini, side_buttons: sb }),
       });
+      if (!r.ok) throw new Error('server');
       try { window.parent.postMessage({ type: 'sw-nav-mode', nav_mode: nm, nav_mini: mini, side_buttons: sb }, window.location.origin); } catch {}
-    } catch { toast.error('Не удалось сохранить настройки меню.'); }
+    } catch {
+      toast.error('Не удалось сохранить настройки меню. Попробуйте ещё раз.');
+      // Revert to actual server values
+      fetch('/kviz/api/me/ui-prefs', { credentials: 'include' })
+        .then(r2 => r2.json())
+        .then((d: { nav_mode?: string; nav_mini?: boolean; side_buttons?: boolean }) => {
+          if (d.nav_mode && ['tabs','panel','groups'].includes(d.nav_mode)) setNavMode(d.nav_mode as 'tabs'|'panel'|'groups');
+          if (typeof d.nav_mini === 'boolean') setNavMini(d.nav_mini);
+          if (typeof d.side_buttons === 'boolean') setSideButtons(d.side_buttons);
+        })
+        .catch(() => {});
+    }
     finally { setSavingNav(false); }
   }
 

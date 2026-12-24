@@ -594,6 +594,13 @@ export default function SkladPage() {
     return '';
   })();
 
+  // Auto-navigate to first section when no section selected (like BpPage)
+  useEffect(() => {
+    if (!pathname.endsWith('/sklad') && !pathname.endsWith('/sklad/')) return;
+    const first = SECTIONS[0];
+    if (first) navigate(`/crm/sklad/${first.key}`, { replace: true });
+  }, [pathname, navigate]);
+
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [allWarehouses, setAllWarehouses] = useState<Warehouse[]>([]);
   const [showDoc, setShowDoc] = useState(false);
@@ -617,11 +624,11 @@ export default function SkladPage() {
   return (
     <PageFrame tone="open" style={{ height: '100dvh' as React.CSSProperties['height'], flexDirection: 'column' }}>
       {/* Section pills */}
-      <div style={{ padding: '12px 16px 4px' }}>
-        <div style={{ display: 'inline-flex', background: 'var(--bar)', borderRadius: 11, padding: 3, gap: 2 }}>
+      <div style={{ padding: '10px 12px 4px', overflowX: 'auto', scrollbarWidth: 'none' as const, flexShrink: 0 }}>
+        <div style={{ display: 'inline-flex', background: 'var(--bar)', borderRadius: 11, padding: 3, gap: 2, minWidth: 'max-content' }}>
           {SECTIONS.map(s => (
             <button key={s.key} onClick={() => navigate(`/crm/sklad/${s.key}`)}
-              style={{ background: activeKey === s.key ? '#fff' : 'transparent', color: activeKey === s.key ? 'var(--text)' : 'rgba(255,255,255,.75)', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontWeight: activeKey === s.key ? 700 : 600, fontSize: 13, height: 32, padding: '0 14px', borderRadius: 9, whiteSpace: 'nowrap' as const }}>
+              style={{ background: activeKey === s.key ? '#fff' : 'transparent', color: activeKey === s.key ? 'var(--text)' : 'rgba(255,255,255,.75)', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontWeight: activeKey === s.key ? 700 : 600, fontSize: 13, height: 32, padding: '0 14px', borderRadius: 9, whiteSpace: 'nowrap' as const, flexShrink: 0 }}>
               {s.label}
             </button>
           ))}

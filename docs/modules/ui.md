@@ -190,6 +190,25 @@
 
 ## Сделано
 
+### 24.12.2026 · task 201 · Настройки во всех режимах меню, левая панель на всю высоту
+
+**`src/http/shell.ts`:** `#left-panel` вынесен из `#main-row` в прямой дочерний элемент `#work-area`; добавлен CSS grid `grid-template-areas:"lp topbar" "lp winbar" "lp mainrow"` для `.nav-panel`/`.nav-groups` при `≥1025px` — панель занимает всю высоту рядом с `#top-bar`+`#win-bar`+`#main-row`; `.nav-panel #section-bar,.nav-groups #section-bar{display:flex!important}`; стиль `.lp-sub2` для 3-го уровня групп; `.sb-section-name` для заголовка раздела в верхней полосе режима «Группы».
+
+**`public/shell-app.js`:**
+- `window.SW_TAB_ITEMS = { bp, sklad, measure }` — экспортирует локальные массивы IIFE наружу для `getSbMenuItems`.
+- `_swNavQueue` + `sendOrQueueNav()` — очередь nav-сообщений для ещё не готовых iframe; `sw-ready` теперь флашит очередь и шлёт `sw-nav-mode`.
+- `getSbMenuItems` для bp/sklad/measure: теперь использует `window.SW_TAB_ITEMS` с фильтром прав — выпадашки работают во всех режимах.
+- `openSbMenu`: при клике на пункт с `item.section` вызывает `showTab` + `sendOrQueueNav` → переход в нужный раздел Настроек.
+- `_activeSettingsSection` — переменная оболочки для подсветки активного пункта меню Настроек.
+- `renderLP` groups: `openTabs` state + `appendSubList()` — стрелка «раскрыть» + `.lp-sub2` пункты 3-го уровня.
+- Поиск: `setTimeout(150)` заменён на `sendOrQueueNav` для перехода в раздел Настроек.
+
+**`kviz/client/src/index.css`:** скрытие `.settings-sidebar` / `.settings-content--hidden` теперь только при классе `.html-nav-panel` на `<html>` — в режиме «Вкладки» и «Группы» боковое меню Настроек остаётся видимым.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`:** `AppearanceSection` — прочитает `nav_mode`/`nav_mini`/`side_buttons` через `GET /kviz/api/me/ui-prefs` (не из `window.SW_NAV_PREFS`, к которому iframe не имеет доступа); слушает `sw-nav-mode` → добавляет `html-nav-<mode>` на `document.documentElement`; `saveNavPrefs` проверяет `r.ok` и возвращает значения при ошибке.
+
+**`kviz/client/src/pages/crm/SkladPage.tsx`:** авто-редирект на первый раздел при входе в `/crm/sklad`; скролл-пилюли приведены к виду BpPage (`scrollbarWidth: none`, `flexShrink: 0`).
+
 ### 24.12.2026 · task 200 · Остальные экраны в новом виде: PageFrame/Card/PageToolbar, hex→токены
 
 **Части 1–3 — вид экранов:**

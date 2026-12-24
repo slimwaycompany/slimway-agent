@@ -86,6 +86,10 @@
 
 ## Сделано
 
+### 24.12.2026 · task 201 · Выпадашки Склада во всех режимах меню; авто-раздел при входе
+`public/shell-app.js`: `getSbMenuItems` для `sklad` читает `window.SW_TAB_ITEMS.sklad` — выпадающий список разделов работает в режимах «Панель» и «Группы».
+`kviz/client/src/pages/crm/SkladPage.tsx`: авто-редирект на первый раздел при переходе на `/crm/sklad` без подраздела; пилюли навигации стилизованы под BpPage.
+
 ### 23.12.2026 · ТЗ 187.1 этап 1 · Остатки: resolveBranches, многофилиальность, sklad.money
 
 **`src/http/sklad.ts`** `GET /kviz/api/sklad/stock-at`: переведён на `parseReportSettings` + `resolveBranches('stock')`; циклит по каждому `branchId`, постраничный RPC-вызов `sklad_stock_at` (1000/page); `crm_products` и `sklad_warehouses` тоже постранично; ответ включает `StockRawRow[]` с `branch_id/branch_name/wh_code/wh_name/wh_label`; без права `sklad.money` — `purchase_price: null`; `discrepancy` только при одном филиале и `at ≈ now`; org-объект с `short_code`.

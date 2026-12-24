@@ -1221,10 +1221,11 @@ img, video, svg, iframe { max-width: 100%; }
 @media (min-width: 641px) {
   .settings-back-btn { display: none !important; }
 }
-/* On desktop the top-bar already has section groups — no need for the sidebar */
+/* In panel mode on desktop the top-bar section-bar handles navigation — hide sidebar */
+/* In tabs/groups modes and when mode unknown (no class), sidebar is visible */
 @media (min-width: 1025px) {
-  .settings-sidebar { display: none !important; }
-  .settings-content--hidden { display: flex !important; }
+  .html-nav-panel .settings-sidebar { display: none !important; }
+  .html-nav-panel .settings-content--hidden { display: flex !important; }
 }
 
 /* ClientsPage — list hidden when detail open on mobile */
