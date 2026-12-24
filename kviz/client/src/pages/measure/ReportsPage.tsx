@@ -2,6 +2,7 @@
 import { useNavigate } from 'react-router-dom';
 import { apiGet } from '../../api';
 import { MeasureLayout } from './MeasureLayout';
+import { matchClient } from '../../lib/matchClient';
 import * as XLSX from 'xlsx';
 
 const CIRC_KEYS = ['neck','chest','arm_l','arm_r','waist','belly','glutes','thigh_l','thigh_r','shin_l','shin_r'];
@@ -63,11 +64,7 @@ export default function ReportsPage() {
     else { setSortKey(key); setSortAsc(true); }
   }
 
-  const filtered = rows.filter(r => {
-    if (!clientQ) return true;
-    const q = clientQ.toLowerCase();
-    return r.body_clients.name.toLowerCase().includes(q) || (r.body_clients.phone || '').includes(q);
-  });
+  const filtered = rows.filter(r => matchClient(r.body_clients.name, r.body_clients.phone ?? null, clientQ));
 
   const sorted = [...filtered].sort((a, b) => {
     let av: unknown, bv: unknown;

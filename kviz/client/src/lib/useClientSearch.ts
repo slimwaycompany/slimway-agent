@@ -28,12 +28,14 @@ export function useClientSearch(fetchFn: FetchFn) {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    // Abort in-flight request immediately on query change
+    if (abortRef.current) { abortRef.current.abort(); abortRef.current = null; }
+    if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+
     const q = query.trim();
     if (!q) { setResults([]); setLoading(false); setError(null); return; }
 
-    if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(async () => {
-      if (abortRef.current) abortRef.current.abort();
       const ctrl = new AbortController();
       abortRef.current = ctrl;
       setLoading(true);
@@ -49,7 +51,7 @@ export function useClientSearch(fetchFn: FetchFn) {
     }, 250);
 
     return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
+      if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
     };
   }, [query, fetchFn]);
 
@@ -76,7 +78,7 @@ export async function fetchMeasureClients(q: string, signal: AbortSignal): Promi
  * Default fetch function for /kviz/api/crm/clients (CRM client search)
  */
 export async function fetchCrmClients(q: string, signal: AbortSignal): Promise<ClientSearchResult[]> {
-  const res = await fetch(`/kviz/api/crm/clients?q=${encodeURIComponent(q)}&limit=20`, { credentials: 'include', signal });
+  const res = await fetch(`/kviz/api/crm/clients?search=${encodeURIComponent(q)}&limit=20`, { credentials: 'include', signal });
   if (!res.ok) throw new Error('http ' + res.status);
   const data = await res.json() as { id: string; full_name: string; phone: string | null }[];
   return data.map(c => ({ id: c.id, name: c.full_name, phone: c.phone }));

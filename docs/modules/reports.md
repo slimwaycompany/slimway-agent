@@ -37,6 +37,24 @@
 
 ## Сделано (верхние записи)
 
+### 25.12.2026 · task 218.1 · доделка принципа 1С, документа продажи и поиска
+
+**Часть 1 — ошибки в сделанном (частично):**
+- `kviz/client/src/pages/reports/shell/ReportTable.tsx`: исправлен оператор `??` и `||` без скобок → `(f.displayValue ?? f.value) || '(не заполнено)'` (оба вхождения через `replace_all`).
+- `kviz/client/src/pages/reports/shell/reportFetchers.ts`: `fetchRefunds` — `_entityKind: 'bp_card'` → `'refund'` (двойной клик открывал БП вместо `RefundDocByIdModal`).
+- `kviz/client/src/pages/crm/SkladPage.tsx`: удалён мёртвый код (`showDoc`/`setShowDoc`, `onNew: () => void` из `Journal`; `activeSection` не использовалась); `Journal` теперь без `onNew`.
+- `src/http/crm.ts` → диетолог (`~line 6648`): поиск клиентов через `buildOrParts()` вместо ручного `.ilike`.
+- `kviz/client/src/pages/measure/ReportsPage.tsx`: фильтр клиентов через `matchClient()` вместо инлайнового `includes`.
+
+**Часть 3 — документ продажи (полностью):**
+- Новый компонент `kviz/client/src/components/SaleViewModal.tsx`: шапка (№, дата+время UTC+5, филиал, статус цветом), клик по клиенту → `open-entity`, состав со скидкой, оплаты с датой, список возвратов (кнопки → `open-entity kind=refund`), кнопка «Чек» (скрытый iframe), «Договор» (если `has_plan + client_id`, код `contract_partial` при prepay/installment), «Оформить возврат» (шлёт `kind=refund, id=new:${id}`), «Копировать ссылку» через `copyDocLink`.
+- `src/http/finance.ts` → `GET /kviz/api/reports/sale/:id`: обогащён полями `branch_name`, `has_plan`, `refunds[]` (из `crm_refund_requests`), `payments[]` с именами методов через `crm_payment_methods`.
+- `public/shell-app.js`: `KIND_TAB.sale` → `'reports'` (было `'cashier'`), `KIND_TAB.refund` → `'bp'`; поиск по `sale` → `openEntity('sale', id)` вместо `postToFrame`.
+- `kviz/client/src/App.tsx`: lazy `SaleViewModal`; обработчик `sw-open` с `kind=sale` показывает оверлей поверх контента; локальный `SaleViewModal` из `ReportsPage.tsx` удалён.
+- `kviz/client/src/pages/reports/ReportsPage.tsx`: `EntityModalRouter` для `kind=sale` использует импортированный `SaleViewModal` вместо локального.
+
+**Не сделано:** Part 1 (итоги после отбора, печать/Excel с отбором, server-side filters, values, addFilter additive, mobile кнопки, MobileRow мышь, escapeIlike quoted, partial phone, measure/clients сортировка, scopeCoversDoc, phone mask), Part 2 (useRowSelect хук, CashDocsJournal/SkladPage двойной клик), Part 4 (столбцы отчёта Продажи), Part 5 (подключение useClientSearch в NewMeasurePage/ClientPickerModal/KassaPage/SchedulePage/BpCreateModal/возвраты).
+
 ### 25.12.2026 · task 218 · принцип 1С в таблицах, окно продажи, чек, поиск телефона
 
 **Часть 1 — поломки (критично):**

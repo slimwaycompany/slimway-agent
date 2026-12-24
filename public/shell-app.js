@@ -469,7 +469,7 @@
   var _swOpenQueues = {}; // tabName → [{kind,id}] — pending while frame not ready
   var _swPending    = {}; // tabName → {kind,id}   — sent but not yet sw-opened
   var _swNavQueue   = {}; // tabName → pending sw-nav/sw-navigate message
-  var KIND_TAB = { client: 'clients', lead: 'funnel', sale: 'cashier', task: 'tasks', bp: 'bp', booking: 'schedule', employee: 'settings', fin_doc: 'cashier', sklad_doc: 'sklad', refund: 'cashier', rko: 'cashier', pko: 'cashier', measure: 'measure' };
+  var KIND_TAB = { client: 'clients', lead: 'funnel', sale: 'reports', task: 'tasks', bp: 'bp', booking: 'schedule', employee: 'settings', fin_doc: 'cashier', sklad_doc: 'sklad', refund: 'bp', rko: 'cashier', pko: 'cashier', measure: 'measure' };
 
   function openEntity(kind, id) {
     var tabName = KIND_TAB[kind] || kind;
@@ -3737,7 +3737,7 @@
       else if (kind === 'staff')   { window.swNavigate && window.swNavigate('/kviz/settings/staff/' + id); }
       else if (kind === 'settings'){ showTab('settings'); _activeSettingsSection = id; sendOrQueueNav('settings', { type: 'sw-nav', section: id }); }
       else if (kind === 'kb')      { openKb && openKb(id); }
-      else if (kind === 'sale')    { postToFrame('cashier', { type: 'win:sale', id: id }); }
+      else if (kind === 'sale')    { openEntity('sale', id); }
       else if (kind === 'finance_doc') { postToFrame('cashier', { type: 'win:finance_doc', id: id }); }
       else if (kind === 'sklad_doc')   { postToFrame('sklad',   { type: 'win:sklad_doc', id: id }); }
       else if (kind === 'refund')      { postToFrame('bp',      { type: 'win:refund', id: id }); }

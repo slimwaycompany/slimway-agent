@@ -168,7 +168,7 @@ export function buildFinanceRouter(): Router {
       const q      = req.query.q as string | undefined;
 
       let query = supabase.from('finance_cash_docs')
-        .select('id,kind,number,created_at,amount,person_name,basis,status,posted_by,posted_at,created_by,created_by_id,expense_card_id,branch_id')
+        .select('id,kind,number,created_at,amount,person_name,basis,status,posted_by,posted_at,created_by,created_by_id,expense_card_id,branch_id,crm_branches(name)')
         .gte('created_at', from + 'T00:00:00+05:00')
         .lte('created_at', to   + 'T23:59:59+05:00')
         .order('created_at', { ascending: false });
@@ -593,7 +593,7 @@ export function buildFinanceRouter(): Router {
     }
     try {
       const { data, error } = await supabase.from('crm_sales')
-        .select('id,number,created_at,cashier,manager,branch_id,status,total,paid_amount,debt_amount,pay_mode,crm_clients(full_name,phone),crm_sale_items(id,item_type,name,qty,unit_price,total),crm_sale_payments(payment_method_id,amount,kind,paid_at)')
+        .select('id,number,created_at,cashier,manager,branch_id,client_id,status,total,paid_amount,debt_amount,pay_mode,crm_clients(full_name,phone),crm_branches(name),crm_sale_items(id,item_type,name,qty,unit_price,discount,total),crm_sale_payments(payment_method_id,amount,kind,paid_at)')
         .eq('id', req.params.id).single();
       if (error) {
         if (error.code === 'PGRST116') { res.status(404).json({ error: 'Продажа не найдена' }); return; }
@@ -604,8 +604,11 @@ export function buildFinanceRouter(): Router {
       if (!scopeCoversDoc(session, 'reports.sales', 'view', data as Row)) {
         res.status(403).json({ error: 'Нет доступа к этой записи' }); return;
       }
-      const { data: pmRows } = await supabase.from('crm_payment_methods').select('id,name,kind');
-      const pmMap = new Map((pmRows ?? []).map((p: Row) => [p.id as number, { name: p.name as string, kind: p.kind as string }]));
+      const [pmResult, refundsResult] = await Promise.all([
+        supabase.from('crm_payment_methods').select('id,name,kind'),
+        supabase.from('crm_refund_requests').select('id,number,status,calc_amount,created_at,created_by_name').eq('sale_id', req.params.id).order('created_at', { ascending: false }),
+      ]);
+      const pmMap = new Map((pmResult.data ?? []).map((p: Row) => [p.id as number, { name: p.name as string, kind: p.kind as string }]));
       const payments = ((data as Row).crm_sale_payments as Row[] ?? []).map((p: Row) => ({
         payment_method_id: p.payment_method_id,
         amount: p.amount,
@@ -614,7 +617,20 @@ export function buildFinanceRouter(): Router {
         method_name: pmMap.get(p.payment_method_id as number)?.name ?? null,
         method_kind: pmMap.get(p.payment_method_id as number)?.kind ?? null,
       }));
-      res.json({ ...data, payments });
+      const showPhone = can(session, 'clients.phone', 'view');
+      const clientRow = (data as Row).crm_clients as Row | null;
+      const maskedClient = clientRow ? {
+        full_name: clientRow.full_name,
+        phone: showPhone ? clientRow.phone : (clientRow.phone ? '***' : null),
+      } : null;
+      const items = ((data as Row).crm_sale_items as Row[] ?? []);
+      const has_plan = items.some((it: Row) => it.item_type === 'plan');
+      const branch_name = ((data as Row).crm_branches as Row | null)?.name ?? null;
+      const refunds = (refundsResult.data ?? []).map((r: Row) => ({
+        id: r.id, number: r.number, status: r.status, calc_amount: r.calc_amount,
+        created_at: r.created_at, created_by_name: r.created_by_name,
+      }));
+      res.json({ ...data, crm_clients: maskedClient, crm_branches: undefined, branch_name, has_plan, payments, refunds });
     } catch (e) {
       console.error('[reports/sale]', e);
       res.status(500).json({ error: 'Ошибка сервера' });

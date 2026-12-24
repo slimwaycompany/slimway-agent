@@ -5,6 +5,8 @@ import { usePerm, useRole } from '../../lib/permContext';
 import { Card } from '../../components/ui/Card';
 import { PageFrame } from '../../components/ui/PageFrame';
 import { toast } from '../../lib/toast';
+import { showConfirm } from '../../lib/confirm';
+import Modal from '../../components/ui/Modal';
 import { transferDocHtml } from '../../lib/print/transferDocHtml';
 import { writeoffActHtml } from '../../lib/print/writeoffActHtml';
 import { receiptDocHtml } from '../../lib/print/receiptDocHtml';
@@ -105,9 +107,8 @@ function buildPrintHtml(full: FullDoc, kind: string, warehouses: Warehouse[]): s
   throw new Error('Печать недоступна для этого типа документа');
 }
 
-function Journal({ kind, warehouses, allWarehouses, canPost, canDelete, onNew }: {
+function Journal({ kind, warehouses, allWarehouses, canPost, canDelete }: {
   kind: string; warehouses: Warehouse[]; allWarehouses: Warehouse[]; canPost: boolean; canDelete: boolean;
-  onNew: () => void;
 }) {
   const [from, to] = yekMonth();
   const [dateFrom, setDateFrom] = useState(from);
@@ -120,6 +121,7 @@ function Journal({ kind, warehouses, allWarehouses, canPost, canDelete, onNew }:
   const [docs, setDocs] = useState<SkladDoc[]>([]);
   const [loading, setLoading] = useState(false);
   const [openDoc, setOpenDoc] = useState<string | null>(null);
+  const [formDirty, setFormDirty] = useState(false);
 
   const { printHtml, iframe: printIframe } = usePrintDoc();
 
@@ -152,18 +154,12 @@ function Journal({ kind, warehouses, allWarehouses, canPost, canDelete, onNew }:
 
   const whLabel = (id: string | undefined) => warehouses.find(w => w.id === id)?.label ?? id ?? '—';
 
-  if (openDoc !== null) {
-    return (
-      <DocForm
-        docId={openDoc || undefined}
-        kind={kind}
-        warehouses={warehouses}
-        allWarehouses={allWarehouses}
-        canPost={canPost}
-        canDelete={canDelete}
-        onClose={() => { setOpenDoc(null); load(); }}
-      />
-    );
+  async function handleCloseModal() {
+    if (formDirty) {
+      const ok = await showConfirm({ text: 'Закрыть документ? Несохранённые изменения будут потеряны.', ok: 'Закрыть', cancel: 'Остаться' });
+      if (!ok) return;
+    }
+    setOpenDoc(null); setFormDirty(false); load();
   }
 
   return (
@@ -190,7 +186,7 @@ function Journal({ kind, warehouses, allWarehouses, canPost, canDelete, onNew }:
           <label style={{ fontSize: 12, color: 'var(--text-2)', display: 'flex', gap: 4, alignItems: 'center', cursor: 'pointer' }}>
             <input type="checkbox" checked={showDeleted} onChange={e => setShowDeleted(e.target.checked)} /> Помеченные
           </label>
-          <button onClick={onNew} style={{ ...btnPrimary, background: 'var(--act)', color: 'var(--on-act)' }}>+ Новая</button>
+          <button onClick={() => { setOpenDoc(''); setFormDirty(false); }} style={{ ...btnPrimary, background: 'var(--act)', color: 'var(--on-act)' }}>+ Новая</button>
         </div>
       </div>
 
@@ -268,17 +264,33 @@ function Journal({ kind, warehouses, allWarehouses, canPost, canDelete, onNew }:
           tbody td { border: none !important; padding: 1px 0 !important; }
         }
       `}</style>
+
+      {openDoc !== null && (
+        <Modal title={KIND_LABEL[kind] ?? kind} onClose={handleCloseModal} wide>
+          <DocForm
+            docId={openDoc || undefined}
+            kind={kind}
+            warehouses={warehouses}
+            allWarehouses={allWarehouses}
+            canPost={canPost}
+            canDelete={canDelete}
+            onDirtyChange={setFormDirty}
+            onClose={() => { setOpenDoc(null); setFormDirty(false); load(); }}
+          />
+        </Modal>
+      )}
     </div>
   );
 }
 
 // ── Document form ─────────────────────────────────────────────────────────────
 
-function DocForm({ docId, kind, warehouses, allWarehouses, canPost, canDelete, onClose }: {
+function DocForm({ docId, kind, warehouses, allWarehouses, canPost, canDelete, onClose, onDirtyChange }: {
   docId?: string; kind: string; warehouses: Warehouse[]; allWarehouses: Warehouse[]; canPost: boolean; canDelete: boolean;
-  onClose: () => void;
+  onClose: () => void; onDirtyChange?: (d: boolean) => void;
 }) {
   const { printHtml, iframe: printIframe } = usePrintDoc();
+  const loadedRef = useRef(false);
   const [doc, setDoc] = useState<Partial<SkladDoc>>(() => {
     const base: Partial<SkladDoc> = { kind, doc_date: new Date().toISOString().slice(0, 10) };
     if (!docId) {
@@ -293,6 +305,9 @@ function DocForm({ docId, kind, warehouses, allWarehouses, canPost, canDelete, o
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
+
+  function markDirty() { if (loadedRef.current) onDirtyChange?.(true); }
+  function markClean() { onDirtyChange?.(false); }
 
   useEffect(() => {
     apiGet('/api/crm/products').then(r => {
@@ -313,7 +328,10 @@ function DocForm({ docId, kind, warehouses, allWarehouses, canPost, canDelete, o
         const { lines: ls, ...d } = r;
         setDoc(d);
         setLines((ls ?? []).map((l: DocLine & { product_name?: string }) => ({ ...l, product_name: l.product_name ?? '' })));
+        loadedRef.current = true;
       });
+    } else {
+      loadedRef.current = true;
     }
   }, [docId]);
 
@@ -603,7 +621,6 @@ export default function SkladPage() {
 
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [allWarehouses, setAllWarehouses] = useState<Warehouse[]>([]);
-  const [showDoc, setShowDoc] = useState(false);
 
   useEffect(() => {
     if (!canSkladMain) return;
@@ -618,8 +635,6 @@ export default function SkladPage() {
   if (!canSkladMain) {
     return <div style={{ padding: 32, color: 'var(--text-2)', fontFamily: "'Manrope',system-ui,sans-serif" }}>Нет доступа к складу</div>;
   }
-
-  const activeSection = SECTIONS.find(s => s.key === activeKey);
 
   return (
     <PageFrame tone="open" style={{ height: '100dvh' as React.CSSProperties['height'], flexDirection: 'column' }}>
@@ -640,25 +655,13 @@ export default function SkladPage() {
         )}
         {activeKey && (
           <Card style={{ flex: 1, padding: 0, overflow: 'auto', display: 'flex', flexDirection: 'column' }}>
-            {showDoc ? (
-              <DocForm
-                kind={activeKey}
-                warehouses={warehouses}
-                allWarehouses={allWarehouses}
-                canPost={canPost(activeKey)}
-                canDelete={canDelete}
-                onClose={() => setShowDoc(false)}
-              />
-            ) : (
-              <Journal
-                kind={activeKey}
-                warehouses={warehouses}
-                allWarehouses={allWarehouses}
-                canPost={canPost(activeKey)}
-                canDelete={canDelete}
-                onNew={() => setShowDoc(true)}
-              />
-            )}
+            <Journal
+              kind={activeKey}
+              warehouses={warehouses}
+              allWarehouses={allWarehouses}
+              canPost={canPost(activeKey)}
+              canDelete={canDelete}
+            />
           </Card>
         )}
       </div>

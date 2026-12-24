@@ -6644,10 +6644,8 @@ export function buildCrmRouter(): Router {
         clientQ = clientQ.eq('dietitian_user_id', session.id);
       }
       if (q) {
-        const digits = q.replace(/\D/g, '');
-        clientQ = digits.length >= 4
-          ? clientQ.or(`full_name.ilike.%${q}%,phone.ilike.%${digits}%`)
-          : clientQ.ilike('full_name', `%${q}%`);
+        const orParts = buildOrParts(q, 'full_name', 'phone');
+        if (orParts.length) clientQ = clientQ.or(orParts.join(','));
       }
       const { data: clients, error } = await clientQ.order('full_name').limit(100);
       if (error) { res.status(500).json({ error: error.message }); return; }

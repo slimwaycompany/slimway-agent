@@ -105,6 +105,7 @@
 - нет
 
 ## Следующее
+- **24.12.2026, 22:03, список Сергея (11 пунктов), ТЗ 217–221 собраны (`docs/tasks`).** ТЗ 220: п.1 паспорт с вкладками, печать, сеансы по дням, фото (долг 189). Причины и решения: `docs/plan-2026-12-24-4-tz.md`.
 - **SQL-208** должен быть выполнен Сергеем: таблица `crm_device_label_settings`, колонка `crm_device_types.short_name`, колонки `crm_device_service_log.task_card_id` и `crm_device_service_log.due_since`. До SQL-208 код работает по-старому.
 - **SQL-188** и **SQL-189** должны быть выполнены ранее.
 - **Bucket `device-files`** в Supabase Storage создать вручную (приватный, доступ через signed URL).

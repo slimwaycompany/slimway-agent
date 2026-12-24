@@ -4,7 +4,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import mammoth from 'mammoth';
 import { supabase } from '../db/supabase';
-import { getSession, getSessionWithPerms, canDo, allow } from './auth';
+import { getSession, getSessionWithPerms, canDo, allow, scopeCoversDoc } from './auth';
 import { getActiveBranchId, FIRST_BRANCH_ID, checkSql176 } from '../core/branch';
 import { fillXlsxTemplate, xlsxToPrintHtml, xlsxToSheetJson, amountInWords, type SheetModel } from '../lib/xlsxTemplate';
 
@@ -754,6 +754,11 @@ export function buildDocsRouter(): Router {
     const saleId = req.query.sale_id ? String(req.query.sale_id) : '';
     if (!saleId) { res.status(400).send('sale_id required'); return; }
     try {
+      const { data: saleRow } = await supabase.from('crm_sales').select('branch_id').eq('id', saleId).maybeSingle();
+      if (!saleRow) { res.status(404).send('Продажа не найдена'); return; }
+      if (!scopeCoversDoc(session, 'reports.sales', 'view', saleRow as Record<string, unknown>)) {
+        res.status(403).send('Нет доступа к этой записи'); return;
+      }
       const html = await buildReceiptHtml(saleId);
       if (!html) { res.status(404).send('Продажа не найдена'); return; }
       res.set('Content-Type', 'text/html; charset=utf-8');
@@ -771,6 +776,13 @@ export function buildDocsRouter(): Router {
     const clientId = req.query.client_id ? String(req.query.client_id) : undefined;
     const saleId   = req.query.sale_id   ? String(req.query.sale_id)   : undefined;
     try {
+      if (saleId) {
+        const { data: saleRow } = await supabase.from('crm_sales').select('branch_id').eq('id', saleId).maybeSingle();
+        if (!saleRow) { res.status(404).send('Продажа не найдена'); return; }
+        if (!scopeCoversDoc(session, 'reports.sales', 'view', saleRow as Record<string, unknown>)) {
+          res.status(403).send('Нет доступа к этой записи'); return;
+        }
+      }
       const vars = await buildVars(clientId, saleId, branchId);
       res.set('Content-Type', 'text/html; charset=utf-8');
       res.send(await renderDoc(code, vars));

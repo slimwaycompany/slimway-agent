@@ -29,10 +29,46 @@ export interface ReportData {
   raw?: unknown;
 }
 
-interface ColFilter {
+export interface ColFilter {
   col: ColDef;
+  /** Raw filter value (may be an id; used for comparison) */
   value: string;
+  /** Display label shown in chip (falls back to value) */
+  displayValue?: string;
   mode: 'eq' | 'not_in';
+}
+
+/** Apply column filters to rows, recomputing group/total sums from passing data rows */
+export function applyReportFilters(rows: ReportRow[], filters: ColFilter[], columns: ColDef[]): ReportRow[] {
+  if (filters.length === 0) return rows;
+  const sumCols = columns.filter(c => c.sum);
+  const passing = new Set<string>();
+  const parentGroups = new Set<string>();
+  for (const row of rows) {
+    if (row._kind !== 'data') continue;
+    const ok = filters.every(f => {
+      const v = filterVal((row.values ?? row.cells)[f.col.key], f.col.type);
+      return f.mode === 'eq' ? v === f.value : v !== f.value;
+    });
+    if (ok) { passing.add(row._key); row._parents.forEach(p => parentGroups.add(p)); }
+  }
+  return rows
+    .filter(row => {
+      if (row._kind === 'data') return passing.has(row._key);
+      if (row._kind === 'grand-total') return passing.size > 0;
+      return row._groupId ? parentGroups.has(row._groupId) : true;
+    })
+    .map(row => {
+      if (sumCols.length === 0 || row._kind === 'data') return row;
+      const totals: Record<string, number> = {};
+      for (const c of sumCols) totals[c.key] = 0;
+      for (const r of rows) {
+        if (!passing.has(r._key)) continue;
+        if (row._kind === 'group' && row._groupId && !r._parents.includes(row._groupId)) continue;
+        for (const c of sumCols) totals[c.key] += Number(r.cells[c.key] ?? 0);
+      }
+      return { ...row, cells: { ...row.cells, ...totals } };
+    });
 }
 
 interface Props {
@@ -41,6 +77,9 @@ interface Props {
   onEntityClick?: (kind: string, id: string) => void;
   /** Fades the table while parent fetches updated data */
   faded?: boolean;
+  /** Controlled filters — when provided, internal filter state is overridden */
+  externalFilters?: ColFilter[];
+  onFiltersChange?: (filters: ColFilter[]) => void;
 }
 
 const FMT = new Intl.NumberFormat('ru-KZ', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
@@ -89,7 +128,7 @@ function useMobile() {
   return mobile;
 }
 
-export function ReportTable({ columns, data, onEntityClick, faded }: Props) {
+export function ReportTable({ columns, data, onEntityClick, faded, externalFilters, onFiltersChange }: Props) {
   const isMobile = useMobile();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -99,8 +138,13 @@ export function ReportTable({ columns, data, onEntityClick, faded }: Props) {
   const [selRow, setSelRow] = useState<string | null>(null);
   const [selCell, setSelCell] = useState<string | null>(null);
 
-  // Column filters
-  const [filters, setFilters] = useState<ColFilter[]>([]);
+  // Column filters — controlled if externalFilters prop provided
+  const [internalFilters, setInternalFilters] = useState<ColFilter[]>([]);
+  const filters = externalFilters ?? internalFilters;
+  const setFilters = (updater: ColFilter[] | ((prev: ColFilter[]) => ColFilter[])) => {
+    const next = typeof updater === 'function' ? updater(filters) : updater;
+    if (onFiltersChange) onFiltersChange(next); else setInternalFilters(next);
+  };
 
   // Hint banner: "Двойной клик открывает документ"
   const [hintDismissed, setHintDismissed] = useState(() => {
@@ -128,17 +172,10 @@ export function ReportTable({ columns, data, onEntityClick, faded }: Props) {
     [data.rows, collapsed],
   );
 
-  // Apply column filters to data rows; group/total rows always visible
-  const filteredVisible = useMemo(() => {
-    if (filters.length === 0) return visible;
-    return visible.filter(row => {
-      if (row._kind !== 'data') return true;
-      return filters.every(f => {
-        const v = filterVal((row.values ?? row.cells)[f.col.key], f.col.type);
-        return f.mode === 'eq' ? v === f.value : v !== f.value;
-      });
-    });
-  }, [visible, filters]);
+  const filteredVisible = useMemo(
+    () => applyReportFilters(visible, filters, columns),
+    [visible, filters, columns],
+  );
 
   const dataRowKeys = useMemo(
     () => filteredVisible.filter(r => r._kind === 'data').map(r => r._key),
@@ -179,11 +216,20 @@ export function ReportTable({ columns, data, onEntityClick, faded }: Props) {
   const selCellVal = selRowData && selColDef
     ? filterVal((selRowData.values ?? selRowData.cells)[selCell!], selColDef.type)
     : null;
+  // Display name shown in chips (from cells, not values)
+  const selCellDisplay = selRowData && selColDef
+    ? fmtCell(selRowData.cells[selCell!], selColDef.type)
+    : null;
 
-  const addFilter = useCallback((col: ColDef, value: string, mode: 'eq' | 'not_in') => {
+  const addFilter = useCallback((col: ColDef, value: string, mode: 'eq' | 'not_in', displayValue?: string) => {
     setFilters(prev => {
-      const without = prev.filter(f => !(f.col.key === col.key && f.mode === mode));
-      return [...without, { col, value, mode }];
+      if (mode === 'eq') {
+        // Replace existing eq for same column
+        return [...prev.filter(f => !(f.col.key === col.key && f.mode === 'eq')), { col, value, mode, displayValue }];
+      }
+      // not_in: append; skip exact duplicate
+      if (prev.some(f => f.col.key === col.key && f.mode === 'not_in' && f.value === value)) return prev;
+      return [...prev, { col, value, mode, displayValue }];
     });
   }, []);
 
@@ -242,13 +288,36 @@ export function ReportTable({ columns, data, onEntityClick, faded }: Props) {
           <div style={{ padding: '4px 12px 8px', display: 'flex', flexWrap: 'wrap', gap: 6 }}>
             {filters.map((f, i) => (
               <span key={i} style={chipStyle}>
-                {f.mode === 'not_in' ? 'Кроме: ' : ''}{f.col.label}: {f.value || '(не заполнено)'}
+                {f.mode === 'not_in' ? 'Кроме: ' : ''}{f.col.label}: {(f.displayValue ?? f.value) || '(не заполнено)'}
                 <button onClick={() => removeFilter(i)} style={chipX}>×</button>
               </span>
             ))}
             <button onClick={() => setFilters([])} style={tbBtn}>Сбросить всё</button>
           </div>
         )}
+        {/* Mobile action bar: shown after long-press selects a row */}
+        {selRow && onEntityClick && (() => {
+          const mSelRow = filteredVisible.find(r => r._key === selRow);
+          const mSelCell = selCell ?? columns[0]?.key ?? null;
+          const mSelColDef = mSelCell ? columns.find(c => c.key === mSelCell) : null;
+          const mSelVal = mSelRow && mSelColDef ? filterVal((mSelRow.values ?? mSelRow.cells)[mSelCell!], mSelColDef.type) : null;
+          const mSelDisp = mSelRow && mSelColDef ? fmtCell(mSelRow.cells[mSelCell!], mSelColDef.type) : null;
+          return (
+            <div style={{ padding: '6px 12px', background: 'var(--surface-2)', borderBottom: '1px solid var(--border)', display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+              <select value={mSelCell ?? ''} onChange={e => setSelCell(e.target.value)}
+                style={{ fontSize: 12, padding: '3px 6px', borderRadius: 'var(--r-sm)', border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', flex: 1, minWidth: 0 }}>
+                {columns.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
+              </select>
+              <button disabled={mSelVal == null}
+                onClick={() => mSelColDef && mSelVal != null && addFilter(mSelColDef, mSelVal, 'eq', mSelDisp ?? undefined)}
+                style={{ ...tbBtn, opacity: mSelVal != null ? 1 : 0.4 }}>▼ Отобрать</button>
+              <button disabled={mSelVal == null}
+                onClick={() => mSelColDef && mSelVal != null && addFilter(mSelColDef, mSelVal, 'not_in', mSelDisp ?? undefined)}
+                style={{ ...tbBtn, opacity: mSelVal != null ? 1 : 0.4 }}>✕ Кроме</button>
+              <button onClick={() => { setSelRow(null); setSelCell(null); }} style={tbBtn}>✕</button>
+            </div>
+          );
+        })()}
         {filteredVisible.map(row => (
           <MobileRow
             key={row._key}
@@ -302,7 +371,7 @@ export function ReportTable({ columns, data, onEntityClick, faded }: Props) {
         <div style={{ padding: '5px 12px', display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
           {filters.map((f, i) => (
             <span key={i} style={chipStyle}>
-              {f.mode === 'not_in' ? 'Кроме: ' : ''}{f.col.label}: {f.value || '(не заполнено)'}
+              {f.mode === 'not_in' ? 'Кроме: ' : ''}{f.col.label}: {(f.displayValue ?? f.value) || '(не заполнено)'}
               <button onClick={() => removeFilter(i)} style={chipX}>×</button>
             </span>
           ))}
@@ -329,13 +398,13 @@ export function ReportTable({ columns, data, onEntityClick, faded }: Props) {
             <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
               <button
                 disabled={selCellVal == null}
-                onClick={() => selColDef && selCellVal != null && addFilter(selColDef, selCellVal, 'eq')}
+                onClick={() => selColDef && selCellVal != null && addFilter(selColDef, selCellVal, 'eq', selCellDisplay ?? undefined)}
                 style={{ ...tbBtn, opacity: selCellVal != null ? 1 : 0.4 }}
                 title="Показать только строки с этим значением"
               >▼ Отобрать</button>
               <button
                 disabled={selCellVal == null}
-                onClick={() => selColDef && selCellVal != null && addFilter(selColDef, selCellVal, 'not_in')}
+                onClick={() => selColDef && selCellVal != null && addFilter(selColDef, selCellVal, 'not_in', selCellDisplay ?? undefined)}
                 style={{ ...tbBtn, opacity: selCellVal != null ? 1 : 0.4 }}
                 title="Скрыть строки с этим значением"
               >✕ Кроме</button>
@@ -413,11 +482,23 @@ export function ReportTable({ columns, data, onEntityClick, faded }: Props) {
             onClick={e => e.stopPropagation()}
           >
             <button
-              onClick={() => { ctxMenuCol && ctxMenuVal != null && addFilter(ctxMenuCol, ctxMenuVal, 'eq'); setCtxMenu(null); }}
+              onClick={() => {
+                if (ctxMenuCol && ctxMenuVal != null) {
+                  const dispVal = ctxMenuRow ? fmtCell(ctxMenuRow.cells[ctxMenu!.cellKey], ctxMenuCol.type) : undefined;
+                  addFilter(ctxMenuCol, ctxMenuVal, 'eq', dispVal || undefined);
+                }
+                setCtxMenu(null);
+              }}
               style={ctxItemStyle}
             >▼ Отобрать</button>
             <button
-              onClick={() => { ctxMenuCol && ctxMenuVal != null && addFilter(ctxMenuCol, ctxMenuVal, 'not_in'); setCtxMenu(null); }}
+              onClick={() => {
+                if (ctxMenuCol && ctxMenuVal != null) {
+                  const dispVal = ctxMenuRow ? fmtCell(ctxMenuRow.cells[ctxMenu!.cellKey], ctxMenuCol.type) : undefined;
+                  addFilter(ctxMenuCol, ctxMenuVal, 'not_in', dispVal || undefined);
+                }
+                setCtxMenu(null);
+              }}
               style={ctxItemStyle}
             >✕ Кроме</button>
           </div>
@@ -564,11 +645,14 @@ function MobileRow({ row, columns, sumCols, isCollapsed, onToggle, onEntityClick
   const indent      = row._level * 12;
   const isClickable = isData && !!row._entityId && !!onEntityClick;
   const longRef     = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchDidFire = useRef(false);
 
   const handleTouchStart = useCallback(() => {
     if (!isClickable) return;
+    touchDidFire.current = false;
     longRef.current = setTimeout(() => {
       longRef.current = null;
+      touchDidFire.current = true;
       if (onSelect) onSelect(row._key, nameCol.key);
     }, 500);
   }, [isClickable, row._key, nameCol.key, onSelect]);
@@ -577,13 +661,21 @@ function MobileRow({ row, columns, sumCols, isCollapsed, onToggle, onEntityClick
     if (longRef.current) {
       clearTimeout(longRef.current);
       longRef.current = null;
+      touchDidFire.current = true;
       if (onEntityClick && row._entityId && row._entityKind) onEntityClick(row._entityKind, row._entityId);
     }
+    // reset touch flag after click event fires (~300ms)
+    setTimeout(() => { touchDidFire.current = false; }, 400);
   }, [onEntityClick, row._entityId, row._entityKind]);
 
   const handleTouchMove = useCallback(() => {
     if (longRef.current) { clearTimeout(longRef.current); longRef.current = null; }
   }, []);
+
+  const handleClick = useCallback(() => {
+    if (touchDidFire.current || !isClickable) return;
+    if (onEntityClick && row._entityId && row._entityKind) onEntityClick(row._entityKind, row._entityId);
+  }, [isClickable, onEntityClick, row._entityId, row._entityKind]);
 
   const selBg = isSelected ? 'color-mix(in srgb, var(--primary) 10%, var(--surface))' : undefined;
 
@@ -626,6 +718,7 @@ function MobileRow({ row, columns, sumCols, isCollapsed, onToggle, onEntityClick
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
       onTouchMove={handleTouchMove}
+      onClick={handleClick}
       style={{
         padding: `8px 16px 8px ${indent + 24}px`,
         borderBottom: '1px solid var(--border)',

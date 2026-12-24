@@ -42,6 +42,7 @@ const TasksPage         = lazy(() => import('./pages/crm/tasks/TasksPage'));
 const ProfilePage       = lazy(() => import('./pages/crm/ProfilePage'));
 const CheckinModal      = lazy(() => import('./pages/crm/bp/CheckinModal'));
 const TeamChatWindow    = lazy(() => import('./pages/crm/TeamChatWindow'));
+const SaleViewModal     = lazy(() => import('./components/SaleViewModal'));
 
 function PageSkeleton() {
   return (
@@ -212,6 +213,7 @@ export default function App() {
   const [teamChatOpen, setTeamChatOpen] = useState(false);
   const [teamChatPartnerId, setTeamChatPartnerId] = useState<string | null>(null);
   const closeTeamChat = useCallback(() => { setTeamChatOpen(false); setTeamChatPartnerId(null); }, []);
+  const [openSaleId, setOpenSaleId] = useState<string | null>(null);
 
   // Signal shell that this iframe is ready to receive sw-open messages
   useEffect(() => {
@@ -255,6 +257,9 @@ export default function App() {
       } else if (e.data.type === 'sw-chat-open') {
         setTeamChatPartnerId((e.data.partner_id as string) ?? null);
         setTeamChatOpen(true);
+      } else if (e.data.type === 'sw-open' && e.data.kind === 'sale' && e.data.id) {
+        setOpenSaleId(String(e.data.id));
+        try { window.parent.postMessage({ type: 'sw-opened', kind: 'sale', id: e.data.id }, '*'); } catch {}
       }
     }
     function onKey(e: KeyboardEvent) {
@@ -331,6 +336,7 @@ export default function App() {
     <Toaster />
     <Suspense fallback={null}><CheckinModal open={checkinOpen} onClose={closeCheckin} /></Suspense>
     <Suspense fallback={null}><TeamChatWindow open={teamChatOpen} onClose={closeTeamChat} initialPartnerId={teamChatPartnerId} /></Suspense>
+    {openSaleId && <Suspense fallback={null}><SaleViewModal id={openSaleId} onClose={() => setOpenSaleId(null)} /></Suspense>}
     </ConfirmProvider>
   );
 }

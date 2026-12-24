@@ -189,9 +189,14 @@ export function buildCashRouter(): Router {
         pmNameById.set(pm.id, pm.name);
       }
 
+      // Load branches for name lookup
+      const { data: branchRows } = await supabase.from('crm_branches').select('id, name');
+      const branchNameById = new Map<string, string>();
+      for (const b of (branchRows ?? []) as Array<{ id: string; name: string }>) branchNameById.set(b.id, b.name);
+
       // Load sales with payments — paginate to avoid 1000-row default limit
       let salesQ = supabase.from('crm_sales')
-        .select('id, branch_id, client_id, pay_mode, cashier, manager, total, paid_at, created_at, source, fitbase_order_id, crm_sale_items(item_type, name), crm_sale_payments(payment_method_id, amount)')
+        .select('id, number, branch_id, client_id, pay_mode, cashier, manager, total, paid_at, created_at, source, fitbase_order_id, crm_clients(full_name), crm_sale_items(item_type, name), crm_sale_payments(payment_method_id, amount)')
         .gte('paid_at', fromUtc).lte('paid_at', toUtc)
         .in('status', ['completed', 'refunded', 'partially_refunded'])
         .order('paid_at', { ascending: true });
@@ -225,9 +230,10 @@ export function buildCashRouter(): Router {
       let cash_sale = 0, card_sale = 0, cash_refund = 0, card_refund = 0;
 
       type OpRow = {
-        id: string; pay_ts: string; amount: number; is_refund: boolean; op_type: string;
-        payment_type: string; item_type: string; cashier: string; manager: string; client: string; source: string;
-        sale_id: string | null; client_id: string | null; pay_mode: string | null; has_plan: boolean;
+        id: string; number: string; pay_ts: string; amount: number; is_refund: boolean; op_type: string;
+        payment_type: string; item_type: string; items: string; cashier: string; manager: string;
+        client: string; client_id: string | null; branch_name: string; source: string;
+        sale_id: string | null; pay_mode: string | null; has_plan: boolean;
       };
       const ops: OpRow[] = [];
 
@@ -259,13 +265,19 @@ export function buildCashRouter(): Router {
         byOpType['sale'] = (byOpType['sale'] ?? 0) + saleAmt;
 
         const itemType = saleItems.map(it => it.item_type as string).join(',') || '';
+        const itemNames = saleItems.map(it => it.name as string).filter(Boolean).join(', ');
+        const clientRow = (sale.crm_clients as Record<string,unknown> | null) ?? null;
+        const clientName = clientRow ? String(clientRow.full_name ?? '') : '';
         ops.push({
-          id: sale.id as string, pay_ts: payTs, amount: saleAmt, is_refund: false, op_type: 'sale',
-          payment_type: pmNames.join(','), item_type: itemType,
-          cashier, manager, client: '', source,
+          id: sale.id as string,
+          number: String(sale.number ?? ''),
+          pay_ts: payTs, amount: saleAmt, is_refund: false, op_type: 'sale',
+          payment_type: pmNames.join(','), item_type: itemType, items: itemNames,
+          cashier, manager, client: clientName, source,
           sale_id: sale.id as string,
           client_id: (sale.client_id as string | null) ?? null,
           pay_mode: (sale.pay_mode as string | null) ?? null,
+          branch_name: branchNameById.get(sale.branch_id as string) ?? '',
           has_plan: saleItems.some(it => it.item_type === 'plan'),
         });
       }
@@ -292,12 +304,15 @@ export function buildCashRouter(): Router {
         cash_refund += refCash; card_refund += refCard;
         byOpType['refund'] = (byOpType['refund'] ?? 0) + amt;
         ops.push({
-          id: refund.id as string, pay_ts: refund.created_at as string,
+          id: refund.id as string, number: '',
+          pay_ts: refund.created_at as string,
           amount: amt, is_refund: true, op_type: 'refund',
-          payment_type: refPmNames.join(','), item_type: '',
+          payment_type: refPmNames.join(','), item_type: '', items: '',
           cashier, manager, client: '', source: 'crm',
           sale_id: (refund.sale_id as string | null) ?? null,
-          client_id: null, pay_mode: null, has_plan: false,
+          client_id: null, pay_mode: null,
+          branch_name: branchNameById.get(refund.branch_id as string) ?? '',
+          has_plan: false,
         });
       }
 

@@ -5,7 +5,7 @@ import { PageToolbar } from '../../../components/ui/PageToolbar';
 import { Card } from '../../../components/ui/Card';
 import { ReportConfig, ColDef } from './reportConfigs';
 import { ReportSettings, ReportSettingsValue, defaultSettings, formatFilterSummary } from './ReportSettings';
-import { ReportTable, ReportData, ReportRow } from './ReportTable';
+import { ReportTable, ReportData, ReportRow, ColFilter, applyReportFilters } from './ReportTable';
 import { Tip } from '../../../components/Tip';
 
 interface Props {
@@ -47,6 +47,7 @@ export function ReportShell({ config, onFetch, onPrint, onExcel, renderData, ext
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [dirty, setDirty]               = useState(false);
   const [openEntity, setOpenEntity]     = useState<{ kind: string; id: string } | null>(null);
+  const [colFilters, setColFilters]     = useState<ColFilter[]>([]);
   const printFrameRef                   = useRef<HTMLIFrameElement>(null);
 
   const run = useCallback(async (s: ReportSettingsValue) => {
@@ -56,6 +57,7 @@ export function ReportShell({ config, onFetch, onPrint, onExcel, renderData, ext
     saveToLS(config.id, s);
     setLoading(true);
     setError(null);
+    setColFilters([]);
     try {
       setData(await onFetch(s));
     } catch (e: any) {
@@ -76,7 +78,10 @@ export function ReportShell({ config, onFetch, onPrint, onExcel, renderData, ext
     if (onPrint) { onPrint(applied, data); return; }
     const iframe = printFrameRef.current;
     if (!iframe || !iframe.contentWindow) return;
-    const html = buildPrintHtml(config, applied, data);
+    const filteredData: ReportData = colFilters.length
+      ? { ...data, rows: applyReportFilters(data.rows, colFilters, config.columns) }
+      : data;
+    const html = buildPrintHtml(config, applied, filteredData, colFilters);
     const doc = iframe.contentDocument!;
     doc.open(); doc.write(html); doc.close();
     setTimeout(() => { try { iframe.contentWindow!.print(); } catch {} }, 300);
@@ -85,8 +90,11 @@ export function ReportShell({ config, onFetch, onPrint, onExcel, renderData, ext
   const handleExcel = useCallback(() => {
     if (!data || !applied) return;
     if (onExcel) { onExcel(applied, data); return; }
-    exportReportExcel(config, applied, data);
-  }, [data, applied, config, onExcel]);
+    const filteredData: ReportData = colFilters.length
+      ? { ...data, rows: applyReportFilters(data.rows, colFilters, config.columns) }
+      : data;
+    exportReportExcel(config, applied, filteredData, colFilters);
+  }, [data, applied, config, onExcel, colFilters]);
 
   const handleEntityClick = useCallback((kind: string, id: string) => {
     if (renderEntityModal) {
@@ -173,7 +181,7 @@ export function ReportShell({ config, onFetch, onPrint, onExcel, renderData, ext
           {data && !loading && (
             renderData
               ? renderData(data, applied ?? settings, dirty)
-              : <ReportTable columns={config.columns} data={data} faded={dirty} onEntityClick={handleEntityClick} />
+              : <ReportTable columns={config.columns} data={data} faded={dirty} onEntityClick={handleEntityClick} externalFilters={colFilters} onFiltersChange={setColFilters} />
           )}
         </div>
       </Card>
@@ -229,9 +237,12 @@ function fmtForPrint(val: unknown, type: ColDef['type']): string {
   return String(val);
 }
 
-function buildPrintHtml(config: ReportConfig, settings: ReportSettingsValue, data: ReportData): string {
+function buildPrintHtml(config: ReportConfig, settings: ReportSettingsValue, data: ReportData, colFilters: ColFilter[] = []): string {
   const isLandscape = config.columns.length >= 7;
   const filterSummary = formatFilterSummary(config, settings);
+  const colFilterSummary = colFilters.length
+    ? ' | Отбор по столбцам: ' + colFilters.map(f => `${f.mode === 'not_in' ? 'Кроме ' : ''}${f.col.label}: ${f.displayValue ?? f.value}`).join('; ')
+    : '';
   const now = new Date(Date.now() + 5 * 3600_000); // UTC+5
   const printed = `${now.toISOString().slice(0, 10).split('-').reverse().join('.')} ${now.toISOString().slice(11, 16)}`;
   const cols = config.columns;
@@ -265,7 +276,7 @@ function buildPrintHtml(config: ReportConfig, settings: ReportSettingsValue, dat
 </style>
 </head><body>
 <h1>${esc(config.label)}</h1>
-<div class="filter">Отбор: ${esc(filterSummary)}</div>
+<div class="filter">Отбор: ${esc(filterSummary)}${esc(colFilterSummary)}</div>
 <table>${thead}<tbody>${tbody}</tbody></table>
 <div class="footer">Напечатано: ${esc(printed)}</div>
 </body></html>`;
@@ -296,12 +307,15 @@ function fmtForExcel(val: unknown, type: ColDef['type']): number | string {
   return /^[=+\-@]/.test(sv) ? "'" + sv : sv;
 }
 
-function exportReportExcel(config: ReportConfig, settings: ReportSettingsValue, data: ReportData) {
+function exportReportExcel(config: ReportConfig, settings: ReportSettingsValue, data: ReportData, colFilters: ColFilter[] = []) {
   const summary = formatFilterSummary(config, settings);
+  const colFilterSummary = colFilters.length
+    ? ' | ' + colFilters.map(f => `${f.mode === 'not_in' ? 'Кроме ' : ''}${f.col.label}: ${f.displayValue ?? f.value}`).join('; ')
+    : '';
   const cols = config.columns;
   const aoa: (number | string)[][] = [
     [`Отчёт: ${config.label}`],
-    [`Отбор: ${summary}`],
+    [`Отбор: ${summary}${colFilterSummary}`],
     [],
     cols.map(c => c.label),
   ];

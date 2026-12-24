@@ -1,9 +1,10 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { apiGet, apiPost, apiPatch } from '../../api';
 import { usePerm, useAllow, useCanOnDoc, useScope } from '../../lib/permContext';
 import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
 import { Tip } from '../../components/Tip';
+import Modal from '../../components/ui/Modal';
 
 type CashDoc = {
   id: string;
@@ -17,7 +18,9 @@ type CashDoc = {
   posted_by?: string;
   expense_card_id?: string | null;
   created_by_id?: string;
+  created_by?: string;
   branch_id?: string;
+  crm_branches?: { name: string } | null;
 };
 
 const STATUS_LABEL: Record<string, string> = {
@@ -434,8 +437,10 @@ export default function CashDocsJournal({ kind, initialNew }: { kind: 'rko' | 'p
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
   const [docs, setDocs] = useState<CashDoc[]>([]);
+  const [expenseMap, setExpenseMap] = useState<Record<string, string>>({});
   const [totalPosted, setTotalPosted] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [selId, setSelId] = useState<string | null>(null);
   const [openDoc, setOpenDoc] = useState<string | null | 'new'>(initialNew ? 'new' : null);
 
   const load = useCallback(async () => {
@@ -451,74 +456,98 @@ export default function CashDocsJournal({ kind, initialNew }: { kind: 'rko' | 'p
 
   useEffect(() => { load(); }, [load]);
 
+  useEffect(() => {
+    const itemKind = kind === 'rko' ? 'expense' : 'income';
+    apiGet(`/api/bp/expense-items?kind=${itemKind}`).then((d: { id: string; name: string }[]) => {
+      if (Array.isArray(d)) {
+        const m: Record<string, string> = {};
+        d.forEach(it => { m[it.id] = it.name; });
+        setExpenseMap(m);
+      }
+    });
+  }, [kind]);
+
   if (!canView) return <div style={{ padding: 24, color: 'var(--text-2)' }}>Нет прав на просмотр</div>;
 
   const kindLabel = kind === 'rko' ? 'РКО' : 'ПКО';
 
+  const TH: React.CSSProperties = { padding: '7px 10px', textAlign: 'left', fontSize: 12, fontWeight: 600, color: 'var(--text-2)', background: 'var(--surface)', borderBottom: '2px solid var(--border)', whiteSpace: 'nowrap', position: 'sticky', top: 0, zIndex: 1 };
+  const TD: React.CSSProperties = { padding: '7px 10px', fontSize: 13, borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap', maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis' };
+
   return (
-    <div style={{ display: 'flex', height: '100%', minHeight: 0, fontFamily: "'Manrope',system-ui,sans-serif" }} className="cash-docs-journal">
-      {/* Left: journal */}
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', borderRight: openDoc ? '1px solid var(--border)' : 'none', minWidth: 0 }}>
-        {/* Filters */}
-        <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} style={Sf.inp} />
-          <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} style={Sf.inp} />
-          <input type="text" placeholder="Поиск…" value={q} onChange={e => setQ(e.target.value)} style={{ ...Sf.inp, minWidth: 120 }} />
-          <select value={status} onChange={e => setStatus(e.target.value)} style={Sf.inp}>
-            <option value="">Все (кроме удалённых)</option>
-            <option value="draft">Черновики</option>
-            <option value="posted">Проведённые</option>
-            <option value="deleted">Удалённые</option>
-          </select>
-          {canCreate && (
-            <button onClick={() => setOpenDoc('new')} style={Sf.btnPrimary}>+ Новый</button>
-          )}
-        </div>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, fontFamily: "'Manrope',system-ui,sans-serif" }}>
+      {/* Filters */}
+      <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', flexShrink: 0 }}>
+        <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} style={Sf.inp} />
+        <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} style={Sf.inp} />
+        <input type="text" placeholder="Поиск…" value={q} onChange={e => setQ(e.target.value)} style={{ ...Sf.inp, minWidth: 120 }} />
+        <select value={status} onChange={e => setStatus(e.target.value)} style={Sf.inp}>
+          <option value="">Все (кроме удалённых)</option>
+          <option value="draft">Черновики</option>
+          <option value="posted">Проведённые</option>
+          <option value="deleted">Удалённые</option>
+        </select>
+        {canCreate && <button onClick={() => setOpenDoc('new')} style={Sf.btnPrimary}>+ Новый</button>}
+      </div>
 
-        {/* Table */}
-        <div style={{ flex: 1, overflowY: 'auto', padding: '8px 0' }}>
-          {loading && <div style={{ padding: 20, color: 'var(--text-2)', textAlign: 'center' }}>Загрузка…</div>}
-          {!loading && docs.length === 0 && <div style={{ padding: 20, color: 'var(--text-2)', textAlign: 'center' }}>Нет документов</div>}
-          {!loading && docs.map(d => (
-            <div key={d.id}
-              onClick={() => setOpenDoc(d.id)}
-              style={{
-                padding: '10px 16px', borderBottom: '1px solid var(--border)',
-                cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 10,
-                background: openDoc === d.id ? 'var(--surface-2)' : 'transparent',
-                textDecoration: d.status === 'deleted' ? 'line-through' : 'none',
-              }}>
-              <div style={{ minWidth: 90, fontWeight: 700, fontSize: 13, color: 'var(--primary)' }}>
-                {kindLabel} № {d.number}
-              </div>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {d.person_name}
-                </div>
-                <div style={{ fontSize: 12, color: 'var(--text-2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {d.basis}
-                </div>
-              </div>
-              <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                <div style={{ fontSize: 13, fontWeight: 700 }}>{fmtMoney(d.amount)} ₸</div>
-                <div style={{ fontSize: 11, color: 'var(--text-3)' }}>{fmtDT(d.created_at)}</div>
-                <div style={{ fontSize: 11, color: STATUS_COLOR[d.status] }}>{STATUS_LABEL[d.status]}</div>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        {/* Footer total */}
-        {totalPosted > 0 && (
-          <div style={{ padding: '10px 16px', borderTop: '1px solid var(--border)', fontSize: 13, color: 'var(--text-2)' }}>
-            Итог проведённых: <strong>{fmtMoney(totalPosted)} ₸</strong>
-          </div>
+      {/* Table */}
+      <div style={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
+        {loading && <div style={{ padding: 20, color: 'var(--text-2)', textAlign: 'center' }}>Загрузка…</div>}
+        {!loading && docs.length === 0 && <div style={{ padding: 20, color: 'var(--text-2)', textAlign: 'center' }}>Нет документов</div>}
+        {!loading && docs.length > 0 && (
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+            <thead>
+              <tr>
+                <th style={TH}>№</th>
+                <th style={TH}>Дата</th>
+                <th style={TH}>{kind === 'rko' ? 'Кому' : 'От кого'}</th>
+                <th style={TH}>Основание</th>
+                <th style={TH}>Статья</th>
+                <th style={TH}>Филиал</th>
+                <th style={TH}>Автор</th>
+                <th style={{ ...TH, textAlign: 'right' }}>Сумма</th>
+                <th style={TH}>Статус</th>
+              </tr>
+            </thead>
+            <tbody>
+              {docs.map(d => {
+                const isSel = d.id === selId;
+                const rowBg = isSel ? 'color-mix(in srgb, var(--primary) 10%, var(--surface))' : 'var(--surface)';
+                return (
+                  <tr key={d.id}
+                    className="cdj-row"
+                    onClick={() => setSelId(d.id)}
+                    onDoubleClick={() => setOpenDoc(d.id)}
+                    onMouseDown={e => { if (e.detail > 1) e.preventDefault(); }}
+                    style={{ background: rowBg, cursor: 'pointer', textDecoration: d.status === 'deleted' ? 'line-through' : 'none' }}
+                  >
+                    <td style={{ ...TD, color: 'var(--primary)', fontWeight: 700 }}>{kindLabel} {d.number}</td>
+                    <td style={TD}>{fmtDT(d.created_at)}</td>
+                    <td style={TD}>{d.person_name}</td>
+                    <td style={TD}>{d.basis}</td>
+                    <td style={TD}>{d.expense_card_id ? (expenseMap[d.expense_card_id] ?? '') : ''}</td>
+                    <td style={TD}>{(d.crm_branches as { name?: string } | null)?.name ?? ''}</td>
+                    <td style={TD}>{d.created_by ?? ''}</td>
+                    <td style={{ ...TD, textAlign: 'right', fontWeight: 600 }}>{fmtMoney(d.amount)} ₸</td>
+                    <td style={{ ...TD, color: STATUS_COLOR[d.status] }}>{STATUS_LABEL[d.status]}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         )}
       </div>
 
-      {/* Right: form */}
+      {/* Footer total */}
+      {totalPosted > 0 && (
+        <div style={{ padding: '10px 16px', borderTop: '1px solid var(--border)', fontSize: 13, color: 'var(--text-2)', flexShrink: 0 }}>
+          Итог проведённых: <strong>{fmtMoney(totalPosted)} ₸</strong>
+        </div>
+      )}
+
+      {/* Modal overlay for DocForm */}
       {openDoc && (
-        <div style={{ width: 420, flexShrink: 0, display: 'flex', flexDirection: 'column', background: 'var(--surface)' }} className="cash-doc-form-panel">
+        <Modal title={openDoc === 'new' ? `Новый ${kindLabel}` : kindLabel} onClose={() => { setOpenDoc(null); load(); }} wide>
           <DocForm
             kind={kind}
             docId={openDoc === 'new' ? null : openDoc}
@@ -530,21 +559,13 @@ export default function CashDocsJournal({ kind, initialNew }: { kind: 'rko' | 'p
             canDelete={canDelete}
             canPrint={canPrint}
             canExport={canExport}
-            onSaved={saved => {
-              setOpenDoc(saved.id);
-              load();
-            }}
+            onSaved={saved => { setOpenDoc(saved.id); load(); }}
             onClose={() => { setOpenDoc(null); load(); }}
           />
-        </div>
+        </Modal>
       )}
 
-      <style>{`
-        @media (max-width: 640px) {
-          .cash-docs-journal { flex-direction: column !important; }
-          .cash-doc-form-panel { width: 100% !important; height: 100vh; height: 100dvh; position: fixed; inset: 0; z-index: 100; overflow-y: auto; }
-        }
-      `}</style>
+      <style>{`.cdj-row:hover td { background: var(--row-hover) !important; }`}</style>
     </div>
   );
 }

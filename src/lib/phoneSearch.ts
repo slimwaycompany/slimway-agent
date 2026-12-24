@@ -1,46 +1,43 @@
 /**
  * Safe client search helpers for PostgREST .or() / .ilike() queries.
- * PostgREST .or() parses the string — unescaped (, ), % and _ break it.
+ *
+ * PostgREST's .or() parser treats ( ) , as structural chars.
+ * Values must be wrapped in double-quotes: name.ilike."%val%"
+ * Inside double-quotes: backslash and double-quote are escape chars.
+ * LIKE wildcards % and _ must be double-backslashed so PostgREST
+ * converts \\ → \ and LIKE converts \% → literal %.
  */
 
-/** Escape special PostgREST / LIKE metacharacters in a literal string */
-export function escapeIlike(s: string): string {
-  // Escape LIKE wildcards % and _ so they match literally
-  // Escape PostgREST .or() structural chars ( ) , so the clause isn't misparse
-  return s.replace(/[%_(),]/g, c => `\\${c}`);
+/** Escape a literal value for use inside a PostgREST double-quoted ilike pattern */
+function quoteIlike(s: string): string {
+  return s
+    .replace(/\\/g, '\\\\')   // \ → \\
+    .replace(/"/g, '\\"')     // " → \"
+    .replace(/%/g, '\\\\%')  // % → \\% (PostgREST \\ → \, LIKE \% → literal %)
+    .replace(/_/g, '\\\\_'); // _ → \\_ (same)
 }
 
-/**
- * Normalise a phone string to digits only.
- * Returns the string without any non-digit chars.
- */
+/** Returns digits only */
 export function digitsOnly(s: string): string {
   return s.replace(/\D/g, '');
 }
 
 /**
- * Convert a Kazakhstan-style phone starting with 8 → 7.
- * Only converts when the string starts with exactly "8" followed by 10 digits.
+ * Normalise phone starting with 8 to 7.
+ * Works for any length (not just full 11-digit numbers).
  */
 export function normalise8to7(digits: string): string {
-  if (/^8\d{10}$/.test(digits)) return '7' + digits.slice(1);
+  if (digits.startsWith('8')) return '7' + digits.slice(1);
   return digits;
 }
 
 /**
- * Build PostgREST .or() clause parts for a free-text query against a name column
- * and an optional phone_digits column.
+ * Build PostgREST .or() clause parts for free-text query.
+ * - Multi-word query: all words must appear in name (any order) via and(...)
+ * - Single word: simple ilike
+ * - Phone digits (≥4): match phone column; also try 8→7 substitution
  *
- * @param rawQuery   - what the user typed
- * @param nameCol    - column name to search by name  (default "name")
- * @param phoneCol   - column name to search by phone (default "phone_digits"; pass null to skip)
- * @returns array of clause strings, join with comma for .or()
- *
- * Example: buildOrParts('иванов', 'full_name', 'phone')
- *   → ["full_name.ilike.%иванов%"]
- *
- * Example: buildOrParts('8701', 'name', 'phone_digits')
- *   → ["name.ilike.%8701%", "phone_digits.ilike.%8701%", "phone_digits.ilike.%7701%"]
+ * Values are double-quoted so (, ), % and _ in user input are safe.
  */
 export function buildOrParts(
   rawQuery: string,
@@ -50,30 +47,46 @@ export function buildOrParts(
   const q = rawQuery.trim();
   if (!q) return [];
 
-  const escaped = escapeIlike(q);
-  const parts: string[] = [`${nameCol}.ilike.%${escaped}%`];
+  const parts: string[] = [];
 
-  if (!phoneCol) return parts;
+  // Name search
+  const words = q.split(/\s+/).filter(Boolean);
+  if (words.length === 1) {
+    parts.push(`${nameCol}.ilike."%${quoteIlike(words[0])}%"`);
+  } else {
+    // All words must appear, any order: and(col.ilike."%w1%",col.ilike."%w2%",...)
+    const andParts = words.map(w => `${nameCol}.ilike."%${quoteIlike(w)}%"`);
+    parts.push(`and(${andParts.join(',')})`);
+  }
 
-  const digits = digitsOnly(q);
-  if (digits.length >= 4) {
-    parts.push(`${phoneCol}.ilike.%${digits}%`);
-    // Also try 8→7 normalisation for incomplete phone starting with 8
-    const norm = normalise8to7(digits);
-    if (norm !== digits) parts.push(`${phoneCol}.ilike.%${norm}%`);
+  // Phone digit search
+  if (phoneCol) {
+    const digits = digitsOnly(q);
+    if (digits.length >= 4) {
+      parts.push(`${phoneCol}.ilike."%${digits}%"`);
+      // Also try 8→7 for partial numbers (e.g. 87011 → 77011)
+      const norm = normalise8to7(digits);
+      if (norm !== digits) parts.push(`${phoneCol}.ilike."%${norm}%"`);
+    }
   }
 
   return parts;
 }
 
 /**
- * Returns true if `fullName` or `phone` matches the query.
- * Used for client-side filtering (reports, etc.).
+ * Client-side filter: returns true if name or phone matches query.
+ * Supports word-order-independent name search and partial 8→7 phone match.
  */
 export function matchClient(fullName: string, phone: string | null, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  if (fullName.toLowerCase().includes(q)) return true;
+
+  // Name: all words must appear (any order)
+  const words = q.split(/\s+/).filter(Boolean);
+  const nameLower = fullName.toLowerCase();
+  if (words.every(w => nameLower.includes(w))) return true;
+
+  // Phone
   if (!phone) return false;
   const phoneDigits = digitsOnly(phone);
   const queryDigits = digitsOnly(q);

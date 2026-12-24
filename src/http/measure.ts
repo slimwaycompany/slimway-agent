@@ -537,7 +537,17 @@ export function buildMeasureRouter(): Router {
         results.push({ id: null, crm_client_id: null, fitbase_client_id: c.fitbase_client_id, name: c.name, phone: c.phone, source: 'fitbase', measure_count: 0, last_measured: null });
       }
 
-      res.json(results.slice(0, 15));
+      // Sort: exact name match first, then starts-with, then contains
+      const qLow = q.toLowerCase();
+      results.sort((a, b) => {
+        const aName = String(a.name || '').toLowerCase();
+        const bName = String(b.name || '').toLowerCase();
+        const rank = (n: string) => n === qLow ? 0 : n.startsWith(qLow) ? 1 : 2;
+        return rank(aName) - rank(bName);
+      });
+      const limited = results.slice(0, 20);
+      if (results.length > 20) (limited as Meas[]).push({ id: null, name: 'Уточните запрос', phone: null, source: 'hint' });
+      res.json(limited);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

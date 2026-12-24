@@ -232,7 +232,12 @@ export async function fetchStock(settings: ReportSettingsValue): Promise<ReportD
 // ── Sales ──────────────────────────────────────────────────────────────────────
 
 interface SalesResp {
-  ops: Array<{ id: string; pay_ts: string; amount: number; is_refund: boolean; cashier: string; manager: string; client: string; sale_id?: string | null; pay_mode?: string | null }>;
+  ops: Array<{
+    id: string; number: string; pay_ts: string; amount: number; is_refund: boolean;
+    cashier: string; manager: string; client: string; client_id: string | null;
+    items: string; branch_name: string; payment_type: string;
+    sale_id?: string | null; pay_mode?: string | null;
+  }>;
   truncated?: boolean;
 }
 
@@ -246,18 +251,24 @@ export async function fetchSales(settings: ReportSettingsValue): Promise<ReportD
     _entityId: op.sale_id ?? op.id,
     _entityKind: op.is_refund ? 'refund' : 'sale',
     cells: {
-      number: '',
+      number: op.number ?? '',
       ts: op.pay_ts,
       client: op.client ?? '',
+      items: op.items ?? '',
+      manager: op.manager ?? '',
       cashier: op.cashier ?? '',
+      branch: op.branch_name ?? '',
+      pay_method: op.payment_type ?? '',
       total: op.is_refund ? -op.amount : op.amount,
       paid: op.is_refund ? -op.amount : op.amount,
       debt: 0,
       status: op.is_refund ? 'Возврат' : 'Продажа',
     },
+    // values: raw ids for server-side filter support
+    values: op.client_id ? { client: op.client_id } : undefined,
   }));
   const gt = rows.reduce((s, r) => s + Number(r.cells.total), 0);
-  rows.push({ _key: '_gt', _kind: 'grand-total', _level: 0, _parents: [], cells: { number: '', ts: '', client: '', cashier: '', total: gt, paid: gt, debt: 0, status: '' } });
+  rows.push({ _key: '_gt', _kind: 'grand-total', _level: 0, _parents: [], cells: { number: '', ts: '', client: '', items: '', manager: '', cashier: '', branch: '', pay_method: '', total: gt, paid: gt, debt: 0, status: '' } });
   return { rows, truncated: data.truncated };
 }
 
@@ -280,7 +291,7 @@ export async function fetchRefunds(settings: ReportSettingsValue): Promise<Repor
   const STATUS: Record<string, string> = { new: 'Новая', approved: 'Одобрено', done: 'Выдано', rejected: 'Отказ', cancelled: 'Отменена' };
   const rows: ReportRow[] = data.map((r, i) => ({
     _key: `r:${i}`, _kind: 'data', _level: 0, _parents: [],
-    _entityId: r.id, _entityKind: 'bp_card',
+    _entityId: r.id, _entityKind: 'refund',
     cells: {
       ts: r.created_at,
       client: r.crm_clients?.full_name ?? '',
