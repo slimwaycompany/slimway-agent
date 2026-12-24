@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef, Component, type RefObject } from 'react';
+import { dcGet, dcSet, dcClear } from '../../lib/dataCache';
 import { useOpenEntity } from '../../lib/useOpenEntity';
 import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -2281,7 +2282,7 @@ function ClientsTable({ cols, rows, sortCol, sortDir, activeId, onSort, onRowCli
                   color: 'var(--text-2)', borderBottom: '2px solid var(--border)',
                   cursor: c.sortable ? 'pointer' : 'default', userSelect: 'none',
                   whiteSpace: 'nowrap', overflow: 'hidden', position: 'relative',
-                  background: dropKey === c.key ? 'var(--surface-2)' : draggedKey === c.key ? 'rgba(2,189,182,0.08)' : 'var(--surface)',
+                  background: dropKey === c.key ? 'var(--surface-2)' : draggedKey === c.key ? 'var(--bar-active-bg)' : 'var(--surface)',
                   boxShadow: sortCol === c.key ? 'inset 0 -2px 0 var(--primary)' : 'none',
                 }}>
                 {c.label}{c.sortable && sortCol === c.key ? (sortDir === 'asc' ? ' ↑' : ' ↓') : ''}
@@ -2296,7 +2297,7 @@ function ClientsTable({ cols, rows, sortCol, sortDir, activeId, onSort, onRowCli
         <tbody>
           {rows.map(row => (
             <tr key={row.id} onClick={() => onRowClick(row.id)}
-              style={{ cursor: 'pointer', background: activeId === row.id ? 'rgba(2,189,182,0.06)' : 'var(--surface)' }}>
+              style={{ cursor: 'pointer', background: activeId === row.id ? 'var(--row-hover)' : 'var(--surface)' }}>
               {cols.map((c, ci) => (
                 <td key={c.key} style={{
                   padding: '7px 8px', borderBottom: '1px solid var(--border)',
@@ -2375,6 +2376,11 @@ export default function ClientsPage() {
   const [allClientTags, setAllClientTags] = useState<ClientTag[]>([]);
   const [allAutoLabels, setAllAutoLabels] = useState<AutoLabelDef[]>([]);
   const [loading, setLoading]   = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [labelsAt, setLabelsAt] = useState<string | null>(null);
+  const [tsLoaded, setTsLoaded] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const lastLiveRef = useRef(0);
   const [popupId, setPopupId]   = useState<string | null>(() => {
     const m = window.location.hash.match(/^#client=(.+)$/);
     return m ? m[1] : null;
@@ -2405,6 +2411,7 @@ export default function ClientsPage() {
     if (!login) return;
     const saved = loadTableSettings(login);
     setTs(saved); setSortCol(saved.sortCol); setSortDir(saved.sortDir);
+    setTsLoaded(true);
   }, [login]);
 
   function updateTs(patch: Partial<TableSettings>) {
@@ -2422,7 +2429,10 @@ export default function ClientsPage() {
   }, [popupId]);
 
   const load = useCallback(async () => {
-    setLoading(true); setOffset(0);
+    if (abortRef.current) abortRef.current.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+
     const params = new URLSearchParams({ limit: '50', offset: '0' });
     if (search) params.set('search', search);
     if (filterSource) params.set('ad_source_id', filterSource);
@@ -2434,13 +2444,34 @@ export default function ClientsPage() {
     else if (filterLabel) params.set('filter_auto_label', filterLabel);
     if (filterFrozen) params.set('filter_frozen', '1');
     if (showAllBranches) params.set('all_branches', '1');
-    const r = await fetch(`/kviz/api/crm/clients?${params}`, { credentials: 'include' });
-    const d = await r.json();
-    if (!r.ok) { toast.error((d as { error?: string })?.error || 'Ошибка загрузки клиентов'); setLoading(false); return; }
-    const items: ClientRow[] = d?.items ?? (Array.isArray(d) ? d : []);
-    setClients(items); setTotal(d?.total ?? items.length); setOffset(items.length);
-    setLoading(false);
-  }, [search, filterSource, filterComplete, sortCol, sortDir, filterMinDays, filterLabel, filterFrozen, showAllBranches]);
+
+    const cacheKey = `${login ?? ''}:${activeBranchId ?? ''}:clients:${params}`;
+    setOffset(0); setLoadError(null);
+
+    // Show cached data immediately with refresh indicator
+    const hit = await dcGet<{ items: ClientRow[]; total: number }>(cacheKey);
+    if (hit && !ctrl.signal.aborted) {
+      setClients(hit.data.items); setTotal(hit.data.total);
+    }
+    setLoading(true);
+
+    try {
+      const r = await fetch(`/kviz/api/crm/clients?${params}`, { credentials: 'include', signal: ctrl.signal });
+      if (ctrl.signal.aborted) return;
+      if (r.status === 401) { void dcClear(); window.parent?.postMessage({ type: 'auth-required' }, '*'); return; }
+      const d = await r.json();
+      if (!r.ok) { setLoadError((d as { error?: string })?.error || 'Ошибка загрузки клиентов'); setLoading(false); return; }
+      const items: ClientRow[] = d?.items ?? (Array.isArray(d) ? d : []);
+      setClients(items); setTotal(d?.total ?? items.length); setOffset(items.length);
+      if (d?.labels_at) setLabelsAt(d.labels_at as string);
+      void dcSet(cacheKey, { items, total: d?.total ?? items.length });
+      setLoading(false);
+    } catch (e) {
+      if ((e as Error)?.name === 'AbortError') return;
+      setLoadError('Ошибка загрузки клиентов');
+      setLoading(false);
+    }
+  }, [search, filterSource, filterComplete, sortCol, sortDir, filterMinDays, filterLabel, filterFrozen, showAllBranches, login, activeBranchId]);
 
   async function loadMore() {
     setLoading(true);
@@ -2464,12 +2495,19 @@ export default function ClientsPage() {
   }
 
   useEffect(() => {
+    if (!tsLoaded) return;
     if (searchTimer.current) clearTimeout(searchTimer.current);
-    searchTimer.current = setTimeout(load, 300);
+    searchTimer.current = setTimeout(load, search ? 250 : 0);
     return () => { if (searchTimer.current) clearTimeout(searchTimer.current); };
-  }, [load]);
+  }, [load, tsLoaded]);
 
-  useLive(['clients', 'kassa'], load);
+  useLive(['clients', 'kassa'], () => {
+    if (!tsLoaded || document.visibilityState !== 'visible') return;
+    const now = Date.now();
+    if (now - lastLiveRef.current < 3000) return;
+    lastLiveRef.current = now;
+    load();
+  });
 
   function handleSort(col: string, dir: 'asc'|'desc') {
     setSortCol(col); setSortDir(dir);
@@ -2512,6 +2550,11 @@ export default function ClientsPage() {
       if (search) sp.set('search', search);
       if (filterSource) sp.set('ad_source_id', filterSource);
       if (filterComplete) sp.set('profile_complete', filterComplete);
+      if (filterMinDays) sp.set('min_days', filterMinDays);
+      if (filterLabel.startsWith('tag:')) sp.set('filter_tag', filterLabel.slice(4));
+      else if (filterLabel) sp.set('filter_auto_label', filterLabel);
+      if (filterFrozen) sp.set('filter_frozen', '1');
+      sp.set('sort', sortCol); sp.set('dir', sortDir);
       const r = await fetch(`/kviz/api/crm/clients/export?${sp}`, { credentials: 'include' });
       if (!r.ok) { toast.error('Нет доступа к выгрузке'); return; }
       const rows: Record<string, unknown>[] = await r.json();
@@ -2587,19 +2630,22 @@ export default function ClientsPage() {
           <option value="14">14+ дн.</option>
           <option value="30">30+ дн.</option>
         </select>
-        <select style={tfSel} value={filterLabel} onChange={e => setFilterLabel(e.target.value)}>
-          <option value="">Все метки</option>
-          {allAutoLabels.length > 0 && (
-            <optgroup label="Автометки">
-              {allAutoLabels.map(a => <option key={a.code} value={a.code}>{a.emoji ? `${a.emoji} ` : ''}{a.name}</option>)}
-            </optgroup>
-          )}
-          {allClientTags.length > 0 && (
-            <optgroup label="Личные метки">
-              {allClientTags.map(t => <option key={t.id} value={`tag:${t.id}`}>{t.emoji ? `${t.emoji} ` : ''}{t.name}</option>)}
-            </optgroup>
-          )}
-        </select>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <select style={tfSel} value={filterLabel} onChange={e => setFilterLabel(e.target.value)}>
+            <option value="">Все метки</option>
+            {allAutoLabels.length > 0 && (
+              <optgroup label="Автометки">
+                {allAutoLabels.map(a => <option key={a.code} value={a.code}>{a.emoji ? `${a.emoji} ` : ''}{a.name}</option>)}
+              </optgroup>
+            )}
+            {allClientTags.length > 0 && (
+              <optgroup label="Личные метки">
+                {allClientTags.map(t => <option key={t.id} value={`tag:${t.id}`}>{t.emoji ? `${t.emoji} ` : ''}{t.name}</option>)}
+              </optgroup>
+            )}
+          </select>
+          {labelsAt && <span style={{ fontSize: 10, color: 'var(--on-app,var(--text-3))', textAlign: 'center' }} title="Время последнего пересчёта автометок">Метки на {new Date(new Date(labelsAt).getTime() + 5*3600_000).toISOString().slice(11,16)}</span>}
+        </div>
         <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 13, whiteSpace: 'nowrap', cursor: 'pointer', color: 'var(--on-app,var(--text))' }}>
           <input type="checkbox" checked={filterFrozen} onChange={e => setFilterFrozen(e.target.checked)} />
           ❄️ Заморожен
@@ -2658,8 +2704,10 @@ export default function ClientsPage() {
         )}
 
         <Card style={{ flex: 1, padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-          {loading && <div style={{ padding: 16, color: 'var(--text-3)', fontSize: 13 }}>Загрузка…</div>}
-          {!loading && !clients.length && <div style={{ padding: 16, color: 'var(--text-3)', fontSize: 13 }}>Клиенты не найдены</div>}
+          {loading && clients.length > 0 && <div style={{ height: 3, background: 'var(--primary)', opacity: 0.5, flexShrink: 0, animation: 'pulse 1.2s ease-in-out infinite' }} />}
+          {loading && !clients.length && <div style={{ padding: 16, color: 'var(--text-3)', fontSize: 13 }}>Загрузка…</div>}
+          {loadError && <div style={{ padding: '8px 16px', background: 'var(--danger-soft)', color: 'var(--danger)', fontSize: 13, display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>{loadError} <button onClick={load} style={{ background: 'none', border: '1px solid var(--danger)', borderRadius: 6, cursor: 'pointer', fontSize: 12, color: 'var(--danger)', padding: '2px 8px' }}>Повторить</button></div>}
+          {!loading && !loadError && !clients.length && <div style={{ padding: 16, color: 'var(--text-3)', fontSize: 13 }}>Клиенты не найдены</div>}
 
           {!isMobile ? (
             <ClientsTable
@@ -2677,7 +2725,7 @@ export default function ClientsPage() {
             <div style={{ flex: 1, overflowY: 'auto' }}>
               {clients.map(c => (
                 <div key={c.id}
-                  style={{ ...SL.row, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, background: popupId === c.id ? 'rgba(2,189,182,0.06)' : 'transparent', borderLeft: popupId === c.id ? '3px solid var(--primary)' : '3px solid transparent' }}
+                  style={{ ...SL.row, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, background: popupId === c.id ? 'var(--row-hover)' : 'transparent', borderLeft: popupId === c.id ? '3px solid var(--primary)' : '3px solid transparent' }}
                   onClick={() => setPopupId(c.id)}>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontWeight: 600, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.full_name}</div>

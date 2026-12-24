@@ -32,6 +32,12 @@
 | 214 | crm-kassa, reports, sklad | Хотфикс: документы открываются из отчётов, кнопки РКО и ПКО (делать сразу, без SQL) | `docs/tasks/214-hotfix-report-doc-windows.md` | ✅ готово |
 | 215 | ui, tasks, team-chat, crm-schedule, sklad, bp | Светлая тема, задачи по образцу Б24, чат как Telegram, плавающие панели, идеи, профиль, ссылки на документы (сразу после 214, без SQL) | `docs/tasks/215-themes-tasks-chat-links.md` | 🟡 частично — части 1–8 готовы; часть 9 (ссылки-чипы) не сделана |
 | 216 | logins, tasks, feed, reports, bp | Вкладки профиля сотрудника (после 215, SQL-216) | `docs/tasks/216-profile-tabs.md` | ✅ готово |
+| 219 | crm-core, crm-schedule, crm-kassa | Клиенты: быстрый список и фильтры (первым из пакета, SQL-219) | `docs/tasks/219-clients-fast-list.md` | ✅ готово |
+| 219.1 | vazhnoe, infra | Хотфикс: вечная загрузка сводки, ошибки сервера видны (сразу после 219, без SQL) | `docs/tasks/219-1-hotfix-summary.md` | ⏳ ждёт |
+| 217 | tasks, feed, crm-leads, service, ui, logins | Канбан: механика, постановка, «Мои задачи», файлы, ссылки на документы (после 219, SQL-217) | `docs/tasks/217-tasks-board-mechanics.md` | ⏳ ждёт |
+| 218 | reports, crm-kassa, sklad, ui | Принцип 1С в списках, документ продажи, печать чека (после 217) | `docs/tasks/218-1c-lists-sales.md` | ⏳ ждёт |
+| 220 | service, ui, zamery, feed | Паспорт аппарата, прокрутка, InBody, события ленты (после 218, SQL-220) | `docs/tasks/220-look-passport-scroll-inbody-events.md` | ⏳ ждёт |
+| 221 | infra, crm-core, feed, tasks, service | Формы из docx и xlsx, запуск по расписанию сервером (после 220, SQL-221) | `docs/tasks/221-docs-formats-scheduler.md` | ⏳ ждёт |
 | 199.1 | team-chat | Чат сотрудников: имена в списке, проверка ошибок при создании чата | `docs/tasks/199-1-team-chat-fix.md` | ✅ готово |
 | 199 | team-chat, infra, logins | Чат сотрудников, первый этап: оболочка, типы чатов, сообщения, файлы/голос, SSE, права, подсказки | `docs/tasks/199-team-chat.md` | 🟡 частично — код готов; ждёт SQL-199 и bucket `team-chat` (Сергей) |
 | 200 | ui, crm-core, bp, zamery, sklad, service, reports | Остальные экраны в новом виде: PageFrame/Card/PageToolbar, hex→токены | `docs/tasks/200-screens-new-look.md` | ✅ готово |

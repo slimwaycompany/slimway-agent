@@ -1,7 +1,10 @@
 import { supabase } from '../db/supabase';
-import { FIRST_BRANCH_ID } from './branch';
+import { acquireLock, releaseLock } from './lock';
+import { emitLive } from './liveBus';
 
-const BRANCH_ID = FIRST_BRANCH_ID; // ASTANA-ONLY: auto-labels not yet multi-branch
+// In-memory defs cache — reset when label settings change
+let _defsCache: Map<string, LabelDef> | null = null;
+export function invalidateDefsCache(): void { _defsCache = null; }
 
 export interface AutoLabelResult {
   code: string; name: string; short_name: string; color: string; sort: number;
@@ -60,12 +63,16 @@ async function fetchAllPages<T>(
 }
 
 async function loadDefs(): Promise<Map<string, LabelDef>> {
+  if (_defsCache) return _defsCache;
   const { data } = await supabase.from('crm_client_auto_labels')
     .select('code,name,short_name,color,sort,params,emoji,card_style,description,appear_text,disappear_text')
     .eq('is_active', true).eq('is_archived', false).order('sort');
   if (!data || data.length === 0) return new Map();
-  return new Map((data as LabelDef[]).map(d => [d.code, d]));
+  _defsCache = new Map((data as LabelDef[]).map(d => [d.code, d]));
+  return _defsCache;
 }
+
+export const loadAutoLabelDefs = loadDefs;
 
 function pushLabel(labels: AutoLabelResult[], def: LabelDef) {
   labels.push({ code: def.code, name: def.name, short_name: def.short_name, color: def.color, sort: def.sort, emoji: def.emoji ?? null, card_style: def.card_style ?? null, description: def.description ?? null, appear_text: def.appear_text ?? null, disappear_text: def.disappear_text ?? null, params: def.params ?? null });
@@ -103,7 +110,7 @@ export async function batchAutoLabelsForDay(
   const clientIds = [...new Set(bookings.map(b => b.client_id).filter(Boolean))];
   const itemIds   = [...new Set(bookings.map(b => b.client_plan_item_id).filter((x): x is string => !!x))];
 
-  const { data: blockDaysRow } = await supabase.from('crm_settings').select('value').eq('key', 'kassa.installment_block_days').maybeSingle();
+  const { data: blockDaysRow } = await (supabase.from('crm_settings').select('value').eq('key', 'kassa.installment_block_days').eq('branch_id', branchId) as any).maybeSingle();
   const installmentBlockDays = blockDaysRow ? Number((blockDaysRow as Record<string,unknown>).value ?? 3) : 3;
   const installmentCutoff = new Date(Date.now() - installmentBlockDays * 86400_000).toISOString().slice(0, 10);
 
@@ -466,7 +473,8 @@ export async function batchAutoLabelsForDay(
 // Mode (b): per-client "as of today" for client list (task 93b)
 export async function batchAutoLabelsToday(
   clientIds: string[],
-  extras?: Map<string, ClientExtraData>
+  extras?: Map<string, ClientExtraData>,
+  branchId?: string,
 ): Promise<Map<string, AutoLabelResult[]>> {
   const result = new Map<string, AutoLabelResult[]>();
   for (const id of clientIds) result.set(id, []);
@@ -477,7 +485,8 @@ export async function batchAutoLabelsToday(
 
   const now = nowUTC5();
   const todayIso = now.toISOString().slice(0, 10);
-  const { data: blockDaysRowT } = await supabase.from('crm_settings').select('value').eq('key', 'kassa.installment_block_days').maybeSingle();
+  const settingsQT = supabase.from('crm_settings').select('value').eq('key', 'kassa.installment_block_days');
+  const { data: blockDaysRowT } = await (branchId ? (settingsQT as any).eq('branch_id', branchId) : settingsQT).maybeSingle();
   const installmentBlockDaysT = blockDaysRowT ? Number((blockDaysRowT as Record<string,unknown>).value ?? 3) : 3;
   const installmentCutoffT = new Date(Date.now() - installmentBlockDaysT * 86400_000).toISOString().slice(0, 10);
 
@@ -487,7 +496,7 @@ export async function batchAutoLabelsToday(
     const [attendedData, histData] = await Promise.all([
       fetchAllPages<Record<string,unknown>>(
         (f, t) => supabase.from('crm_bookings').select('client_id,client_plan_id,starts_at')
-          .eq('branch_id', BRANCH_ID).eq('status', 'attended').in('client_id', chunk).range(f, t) as any,
+          .eq('status', 'attended').in('client_id', chunk).range(f, t) as any,
         'today.bookings.attended'
       ),
       fetchAllPages<Record<string,unknown>>(
@@ -785,4 +794,61 @@ export async function batchAutoLabelsToday(
   }
 
   return result;
+}
+
+// ── Label cache (crm_client_label_cache) ──────────────────────────────────────
+
+async function writeLabelCacheBatch(entries: { client_id: string; codes: string[] }[]): Promise<void> {
+  if (!entries.length) return;
+  const now = new Date().toISOString();
+  const rows = entries.map(e => ({ client_id: e.client_id, codes: e.codes, computed_at: now }));
+  for (let i = 0; i < rows.length; i += 200) {
+    const { error } = await (supabase.from('crm_client_label_cache') as any).upsert(rows.slice(i, i + 200), { onConflict: 'client_id' });
+    if (error) console.error('[labelCache] write error:', error.message);
+  }
+}
+
+export async function refreshLabelCacheForClient(clientId: string, branchId: string): Promise<void> {
+  try {
+    const labelMap = await batchAutoLabelsToday([clientId], undefined, branchId);
+    const codes = (labelMap.get(clientId) ?? []).map(l => l.code);
+    await writeLabelCacheBatch([{ client_id: clientId, codes }]);
+  } catch (e) {
+    console.error('[labelCache] single refresh error:', e);
+  }
+}
+
+let _lastEmitLive = 0;
+function maybeEmitLiveClients(): void {
+  const now = Date.now();
+  if (now - _lastEmitLive < 30_000) return;
+  _lastEmitLive = now;
+  emitLive({ topic: 'clients', action: 'labels_refreshed' });
+}
+
+export async function refreshLabelCacheFull(branchId: string): Promise<void> {
+  const got = await acquireLock('label_cache_full', 900);
+  if (!got) return;
+  try {
+    const { data: allRows } = await supabase.from('crm_clients').select('id').eq('is_deleted', false).eq('branch_id', branchId);
+    const ids = ((allRows ?? []) as { id: string }[]).map(r => r.id);
+    for (let i = 0; i < ids.length; i += 100) {
+      const chunk = ids.slice(i, i + 100);
+      const labelMap = await batchAutoLabelsToday(chunk, undefined, branchId);
+      const entries = chunk.map(id => ({ client_id: id, codes: (labelMap.get(id) ?? []).map(l => l.code) }));
+      await writeLabelCacheBatch(entries);
+    }
+    maybeEmitLiveClients();
+  } catch (e) {
+    console.error('[labelCache] full refresh error:', e);
+  } finally {
+    await releaseLock('label_cache_full');
+  }
+}
+
+let _lastFullRefresh = 0;
+export function maybeRefreshLabelCache(branchId: string): void {
+  if (Date.now() - _lastFullRefresh < 15 * 60_000) return;
+  _lastFullRefresh = Date.now();
+  refreshLabelCacheFull(branchId).catch(() => { _lastFullRefresh = 0; });
 }

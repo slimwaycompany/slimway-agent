@@ -7,7 +7,7 @@ import { startHistoryImport, runFitbaseHistoryImport, getHistoryImportJob, linkB
 import { ensureBodyClientForCrm, runClientsSync } from './measure';
 import { fetchAll } from './metrics';
 import { startBookingsImport, runBookingsImport, getBookingsImportJob, resetBookingsCheckpoint } from '../jobs/fitbaseBookingsImport';
-import { batchAutoLabelsForDay, batchAutoLabelsToday } from '../core/clientAutoLabels';
+import { batchAutoLabelsForDay, batchAutoLabelsToday, loadAutoLabelDefs, invalidateDefsCache, maybeRefreshLabelCache, refreshLabelCacheForClient, refreshLabelCacheFull } from '../core/clientAutoLabels';
 import type { ClientExtraData } from '../core/clientAutoLabels';
 import { runAutomation } from '../core/automation/engine';
 import { calcStageBySessionNo, stageRuleDesc } from '../core/planStage';
@@ -29,6 +29,18 @@ import { setMainPlan, refreshMainPlan, refreshAllMainPlans } from '../core/mainP
 
 const BRANCH_ID         = FIRST_BRANCH_ID; // legacy — being replaced per-handler; ASTANA-ONLY uses stay
 const GENERIC_CRM_ERROR = 'Ошибка кассы, сообщите администратору';
+
+let _sql219: boolean | null = null;
+async function checkSql219(): Promise<boolean> {
+  if (_sql219 !== null) return _sql219;
+  const { error } = await (supabase.from('crm_client_label_cache') as any).select('client_id').limit(0);
+  _sql219 = !error;
+  return _sql219;
+}
+
+function refreshLabelCacheFull_safe(branchId: string): void {
+  refreshLabelCacheFull(branchId).catch(e => console.error('[labelCache] full refresh error:', e));
+}
 const BCRYPT_RE         = /^\$2[aby]\$\d{2}\$.{53}$/;
 
 let _sql155Available: boolean | null = null;
@@ -1867,7 +1879,7 @@ export function buildCrmRouter(): Router {
       if (req.query.search) {
         const s = String(req.query.search);
         const digits = s.replace(/\D/g, '');
-        const phoneFilter = digits.length >= 7 ? `phone.ilike.%${digits.slice(-10)}%` : `phone.ilike.%${s}%`;
+        const phoneFilter = digits.length >= 4 ? `phone.ilike.%${digits.slice(-10)}%` : `phone.ilike.%${s}%`;
         q = q.or(`full_name.ilike.%${s}%,${phoneFilter}`);
       }
       if (req.query.ad_source_id) q = q.eq('ad_source_id', req.query.ad_source_id as string);
@@ -1884,6 +1896,60 @@ export function buildCrmRouter(): Router {
     };
 
     try {
+      // ── RPC path (SQL-219) ───────────────────────────────────────────────────
+      if (await checkSql219()) {
+        const { data: rpcRows, error: rpcErr } = await (supabase as any).rpc('crm_clients_list', {
+          p_branch:           allBranches ? null : branchId,
+          p_search:           (req.query.search as string) || null,
+          p_ad_source:        (req.query.ad_source_id as string) || null,
+          p_profile_complete: req.query.profile_complete === 'true' ? true : req.query.profile_complete === 'false' ? false : null,
+          p_status:           (req.query.status as string) || null,
+          p_min_days:         minDays ?? null,
+          p_tag:              (req.query.filter_tag as string) || null,
+          p_auto_label:       (req.query.filter_auto_label as string) || null,
+          p_frozen:           req.query.filter_frozen === '1',
+          p_sort:             sortBy,
+          p_dir:              sortDir,
+          p_limit:            limit,
+          p_offset:           offset,
+        });
+        if (rpcErr) { res.status(500).json({ error: rpcErr.message }); return; }
+        const rows: Record<string,unknown>[] = rpcRows ?? [];
+        const total = rows.length > 0 ? (rows[0].total as number) : 0;
+        const defs = await loadAutoLabelDefs();
+        const minLabelsAt = rows.reduce<string | null>((m, r) => {
+          const a = r.labels_at as string | null;
+          return a && (!m || a < m) ? a : m;
+        }, null);
+        const items = rows.map(row => {
+          const labelCodes = (row.label_codes as string[] | null) ?? [];
+          const auto_labels = labelCodes.map(code => {
+            const d = defs.get(code);
+            if (!d) return null;
+            return { code: d.code, name: d.name, short_name: d.short_name, color: d.color, sort: d.sort, emoji: d.emoji ?? null, card_style: d.card_style ?? null, description: d.description ?? null, appear_text: d.appear_text ?? null, disappear_text: d.disappear_text ?? null, params: d.params ?? null };
+          }).filter(Boolean);
+          const sessLeft = row.sessions_left as number | null;
+          const sessTotal = row.sessions_total as number | null;
+          return {
+            id: row.id, full_name: row.full_name,
+            phone: row.phone ? (showPhone ? row.phone : maskPhone(row.phone as string)) : null,
+            birth_date: row.birth_date, ad_source_id: row.ad_source_id, source: row.source_name,
+            profile_complete: row.profile_complete, status: row.status,
+            fitbase_client_id: row.fitbase_client_id, created_at: row.created_at,
+            is_deleted: row.is_deleted, branch_id: row.branch_id,
+            last_visit_at: row.last_visit_at, days_since_visit: row.days_since_visit,
+            ltv: row.ltv, deposit: row.deposit, plan_name: row.plan_name,
+            extra_plans_count: row.extra_plans_count,
+            sessions_left: sessLeft, sessions_total: sessTotal,
+            sessions_summary: sessLeft != null && sessTotal != null ? `${sessLeft}/${sessTotal}` : null,
+            personal_tags: row.personal_tags, auto_labels, labels_at: row.labels_at,
+          };
+        });
+        maybeRefreshLabelCache(branchId);
+        res.json({ items, total, labels_at: minLabelsAt });
+        return;
+      }
+
       const { data: adSrcRows } = await supabase.from('crm_ad_sources').select('id,name');
       const adSourceMap = new Map<string,string>((adSrcRows ?? []).map((s: Record<string,unknown>) => [s.id as string, s.name as string]));
 
@@ -2090,10 +2156,18 @@ export function buildCrmRouter(): Router {
       const orderCol = DB_SORT_COLS[sortBy] ?? 'full_name';
       const dbSelect = allBranches ? 'id,full_name,phone,birth_date,ad_source_id,profile_complete,status,fitbase_client_id,created_at,is_deleted,branch_id' : 'id,full_name,phone,birth_date,ad_source_id,profile_complete,status,fitbase_client_id,created_at,is_deleted';
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const filterFrozenDb = req.query.filter_frozen === '1';
+      let dbIds: string[] | null = null;
+      if (filterFrozenDb) {
+        const { data: frozenPlans } = await (supabase.from('crm_client_plans').select('client_id').eq('status', 'frozen') as any);
+        dbIds = [...new Set(((frozenPlans ?? []) as Record<string,unknown>[]).map(r => r.client_id as string))];
+        if (!dbIds.length) { res.json({ items: [], total: 0 }); return; }
+      }
       let q: any = supabase.from('crm_clients')
         .select(dbSelect, { count: 'exact' })
         .eq('is_deleted', false).order(orderCol, { ascending: sortDir !== 'desc', nullsFirst: false });
       if (!allBranches) q = q.eq('branch_id', branchId);
+      if (dbIds) q = q.in('id', dbIds);
       q = applyFilters(q);
       q = q.range(offset, offset + limit - 1);
       const { data, count, error } = await q;
@@ -2111,23 +2185,60 @@ export function buildCrmRouter(): Router {
     const branchId = getActiveBranchId(session);
     const showPhone = can(session!, 'clients.phone', 'view');
     try {
+      const minDaysExp = req.query.min_days != null && req.query.min_days !== '' ? Number(req.query.min_days) : undefined;
+      const data: Record<string,unknown>[] = [];
+      if (await checkSql219()) {
+        const baseParams = {
+          p_branch:           branchId,
+          p_search:           (req.query.search as string) || null,
+          p_ad_source:        (req.query.ad_source_id as string) || null,
+          p_profile_complete: req.query.profile_complete === 'true' ? true : req.query.profile_complete === 'false' ? false : null,
+          p_status:           (req.query.status as string) || null,
+          p_min_days:         minDaysExp ?? null,
+          p_tag:              (req.query.filter_tag as string) || null,
+          p_auto_label:       (req.query.filter_auto_label as string) || null,
+          p_frozen:           req.query.filter_frozen === '1',
+          p_sort:             (req.query.sort as string) || 'last_visit',
+          p_dir:              (req.query.dir as string) === 'asc' ? 'asc' : 'desc',
+          p_limit:            200,
+        };
+        let pg = 0;
+        while (true) {
+          const { data: rd, error: rpcErr } = await (supabase as any).rpc('crm_clients_list', { ...baseParams, p_offset: pg * 200 });
+          if (rpcErr) { console.error('[clients/export] rpc:', rpcErr.message); res.status(500).json({ error: 'Ошибка выгрузки' }); return; }
+          if (!rd?.length) break;
+          data.push(...rd as Record<string,unknown>[]);
+          if (rd.length < 200) break;
+          pg++;
+        }
+        const rows = data.map((r: Record<string,unknown>) => ({
+          full_name: r.full_name,
+          phone: r.phone ? (showPhone ? r.phone : maskPhone(r.phone as string)) : null,
+          birth_date: r.birth_date ?? null, status: r.status,
+          source: r.source_name ?? null,
+          profile_complete: r.profile_complete ? 'Да' : 'Нет',
+          fitbase_client_id: r.fitbase_client_id ?? null,
+          created_at: (r.created_at as string)?.slice(0, 10) ?? null,
+        }));
+        await writeAudit('export', 'clients', 'export', session!.display_name);
+        res.json(rows); return;
+      }
       let q = supabase.from('crm_clients')
         .select('id,full_name,phone,birth_date,status,profile_complete,created_at,fitbase_client_id,ad_source_id')
         .eq('branch_id', branchId).eq('is_deleted', false);
       if (req.query.search) {
         const s = String(req.query.search);
         const digits = s.replace(/\D/g, '');
-        q = (q as any).or(`full_name.ilike.%${s}%,${digits.length >= 7 ? `phone.ilike.%${digits.slice(-10)}%` : `phone.ilike.%${s}%`}`);
+        q = (q as any).or(`full_name.ilike.%${s}%,${digits.length >= 4 ? `phone.ilike.%${digits.slice(-10)}%` : `phone.ilike.%${s}%`}`);
       }
       if (req.query.ad_source_id) q = q.eq('ad_source_id', req.query.ad_source_id as string);
       if (req.query.profile_complete === 'true')  q = q.eq('profile_complete', true);
       if (req.query.profile_complete === 'false') q = q.eq('profile_complete', false);
       if (req.query.status) q = q.eq('status', req.query.status as string);
-      const data: Record<string,unknown>[] = [];
       { let pg = 0; while (true) { const { data: pd, error: pgErr } = await q.range(pg*1000, pg*1000+999); if (pgErr) { console.error('[clients/export]', pgErr.message); res.status(500).json({ error: 'Ошибка выгрузки' }); return; } if (!pd?.length) break; data.push(...pd as Record<string,unknown>[]); if (pd.length < 1000) break; pg++; } }
       const { data: adSrcRows } = await supabase.from('crm_ad_sources').select('id,name');
       const adSrcMap = new Map<string,string>((adSrcRows ?? []).map((s: Record<string,unknown>) => [s.id as string, s.name as string]));
-      const rows = (data ?? []).map((c: Record<string,unknown>) => ({
+      const rows = data.map((c: Record<string,unknown>) => ({
         full_name: c.full_name,
         phone: c.phone ? (showPhone ? c.phone : maskPhone(c.phone as string)) : null,
         birth_date: c.birth_date ?? null,
@@ -3005,6 +3116,7 @@ export function buildCrmRouter(): Router {
       if (payload.client_id) {
         runAutomation({ clientIds: [payload.client_id as string] }).catch(console.error);
         refreshMainPlan(payload.client_id as string, session.display_name).catch(() => {});
+        refreshLabelCacheForClient(payload.client_id as string, branchId).catch(() => {});
       }
       res.json(result);
     } catch (e) {
@@ -5214,6 +5326,8 @@ export function buildCrmRouter(): Router {
       const { error } = await supabase.from('crm_client_auto_labels').update(upd).eq('code', code);
       if (error) { res.status(500).json({ error: error.message }); return; }
       await writeAudit('client_auto_label', code, 'update', session!.display_name);
+      invalidateDefsCache();
+      refreshLabelCacheFull_safe(getActiveBranchId(session));
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
