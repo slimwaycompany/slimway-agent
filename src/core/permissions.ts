@@ -12,11 +12,11 @@ export interface PermRow {
   hasSeeAll?: boolean;
   parent?: string; // action parent row key
 }
-export interface PermBlock { key: string; label: string; icon: string; rows: PermRow[] }
+export interface PermBlock { key: string; label: string; icon: string; rows: PermRow[]; hidden?: boolean }
 
 export const PERM_CATALOG: PermBlock[] = [
   {
-    key: 'manager', label: 'Менеджер', icon: '👔',
+    key: 'manager', label: 'Менеджер', icon: '👔', hidden: true,
     rows: [
       { key: 'manager.tasks',        label: 'Задачи',           kind: 'row', hasSeeAll: true },
       { key: 'manager.shift',        label: 'Отметка на смене', kind: 'row' },
@@ -25,7 +25,7 @@ export const PERM_CATALOG: PermBlock[] = [
     ],
   },
   {
-    key: 'agent', label: 'Агент', icon: '🐕',
+    key: 'agent', label: 'Агент', icon: '🐕', hidden: true,
     rows: [
       { key: 'agent.window', label: 'Овчарка', kind: 'row' },
     ],

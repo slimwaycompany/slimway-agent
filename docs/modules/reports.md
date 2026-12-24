@@ -37,6 +37,12 @@
 
 ## Сделано (верхние записи)
 
+### 24.12.2026 · task 196 · Раздел «Автоматика» в Отчётах
+
+**`kviz/client/src/pages/reports/ReportsPage.tsx`**: тип `Section` расширен `'automations'`; новая колонка «Система» в `REPORT_COLUMNS` с записью `{id:'automations', label:'Автоматика', desc:'...', permKey:undefined}` (видна только admin). Новый компонент `AutomationsSection` — выбор периода, загружает `GET /kviz/api/manager/agent-events?from=&to=`, таблица событий агента (job, тип, клиент, действие, dry).
+
+**`src/http/manager.ts`**: новый `GET /kviz/api/manager/agent-events` (requireAdmin) — фильтр по диапазону дат в UTC+5, `agent_events` до 500 строк.
+
 ### 23.12.2026 · task 194 · Колонка «Заявление» в таблице возвратов
 
 **`kviz/client/src/pages/reports/ReportsPage.tsx`:** `RefundsSection` — добавлена колонка «Заявление» (дата + автор из `statement_printed_at / statement_printed_by_name`); в tfoot colspan скорректирован 3→4; в Excel-экспорт добавлен столбец «Заявление».

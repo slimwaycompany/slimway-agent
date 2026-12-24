@@ -44,7 +44,7 @@ interface SalesData {
   ops: SalesOp[];
 }
 
-type Section = 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'trial-peak' | 'dietitian' | 'dietitian_work' | 'refunds' | 'prepayments' | 'installments' | 'bp-checkin' | 'bp-z-report' | 'bp-shift-accept' | 'bp-expense' | 'bp-client-statement' | 'stock' | 'sklad_moves' | 'rko' | 'pko' | 'shift-plan-fact' | 'branch-compare' | 'cash-statement' | 'cash-flow';
+type Section = 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'trial-peak' | 'dietitian' | 'dietitian_work' | 'refunds' | 'prepayments' | 'installments' | 'bp-checkin' | 'bp-z-report' | 'bp-shift-accept' | 'bp-expense' | 'bp-client-statement' | 'stock' | 'sklad_moves' | 'rko' | 'pko' | 'shift-plan-fact' | 'branch-compare' | 'cash-statement' | 'cash-flow' | 'automations';
 
 interface TbuPeriod {
   label: string; from: string; to: string;
@@ -147,6 +147,12 @@ const REPORT_COLUMNS: { title: string; items: { id: Section; label: string; desc
     ],
   },
   {
+    title: 'Система',
+    items: [
+      { id: 'automations', label: 'Автоматика', desc: 'Лента событий серверных заданий', permKey: undefined },
+    ],
+  },
+  {
     title: 'Отдел финансов',
     items: [
       { id: 'payroll',      label: 'Зарплата',          desc: 'Расчёт зарплаты сотрудников',  permKey: 'reports.payroll' },
@@ -165,6 +171,75 @@ const REPORT_COLUMNS: { title: string; items: { id: Section; label: string; desc
 // flat list for header title lookup
 const ALL_SECTIONS = REPORT_COLUMNS.flatMap(c => c.items);
 const ALL_SECTIONS_FLAT = new Set(ALL_SECTIONS.map(s => s.id));
+
+// ── Автоматика ────────────────────────────────────────────────────────────────
+
+interface AgentEvent { id: string; job: string; type: string; lead_id: number | null; short_name: string | null; text: string; dry: boolean; created_at: string }
+
+function AutomationsSection() {
+  const [from, setFrom]   = useState(today.slice(0, 7) + '-01');
+  const [to,   setTo]     = useState(today);
+  const [rows, setRows]   = useState<AgentEvent[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr]     = useState('');
+
+  async function load() {
+    setLoading(true); setErr('');
+    const r = await fetch(`/kviz/api/manager/agent-events?from=${from}&to=${to}`, { credentials: 'include' });
+    if (!r.ok) { const d = await r.json(); setErr(d.error || 'Ошибка'); setLoading(false); return; }
+    setRows(await r.json());
+    setLoading(false);
+  }
+
+  useEffect(() => { load(); }, []);
+
+  const ss: React.CSSProperties = { padding: '4px 8px', border: '1px solid var(--border)', borderRadius: 6, fontSize: 13, background: 'var(--input-bg)', color: 'var(--text)', fontFamily: 'inherit' };
+
+  return (
+    <div style={{ padding: 16, maxWidth: 900 }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16, alignItems: 'center' }}>
+        <label style={{ fontSize: 13, color: 'var(--text-2)' }}>С</label>
+        <input type="date" style={ss} value={from} onChange={e => setFrom(e.target.value)} />
+        <label style={{ fontSize: 13, color: 'var(--text-2)' }}>По</label>
+        <input type="date" style={ss} value={to}   onChange={e => setTo(e.target.value)} />
+        <button style={{ padding: '4px 14px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 6, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit' }}
+          onClick={load} disabled={loading}>{loading ? 'Загрузка…' : 'Показать'}</button>
+      </div>
+      {err && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 8 }}>{err}</div>}
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+          <thead>
+            <tr style={{ borderBottom: '1px solid var(--border)', textAlign: 'left' }}>
+              <th style={{ padding: '6px 8px', color: 'var(--text-2)' }}>Время</th>
+              <th style={{ padding: '6px 8px', color: 'var(--text-2)' }}>Задание</th>
+              <th style={{ padding: '6px 8px', color: 'var(--text-2)' }}>Тип</th>
+              <th style={{ padding: '6px 8px', color: 'var(--text-2)' }}>Клиент</th>
+              <th style={{ padding: '6px 8px', color: 'var(--text-2)' }}>Текст</th>
+              <th style={{ padding: '6px 8px', color: 'var(--text-2)' }}>DRY</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(r => (
+              <tr key={r.id} style={{ borderBottom: '1px solid var(--border)' }}>
+                <td style={{ padding: '5px 8px', whiteSpace: 'nowrap', color: 'var(--text-2)' }}>
+                  {new Date(r.created_at).toLocaleString('ru', { timeZone: 'Asia/Yekaterinburg', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                </td>
+                <td style={{ padding: '5px 8px' }}>{r.job}</td>
+                <td style={{ padding: '5px 8px', color: r.type === 'error' ? 'var(--danger)' : 'var(--text)' }}>{r.type}</td>
+                <td style={{ padding: '5px 8px' }}>{r.short_name || (r.lead_id ? `#${r.lead_id}` : '')}</td>
+                <td style={{ padding: '5px 8px', maxWidth: 320, wordBreak: 'break-word' }}>{r.text}</td>
+                <td style={{ padding: '5px 8px', textAlign: 'center' }}>{r.dry ? '✓' : ''}</td>
+              </tr>
+            ))}
+            {!loading && !rows.length && (
+              <tr><td colSpan={6} style={{ padding: 20, textAlign: 'center', color: 'var(--text-2)' }}>Нет событий за период</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
@@ -292,6 +367,7 @@ export default function ReportsPage() {
       {section === 'branch-compare'      && <BranchCompareShellSection />}
       {section === 'cash-statement'      && <CashStatementShellSection />}
       {section === 'cash-flow'           && <CashFlowShellSection />}
+      {section === 'automations'         && isAdmin && <AutomationsSection />}
     </div>
   );
 }

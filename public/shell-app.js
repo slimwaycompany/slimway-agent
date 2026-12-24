@@ -44,13 +44,11 @@
   // State
   var currentTab          = null;
   var agentAlertCount     = 0;
-  var agentSeenCount      = 0;
   var kvizDraftCount      = 0;
   var managerOverdueCount = 0;
   var chatsUnreadCount    = 0;
   var kvizCreated         = false;
   var measureCreated      = false;
-  var managerCreated      = false;
   var reportsCreated      = false;
   var scheduleCreated     = false;
   var clientsCreated      = false;
@@ -78,21 +76,15 @@
   }
 
   function updateBadges() {
-    var agentNew   = (currentTab === 'agent')   ? 0 : Math.max(0, agentAlertCount - agentSeenCount);
-    var managerNew = (currentTab === 'manager') ? 0 : managerOverdueCount;
     var chatsNew   = (currentTab === 'chats')   ? 0 : chatsUnreadCount;
     var bpNew      = (currentTab === 'bp')      ? 0 : bpNewCount;
     var tasksNew   = (currentTab === 'tasks')   ? 0 : tasksBadgeCount;
     var serviceNew = (currentTab === 'service') ? 0 : serviceAlertCount;
-    setBadge('badge-tab-manager',    managerNew);
-    setBadge('badge-tab-agent',      agentNew);
     setBadge('badge-tab-kviz',       kvizDraftCount);
     setBadge('badge-tab-chats',      chatsNew);
     setBadge('badge-tab-bp',         bpNew);
     setBadge('badge-tab-tasks',      tasksNew);
     setBadge('badge-tab-service',    serviceNew);
-    setBadge('badge-choice-manager', managerOverdueCount);
-    setBadge('badge-choice-agent',   agentAlertCount);
     setBadge('badge-choice-kviz',    kvizDraftCount);
     setBadge('badge-choice-chats',   chatsNew);
     setBadge('badge-choice-bp',      bpNewCount);
@@ -102,13 +94,13 @@
   }
 
   function hidePanes() {
-    var ids = ['feed-pane', 'manager-pane', 'agent-pane', 'kviz-pane', 'measure-pane', 'reports-pane',
+    var ids = ['feed-pane', 'kviz-pane', 'measure-pane', 'reports-pane',
                'schedule-pane', 'clients-pane', 'funnel-pane', 'chats-pane', 'cashier-pane', 'tasks-pane', 'bp-pane', 'sklad-pane', 'service-pane', 'settings-pane', 'ideas-pane'];
     for (var i = 0; i < ids.length; i++) {
       var p = $(ids[i]);
       if (p) p.classList.add('hidden');
     }
-    var tabs = ['tab-btn-feed', 'tab-btn-manager', 'tab-btn-agent', 'tab-btn-kviz', 'tab-btn-measure', 'tab-btn-reports',
+    var tabs = ['tab-btn-feed', 'tab-btn-kviz', 'tab-btn-measure', 'tab-btn-reports',
                 'tab-btn-schedule', 'tab-btn-clients', 'tab-btn-funnel', 'tab-btn-chats', 'tab-btn-cashier', 'tab-btn-tasks', 'tab-btn-bp', 'tab-btn-sklad', 'tab-btn-service', 'tab-btn-settings'];
     for (var j = 0; j < tabs.length; j++) {
       var b = $(tabs[j]);
@@ -128,8 +120,6 @@
   var TAB_HOME = {
     feed:     '/kviz/crm/feed',
     ideas:    '/kviz/crm/ideas',
-    manager:  '/kviz/manager',
-    agent:    '/window',
     kviz:     '/kviz/',
     measure:  '/kviz/measure',
     reports:  '/kviz/reports',
@@ -147,8 +137,6 @@
   var TAB_FRAME = {
     feed:     'feed-iframe',
     ideas:    'ideas-iframe',
-    manager:  'manager-iframe',
-    agent:    'agent-iframe',
     kviz:     'kviz-iframe',
     measure:  'measure-iframe',
     reports:  'reports-iframe',
@@ -166,7 +154,7 @@
   // tab name → catalog block key (cashier → kassa)
   var TAB_BLOCK = {
     feed:'feed', ideas:'ideas',
-    manager:'manager', agent:'agent', schedule:'schedule', clients:'clients',
+    schedule:'schedule', clients:'clients',
     funnel:'funnel', chats:'chats', cashier:'kassa', tasks:'tasks', bp:'bp', sklad:'sklad', service:'service', kviz:'kviz', measure:'measure',
     reports:'reports', settings:'settings',
   };
@@ -244,22 +232,6 @@
         ideasCreated = true;
       }
       history.replaceState(null, '', '#ideas');
-
-    } else if (name === 'manager') {
-      $('manager-pane').classList.remove('hidden');
-      var mgtb = $('tab-btn-manager');
-      if (mgtb) mgtb.classList.add('active');
-      if (!managerCreated) {
-        lazyIframe('manager-pane', 'manager-iframe', '/kviz/manager');
-        managerCreated = true;
-      }
-      history.replaceState(null, '', '#manager');
-
-    } else if (name === 'agent') {
-      $('agent-pane').classList.remove('hidden');
-      $('tab-btn-agent').classList.add('active');
-      agentSeenCount = agentAlertCount;
-      history.replaceState(null, '', '#agent');
 
     } else if (name === 'schedule') {
       var sp = $('schedule-pane');
@@ -418,14 +390,12 @@
 
   // ── Choice buttons ──────────────────────────────────────────────────────────
   if ($('choice-feed'))    $('choice-feed').onclick    = function () { showTab('feed'); };
-  $('choice-manager').onclick  = function () { showTab('manager'); };
-  $('choice-agent').onclick    = function () { showTab('agent'); };
   if ($('choice-kviz'))   $('choice-kviz').onclick   = function () { showTab('kviz'); };
-  $('choice-measure').onclick  = function () { showTab('measure'); };
-  $('choice-schedule').onclick = function () { showTab('schedule'); };
-  $('choice-clients').onclick  = function () { showTab('clients'); };
-  $('choice-funnel').onclick   = function () { showTab('funnel'); };
-  if ($('choice-chats'))  $('choice-chats').onclick  = function () { showTab('chats'); };
+  if ($('choice-measure')) $('choice-measure').onclick = function () { showTab('measure'); };
+  if ($('choice-schedule')) $('choice-schedule').onclick = function () { showTab('schedule'); };
+  if ($('choice-clients'))  $('choice-clients').onclick  = function () { showTab('clients'); };
+  if ($('choice-funnel'))  $('choice-funnel').onclick  = function () { showTab('funnel'); };
+  if ($('choice-chats'))   $('choice-chats').onclick  = function () { showTab('chats'); };
   if ($('choice-cashier')) $('choice-cashier').onclick  = function () { showTab('cashier'); };
   if ($('choice-tasks'))   $('choice-tasks').onclick   = function () { showTab('tasks'); };
   if ($('choice-bp'))      $('choice-bp').onclick      = function () { showTab('bp'); };
@@ -435,14 +405,12 @@
   if ($('choice-settings')) $('choice-settings').onclick = function () { showTab('settings'); };
 
   // ── Tab buttons ─────────────────────────────────────────────────────────────
-  if ($('tab-btn-feed'))   $('tab-btn-feed').onclick   = function () { showTab('feed'); };
-  $('tab-btn-manager').onclick  = function () { showTab('manager'); };
-  $('tab-btn-agent').onclick    = function () { showTab('agent'); };
-  if ($('tab-btn-kviz'))   $('tab-btn-kviz').onclick   = function () { showTab('kviz'); };
-  $('tab-btn-measure').onclick  = function () { showTab('measure'); };
-  $('tab-btn-schedule').onclick = function () { showTab('schedule'); };
-  $('tab-btn-clients').onclick  = function () { showTab('clients'); };
-  $('tab-btn-funnel').onclick   = function () { showTab('funnel'); };
+  if ($('tab-btn-feed'))     $('tab-btn-feed').onclick     = function () { showTab('feed'); };
+  if ($('tab-btn-kviz'))     $('tab-btn-kviz').onclick     = function () { showTab('kviz'); };
+  if ($('tab-btn-measure'))  $('tab-btn-measure').onclick  = function () { showTab('measure'); };
+  if ($('tab-btn-schedule')) $('tab-btn-schedule').onclick = function () { showTab('schedule'); };
+  if ($('tab-btn-clients'))  $('tab-btn-clients').onclick  = function () { showTab('clients'); };
+  if ($('tab-btn-funnel'))   $('tab-btn-funnel').onclick   = function () { showTab('funnel'); };
   if ($('tab-btn-chats'))  $('tab-btn-chats').onclick  = function () { showTab('chats'); };
   if ($('tab-btn-cashier')) $('tab-btn-cashier').onclick  = function () { showTab('cashier'); };
   if ($('tab-btn-tasks'))   $('tab-btn-tasks').onclick   = function () { showTab('tasks'); };
@@ -454,7 +422,7 @@
 
   // ── Permission filtering (SW_PERMS) ─────────────────────────────────────────
   function applyPermissions() {
-    var tabNames2 = ['feed','manager','agent','schedule','clients','funnel','chats','cashier','tasks','bp','sklad','kviz','measure','reports','ideas'];
+    var tabNames2 = ['feed','schedule','clients','funnel','chats','cashier','tasks','bp','sklad','kviz','measure','reports','ideas'];
     for (var ti = 0; ti < tabNames2.length; ti++) {
       var tn = tabNames2[ti];
       if (!canTab(tn)) {
@@ -468,15 +436,15 @@
   applyPermissions();
 
   // ── Keyboard shortcuts: Alt+1-0 ────────────────────────────────────────────
-  // Order: 1=Manager,2=Agent,3=Schedule,4=Clients,5=Funnel,6=Cashier,7=Kviz,8=Measure,9=Reports,0=Settings
+  // Order: 1=Feed,2=Schedule,3=Clients,4=Funnel,5=Cashier,6=Tasks,7=Kviz,8=Measure,9=Reports,0=Settings
   document.addEventListener('keydown', function (e) {
     if (!e.altKey) return;
-    if (e.key === '1' || e.code === 'Digit1') { e.preventDefault(); showTab('manager'); }
-    if (e.key === '2' || e.code === 'Digit2') { e.preventDefault(); showTab('agent'); }
-    if (e.key === '3' || e.code === 'Digit3') { e.preventDefault(); showTab('schedule'); }
-    if (e.key === '4' || e.code === 'Digit4') { e.preventDefault(); showTab('clients'); }
-    if (e.key === '5' || e.code === 'Digit5') { e.preventDefault(); showTab('funnel'); }
-    if (e.key === '6' || e.code === 'Digit6') { e.preventDefault(); showTab('cashier'); }
+    if (e.key === '1' || e.code === 'Digit1') { e.preventDefault(); showTab('feed'); }
+    if (e.key === '2' || e.code === 'Digit2') { e.preventDefault(); showTab('schedule'); }
+    if (e.key === '3' || e.code === 'Digit3') { e.preventDefault(); showTab('clients'); }
+    if (e.key === '4' || e.code === 'Digit4') { e.preventDefault(); showTab('funnel'); }
+    if (e.key === '5' || e.code === 'Digit5') { e.preventDefault(); showTab('cashier'); }
+    if (e.key === '6' || e.code === 'Digit6') { e.preventDefault(); showTab('tasks'); }
     if (e.key === '7' || e.code === 'Digit7') { e.preventDefault(); showTab('kviz'); }
     if (e.key === '8' || e.code === 'Digit8') { e.preventDefault(); showTab('measure'); }
     if (e.key === '9' || e.code === 'Digit9') { e.preventDefault(); showTab('reports'); }
@@ -487,7 +455,9 @@
   window.addEventListener('hashchange', function () {
     if (currentTab === null) return;
     var h = location.hash.slice(1);
-    var valid = ['feed','manager','agent','kviz','measure','reports','schedule','clients','funnel','chats','cashier','tasks','bp','sklad','settings','ideas'];
+    // old manager/agent hashes → Лента
+    if (h === 'manager' || h === 'agent') { showTab('feed'); return; }
+    var valid = ['feed','kviz','measure','reports','schedule','clients','funnel','chats','cashier','tasks','bp','sklad','settings','ideas'];
     for (var i = 0; i < valid.length; i++) {
       if (h === valid[i] && currentTab !== valid[i] && canTab(valid[i])) { showTab(valid[i]); return; }
     }
@@ -577,7 +547,6 @@
 
     if (d.type === 'agent:alerts') {
       agentAlertCount = typeof d.count === 'number' ? d.count : agentAlertCount;
-      if (currentTab === 'agent') agentSeenCount = agentAlertCount;
       updateBadges();
     }
     if (d.type === 'manager:overdue') {
@@ -882,7 +851,7 @@
   // ── Tab names map (for tab label) ──────────────────────────────────────────
   var TAB_LABEL = {
     feed: 'Лента', ideas: 'Идеи',
-    manager: 'Менеджер', agent: 'Агент', schedule: 'Расписание',
+    schedule: 'Расписание',
     clients: 'Клиенты', funnel: 'Воронка', chats: 'Чаты', cashier: 'Касса', tasks: 'Задачи',
     bp: 'Бизнес-процессы', sklad: 'Склад', kviz: 'Квалификация', measure: 'Замеры', reports: 'Отчёты', settings: 'Настройки',
   };
@@ -1273,7 +1242,7 @@
   // Build drawer from existing tab buttons
   function buildDrawer() {
     if (!drawerItems) return;
-    var tabNames = ['feed','manager','agent','schedule','clients','funnel','chats','cashier','tasks','bp','sklad','kviz','measure','reports','settings','ideas'];
+    var tabNames = ['feed','schedule','clients','funnel','chats','cashier','tasks','bp','sklad','kviz','measure','reports','settings','ideas'];
     for (var i = 0; i < tabNames.length; i++) {
       var n = tabNames[i];
       if (!$(n + '-pane')) continue;
@@ -1361,16 +1330,12 @@
 
   // Update drawer badges
   function updateDrawerBadges() {
-    var agentNew   = (currentTab === 'agent')   ? 0 : Math.max(0, agentAlertCount - agentSeenCount);
-    var managerNew = (currentTab === 'manager') ? 0 : managerOverdueCount;
     function setDB(tab, n) {
       var el = $('dibadge-' + tab);
       if (!el) return;
       if (n > 0) { el.textContent = String(n); el.style.display = 'inline-flex'; }
       else el.style.display = 'none';
     }
-    setDB('agent', agentNew);
-    setDB('manager', managerNew);
     setDB('kviz', kvizDraftCount);
     setDB('chats', (currentTab === 'chats') ? 0 : chatsUnreadCount);
     setDB('bp', (currentTab === 'bp') ? 0 : bpNewCount);
@@ -1389,7 +1354,7 @@
     setDEx('ideas', ideaN);
     // Ham dot: show if any badge
     var hamDot = $('ham-dot');
-    if (hamDot) hamDot.style.display = (agentNew + managerNew + kvizDraftCount + chatsUnreadCount + bpNewCount + tasksBadgeCount + bellUnreadCount + impN + ideaN > 0) ? 'block' : 'none';
+    if (hamDot) hamDot.style.display = (kvizDraftCount + chatsUnreadCount + bpNewCount + tasksBadgeCount + bellUnreadCount + impN + ideaN > 0) ? 'block' : 'none';
   }
 
   // ── Mobile user avatar button ───────────────────────────────────────────────
@@ -1578,7 +1543,9 @@
   try {
     var inSession = sessionStorage.getItem('sw-session');
     var lastTab   = localStorage.getItem('sw-last-tab');
-    var valid     = ['feed', 'manager', 'agent', 'kviz', 'measure', 'reports', 'schedule', 'clients', 'funnel', 'chats', 'cashier', 'tasks', 'bp', 'settings', 'ideas'];
+    // old manager/agent tabs → redirect to Лента
+    if (lastTab === 'manager' || lastTab === 'agent') { lastTab = 'feed'; try { localStorage.setItem('sw-last-tab', 'feed'); } catch (e) {} }
+    var valid     = ['feed', 'kviz', 'measure', 'reports', 'schedule', 'clients', 'funnel', 'chats', 'cashier', 'tasks', 'bp', 'settings', 'ideas'];
     if (inSession && lastTab && valid.indexOf(lastTab) >= 0) {
       if (canTab(lastTab)) {
         showTab(lastTab);
@@ -3012,6 +2979,7 @@
     var KIND_LABEL = {
       lead: 'Лид', touch: 'Касание', task: 'Задача', booking: 'Запись',
       no_show: 'Неявка', plan_ending: 'Абонемент', bp_waiting: 'БП', refund_waiting: 'Возврат',
+      device_blocked: 'Аппарат', watch_alert: 'Тревога',
     };
 
     function setFabBadge(n) {
@@ -3070,6 +3038,26 @@
             }
           });
           el.appendChild(top); el.appendChild(sub); el.appendChild(go);
+          if (item.actions && item.actions.length) {
+            var actRow = document.createElement('div');
+            actRow.style.cssText = 'display:flex;gap:6px;margin-top:4px;flex-wrap:wrap';
+            item.actions.forEach(function(act) {
+              var btn = document.createElement('button');
+              btn.className = 'imp-go';
+              btn.style.cssText = 'background:var(--primary);color:#fff;border-color:var(--primary)';
+              btn.textContent = act.label;
+              btn.setAttribute('data-tip-id', 'important.watch_alert.ack');
+              btn.addEventListener('click', function() {
+                btn.disabled = true;
+                fetch(act.api, { method: 'POST', credentials: 'include' })
+                  .then(function(r) { return r.json(); })
+                  .then(function() { el.style.opacity = '0.4'; impData = null; setTimeout(loadImportant, 500); })
+                  .catch(function() { btn.disabled = false; });
+              });
+              actRow.appendChild(btn);
+            });
+            el.appendChild(actRow);
+          }
           list.appendChild(el);
         })(items[i]);
       }

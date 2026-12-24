@@ -73,6 +73,14 @@
 ## Сделано
 <!-- новые записи сверху -->
 
+### 24.12.2026 · task 196 · «Перенести чек-листы» в Настройках → Задачи
+
+**`src/http/manager.ts`**: новый `POST /kviz/api/manager/migrate-checklists` (admin) — читает активные шаблоны из `manager_task_templates`, проверяет существующие `staff_cards` с `source='manager_checklist'`, добавляет новые с `is_template=true` и `repeat_rule={freq:'weekly',day_of_week:N}` / `{freq:'daily'}`. Повторный запуск не создаёт дублей; возвращает `{ok, added, already}`.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`** (`TasksBoardSection`): кнопка «Перенести чек-листы» (только admin) + результат переноса. `<Tip id="tasks.migrate_checklists">`.
+
+**`kviz/client/src/tips/tips.ts`**: ключ `'tasks.migrate_checklists'`.
+
 ### 18.12.2026 · task 165.3 · Хотфикс: пути API (/tasks → /api/tasks), обработка ошибок
 - **Пути:** все `/tasks/...` → `/api/tasks/...` в CardWindow, TasksPage, TaskCalendar, TaskArchive, TaskTemplates. Клиент вызывал `/tasks/*` без `/kviz` и без `/api` — сервер слушает `/kviz/api/tasks/*`, а `api.ts` добавляет `/kviz` только к путям `/api/...`.
 - **api.ts:** `parseJson()` — проверяет `Content-Type: application/json`; при non-JSON бросает понятную ошибку вместо «Unexpected token»; при `!r.ok` читает `json.error`.

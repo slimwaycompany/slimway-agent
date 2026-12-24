@@ -19,7 +19,7 @@ function minsAgo(iso: string): string {
   return `${Math.floor(h / 24)} дн назад`;
 }
 
-type ImpKind = 'lead' | 'touch' | 'task' | 'booking' | 'no_show' | 'plan_ending' | 'bp_waiting' | 'refund_waiting' | 'device_blocked';
+type ImpKind = 'lead' | 'touch' | 'task' | 'booking' | 'no_show' | 'plan_ending' | 'bp_waiting' | 'refund_waiting' | 'device_blocked' | 'watch_alert';
 
 type ImpItem = {
   id: string;
@@ -29,11 +29,12 @@ type ImpItem = {
   at: string;
   overdue?: boolean;
   link: { section: string; params: Record<string, unknown> };
+  actions?: { label: string; api: string }[];
 };
 
 const DEFAULT_KINDS_BY_DEPT: Record<string, ImpKind[]> = {}; // empty → all defaults apply
 
-const KIND_DEFAULTS: ImpKind[] = ['lead', 'touch', 'task', 'booking', 'device_blocked'];
+const KIND_DEFAULTS: ImpKind[] = ['lead', 'touch', 'task', 'booking', 'device_blocked', 'watch_alert'];
 
 export function buildImportantRouter(): Router {
   const r = Router();
@@ -379,6 +380,30 @@ export function buildImportantRouter(): Router {
             });
           }
         })(),
+
+        // 10. Watch alerts (тревоги) — unacked
+        (async () => {
+          if (!enabledKinds.includes('watch_alert')) return;
+          if (session.role !== 'admin' && !can(session, 'shell.important')) return;
+          const { data: alerts } = await supabase.from('watch_alerts')
+            .select('id, rule, level, body, created_at')
+            .is('acked_at', null)
+            .order('created_at', { ascending: false }).limit(50);
+          for (const a of (alerts || []) as Record<string, unknown>[]) {
+            items.push({
+              id: `watch_${a.id}`,
+              kind: 'watch_alert',
+              title: String((a.body as Record<string, unknown>)?.title ?? a.rule ?? 'Тревога'),
+              subtitle: String((a.body as Record<string, unknown>)?.message ?? ''),
+              at: a.created_at as string,
+              overdue: true,
+              link: { section: 'feed', params: {} },
+              actions: [
+                { label: 'Принял', api: `/kviz/api/watch/ack/${a.id}` },
+              ],
+            });
+          }
+        })(),
       ]);
     } catch (e) {
       console.error('[important] query error', e);
@@ -399,6 +424,30 @@ export function buildImportantRouter(): Router {
     const data = { items: sliced, counts, available_kinds: enabledKinds, keys, server_time: new Date().toISOString() };
     _cache.set(session.id, { ts: now, data });
     res.json(data);
+  });
+
+  // POST /kviz/api/watch/ack/:id — принял (set acked_at)
+  r.post('/kviz/api/watch/ack/:id', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const { error } = await supabase.from('watch_alerts')
+      .update({ acked_at: new Date().toISOString() })
+      .eq('id', req.params.id);
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    _cache.delete(session.id);
+    res.json({ ok: true });
+  });
+
+  // POST /kviz/api/watch/unack/:id — вернуть (clear acked_at)
+  r.post('/kviz/api/watch/unack/:id', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const { error } = await supabase.from('watch_alerts')
+      .update({ acked_at: null })
+      .eq('id', req.params.id);
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    _cache.delete(session.id);
+    res.json({ ok: true });
   });
 
   return r;

@@ -73,7 +73,7 @@ export function mountStaffRoutes(app: Application): void {
   app.get('/api/permissions/catalog', async (req, res) => {
     const r = await requireStaffAccess(req, res, 'view');
     if (!r) return;
-    res.json(PERM_CATALOG);
+    res.json(PERM_CATALOG.filter(b => !b.hidden));
   });
 
   // ── Departments ───────────────────────────────────────────────────────────────

@@ -46,6 +46,20 @@
 ## Сделано
 <!-- новые записи сверху -->
 
+### 24.12.2026 · task 196 · watch_alert в «Важном» с кнопкой «Принял»
+
+**`src/http/important.ts`**: новый вид `watch_alert` — добавлен в `ImpKind`, `KIND_DEFAULTS`; блок №10 в `Promise.all` читает `watch_alerts WHERE acked_at IS NULL`; каждая тревога попадает в «Важное» с `item.actions = [{label:'Принял', api:'/kviz/api/watch/ack/:id'}]`; доступно admin или при `shell.important`.
+
+Новые эндпоинты в `important.ts`:
+- `POST /kviz/api/watch/ack/:id` — ставит `acked_at = now()` (тревога исчезает из «Важного»)
+- `POST /kviz/api/watch/unack/:id` — сбрасывает `acked_at = null` (возвращает тревогу)
+
+**`public/shell-app.js`**: `renderItems` поддерживает `item.actions[]` — рендерит кнопки, делает `fetch(act.api, {method:'POST'})`, после успеха скрывает строку и перезагружает панель через 500 мс.
+
+**`public/ui/tips.js`**: ключ `'important.watch_alert.ack'`.
+
+**`kviz/client/src/tips/tips.ts`**: ключ `'important.watch_alert.ack'`.
+
 ### 23.12.2026 · ТЗ 188 · device_blocked в «Важном»
 `src/http/important.ts`: новый kind `device_blocked` (в `ImpKind`, `KIND_DEFAULTS`). Блок №9 — запрашивает `crm_devices WHERE blocked_at IS NOT NULL AND is_virtual=false AND status<>'disabled'`; отображается при `service.labels` или admin; guard checkSql188. Пермишн-переменная `hasService`. Ссылка → `section: 'schedule'`.
 
@@ -101,7 +115,6 @@
 
 ## Следующее
 - **23.12.2026 — список Сергея (50 пунктов), записано, ТЗ не собирать до «собирай».** План, причины, вопросы: `docs/plan-2026-12-23-tz.md`.
-  - ТЗ 196: п.9 важные тревоги агента показывать здесь.
   - ТЗ 188–189: просроченное ТО аппарата показывать здесь.
 - **22.12.2026 — список Сергея (24 пункта), записано, ТЗ не собирать до «собирай».** План: `docs/plan-2026-12-22-tz.md`.
   - Ответы 22.12: «нет приёма смены» через час после открытия филиала, «касса не закрыта» через час после закрытия; звуки: отделам запрещать и отключение, и громкость ниже минимума (ТЗ 183).

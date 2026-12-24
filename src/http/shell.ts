@@ -709,8 +709,6 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
     <div class="tabs<!--TABS_COLLAPSED_CLASS-->" id="tabs-row">
       <!--TABS_COLLAPSE_BTN-->
       <!--FEED_TAB_BTN-->
-      <button class="tab-btn" id="tab-btn-manager">${ICONS.manager}<span class="tab-label"> Менеджер</span><span class="tbadge" id="badge-tab-manager">0</span></button>
-      <button class="tab-btn active" id="tab-btn-agent">${ICONS.agent}<span class="tab-label"> Агент</span><span class="tbadge" id="badge-tab-agent">0</span></button>
       <button class="tab-btn" id="tab-btn-schedule">${ICONS.schedule}<span class="tab-label"> Расписание</span></button>
       <button class="tab-btn" id="tab-btn-clients">${ICONS.clients}<span class="tab-label"> Клиенты</span></button>
       <button class="tab-btn" id="tab-btn-funnel">${ICONS.funnel}<span class="tab-label"> Воронка</span></button>
@@ -758,10 +756,6 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
     <div id="sb-menu-box" class="sb-menu"></div>
     <div id="panes">
       <!--FEED_PANE-->
-      <div class="pane hidden" id="manager-pane"></div>
-      <div class="pane" id="agent-pane">
-        <iframe class="frame" id="agent-iframe" src="/window" allow="clipboard-write"></iframe>
-      </div>
       <div class="pane hidden" id="schedule-pane"></div>
       <div class="pane hidden" id="clients-pane"></div>
       <div class="pane hidden" id="funnel-pane"></div>
@@ -862,16 +856,6 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
     <p class="choice-greeting" id="choice-greeting">Выберите раздел</p>
     <div class="choice-btns">
       <!--FEED_CHOICE_BTN-->
-      <button class="choice-btn" id="choice-manager">
-        <span class="cbadge" id="badge-choice-manager">0</span>
-        <span class="choice-icon">${ICONS.manager}</span>
-        <span class="choice-label">Менеджер</span>
-      </button>
-      <button class="choice-btn" id="choice-agent">
-        <span class="cbadge" id="badge-choice-agent">0</span>
-        <span class="choice-icon">${ICONS.agent}</span>
-        <span class="choice-label">Агент</span>
-      </button>
       <button class="choice-btn" id="choice-schedule">
         <span class="choice-icon">${ICONS.schedule}</span>
         <span class="choice-label">Расписание</span>

@@ -973,5 +973,56 @@ export function buildManagerRouter(): Router {
     }
   });
 
+  // GET /kviz/api/manager/agent-events — automation log (admin only)
+  r.get('/kviz/api/manager/agent-events', requireAdmin, async (req: Request, res: Response) => {
+    const from = String(req.query.from || new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10));
+    const to   = String(req.query.to   || new Date(Date.now() + 86400000).toISOString().slice(0, 10));
+    const { data, error } = await supabase.from('agent_events')
+      .select('id, job, type, lead_id, short_name, text, dry, created_at')
+      .gte('created_at', from + 'T00:00:00+05:00')
+      .lte('created_at', to   + 'T23:59:59+05:00')
+      .order('created_at', { ascending: false })
+      .limit(500);
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    res.json(data || []);
+  });
+
+  // POST /kviz/api/manager/migrate-checklists — copy manager_task_templates → staff_cards (repeating)
+  r.post('/kviz/api/manager/migrate-checklists', requireAdmin, async (_req: Request, res: Response) => {
+    const { data: templates, error: tErr } = await supabase
+      .from('manager_task_templates')
+      .select('id, title, slot_time, weekdays, scope')
+      .eq('is_active', true);
+    if (tErr) { res.status(500).json({ error: tErr.message }); return; }
+
+    // Existing dedup keys
+    const { data: existing } = await supabase
+      .from('staff_cards')
+      .select('title')
+      .eq('source', 'manager_checklist')
+      .eq('is_template', true);
+    const existingTitles = new Set((existing || []).map((c: Record<string, unknown>) => String(c.title)));
+
+    let added = 0; let already = 0;
+    for (const t of (templates || []) as Record<string, unknown>[]) {
+      if (existingTitles.has(String(t.title))) { already++; continue; }
+      const weekdays = t.weekdays as number[] | null;
+      const repeatRule = weekdays && weekdays.length === 1
+        ? { freq: 'weekly', day_of_week: weekdays[0] }
+        : { freq: 'daily' };
+      await supabase.from('staff_cards').insert({
+        branch_id: FIRST_BRANCH_ID,
+        title: t.title,
+        source: 'manager_checklist',
+        is_template: true,
+        is_done: false,
+        is_archived: false,
+        repeat_rule: repeatRule,
+      });
+      added++;
+    }
+    res.json({ ok: true, added, already });
+  });
+
   return r;
 }

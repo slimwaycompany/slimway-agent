@@ -3174,6 +3174,19 @@ function TasksBoardSection() {
   const [newLblColor, setNewLblColor] = useState('#02BDB6');
   const [saving, setSaving]       = useState(false);
   const [err, setErr]             = useState('');
+  const [migrating, setMigrating] = useState(false);
+  const [migrateResult, setMigrateResult] = useState<{added:number;already:number}|null>(null);
+  const [migrateErr, setMigrateErr] = useState('');
+  const { role } = useContext(PermContext);
+
+  async function migrateChecklists() {
+    setMigrating(true); setMigrateResult(null); setMigrateErr('');
+    const r = await fetch('/kviz/api/manager/migrate-checklists', { method: 'POST', credentials: 'include' });
+    const d = await r.json();
+    setMigrating(false);
+    if (!r.ok) { setMigrateErr(d.error || 'Ошибка'); return; }
+    setMigrateResult(d);
+  }
 
   async function load() {
     setLoading(true);
@@ -3299,6 +3312,30 @@ function TasksBoardSection() {
           <span style={{fontSize:13}}>дней (0 — выключено)</span>
         </div>
       </section>
+
+      {/* Migrate checklists — admin only */}
+      {role === 'admin' && (
+        <section>
+          <h3 style={{margin:'0 0 6px',fontSize:14,fontWeight:700}}>
+            Перенести чек-листы
+            <Tip id="tasks.migrate_checklists" style={{marginLeft:6}} />
+          </h3>
+          <div style={{fontSize:13,color:'var(--text-2)',marginBottom:10}}>
+            Создаёт повторяющиеся задачи из шаблонов чек-листа менеджера. Повторный запуск дублей не создаёт.
+          </div>
+          {migrateErr && <div style={{color:'var(--danger)',fontSize:13,marginBottom:8}}>{migrateErr}</div>}
+          {migrateResult && (
+            <div style={{background:'var(--success-soft)',border:'1px solid var(--success)',borderRadius:8,padding:'10px 14px',fontSize:13,marginBottom:10}}>
+              Добавлено: <b>{migrateResult.added}</b> · Уже были: <b>{migrateResult.already}</b>
+            </div>
+          )}
+          <button
+            style={{padding:'7px 18px',background:'var(--primary)',color:'#fff',border:'none',borderRadius:8,fontSize:13,fontWeight:600,cursor:'pointer',fontFamily:'inherit',opacity:migrating?0.6:1}}
+            disabled={migrating} onClick={migrateChecklists}>
+            {migrating ? 'Переносим…' : 'Перенести чек-листы'}
+          </button>
+        </section>
+      )}
     </div>
   );
 }
