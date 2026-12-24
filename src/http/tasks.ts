@@ -1,4 +1,6 @@
 import { Application } from 'express';
+import multer from 'multer';
+import { randomUUID } from 'crypto';
 import { supabase } from '../db/supabase';
 import { getSessionWithPerms, can } from './auth';
 import { emitLive } from '../core/liveBus';
@@ -7,6 +9,8 @@ import { almatyNow } from '../core/almatyNow';
 import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
 import { closeDeviceLabelByTaskCard } from '../core/deviceService';
 import { createCard, moveCard } from '../core/tasks';
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
 // Lazy check: returns true once SQL-165.1 columns exist in staff_cards
 let _sql165: boolean | null = null;
@@ -1180,6 +1184,112 @@ export function mountTasksRoutes(app: Application): void {
     const session = await getSessionWithPerms(req);
     if (!session) return res.status(401).json({ error: 'auth' });
     await supabase.from('staff_card_checklist_items').delete().eq('id', req.params.id);
+    emitLive({ topic: 'tasks' });
+    res.json({ ok: true });
+  });
+
+  // ── Files ────────────────────────────────────────────────────────────────────
+
+  const ALLOWED_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'pdf', 'docx', 'xlsx', 'txt'];
+
+  app.post('/kviz/api/tasks/cards/:id/files', upload.single('file'), async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!req.file) return res.status(400).json({ error: 'Файл не прикреплён' });
+
+    const branchId = getActiveBranchId(session);
+    const { data: card } = await supabase.from('staff_cards')
+      .select('created_by,assignee_ids,watcher_ids,files').eq('id', req.params.id).eq('branch_id', branchId).maybeSingle();
+    if (!card) return res.status(404).json({ error: 'not found' });
+
+    const c = card as Record<string, unknown>;
+    const isParticipant = c.created_by === session.id ||
+      ((c.assignee_ids as string[]) ?? []).includes(session.id) ||
+      ((c.watcher_ids as string[]) ?? []).includes(session.id);
+    if (!isParticipant && !canSeeAll(session) && session.role !== 'admin')
+      return res.status(403).json({ error: 'forbidden' });
+
+    const { originalname, mimetype, buffer } = req.file;
+    const ext = (originalname.split('.').pop() ?? 'bin').toLowerCase();
+    if (!ALLOWED_EXTS.includes(ext)) return res.status(400).json({ error: `Разрешены: ${ALLOWED_EXTS.join(', ')}` });
+
+    const fileName = `${randomUUID()}.${ext}`;
+    const path = `tasks/${req.params.id}/${fileName}`;
+
+    const { error: uploadErr } = await supabase.storage.from('task-files').upload(path, buffer, { contentType: mimetype });
+    if (uploadErr) {
+      const msg = uploadErr.message.includes('Bucket') || uploadErr.message.includes('not found')
+        ? 'Создайте bucket task-files в Supabase Storage (private)'
+        : uploadErr.message;
+      return res.status(500).json({ error: msg });
+    }
+
+    const existing = (c.files as Record<string, unknown>[] | null) ?? [];
+    const fileEntry = { path, name: originalname, mime: mimetype, size: buffer.length, by: session.id, at: new Date().toISOString() };
+    const newFiles = [...existing, fileEntry];
+    await supabase.from('staff_cards').update({ files: newFiles }).eq('id', req.params.id);
+
+    await supabase.from('staff_card_events').insert({
+      card_id: req.params.id, kind: 'attachment',
+      user_id: session.id, user_name: session.display_name ?? session.login,
+      text: originalname, data: { path },
+    });
+
+    emitLive({ topic: 'tasks' });
+    res.json({ ok: true, file: fileEntry });
+  });
+
+  app.get('/kviz/api/tasks/cards/:id/files/:fname', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+
+    const branchId = getActiveBranchId(session);
+    const { data: card } = await supabase.from('staff_cards')
+      .select('created_by,assignee_ids,watcher_ids,files').eq('id', req.params.id).eq('branch_id', branchId).maybeSingle();
+    if (!card) return res.status(404).json({ error: 'not found' });
+
+    const c = card as Record<string, unknown>;
+    const isParticipant = c.created_by === session.id ||
+      ((c.assignee_ids as string[]) ?? []).includes(session.id) ||
+      ((c.watcher_ids as string[]) ?? []).includes(session.id);
+    if (!isParticipant && !canSeeAll(session) && session.role !== 'admin')
+      return res.status(403).json({ error: 'forbidden' });
+
+    const expectedPath = `tasks/${req.params.id}/${req.params.fname}`;
+    const files = (c.files as Record<string, unknown>[] | null) ?? [];
+    const fileEntry = files.find(f => f.path === expectedPath);
+    if (!fileEntry) return res.status(403).json({ error: 'forbidden' });
+
+    const { data, error } = await supabase.storage.from('task-files').createSignedUrl(expectedPath, 3600);
+    if (error || !data?.signedUrl) return res.status(500).json({ error: error?.message ?? 'sign failed' });
+
+    res.redirect(data.signedUrl);
+  });
+
+  app.delete('/kviz/api/tasks/cards/:id/files/:fname', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+
+    const branchId = getActiveBranchId(session);
+    const { data: card } = await supabase.from('staff_cards')
+      .select('created_by,files').eq('id', req.params.id).eq('branch_id', branchId).maybeSingle();
+    if (!card) return res.status(404).json({ error: 'not found' });
+
+    const c = card as Record<string, unknown>;
+    const expectedPath = `tasks/${req.params.id}/${req.params.fname}`;
+    const files = (c.files as Record<string, unknown>[] | null) ?? [];
+    const fileEntry = files.find(f => f.path === expectedPath);
+    if (!fileEntry) return res.status(404).json({ error: 'not found' });
+
+    const isUploader = (fileEntry.by as string) === session.id;
+    const isCardAuthor = c.created_by === session.id;
+    if (!isUploader && !isCardAuthor && session.role !== 'admin')
+      return res.status(403).json({ error: 'forbidden' });
+
+    await supabase.storage.from('task-files').remove([expectedPath]);
+    const newFiles = files.filter(f => f.path !== expectedPath);
+    await supabase.from('staff_cards').update({ files: newFiles }).eq('id', req.params.id);
+
     emitLive({ topic: 'tasks' });
     res.json({ ok: true });
   });
