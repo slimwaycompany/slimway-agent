@@ -622,7 +622,9 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
             expanded.push({ device_type_code: code, phase: '', sessions: it.sessions, is_cross: true, is_unlimited: it.is_unlimited ?? false, daily_limit: it.daily_limit ?? null });
           }
         } else {
-          expanded.push({ device_type_code: it.device_type_code ?? '', phase: it.phase ?? '', sessions: it.sessions, is_cross: false, is_unlimited: it.is_unlimited ?? false, daily_limit: it.daily_limit ?? null });
+          // Backfill phase for unlimited items that have none (server always requires phase)
+          const phase = it.phase || (it.is_unlimited ? (defaultPhaseForType(it.device_type_code ?? '') || 'active') : '');
+          expanded.push({ device_type_code: it.device_type_code ?? '', phase, sessions: it.sessions, is_cross: false, is_unlimited: it.is_unlimited ?? false, daily_limit: it.daily_limit ?? null });
         }
       }
       setCrossSessions(cs);
@@ -726,10 +728,15 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
     }
     const url    = editPlan === 'new' ? '/kviz/api/crm/plans' : `/kviz/api/crm/plans/${(editPlan as Plan).id}`;
     const method = editPlan === 'new' ? 'POST' : 'PATCH';
-    const { ok, data } = await api(method, url, body);
-    setLoading(false);
-    if (!ok) { setErr(data.error || 'Ошибка'); return; }
-    setEditPlan(null); load();
+    try {
+      const { ok, data } = await api(method, url, body);
+      if (!ok) { setErr(data.error || 'Ошибка'); return; }
+      setEditPlan(null); load();
+      const cnt = (data as any)?.apply_to_sold_count;
+      if (applyToSold && cnt) toast.success(`Ограничение применено к ${cnt} абонементам`);
+    } finally {
+      setLoading(false);
+    }
   }
 
   async function doArchive(plan: Plan) {
@@ -835,7 +842,7 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
               <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }}>
                 <input type="checkbox" name="is_free_booking" defaultChecked={editPlan !== 'new' && (editPlan as Plan).is_free_booking} /> Бесплатная — запись без кассы
               </label>
-              {editPlan !== 'new' && (
+              {editPlan !== 'new' && allBranches.length <= 1 && (
                 <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }}>
                   <input type="checkbox" name="is_active" defaultChecked={(editPlan as Plan).is_active} /> Активен
                 </label>
@@ -894,14 +901,22 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
                     onChange={e => updateItem(i, 'device_type_code', e.target.value)}>
                     {types.map(t => <option key={t.code} value={t.code}>{t.name}</option>)}
                   </select>
-                  {!localItems[i].is_unlimited && (
-                    <select style={{ ...S.inp, width: 'auto', padding: '7px 8px' }} value={localItems[i].phase}
-                      onChange={e => updateItem(i, 'phase', e.target.value)}>
-                      <option value="">— фаза —</option>
-                      <option value="active">Активная</option>
-                      <option value="finishing">Завершающая</option>
-                    </select>
-                  )}
+                  {localItems[i].is_unlimited
+                    ? <Tip id="settings.plan.unlimited_phase">
+                        <select style={{ ...S.inp, width: 'auto', padding: '7px 8px' }} value={localItems[i].phase}
+                          onChange={e => updateItem(i, 'phase', e.target.value)}>
+                          <option value="">— фаза —</option>
+                          <option value="active">Активная</option>
+                          <option value="finishing">Завершающая</option>
+                        </select>
+                      </Tip>
+                    : <select style={{ ...S.inp, width: 'auto', padding: '7px 8px' }} value={localItems[i].phase}
+                        onChange={e => updateItem(i, 'phase', e.target.value)}>
+                        <option value="">— фаза —</option>
+                        <option value="active">Активная</option>
+                        <option value="finishing">Завершающая</option>
+                      </select>
+                  }
                   {localItems[i].is_unlimited
                     ? <span style={{ fontSize: 11, color: 'var(--text-3)', padding: '0 8px', whiteSpace: 'nowrap' }}>безлимит</span>
                     : <input style={{ ...S.inp, width: 64, padding: '7px 8px', textAlign: 'center' }} type="number" min="1"
@@ -1013,6 +1028,7 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
               )}
             </div>
 
+            {err && <div style={{ ...S.errBox, marginBottom: 8 }}>{err}</div>}
             <div style={S.mBtns}>
               <button type="button" style={S.cancelBtn} onClick={() => { setEditPlan(null); setErr(''); }}>Отмена</button>
               <button type="submit" style={S.saveBtn} disabled={loading}>{loading ? '…' : 'Сохранить'}</button>

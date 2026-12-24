@@ -374,11 +374,12 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
     if (noMethod) { setErr('Выберите способ оплаты для каждой строки'); setSaving(false); return; }
     if (payMode === 'full') {
       if (Math.abs(remaining) > 1) { setErr(`Сумма оплат (${fmtMoney(paidTotal)}) не совпадает с итогом (${fmtMoney(total)})`); setSaving(false); return; }
-    } else {
+    } else if (payMode === 'prepay') {
       if (paidTotal <= 0) { setErr('Укажите сумму первого взноса'); setSaving(false); return; }
       if (paidTotal >= total) { setErr('Первый взнос должен быть меньше суммы (иначе выберите «Полная оплата»)'); setSaving(false); return; }
-      if (payMode === 'prepay' && paidTotal < prepayMin) { setErr(`Минимальный первый взнос: ${fmtMoney(prepayMin)}`); setSaving(false); return; }
+      if (paidTotal < prepayMin) { setErr(`Минимальный первый взнос: ${fmtMoney(prepayMin)}`); setSaving(false); return; }
     }
+    // installment: no payment amount required — full amount becomes debt schedule
 
     const items = cart.map(it => {
       if (it.type === 'plan') {
@@ -389,7 +390,9 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
         return { item_type: 'deposit', qty: 1, price: it.price };
       }
     });
-    const pays = payments.filter(p => p.methodId && Number(p.amount) > 0).map(p => ({ method_id: p.methodId, amount: Number(p.amount) }));
+    const pays = payMode === 'installment'
+      ? []
+      : payments.filter(p => p.methodId && Number(p.amount) > 0).map(p => ({ method_id: p.methodId, amount: Number(p.amount) }));
 
     const payload: Record<string, unknown> = {
       shift_id: shift.id, client_id: clientId, manager, items, payments: pays,
@@ -721,23 +724,41 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
                   </div>
                 )}
                 {payMode === 'installment' && (
-                  <div style={{ marginTop: 6, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                    <label style={{ fontSize: 12 }}>Срок:
-                      <select style={{ ...S.inp, marginLeft: 4, width: 'auto', padding: '2px 6px', fontSize: 12 }} value={installmentMonths} onChange={e => setInstallmentMonths(Number(e.target.value))}>
-                        {[3, 6, 12, 24].map(m => <option key={m} value={m}>{m} мес.</option>)}
-                      </select>
-                    </label>
-                    <label style={{ fontSize: 12 }}>День:
-                      <input type="number" min="1" max="28" style={{ ...S.inp, marginLeft: 4, width: 60, padding: '2px 6px', fontSize: 12 }} value={installmentDay} onChange={e => setInstallmentDay(Math.min(28, Math.max(1, Number(e.target.value))))} />
-                    </label>
-                    <span style={{ fontSize: 11, color: 'var(--text-2)' }}>Первый взнос (или 0 ₸)</span>
+                  <div style={{ marginTop: 6 }}>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <label style={{ fontSize: 12 }}>Срок:
+                        <select style={{ ...S.inp, marginLeft: 4, width: 'auto', padding: '2px 6px', fontSize: 12 }} value={installmentMonths} onChange={e => setInstallmentMonths(Number(e.target.value))}>
+                          {[3, 6, 12, 24].map(m => <option key={m} value={m}>{m} мес.</option>)}
+                        </select>
+                      </label>
+                      <label style={{ fontSize: 12 }}>День платежа:
+                        <input type="number" min="1" max="28" style={{ ...S.inp, marginLeft: 4, width: 60, padding: '2px 6px', fontSize: 12 }} value={installmentDay} onChange={e => setInstallmentDay(Math.min(28, Math.max(1, Number(e.target.value))))} />
+                      </label>
+                    </div>
+                    {total > 0 && (
+                      <Tip id="kassa.installment_schedule">
+                        <div style={{ marginTop: 6, fontSize: 11, color: 'var(--text-2)', lineHeight: 1.6 }}>
+                          {Array.from({ length: installmentMonths }, (_, i) => {
+                            const d = new Date();
+                            d.setMonth(d.getMonth() + i + 1, 1);
+                            const daysInMonth = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+                            d.setDate(Math.min(installmentDay, daysInMonth));
+                            const perPay = Math.floor(total / installmentMonths);
+                            const amt = i === installmentMonths - 1 ? total - perPay * (installmentMonths - 1) : perPay;
+                            return (
+                              <div key={i}>{d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })} — {fmtMoney(amt)}</div>
+                            );
+                          })}
+                        </div>
+                      </Tip>
+                    )}
                   </div>
                 )}
               </div>
             )}
 
-            {/* Payments */}
-            <div style={{ padding: '8px 12px', borderTop: '1px solid var(--border)' }}>
+            {/* Payments — hidden for installment (full amount goes to debt schedule) */}
+            {payMode !== 'installment' && <div style={{ padding: '8px 12px', borderTop: '1px solid var(--border)' }}>
               <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Оплата</div>
               {payments.map((p, i) => (
                 <div key={i} style={{ display: 'flex', gap: 4, marginBottom: 4 }}>
@@ -764,7 +785,7 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
                   </span>
                 )}
               </div>
-            </div>
+            </div>}
 
             {err && <div style={{ padding: '4px 12px' }}><div style={S.err}>{err}</div></div>}
             <div className="kassa-sale-submit" style={{ padding: '8px 12px', borderTop: '1px solid var(--border)' }}>
@@ -775,7 +796,7 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
                   ? `Оплатить${total > 0 ? ' · ' + fmtMoney(total) : ''}`
                   : payMode === 'prepay'
                     ? `Предоплата · ${fmtMoney(paidTotal || 0)}`
-                    : `Рассрочка · ${installmentMonths} мес.`}
+                    : `Оформить рассрочку · ${fmtMoney(total)} на ${installmentMonths} мес.`}
               </button>
             </div>
           </div>

@@ -1247,6 +1247,12 @@ export function buildCrmRouter(): Router {
         delete upd.is_active; // plan.is_active is now managed via crm_plan_branches
       }
 
+      // Validate items before making any writes (fix: was validated after plan update)
+      if (Array.isArray(b.items)) {
+        const itemErr = await validateItems(b.items as Record<string, unknown>[]);
+        if (itemErr) { res.status(400).json({ error: itemErr }); return; }
+      }
+
       // For SQL-176: plan is shared across branches (no branch_id filter on update)
       const planQ = sql176
         ? supabase.from('crm_plans').update(upd).eq('id', req.params.id).select().single()
@@ -1256,9 +1262,9 @@ export function buildCrmRouter(): Router {
 
       if (Array.isArray(b.items)) {
         const items = b.items as Record<string, unknown>[];
-        const itemErr = await validateItems(items);
-        if (itemErr) { res.status(400).json({ error: itemErr }); return; }
-        await supabase.from('crm_plan_items').delete().eq('plan_id', req.params.id);
+        // Fetch old IDs first; insert new rows; then delete old by ID (atomic-ish: safe if delete fails)
+        const { data: oldItemsData } = await supabase.from('crm_plan_items').select('id').eq('plan_id', req.params.id);
+        const oldIds = ((oldItemsData || []) as Record<string, unknown>[]).map(r => r.id as string);
         if (items.length > 0) {
           const rows = items.map((it, i) => {
             const isPool = Array.isArray(it.device_type_codes) && (it.device_type_codes as unknown[]).length >= 2;
@@ -1276,20 +1282,35 @@ export function buildCrmRouter(): Router {
           const { error: ie } = await supabase.from('crm_plan_items').insert(rows);
           if (ie) { res.status(500).json({ error: `Состав: ${ie.message}` }); return; }
         }
+        if (oldIds.length > 0) {
+          const { error: de } = await supabase.from('crm_plan_items').delete().in('id', oldIds);
+          if (de) {
+            // Roll back newly inserted rows so old items are preserved
+            if (items.length > 0) {
+              const rollbackQ = (supabase.from('crm_plan_items').delete().eq('plan_id', req.params.id) as any);
+              if (oldIds.length > 0) await rollbackQ.not('id', 'in', `(${oldIds.join(',')})`);
+              else await rollbackQ;
+            }
+            res.status(500).json({ error: 'Не удалось обновить состав, изменения отменены' }); return;
+          }
+        }
       }
       // apply_to_sold: propagate days/hours restrictions to already-sold plans
+      let apply_to_sold_count = 0;
       if (b.apply_to_sold && b.allowed_weekdays !== undefined) {
         const soldUpd: Record<string, unknown> = {
           allowed_weekdays: upd.allowed_weekdays ?? null,
           time_from: upd.time_from ?? null,
           time_to: upd.time_to ?? null,
         };
-        await supabase.from('crm_client_plans').update(soldUpd)
+        const { data: updatedSold } = await supabase.from('crm_client_plans').update(soldUpd)
           .eq('plan_id', req.params.id).eq('source', 'crm')
-          .in('status', ['active', 'not_activated', 'frozen']);
+          .in('status', ['active', 'not_activated', 'frozen'])
+          .select('id');
+        apply_to_sold_count = ((updatedSold || []) as unknown[]).length;
       }
       await writeAudit('plan', req.params.id, `update${b.apply_to_sold ? '+sold' : ''}`, session.display_name);
-      res.json(data);
+      res.json({ ...data, apply_to_sold_count });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

@@ -108,7 +108,7 @@ export async function batchAutoLabelsForDay(
   const installmentCutoff = new Date(Date.now() - installmentBlockDays * 86400_000).toISOString().slice(0, 10);
 
   // Round 1: parallel queries (attended/history use pagination to bypass PostgREST 1000-row limit)
-  const [attendedData, histData, plansRes, bodyClientsRes, bookedItemsRes, debtSalesRes, overdueInstallRes, birthRes] = await Promise.all([
+  const [attendedData, histData, plansRes, bodyClientsRes, bookedItemsRes, debtSalesRes, overdueInstallRes, birthRes, planSalesForPPRes] = await Promise.all([
     fetchAllPages<Record<string,unknown>>(
       (f, t) => supabase.from('crm_bookings').select('client_id,client_plan_id,starts_at')
         .eq('branch_id', branchId).eq('status', 'attended').in('client_id', clientIds).range(f, t) as any,
@@ -133,6 +133,11 @@ export async function batchAutoLabelsForDay(
     supabase.from('crm_sales').select('client_id').eq('branch_id', branchId).gt('debt_amount', 0).in('client_id', clientIds),
     supabase.from('crm_installments').select('client_id').in('status', ['pending', 'partial']).lt('due_date', installmentCutoff).in('client_id', clientIds),
     supabase.from('crm_clients').select('id,birth_date').in('id', clientIds),
+    // partial_paid: active/frozen plans with a sale_id (checked for debt below)
+    clientIds.length
+      ? supabase.from('crm_client_plans').select('client_id,sale_id')
+          .in('client_id', clientIds).in('status', ['active', 'not_activated', 'frozen']).not('sale_id', 'is', null)
+      : Promise.resolve({ data: [] as Record<string,unknown>[] }),
   ]);
   const attendedRes = { data: attendedData.data, error: attendedData.error };
   const histRes     = { data: histData.data,     error: histData.error };
@@ -196,8 +201,15 @@ export async function batchAutoLabelsForDay(
 
   const clientPlanIds = [...new Set((plansRes.data || []).map((p: Record<string,unknown>) => p.plan_id as string).filter(Boolean))];
 
-  // Round 2: three parallel queries dependent on Round 1
-  const [inbodyRes, bodyMeasRes, crmPlansRes] = await Promise.all([
+  // Build plan→client map for partial_paid detection
+  const planSaleToClient = new Map<string, string>();
+  for (const r of ((planSalesForPPRes as any).data || []) as Record<string,unknown>[]) {
+    if (r.sale_id) planSaleToClient.set(r.sale_id as string, r.client_id as string);
+  }
+  const planSaleIds = [...planSaleToClient.keys()];
+
+  // Round 2: parallel queries dependent on Round 1
+  const [inbodyRes, bodyMeasRes, crmPlansRes, debtPlanSalesRes] = await Promise.all([
     phoneDigitsList.length
       ? supabase.from('inbody_tests').select('phone_digits,tested_at,weight')
           .in('phone_digits', phoneDigitsList).order('tested_at', { ascending: false })
@@ -208,6 +220,10 @@ export async function batchAutoLabelsForDay(
       : Promise.resolve({ data: [] as Record<string,unknown>[] }),
     clientPlanIds.length
       ? supabase.from('crm_plans').select('id,validity_days').in('id', clientPlanIds)
+      : Promise.resolve({ data: [] as Record<string,unknown>[] }),
+    // partial_paid: which of those plan-sale_ids actually have debt?
+    planSaleIds.length
+      ? supabase.from('crm_sales').select('id').in('id', planSaleIds).gt('debt_amount', 0)
       : Promise.resolve({ data: [] as Record<string,unknown>[] }),
   ]);
 
@@ -226,6 +242,13 @@ export async function batchAutoLabelsForDay(
   const validityDaysById = new Map<string, number | null>();
   for (const p of (crmPlansRes.data || []) as Record<string,unknown>[]) {
     validityDaysById.set(p.id as string, (p.validity_days as number | null) ?? null);
+  }
+
+  // partial_paid: clients with active plans that have sale debt
+  const partialPaidClientSet = new Set<string>();
+  for (const s of ((debtPlanSalesRes as any).data || []) as Record<string,unknown>[]) {
+    const cid = planSaleToClient.get(s.id as string);
+    if (cid) partialPaidClientSet.add(cid);
   }
 
   const now = nowUTC5();
@@ -306,11 +329,12 @@ export async function batchAutoLabelsForDay(
       if (ending) pushLabel(labels, dEnding);
     }
 
-    // plan_ended: has plans but none active with sessions_left > 0
+    // plan_ended: has plans but no active sessions and no unlimited plan
     const dEnded = defs.get('plan_ended');
     if (dEnded && clientPlans.length > 0) {
-      if (!clientPlans.some(p => ((p.sessions_left as number | null) ?? 0) > 0))
-        pushLabel(labels, dEnded);
+      const hasUnlimited = clientPlans.some(p => (p.sessions_left as number | null) === null);
+      const hasSessions  = clientPlans.some(p => (p.sessions_left as number | null) !== null && (p.sessions_left as number) > 0);
+      if (!hasUnlimited && !hasSessions) pushLabel(labels, dEnded);
     }
 
     // no_visits: has active plan AND last visit > params.days ago
@@ -357,11 +381,11 @@ export async function batchAutoLabelsForDay(
 
     // ── New v2 labels ────────────────────────────────────────────────────
 
-    // renewal_talk: main plan has ≤ sessions_left sessions remaining
+    // renewal_talk: booking's plan has few sessions left (null = unlimited = skip)
     const dRenewal = defs.get('renewal_talk');
     if (dRenewal && clientPlan) {
-      const sessLeft = (clientPlan.sessions_left as number | null) ?? 0;
-      if (sessLeft <= p(dRenewal, 'sessions_left', 4)) pushLabel(labels, dRenewal);
+      const sessLeft = clientPlan.sessions_left as number | null;
+      if (sessLeft !== null && sessLeft <= p(dRenewal, 'sessions_left', 4)) pushLabel(labels, dRenewal);
     }
 
     // weight_stuck: last two InBody weight diff < params.grams decrease
@@ -409,9 +433,13 @@ export async function batchAutoLabelsForDay(
       else if (mode === 'penultimate' && sessAfterThis === 1) pushLabel(labels, dReviewAsk);
     }
 
-    // debt: client has sales with unpaid balance
+    // partial_paid: has active plan with sale debt (shown instead of debt for plan-linked debt)
+    const dPartialPaid = defs.get('partial_paid');
+    if (dPartialPaid && partialPaidClientSet.has(b.client_id)) pushLabel(labels, dPartialPaid);
+
+    // debt: unpaid balance NOT tied to an active plan (mutually exclusive with partial_paid)
     const dDebt = defs.get('debt');
-    if (dDebt && debtClientSet.has(b.client_id)) pushLabel(labels, dDebt);
+    if (dDebt && debtClientSet.has(b.client_id) && !partialPaidClientSet.has(b.client_id)) pushLabel(labels, dDebt);
 
     // payment_overdue: client has overdue installment payment
     const dOverdue = defs.get('payment_overdue');
@@ -469,7 +497,7 @@ export async function batchAutoLabelsToday(
       ),
     ]);
 
-    const [plansRes, bodyClientsRes, payNeededRes, debtSalesResT, overdueInstallResT] = await Promise.all([
+    const [plansRes, bodyClientsRes, payNeededRes, debtSalesResT, overdueInstallResT, clientsMainPlanRes, planSalesForPPResT] = await Promise.all([
       supabase.from('crm_client_plans')
         .select('id,client_id,plan_id,status,sessions_left,valid_until,extra_until,activated_at')
         .in('client_id', chunk).in('status', ['active', 'not_activated']),
@@ -477,14 +505,16 @@ export async function batchAutoLabelsToday(
         .in('crm_client_id', chunk).not('crm_client_id', 'is', null),
       supabase.from('crm_bookings')
         .select('client_id')
-        .eq('branch_id', BRANCH_ID)
         .in('status', ['booked', 'confirmed'])
         .is('client_plan_id', null)
         .neq('kind', 'free')
         .gte('starts_at', todayIso)
         .in('client_id', chunk),
-      supabase.from('crm_sales').select('client_id').eq('branch_id', BRANCH_ID).gt('debt_amount', 0).in('client_id', chunk),
+      supabase.from('crm_sales').select('client_id').gt('debt_amount', 0).in('client_id', chunk),
       supabase.from('crm_installments').select('client_id').in('status', ['pending', 'partial']).lt('due_date', installmentCutoffT).in('client_id', chunk),
+      supabase.from('crm_clients').select('id,main_client_plan_id').in('id', chunk),
+      supabase.from('crm_client_plans').select('client_id,sale_id')
+        .in('client_id', chunk).in('status', ['active', 'not_activated', 'frozen']).not('sale_id', 'is', null),
     ]);
 
     if (plansRes.error) throw new Error(`[autoLabels] today.plans: ${plansRes.error.message}`);
@@ -532,9 +562,20 @@ export async function batchAutoLabelsToday(
       ((overdueInstallResT.data || []) as Record<string,unknown>[]).map(r => r.client_id as string)
     );
 
+    const mainPlanIdByClient = new Map<string, string | null>();
+    for (const c of ((clientsMainPlanRes as any).data || []) as Record<string,unknown>[]) {
+      mainPlanIdByClient.set(c.id as string, (c.main_client_plan_id as string | null) ?? null);
+    }
+
+    const planSaleToClientT = new Map<string, string>();
+    for (const r of ((planSalesForPPResT as any).data || []) as Record<string,unknown>[]) {
+      if (r.sale_id) planSaleToClientT.set(r.sale_id as string, r.client_id as string);
+    }
+    const planSaleIdsT = [...planSaleToClientT.keys()];
+
     const clientPlanIds = [...new Set((plansRes.data || []).map((pl: Record<string,unknown>) => pl.plan_id as string).filter(Boolean))];
 
-    const [inbodyRes, bodyMeasRes, crmPlansRes] = await Promise.all([
+    const [inbodyRes, bodyMeasRes, crmPlansRes, debtPlanSalesResT] = await Promise.all([
       phoneDigitsList.length
         ? supabase.from('inbody_tests').select('phone_digits,tested_at,weight')
             .in('phone_digits', phoneDigitsList).order('tested_at', { ascending: false })
@@ -545,6 +586,9 @@ export async function batchAutoLabelsToday(
         : Promise.resolve({ data: [] as Record<string,unknown>[], error: null }),
       clientPlanIds.length
         ? supabase.from('crm_plans').select('id,validity_days').in('id', clientPlanIds)
+        : Promise.resolve({ data: [] as Record<string,unknown>[], error: null }),
+      planSaleIdsT.length
+        ? supabase.from('crm_sales').select('id').in('id', planSaleIdsT).gt('debt_amount', 0)
         : Promise.resolve({ data: [] as Record<string,unknown>[], error: null }),
     ]);
 
@@ -567,6 +611,12 @@ export async function batchAutoLabelsToday(
     const validityDaysById = new Map<string, number | null>();
     for (const pl of (crmPlansRes.data || []) as Record<string,unknown>[]) {
       validityDaysById.set(pl.id as string, (pl.validity_days as number | null) ?? null);
+    }
+
+    const partialPaidClientSetT = new Set<string>();
+    for (const s of ((debtPlanSalesResT as any).data || []) as Record<string,unknown>[]) {
+      const cid = planSaleToClientT.get(s.id as string);
+      if (cid) partialPaidClientSetT.add(cid);
     }
 
     for (const clientId of chunk) {
@@ -594,8 +644,11 @@ export async function batchAutoLabelsToday(
       }
 
       const dEnded = defs.get('plan_ended');
-      if (dEnded && clientPlans.length > 0 && !clientPlans.some(pl => ((pl.sessions_left as number | null) ?? 0) > 0))
-        pushLabel(labels, dEnded);
+      if (dEnded && clientPlans.length > 0) {
+        const hasUnlimitedT = clientPlans.some(pl => (pl.sessions_left as number | null) === null);
+        const hasSessionsT  = clientPlans.some(pl => (pl.sessions_left as number | null) !== null && (pl.sessions_left as number) > 0);
+        if (!hasUnlimitedT && !hasSessionsT) pushLabel(labels, dEnded);
+      }
 
       const dNoVisits = defs.get('no_visits');
       if (dNoVisits && clientPlans.some(pl => pl.status === 'active')) {
@@ -672,9 +725,14 @@ export async function batchAutoLabelsToday(
 
       const dRenewal = defs.get('renewal_talk');
       if (dRenewal && clientPlans.length > 0) {
-        for (const plan of clientPlans) {
-          const sessLeft = (plan.sessions_left as number | null) ?? 0;
-          if (sessLeft <= p(dRenewal, 'sessions_left', 4)) { pushLabel(labels, dRenewal); break; }
+        // Use main plan if set; fall back to first active plan (null sessions_left = unlimited = skip)
+        const mainPlanId = mainPlanIdByClient.get(clientId);
+        const renewalPlan = mainPlanId
+          ? clientPlans.find(pl => pl.id === mainPlanId)
+          : (clientPlans.find(pl => pl.status === 'active') ?? clientPlans[0]);
+        if (renewalPlan) {
+          const sessLeft = renewalPlan.sessions_left as number | null;
+          if (sessLeft !== null && sessLeft <= p(dRenewal, 'sessions_left', 4)) pushLabel(labels, dRenewal);
         }
       }
 
@@ -708,10 +766,11 @@ export async function batchAutoLabelsToday(
         if (recentCount <= p(dRareVisits, 'per_week', 1)) pushLabel(labels, dRareVisits);
       }
 
-      // review_ask and partial_paid not applicable in "today" mode (per-booking only)
+      const dPartialPaidT = defs.get('partial_paid');
+      if (dPartialPaidT && partialPaidClientSetT.has(clientId)) pushLabel(labels, dPartialPaidT);
 
       const dDebtT = defs.get('debt');
-      if (dDebtT && debtClientSetT.has(clientId)) pushLabel(labels, dDebtT);
+      if (dDebtT && debtClientSetT.has(clientId) && !partialPaidClientSetT.has(clientId)) pushLabel(labels, dDebtT);
 
       const dOverdueT = defs.get('payment_overdue');
       if (dOverdueT && overdueInstallClientSetT.has(clientId)) pushLabel(labels, dOverdueT);

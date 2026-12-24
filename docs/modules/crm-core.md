@@ -62,6 +62,32 @@
 
 ## Сделано
 
+### 24.12.2026 · task 203 · правки формы абонемента, метки по абонементу
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`** (PlansSection):
+- Фаза теперь показывается и для безлимитных позиций (убрано условие `!is_unlimited`); при загрузке безлимита без фазы подставляется `defaultPhaseForType(code)` или `'active'`. Tip: `settings.plan.unlimited_phase`.
+- Ошибка отображается дважды: вверху формы и рядом с кнопкой «Сохранить».
+- Загрузка защищена `try/finally { setLoading(false) }` — не зависает при сетевой ошибке.
+- Чекбокс «Активен» скрыт когда `allBranches.length > 1` (используются переопределения по филиалам).
+- После `apply_to_sold`: тост с числом обновлённых абонементов (возвращает сервер).
+
+**`src/http/crm.ts`** (PATCH `/kviz/api/crm/plans/:id`):
+- Валидация состава (`validateItems`) перенесена до обновления плана и веток.
+- Порядок items: сначала `insert` новых строк, затем `delete` старых по id; при сбое delete — откат новых с понятной ошибкой.
+- `apply_to_sold` возвращает `apply_to_sold_count` в ответе.
+
+**`src/core/clientAutoLabels.ts`**:
+- `plan_ended`: null `sessions_left` (безлимит) не считается «0 сеансов» — метка не ставится при наличии безлимитного плана; исправлено в обоих режимах (per-booking и today).
+- `renewal_talk`: null `sessions_left` → метки нет (безлимит). Today-режим: выбирается основной абонемент (`crm_clients.main_client_plan_id`), иначе первый активный.
+- `partial_paid` (новая): активный/замороженный план с `sale_id` у которого `debt_amount > 0`; ставится вместо `debt`; `debt` показывается только если нет связанного плана. Добавлено в оба режима.
+- Удалены `BRANCH_ID` фильтры из today-режима (многофилиальность: все филиалы).
+
+**`src/core/clientAutoLabels.test.ts`**: unit-тесты на условия `plan_ended` / `renewal_talk` / `partial_paid` (9 тестов).
+
+**`kviz/client/src/tips/tips.ts`**: добавлены `settings.plan.unlimited_phase`, `labels.partial_paid`.
+
+**`package.json`**: `src/core/clientAutoLabels.test.ts` добавлен в `npm test`.
+
 ### 23.12.2026 · task 194 · Кнопка «Возврат» и заявление на возврат в карточке клиента
 
 **`kviz/client/src/pages/crm/ClientsPage.tsx`:**
