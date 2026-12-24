@@ -409,7 +409,7 @@ export default function FeedPage() {
       {/* ── Desktop ── */}
       {isDesktop && (
         <div style={{ flex: 1, overflowY: 'auto', display: 'grid', gap: 16, padding: '14px 16px',
-          gridTemplateColumns: showSides ? 'minmax(250px,1fr) minmax(0,3fr) minmax(250px,1fr)' : '1fr',
+          gridTemplateColumns: showSides ? 'minmax(0,3fr) minmax(0,4fr) minmax(0,3fr)' : '1fr',
           alignItems: 'start' }}>
           {showSides && (
             <div style={{ position: 'sticky', top: 0, maxHeight: '100dvh', overflowY: 'auto', scrollbarWidth: 'thin', paddingBottom: 16 }}>

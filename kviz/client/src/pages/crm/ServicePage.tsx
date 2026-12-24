@@ -577,10 +577,10 @@ export default function ServicePage() {
       {/* Header with section pills */}
       <div style={{ padding: '14px 16px 0', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <h1 style={{ fontWeight: 800, fontSize: 25, margin: 0, color: 'var(--on-app,var(--text))' }}>Сервис</h1>
-        <div style={{ display: 'inline-flex', background: 'var(--bar)', borderRadius: 11, padding: 3, gap: 2 }}>
+        <div style={{ display: 'inline-flex', background: 'var(--surface-muted)', border: '1px solid var(--border)', borderRadius: 11, padding: 3, gap: 2 }}>
           {([['burning', `Горит (${burning.length})`], ['devices', `Аппараты (${devices.length})`]] as [Section, string][]).map(([s, label]) => (
             <button key={s} onClick={() => setSection(s)}
-              style={{ background: section === s ? '#fff' : 'transparent', color: section === s ? 'var(--text)' : 'rgba(255,255,255,.75)', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontWeight: section === s ? 700 : 600, fontSize: 13, height: 32, padding: '0 14px', borderRadius: 9, whiteSpace: 'nowrap' as const }}>
+              style={{ background: section === s ? 'var(--seg-on-bg)' : 'transparent', color: section === s ? 'var(--seg-on-text)' : 'var(--text-2)', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontWeight: section === s ? 700 : 600, fontSize: 13, height: 32, padding: '0 14px', borderRadius: 9, whiteSpace: 'nowrap' as const }}>
               {label}
             </button>
           ))}

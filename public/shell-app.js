@@ -909,7 +909,7 @@
     feed: 'Лента', ideas: 'Идеи',
     schedule: 'Расписание',
     clients: 'Клиенты', funnel: 'Воронка', chats: 'Чаты', cashier: 'Касса', tasks: 'Задачи',
-    bp: 'Бизнес-процессы', sklad: 'Склад', kviz: 'Квалификация', measure: 'Замеры', reports: 'Отчёты', settings: 'Настройки',
+    bp: 'Бизнес-процессы', sklad: 'Склад', kviz: 'Квалификация', measure: 'Замеры', service: 'Сервис', reports: 'Отчёты', settings: 'Настройки',
   };
   // ── Rail IIFE ───────────────────────────────────────────────────────────────
   (function () {
@@ -1641,9 +1641,10 @@
     if (existing) { document.body.removeChild(existing); }
     var ov = document.createElement('div');
     ov.id = 'profile-overlay';
-    ov.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,0.45);display:flex;align-items:stretch;justify-content:center';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:10000;background:var(--overlay,rgba(15,31,51,.38));display:flex;align-items:stretch;justify-content:flex-end';
     var box = document.createElement('div');
-    box.style.cssText = 'position:relative;width:100%;max-width:900px;margin:0 auto;display:flex;flex-direction:column;background:var(--surface,#fff)';
+    var isMobile = window.innerWidth <= 640;
+    box.style.cssText = 'position:relative;width:100%;max-width:1040px;display:flex;flex-direction:column;background:var(--profile-bg,#cfdcea);border-radius:' + (isMobile ? '0' : '22px 0 0 22px') + ';box-shadow:var(--shadow-panel,-20px 0 60px rgba(0,0,0,.3));overflow:hidden';
     var bar = document.createElement('div');
     bar.style.cssText = 'flex-shrink:0;height:48px;display:flex;align-items:center;padding:0 16px;border-bottom:1px solid var(--border,#e5e8ec)';
     var title = document.createElement('span');
@@ -1654,7 +1655,7 @@
     closeBtn.style.cssText = 'width:36px;height:36px;border-radius:8px;background:none;border:none;cursor:pointer;font-size:18px;color:var(--text-2,#64748b);display:flex;align-items:center;justify-content:center';
     var frame = document.createElement('iframe');
     frame.src = url;
-    frame.style.cssText = 'flex:1;border:none;background:var(--surface-1,#fff)';
+    frame.style.cssText = 'flex:1;border:none;background:var(--surface,#fff)';
     frame.setAttribute('allow', 'camera; clipboard-write');
     function closeOv() { if (document.body.contains(ov)) document.body.removeChild(ov); document.removeEventListener('keydown', escFn); }
     closeBtn.onclick = closeOv;

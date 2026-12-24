@@ -86,17 +86,17 @@ function DroppableCol({ stage, color, label, cards, canDrag, onCardClick, isOver
   void textColorForBg; // used via StageArrowHeader
   return (
     <div ref={setNodeRef} style={{
-      flex: '0 0 240px', background: isOver ? 'var(--primary-soft)' : 'transparent',
-      borderRadius: 12, display: 'flex', flexDirection: 'column', overflow: 'hidden',
-      border: isOver ? '2px dashed var(--primary)' : '2px solid transparent', transition: 'background .15s, border .15s',
+      flex: '0 0 240px', background: 'var(--col)',
+      borderRadius: 'var(--r-lg)', display: 'flex', flexDirection: 'column',
+      outline: isOver ? '2px solid var(--primary)' : '2px solid transparent', transition: 'outline .15s',
     }}>
       <StageArrowHeader name={label} color={color} count={cards.length} />
       {canAdd && onAdd && (
-        <button onClick={onAdd} style={{ width: '100%', padding: '4px 0', border: 'none', background: 'var(--bar, var(--surface-2))', color: 'var(--text-2)', cursor: 'pointer', fontSize: 13, fontFamily: 'inherit', borderBottom: '1px solid var(--border)' }}>
+        <button onClick={onAdd} style={{ width: '100%', padding: '6px 0', border: 'none', background: 'transparent', color: 'var(--text-2)', cursor: 'pointer', fontSize: 13, fontFamily: 'inherit', borderBottom: '1px solid var(--line)' }}>
           + Создать
         </button>
       )}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '8px 10px 16px', flex: 1, minHeight: 60, overflowY: 'auto', background: 'var(--bar, var(--surface-2))' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '8px', flex: 1, minHeight: 60, overflowY: 'auto' }}>
         {cards.map(c => (
           <DraggableCard key={String(c.id)} card={c} canDrag={canDrag} onClick={() => onCardClick(c)} onNextStage={onNextStage ? () => onNextStage(c) : undefined} />
         ))}

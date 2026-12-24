@@ -25,6 +25,19 @@ function todayUtc5(): string {
   return new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
 }
 
+async function batchIn<T>(
+  ids: string[],
+  make: (chunk: string[]) => PromiseLike<{ data: T[] | null; error: unknown }>
+): Promise<T[]> {
+  if (!ids.length) return [];
+  const all: T[] = [];
+  for (let i = 0; i < ids.length; i += 1000) {
+    const { data } = await make(ids.slice(i, i + 1000));
+    if (data) all.push(...data);
+  }
+  return all;
+}
+
 function normPhone(raw: unknown): string | null {
   if (!raw) return null;
   let d = String(raw).replace(/\D/g, '');
@@ -605,45 +618,75 @@ export function buildCrmLeadsRouter(): Router {
         if (failIds.length > 0) q = q.not('stage_id', 'in', `(${failIds.join(',')})`);
       }
 
-      const { data: leads, error } = await q.order('fb_created_at', { ascending: false, nullsFirst: false }).limit(5000);
-      if (error) { res.status(500).json({ error: error.message }); return; }
+      const orderedQ = q.order('fb_created_at', { ascending: false, nullsFirst: false });
+      const allLeads: Record<string, unknown>[] = [];
+      {
+        let pg = 0;
+        while (true) {
+          const { data: pageData, error: pgErr } = await orderedQ.range(pg * 1000, pg * 1000 + 999);
+          if (pgErr) { res.status(500).json({ error: pgErr.message }); return; }
+          if (!pageData?.length) break;
+          allLeads.push(...pageData as Record<string, unknown>[]);
+          if (pageData.length < 1000) break;
+          pg++;
+        }
+      }
+      const leads = allLeads;
 
       // Compute is_duplicate: phone that appears in >1 non-archived leads in this funnel
       let dupPhones = new Set<string>();
       {
         let dupQ = supabase.from('crm_leads').select('phone').eq('branch_id', branchId).eq('is_archived', false).not('phone', 'is', null);
         if (req.query.funnel_id) dupQ = dupQ.eq('funnel_id', req.query.funnel_id as string);
-        const { data: allPhones } = await dupQ;
+        const allPhoneRows: Record<string, unknown>[] = [];
+        let dupPg = 0;
+        while (true) {
+          const { data: ph } = await dupQ.range(dupPg * 1000, dupPg * 1000 + 999);
+          if (!ph?.length) break;
+          allPhoneRows.push(...ph as Record<string, unknown>[]);
+          if (ph.length < 1000) break;
+          dupPg++;
+        }
         const phoneCount = new Map<string, number>();
-        for (const l of (allPhones ?? []) as Record<string,unknown>[]) {
+        for (const l of allPhoneRows) {
           const p = l.phone as string | null;
           if (p) phoneCount.set(p, (phoneCount.get(p) ?? 0) + 1);
         }
         for (const [p, c] of phoneCount) { if (c > 1) dupPhones.add(p); }
       }
 
-      let filteredLeads = leads || [];
+      let filteredLeads = leads;
       if (req.query.only_duplicates === '1') {
         filteredLeads = filteredLeads.filter(l => {
-          const p = (l as Record<string,unknown>).phone as string | null;
+          const p = l.phone as string | null;
           return p && dupPhones.has(p);
         });
       }
 
-      // Compute is_overdue from tasks + qualify_temperature from answers
-      const ids = filteredLeads.map(l => (l as Record<string, unknown>).id as string);
+      // Compute is_overdue, qualify_temperature, open_tasks_count
+      const ids = filteredLeads.map(l => l.id as string);
       let overdueSet = new Set<string>();
       const tempMap = new Map<string, string>();
+      const openTasksMap = new Map<string, number>();
       if (ids.length) {
-        const [{ data: td }, { data: allAnswers }] = await Promise.all([
-          supabase.from('crm_lead_tasks').select('lead_id').in('lead_id', ids).eq('status', 'open').eq('is_overdue', true),
-          supabase.from('crm_lead_answers').select('lead_id,item_key,kind,answer_option,answer_text').in('lead_id', ids).eq('branch_id', branchId),
+        const [overdueRows, allAnswers, kanbanTaskRows, legacyTaskRows] = await Promise.all([
+          batchIn<Record<string, unknown>>(ids, chunk =>
+            supabase.from('crm_lead_tasks').select('lead_id').in('lead_id', chunk).eq('status', 'open').eq('is_overdue', true)
+          ),
+          batchIn<Record<string, unknown>>(ids, chunk =>
+            supabase.from('crm_lead_answers').select('lead_id,item_key,kind,answer_option,answer_text').in('lead_id', chunk).eq('branch_id', branchId)
+          ),
+          batchIn<Record<string, unknown>>(ids, chunk =>
+            supabase.from('staff_cards').select('lead_id').in('lead_id', chunk).eq('is_done', false).eq('is_archived', false)
+          ),
+          batchIn<Record<string, unknown>>(ids, chunk =>
+            supabase.from('crm_lead_tasks').select('lead_id').in('lead_id', chunk).eq('status', 'open')
+          ),
         ]);
-        overdueSet = new Set((td || []).map(t => (t as Record<string, unknown>).lead_id as string));
+        overdueSet = new Set(overdueRows.map(t => t.lead_id as string));
         const answersByLead = new Map<string, AnswerRow[]>();
-        for (const a of (allAnswers ?? [])) {
-          const r2 = a as Record<string, unknown>;
-          const lid = r2.lead_id as string;
+        for (const a of allAnswers) {
+          const lid = a.lead_id as string;
           if (!answersByLead.has(lid)) answersByLead.set(lid, []);
           answersByLead.get(lid)!.push(a as unknown as AnswerRow);
         }
@@ -651,27 +694,33 @@ export function buildCrmLeadsRouter(): Router {
           const qa = answerRowsToAnswers(rows);
           tempMap.set(lid, computeResult(qa).temperature);
         }
+        for (const r of [...kanbanTaskRows, ...legacyTaskRows]) {
+          const lid = r.lead_id as string;
+          openTasksMap.set(lid, (openTasksMap.get(lid) ?? 0) + 1);
+        }
       }
 
       // Batch-load client names for board icons
-      const clientIds = [...new Set((leads || [])
-        .map(l => (l as Record<string, unknown>).client_id as string | null)
+      const clientIds = [...new Set(leads
+        .map(l => l.client_id as string | null)
         .filter((id): id is string => !!id))];
       const clientNameMap = new Map<string, string>();
       if (clientIds.length) {
-        const { data: clientRows } = await supabase.from('crm_clients')
-          .select('id,full_name').in('id', clientIds);
-        for (const c of (clientRows ?? []) as Record<string, unknown>[]) {
+        const clientRows = await batchIn<Record<string, unknown>>(clientIds, chunk =>
+          supabase.from('crm_clients').select('id,full_name').in('id', chunk)
+        );
+        for (const c of clientRows) {
           clientNameMap.set(c.id as string, c.full_name as string);
         }
       }
 
       res.json(filteredLeads.map(l => ({
         ...l,
-        is_overdue: overdueSet.has((l as Record<string, unknown>).id as string),
-        qualify_temperature: tempMap.get((l as Record<string, unknown>).id as string) ?? null,
-        client_name: clientNameMap.get((l as Record<string, unknown>).client_id as string ?? '') ?? null,
-        is_duplicate: dupPhones.has(((l as Record<string, unknown>).phone as string) ?? ''),
+        is_overdue: overdueSet.has(l.id as string),
+        qualify_temperature: tempMap.get(l.id as string) ?? null,
+        client_name: clientNameMap.get((l.client_id as string) ?? '') ?? null,
+        is_duplicate: dupPhones.has((l.phone as string) ?? ''),
+        open_tasks_count: openTasksMap.get(l.id as string) ?? 0,
       })));
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });

@@ -546,20 +546,19 @@ function BottomPanel({ view, canCalendar, onMyTasks, onCalendar, onBoard, onOthe
       background: 'var(--surface)',
       flexShrink: 0,
     }}>
-      <div style={{ display: 'inline-flex', background: 'var(--bar,rgba(0,0,0,.08))', borderRadius: 11, padding: 3, gap: 2 }}>
+      <div style={{ display: 'inline-flex', background: 'var(--surface-muted)', border: '1px solid var(--border)', borderRadius: 11, padding: 3, gap: 2 }}>
         {items.map(item => (
           <Tip key={item.id} id={`tasks.bottom.${item.id}`}>
             <button
               key={item.id}
               onClick={item.action}
               style={{
-                background: view === item.id ? '#fff' : 'transparent',
-                color: view === item.id ? 'var(--text)' : 'var(--text-2)',
+                background: view === item.id ? 'var(--seg-on-bg)' : 'transparent',
+                color: view === item.id ? 'var(--seg-on-text)' : 'var(--text-2)',
                 border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontWeight: view === item.id ? 700 : 600,
                 fontSize: 13, height: 32, padding: '0 14px', borderRadius: 9,
                 display: 'flex', alignItems: 'center', gap: 5,
                 transition: 'background .15s, color .15s', whiteSpace: 'nowrap',
-                boxShadow: view === item.id ? '0 1px 4px rgba(0,0,0,.12)' : 'none',
               }}
             >
               <Icon icon={item.icon} size={13} />

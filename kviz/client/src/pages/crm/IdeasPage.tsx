@@ -273,10 +273,10 @@ export default function IdeasPage() {
         action={canEdit ? { label: '+ Идея', onClick: () => setFormOpen(o => !o) } : undefined}
         pills={statusPills}
       >
-        <div style={{ display: 'inline-flex', background: 'var(--bar)', borderRadius: 11, padding: 3, gap: 2, marginLeft: 'auto' }}>
+        <div style={{ display: 'inline-flex', background: 'var(--surface-muted)', border: '1px solid var(--border)', borderRadius: 11, padding: 3, gap: 2, marginLeft: 'auto' }}>
           {(['new', 'popular'] as const).map(s => (
             <button key={s} onClick={() => setSort(s)}
-              style={{ background: sort === s ? '#fff' : 'transparent', color: sort === s ? 'var(--text)' : 'rgba(255,255,255,.75)', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontWeight: sort === s ? 700 : 600, fontSize: 12, height: 32, padding: '0 12px', borderRadius: 9, whiteSpace: 'nowrap' as const }}>
+              style={{ background: sort === s ? 'var(--seg-on-bg)' : 'transparent', color: sort === s ? 'var(--seg-on-text)' : 'var(--text-2)', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontWeight: sort === s ? 700 : 600, fontSize: 12, height: 32, padding: '0 12px', borderRadius: 9, whiteSpace: 'nowrap' as const }}>
               {s === 'new' ? '🕐 Новые' : '🔥 Популярные'}
             </button>
           ))}

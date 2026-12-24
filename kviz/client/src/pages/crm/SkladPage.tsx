@@ -625,10 +625,10 @@ export default function SkladPage() {
     <PageFrame tone="open" style={{ height: '100dvh' as React.CSSProperties['height'], flexDirection: 'column' }}>
       {/* Section pills */}
       <div style={{ padding: '10px 12px 4px', overflowX: 'auto', scrollbarWidth: 'none' as const, flexShrink: 0 }}>
-        <div style={{ display: 'inline-flex', background: 'var(--bar)', borderRadius: 11, padding: 3, gap: 2, minWidth: 'max-content' }}>
+        <div style={{ display: 'inline-flex', background: 'var(--surface-muted)', border: '1px solid var(--border)', borderRadius: 11, padding: 3, gap: 2, minWidth: 'max-content' }}>
           {SECTIONS.map(s => (
             <button key={s.key} onClick={() => navigate(`/crm/sklad/${s.key}`)}
-              style={{ background: activeKey === s.key ? '#fff' : 'transparent', color: activeKey === s.key ? 'var(--text)' : 'rgba(255,255,255,.75)', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontWeight: activeKey === s.key ? 700 : 600, fontSize: 13, height: 32, padding: '0 14px', borderRadius: 9, whiteSpace: 'nowrap' as const, flexShrink: 0 }}>
+              style={{ background: activeKey === s.key ? 'var(--seg-on-bg)' : 'transparent', color: activeKey === s.key ? 'var(--seg-on-text)' : 'var(--text-2)', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontWeight: activeKey === s.key ? 700 : 600, fontSize: 13, height: 32, padding: '0 14px', borderRadius: 9, whiteSpace: 'nowrap' as const, flexShrink: 0 }}>
               {s.label}
             </button>
           ))}

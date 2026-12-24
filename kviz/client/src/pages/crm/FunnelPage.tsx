@@ -192,30 +192,32 @@ function StageColumn({ stage, leads, onCardClick, onMoveClick, onAdd, overdueFil
   return (
     <div
       ref={setNodeRef}
-      style={{ minWidth: isMobile ? 'calc(100vw - 32px)' : 220, flex: '0 0 240px', display: 'flex', flexDirection: 'column', background: isOver ? 'rgba(2,189,182,0.06)' : 'transparent', borderRadius: 12, transition: 'background 0.15s', height: '100%', scrollSnapAlign: isMobile ? 'start' : undefined, overflow: 'hidden' }}
+      style={{ minWidth: isMobile ? 'calc(100vw - 32px)' : 220, flex: '0 0 240px', display: 'flex', flexDirection: 'column', background: 'var(--col)', borderRadius: 'var(--r-lg)', transition: 'outline 0.15s', height: '100%', scrollSnapAlign: isMobile ? 'start' : undefined, outline: isOver ? '2px solid var(--primary)' : '2px solid transparent' }}
     >
       <StageArrowHeader name={stage.name} color={stage.color} count={leads.length} onAdd={onAdd} />
-      {/* Sub-header: sum + filter pills */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '4px 10px 4px', flexShrink: 0, flexWrap: 'wrap', background: 'var(--bar, var(--surface-2))' }}>
-        {budgetSum > 0 && (
-          <span style={{ fontSize: 11, color: 'var(--primary)', fontWeight: 600 }}>{budgetSum.toLocaleString('ru-RU')} ₸</span>
-        )}
-        {overdueCount > 0 && (
-          <button onClick={onToggleOverdue} style={{ padding: '1px 7px', border: 'none', borderRadius: 10, fontSize: 10, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', background: overdueFilter ? 'var(--danger)' : 'var(--danger-soft)', color: overdueFilter ? '#fff' : 'var(--danger)' }}>
-            🕐 {overdueCount}
-          </button>
-        )}
-        {noTaskCount > 0 && (
-          <button onClick={onToggleNoTask} style={{ padding: '1px 7px', border: 'none', borderRadius: 10, fontSize: 10, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', background: noTaskFilter ? 'var(--text-2)' : 'var(--surface-2)', color: noTaskFilter ? '#fff' : 'var(--text-3)' }}>
-            ○ {noTaskCount}
-          </button>
-        )}
-      </div>
-      <div style={{ flex: 1, overflowY: 'auto', padding: '8px 8px 8px', minHeight: 60 }}>
+      {/* Budget sum + filter pills */}
+      {(budgetSum > 0 || overdueCount > 0 || noTaskCount > 0) && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '6px 10px 4px', flexShrink: 0, flexWrap: 'wrap' }}>
+          {budgetSum > 0 && (
+            <span style={{ fontSize: 13, color: 'var(--text)', fontWeight: 800 }}>{budgetSum.toLocaleString('ru-RU')} ₸</span>
+          )}
+          {overdueCount > 0 && (
+            <button onClick={onToggleOverdue} style={{ padding: '1px 7px', border: 'none', borderRadius: 10, fontSize: 10, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', background: overdueFilter ? 'var(--danger)' : 'var(--danger-soft)', color: overdueFilter ? 'var(--on-primary)' : 'var(--danger)' }}>
+              🕐 {overdueCount}
+            </button>
+          )}
+          {noTaskCount > 0 && (
+            <button onClick={onToggleNoTask} style={{ padding: '1px 7px', border: 'none', borderRadius: 10, fontSize: 10, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', background: noTaskFilter ? 'var(--text-2)' : 'var(--surface-2)', color: noTaskFilter ? 'var(--on-primary)' : 'var(--text-3)' }}>
+              ○ {noTaskCount}
+            </button>
+          )}
+        </div>
+      )}
+      <div style={{ flex: 1, overflowY: 'auto', padding: '8px', minHeight: 60, display: 'flex', flexDirection: 'column', gap: 8 }}>
         {leads.map(l => (
           <DraggableCard key={l.id} lead={l} onClick={() => onCardClick(l)} onMoveClick={() => onMoveClick(l)} onArchive={onArchiveLead ? () => onArchiveLead(l) : undefined} onDelete={onDeleteLead ? () => onDeleteLead(l) : undefined} isAdmin={isAdmin} />
         ))}
-        {leads.length === 0 && <div style={{ color: 'var(--border)', fontSize: 12, textAlign: 'center', padding: '16px 0' }}>пусто</div>}
+        {leads.length === 0 && <div style={{ color: 'var(--text-3)', fontSize: 12, textAlign: 'center', padding: '16px 0' }}>пусто</div>}
       </div>
     </div>
   );

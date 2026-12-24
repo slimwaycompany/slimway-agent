@@ -60,6 +60,20 @@
 
 ## Сделано
 
+### 24.12.2026 · task 204 · Визуал колонок воронки и досок БП по макету
+
+**`kviz/client/src/pages/crm/BoardShared.tsx`** — `StageArrowHeader` переписан: убран SVG-полигон стрелки, заменён прямым `<div>` с `borderRadius: 'var(--r-sm) var(--r-sm) 0 0'`, высота 38px; цвет текста через `textColorForBg()`.
+
+**`kviz/client/src/pages/crm/BpPage.tsx`** — `DroppableRqCol`: фон `var(--col)`, `borderRadius: 'var(--r-lg)'`, drop-highlight через `outline`; вкладки типов процессов: контейнер `var(--surface-muted)`, активная `var(--seg-on-bg)/var(--seg-on-text)`.
+
+**`kviz/client/src/pages/crm/bp/BpBoard.tsx`** — `DroppableCol`: фон `var(--col)`, `borderRadius: 'var(--r-lg)'`, drop-highlight через `outline`, кнопка «+ Создать» без фона.
+
+**`kviz/client/src/pages/crm/FunnelPage.tsx`** — `StageColumn`: фон `var(--col)`, `borderRadius: 'var(--r-lg)'`, drop-highlight через `outline`; бюджет 13px bold; кнопки «Просрочено»/«Без задачи» используют `var(--on-primary)`.
+
+**`kviz/client/src/pages/crm/SkladPage.tsx`**, **`ServicePage.tsx`**, **`tasks/TasksPage.tsx`**, **`IdeasPage.tsx`** — сегментные вкладки: `var(--surface-muted)` контейнер, `var(--seg-on-bg)/var(--seg-on-text)` активная, убраны белые и прочие hardcoded цвета.
+
+**`kviz/client/src/tips/tips.ts`** — добавлены `funnel.col.budget`, `funnel.col.overdue`.
+
 ### 24.12.2026 · task 202 · Убрана полоса отметки с доски «Checkin»
 **`kviz/client/src/pages/crm/bp/BpBoard.tsx`**: убран импорт `CheckinShiftBar` и условный рендер `{cfg.key === 'checkin' && <CheckinShiftBar />}`. Доска с карточками отметок остаётся; кнопка «Отметиться» — только в профиле сотрудника через `CheckinModal`.
 

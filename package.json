@@ -5,6 +5,7 @@
   "main": "dist/index.js",
   "scripts": {
     "build": "node scripts/write-build-info.js && tsc && node --check public/window-app.js && npm run build:kviz",
+    "check:colors": "node scripts/check-colors.js",
     "build:kviz": "npm --prefix kviz/client install && npm --prefix kviz/client run build",
     "start": "node dist/index.js",
     "dev": "tsx watch src/index.ts",

@@ -1890,8 +1890,9 @@ export function buildCrmRouter(): Router {
         // ── All-scan path ────────────────────────────────────────────────────
         let baseQ = supabase.from('crm_clients').select('id,ad_source_id,branch_id').eq('is_deleted', false);
         if (!allBranches) baseQ = (baseQ as any).eq('branch_id', branchId);
-        const { data: allBase } = await (applyFilters(baseQ) as any).limit(10000);
-        const allClients = (allBase ?? []) as Record<string,unknown>[];
+        const pqBase = applyFilters(baseQ) as any;
+        const allClients: Record<string,unknown>[] = [];
+        { let pg = 0; while (true) { const { data: pd } = await pqBase.range(pg*1000, pg*1000+999); if (!pd?.length) break; allClients.push(...pd); if (pd.length < 1000) break; pg++; } }
         const allIds = allClients.map(c => c.id as string);
         if (!allIds.length) { res.json({ items: [], total: 0 }); return; }
 
@@ -2101,7 +2102,7 @@ export function buildCrmRouter(): Router {
     try {
       let q = supabase.from('crm_clients')
         .select('id,full_name,phone,birth_date,status,profile_complete,created_at,fitbase_client_id,ad_source_id')
-        .eq('branch_id', branchId).eq('is_deleted', false).limit(5000);
+        .eq('branch_id', branchId).eq('is_deleted', false);
       if (req.query.search) {
         const s = String(req.query.search);
         const digits = s.replace(/\D/g, '');
@@ -2111,8 +2112,8 @@ export function buildCrmRouter(): Router {
       if (req.query.profile_complete === 'true')  q = q.eq('profile_complete', true);
       if (req.query.profile_complete === 'false') q = q.eq('profile_complete', false);
       if (req.query.status) q = q.eq('status', req.query.status as string);
-      const { data, error } = await q;
-      if (error) { console.error('[clients/export]', error.message); res.status(500).json({ error: 'Ошибка выгрузки' }); return; }
+      const data: Record<string,unknown>[] = [];
+      { let pg = 0; while (true) { const { data: pd, error: pgErr } = await q.range(pg*1000, pg*1000+999); if (pgErr) { console.error('[clients/export]', pgErr.message); res.status(500).json({ error: 'Ошибка выгрузки' }); return; } if (!pd?.length) break; data.push(...pd as Record<string,unknown>[]); if (pd.length < 1000) break; pg++; } }
       const { data: adSrcRows } = await supabase.from('crm_ad_sources').select('id,name');
       const adSrcMap = new Map<string,string>((adSrcRows ?? []).map((s: Record<string,unknown>) => [s.id as string, s.name as string]));
       const rows = (data ?? []).map((c: Record<string,unknown>) => ({
@@ -2153,8 +2154,9 @@ export function buildCrmRouter(): Router {
     const session = await getSessionWithPerms(req);
     const branchId = getActiveBranchId(session);
     try {
-      const { data: allClients } = await supabase.from('crm_clients')
-        .select('id,full_name,phone,created_at').eq('branch_id', branchId).eq('is_deleted', false).limit(10000);
+      const junkQ = supabase.from('crm_clients').select('id,full_name,phone,created_at').eq('branch_id', branchId).eq('is_deleted', false);
+      const allClients: Record<string,unknown>[] = [];
+      { let pg = 0; while (true) { const { data: pd } = await junkQ.range(pg*1000, pg*1000+999); if (!pd?.length) break; allClients.push(...pd as Record<string,unknown>[]); if (pd.length < 1000) break; pg++; } }
       const junkRe = [/^[0-9+@_~]/, /заявка/i, /инст/i, /ватсап/i, /сайт/i, /клиент/i, /Тт/];
       const junk = ((allClients ?? []) as Record<string,unknown>[]).filter(c => junkRe.some(re => re.test(c.full_name as string)));
       if (!junk.length) { res.json({ total: 0, no_activity: 0, examples: [] }); return; }
@@ -2183,14 +2185,19 @@ export function buildCrmRouter(): Router {
       const srcByName = new Map<string, string>();
       for (const s of adSrcs ?? []) srcByName.set(String(s.name).toLowerCase(), s.id as string);
 
-      const { data: clients } = await supabase.from('crm_clients')
-        .select('id,fitbase_client_id').eq('is_deleted', false).is('ad_source_id', null)
-        .not('fitbase_client_id', 'is', null).limit(10000);
-      const fitIds = (clients ?? []).map((c: Record<string,unknown>) => c.fitbase_client_id as string);
+      const clientsQ = supabase.from('crm_clients').select('id,fitbase_client_id').eq('is_deleted', false).is('ad_source_id', null).not('fitbase_client_id', 'is', null);
+      const clientsArr: Record<string,unknown>[] = [];
+      { let pg = 0; while (true) { const { data: pd } = await clientsQ.range(pg*1000, pg*1000+999); if (!pd?.length) break; clientsArr.push(...pd as Record<string,unknown>[]); if (pd.length < 1000) break; pg++; } }
+      const fitIds = clientsArr.map((c: Record<string,unknown>) => c.fitbase_client_id as string);
       if (!fitIds.length) { res.json({ updated: 0, not_found_sources: [] }); return; }
 
-      const { data: leads } = await supabase.from('fitbase_leads')
-        .select('client_fitbase_id,source').in('client_fitbase_id', fitIds.map(Number).filter(n => !isNaN(n))).limit(10000);
+      const numIds = fitIds.map(Number).filter(n => !isNaN(n));
+      const leadsArr: Record<string,unknown>[] = [];
+      for (let i = 0; i < numIds.length; i += 1000) {
+        const { data: pd } = await supabase.from('fitbase_leads').select('client_fitbase_id,source').in('client_fitbase_id', numIds.slice(i, i + 1000));
+        if (pd) leadsArr.push(...pd as Record<string,unknown>[]);
+      }
+      const leads = leadsArr;
       const fitIdToSource = new Map<string, string>();
       for (const l of leads ?? []) {
         if (l.source && l.client_fitbase_id) fitIdToSource.set(String(l.client_fitbase_id), String(l.source));
@@ -2198,7 +2205,7 @@ export function buildCrmRouter(): Router {
 
       const notFound: string[] = [];
       let updated = 0;
-      for (const c of clients ?? []) {
+      for (const c of clientsArr) {
         const src = fitIdToSource.get(String(c.fitbase_client_id));
         if (!src) continue;
         const srcId = srcByName.get(src.toLowerCase());
@@ -2461,13 +2468,13 @@ export function buildCrmRouter(): Router {
   r.post('/kviz/api/crm/clients/recalculate-profiles', async (req, res) => {
     if (!requireAdmin(req, res)) return;
     try {
-      const [{ data: clients }, { data: adSrcs }] = await Promise.all([
-        supabase.from('crm_clients').select('id,full_name,phone,birth_date,iin,id_issued_by,id_valid_until,ad_source_id,referrer_client_id').eq('is_deleted', false).limit(10000),
-        supabase.from('crm_ad_sources').select('id,requires_referrer'),
-      ]);
+      const { data: adSrcs } = await supabase.from('crm_ad_sources').select('id,requires_referrer');
       const srcMap = new Map((adSrcs || []).map((s: Record<string,unknown>) => [s.id, s.requires_referrer]));
+      const profQ = supabase.from('crm_clients').select('id,full_name,phone,birth_date,iin,id_issued_by,id_valid_until,ad_source_id,referrer_client_id').eq('is_deleted', false);
+      const clients: Record<string,unknown>[] = [];
+      { let pg = 0; while (true) { const { data: pd } = await profQ.range(pg*1000, pg*1000+999); if (!pd?.length) break; clients.push(...pd as Record<string,unknown>[]); if (pd.length < 1000) break; pg++; } }
       let updated = 0;
-      for (const c of clients || []) {
+      for (const c of clients) {
         const ok = !!(c.full_name && c.phone && c.birth_date && c.iin && c.id_issued_by && c.id_valid_until && c.ad_source_id);
         const requiresRef = c.ad_source_id ? srcMap.get(c.ad_source_id) : false;
         const pc = ok && !(requiresRef && !c.referrer_client_id);

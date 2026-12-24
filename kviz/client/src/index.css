@@ -496,12 +496,11 @@ img, video, svg, iframe { max-width: 100%; }
 .measure-card {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 14px; width: 220px; min-height: 180px; padding: 32px 24px;
-  background: rgba(255,255,255,0.78); backdrop-filter: blur(16px);
-  border: 1.5px solid rgba(2,189,182,0.25); border-radius: 20px;
-  box-shadow: 0 8px 28px rgba(38,61,217,0.1); cursor: pointer; font-family: inherit;
+  background: var(--surface); border: 1.5px solid var(--border); border-radius: 20px;
+  box-shadow: var(--shadow-card); cursor: pointer; font-family: inherit;
   transition: transform .15s, box-shadow .15s; text-align: center;
 }
-.measure-card:hover { transform: translateY(-3px); box-shadow: 0 14px 36px rgba(38,61,217,0.17); border-color: rgba(2,189,182,0.5); }
+.measure-card:hover { transform: translateY(-3px); box-shadow: var(--sh-2); border-color: var(--primary); }
 .measure-card:active { transform: none; }
 .measure-card-icon { font-size: 48px; line-height: 1; }
 .measure-card-title { font-size: 20px; font-weight: 700; color: var(--text); }

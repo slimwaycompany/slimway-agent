@@ -1,6 +1,5 @@
 import { useEffect, useState, useContext, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import PageHeader from '../../components/ui/PageHeader';
+import { useParams } from 'react-router-dom';
 import { Card } from '../../components/ui/Card';
 import { PageFrame } from '../../components/ui/PageFrame';
 import { Avatar } from '../../components/ui/Avatar';
@@ -813,7 +812,6 @@ function ReportsTab({ userId }: { userId: string }) {
 
 export default function ProfilePage() {
   const { userId } = useParams<{ userId: string }>();
-  const navigate = useNavigate();
   const perms = useContext(PermContext);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -869,22 +867,18 @@ export default function ProfilePage() {
   return (
     <PageFrame>
       <div style={{ maxWidth: 1100, margin: '0 auto', padding: '24px 16px' }}>
-        <PageHeader
-          title={isSelf ? 'Мой профиль' : profile.display_name}
-          actions={<button style={s.btnSm} onClick={() => navigate(-1)}>← Назад</button>}
-        />
 
         {/* Tab bar */}
         <div style={{ position: 'relative', marginBottom: 20 }}>
-          <div style={{ display: 'flex', gap: 2, borderBottom: '2px solid var(--border)', overflowX: 'auto', scrollbarWidth: 'none' as any }}>
+          <div style={{ display: 'flex', gap: 4, overflowX: 'auto', scrollbarWidth: 'none' as any, background: 'var(--surface-muted)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)', padding: 4 }}>
             {mainTabs.map(tab => (
               <button key={tab.id} onClick={() => { setActiveTab(tab.id); setMoreOpen(false); }}
                 style={{
-                  padding: '10px 16px', border: 'none', background: 'none', cursor: 'pointer',
-                  fontFamily: 'inherit', fontSize: 14, fontWeight: activeTab === tab.id ? 700 : 400,
-                  color: activeTab === tab.id ? 'var(--primary)' : 'var(--text-2)',
-                  borderBottom: activeTab === tab.id ? '2px solid var(--primary)' : '2px solid transparent',
-                  marginBottom: -2, whiteSpace: 'nowrap' as const, flexShrink: 0,
+                  padding: '0 14px', height: 34, border: 'none', cursor: 'pointer', borderRadius: 'var(--r-sm)',
+                  fontFamily: 'inherit', fontSize: 13, fontWeight: activeTab === tab.id ? 700 : 600,
+                  background: activeTab === tab.id ? 'var(--seg-on-bg)' : 'transparent',
+                  color: activeTab === tab.id ? 'var(--seg-on-text)' : 'var(--text-2)',
+                  whiteSpace: 'nowrap' as const, flexShrink: 0, transition: 'background .15s, color .15s',
                 }}>
                 {tab.label}
               </button>
@@ -892,7 +886,7 @@ export default function ProfilePage() {
             {moreTabs.length > 0 && (
               <div style={{ position: 'relative', flexShrink: 0 }}>
                 <button onClick={() => setMoreOpen(o => !o)}
-                  style={{ padding: '10px 16px', border: 'none', background: 'none', cursor: 'pointer', fontFamily: 'inherit', fontSize: 14, color: 'var(--text-2)', marginBottom: -2, whiteSpace: 'nowrap' as const }}>
+                  style={{ padding: '0 14px', height: 34, border: 'none', background: 'none', cursor: 'pointer', borderRadius: 'var(--r-sm)', fontFamily: 'inherit', fontSize: 13, color: 'var(--text-2)', whiteSpace: 'nowrap' as const }}>
                   Ещё ▾
                 </button>
                 {moreOpen && (
