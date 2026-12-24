@@ -8,6 +8,7 @@ import { Tip } from '../../components/Tip';
 import { toast } from '../../lib/toast';
 import { PermContext } from '../../lib/permContext';
 import { compressImage } from '../../lib/compressImage';
+import { useBreakpoint } from '../../lib/useBreakpoint';
 
 type TabId = 'profile' | 'tasks' | 'calendar' | 'feed' | 'documents' | 'efficiency' | 'time' | 'reports';
 
@@ -39,7 +40,9 @@ interface ShiftRow { shift_date: string; started_at: string | null; ended_at: st
 
 const KIND_LABEL: Record<string, string> = {
   phone: 'Телефон', email: 'E-mail', telegram: 'Telegram',
-  whatsapp: 'WhatsApp', instagram: 'Instagram', other: 'Другое',
+  whatsapp: 'WhatsApp', instagram: 'Instagram',
+  vk: 'ВКонтакте', facebook: 'Facebook', tiktok: 'TikTok', site: 'Сайт',
+  other: 'Другое',
 };
 const DOC_KIND_LABEL: Record<string, string> = {
   contract: 'Договор', order: 'Приказ', absence_act: 'Акт об отсутствии',
@@ -107,7 +110,8 @@ function ProfileTabContent({ profile, isSelf, onReload }: { profile: Profile; is
     toast.success('Фото удалено'); onReload();
   }
 
-  const isMobile = typeof window !== 'undefined' && window.innerWidth <= 640;
+  const bp = useBreakpoint();
+  const isMobile = bp === 'phone';
   const photoSize = isMobile ? 120 : 240;
 
   return (
@@ -846,8 +850,8 @@ export default function ProfilePage() {
 
   // Overflow: on ≤640 show first 4, rest in "Ещё"
   const [moreOpen, setMoreOpen] = useState(false);
-  const isMobileWidth = typeof window !== 'undefined' && window.innerWidth <= 640;
-  const SHOW_COUNT = isMobileWidth ? 4 : visibleTabs.length;
+  const bp2 = useBreakpoint();
+  const SHOW_COUNT = bp2 === 'phone' ? 4 : visibleTabs.length;
   const mainTabs = visibleTabs.slice(0, SHOW_COUNT);
   const moreTabs = visibleTabs.slice(SHOW_COUNT);
 

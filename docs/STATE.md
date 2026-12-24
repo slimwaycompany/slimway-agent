@@ -6,9 +6,9 @@
 
 | Модуль | Файл | Чат в claude.ai | Статус | Обновлено | Последнее изменение |
 |---|---|---|---|---|---|
-| Лента, уведомления, идеи | `modules/feed.md` | Агент и овчарка | 🟢 | 23.12.2026 | task 184: is_archived → is_deleted в фильтрах bp_cards |
-| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 23.12.2026 | task 192: оболочка — #left-panel, #section-bar, три режима навигации, SW_NAV_PREFS |
-| Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 24.12.2026 | task 197: 8 вкладок профиля, документы сотрудника (staff-docs), buildMyMonth для Эффективности, supervisor/subordinates |
+| Лента, уведомления, идеи | `modules/feed.md` | Агент и овчарка | 🟢 | 24.12.2026 | task 186: isHeadOf, canSeePrivate, staffSchedule ACL, docs print_acts, open-profile |
+| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 24.12.2026 | task 186: open-profile postMessage handler, openProfileOverlay(name), --surface fix |
+| Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 24.12.2026 | task 186: isHeadOf (единая функция), canSeePrivate, staffSchedule ACL 92d, print_acts |
 | Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 22.12.2026 | task 179: writeAuditLog, audit log columns actor/details, friendly storage errors |
 | Задачи (канбан) | `modules/tasks.md` | Спроектировать канбан и базу знаний | 🟢 | 24.12.2026 | task 198: StageArrowHeader-колонки, --card-glass карточки, нижняя панель, несколько досок (SQL-198 guard), CardWindow 2 колонки, настройки внутри канбана |
 | База знаний и обучение | `modules/kb.md` | Спроектировать канбан и базу знаний | 🟢 | 05.12.2026 | task 132: 5 вкладок, типы статей, картинки/галерея/вложения, 40+ статей (оборудование, скрипты, обучение Хармози, регламенты/СОП/бланки) |

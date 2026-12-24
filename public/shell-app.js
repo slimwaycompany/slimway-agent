@@ -671,6 +671,11 @@
     if (d.type === 'auth-required') {
       location.href = '/login';
     }
+    if (d.type === 'open-profile') {
+      var pid = String(d.id || '');
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(pid)) return;
+      openProfileOverlay('/kviz/crm/profile/' + pid, d.name || null);
+    }
     if (d.type === 'logout') {
       try { sessionStorage.removeItem('sw-session'); } catch (e) {}
       location.href = '/login';
@@ -1086,7 +1091,7 @@
     profileBtn.style.cssText = 'flex:1;padding:9px 0;border-radius:9px;border:none;background:var(--primary);color:#fff;font-weight:700;font-size:13px;cursor:pointer;font-family:inherit';
     profileBtn.onclick = function () {
       document.body.removeChild(ov);
-      if (person.id) openProfileOverlay('/kviz/crm/profile/' + person.id);
+      if (person.id) openProfileOverlay('/kviz/crm/profile/' + person.id, person.name || null);
     };
     var chatBtn = document.createElement('button');
     chatBtn.title = 'Скоро';
@@ -1528,19 +1533,19 @@
     };
   }
 
-  function openProfileOverlay(url) {
+  function openProfileOverlay(url, name) {
     var existing = document.getElementById('profile-overlay');
     if (existing) { document.body.removeChild(existing); }
     var ov = document.createElement('div');
     ov.id = 'profile-overlay';
     ov.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,0.45);display:flex;align-items:stretch;justify-content:center';
     var box = document.createElement('div');
-    box.style.cssText = 'position:relative;width:100%;max-width:900px;margin:0 auto;display:flex;flex-direction:column;background:var(--surface-1,#fff)';
+    box.style.cssText = 'position:relative;width:100%;max-width:900px;margin:0 auto;display:flex;flex-direction:column;background:var(--surface,#fff)';
     var bar = document.createElement('div');
     bar.style.cssText = 'flex-shrink:0;height:48px;display:flex;align-items:center;padding:0 16px;border-bottom:1px solid var(--border,#e5e8ec)';
     var title = document.createElement('span');
     title.style.cssText = 'flex:1;font-size:14px;font-weight:600;color:var(--text,#1e293b)';
-    title.textContent = 'Мой профиль';
+    title.textContent = name || 'Мой профиль';
     var closeBtn = document.createElement('button');
     closeBtn.textContent = '✕';
     closeBtn.style.cssText = 'width:36px;height:36px;border-radius:8px;background:none;border:none;cursor:pointer;font-size:18px;color:var(--text-2,#64748b);display:flex;align-items:center;justify-content:center';

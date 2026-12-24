@@ -60,6 +60,13 @@
 
 ## Сделано
 
+### 24.12.2026 · task 186 · Защита профиля: isHeadOf, canSeePrivate, staffSchedule ACL, print_acts
+- **`src/http/profile.ts`** — `isHeadOf(viewerId, targetId)`: экспортирована, обходит `app_org_unit_members` + `loadOrgTree` вверх по parent_id-цепочке (не только прямой отдел); заменяет три разрозненных inline-проверки. `checkPrivateAccess` сведён к 4 строкам. `buildProfile`: `phone`, непубличные контакты и `shifts` отдаются только при `canSeePrivate`; ответ добавляет `can_see_private`. Безопасный PATCH контактов: validate-all → insert-new → delete-old-by-id. Фото: очистить `photo_path` в БД до удаления из Storage. Ошибка размера «5 МБ».
+- **`src/http/staffSchedule.ts`** — `GET /staff/:id/schedule`, `/preview`, `/staff-schedule/plan-fact`: права self / admin / isHeadOf / settings.control_schedule / reports.shift_plan_fact; `limitRange()` ≤92 дня; `isValidDate()` YYYY-MM-DD.
+- **`src/http/docs.ts`** — `absence_act`/`explanatory` требуют `staff.print_acts` print; admin обходит.
+- **`kviz/client/src/pages/crm/StaffPage.tsx`** — `ActsPrintSection` показывается только при `useCan('staff.print_acts', 'print')`.
+- **`kviz/client/src/pages/crm/ProfilePage.tsx`** — `useBreakpoint` вместо `window.innerWidth`; токены `--surface`/`--text`/`--success`/`--danger`; vk/facebook/tiktok/site в KIND_LABEL.
+
 ### 24.12.2026 · task 197 · «Мой профиль»: 8 вкладок, документы, эффективность
 
 **`src/http/manager.ts`:** `buildMyMonth` стала `export`.
@@ -462,6 +469,7 @@ SQL-140 уже выполнен Сергеем. `STAFF_PWD_KEY` — 32 байт�
 - `kassa.bonus` — ключ в PERM_CATALOG есть, но оплата бонусами в checkout не реализована (бонусы — только balance-ops). Когда появится — добавить `requirePerm(kassa.bonus)` в `/kviz/api/crm/checkout`.
 
 ## Следующее
+- **Компоновка и вкладки профиля — отдельное ТЗ по скринам Сергея.** Текущий вид не менялся (task 186 ч.17 — только сервер, цвета, открытие). Когда Сергей пришлёт скрины — собирать ТЗ.
 - **23.12.2026 — список Сергея (50 пунктов), записано, ТЗ не собирать до «собирай».** План, причины, вопросы: `docs/plan-2026-12-23-tz.md`.
   - ТЗ 197: п.1 и 36 «Мой профиль» по скринам Сергея, ждём скрины. Вкладки профиля по решению 22.12 тоже здесь; черновик хранения документов у треда 22.12.
   - ТЗ 193: п.26 клик по сотруднику онлайн открывает карточку.

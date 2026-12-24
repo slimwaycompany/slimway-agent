@@ -3,8 +3,12 @@ import { supabase } from '../db/supabase';
 import { getSession, getSessionWithPerms, requireAdmin, canDo } from './auth';
 import { effectiveDay, materialize } from '../core/staffSchedule';
 import { getActiveBranchId } from '../core/branch';
+import { isHeadOf } from './profile';
 
 const TZ_MS = 5 * 3600_000;
+const MAX_RANGE_DAYS = 92;
+
+function isValidDate(s: string): boolean { return /^\d{4}-\d{2}-\d{2}$/.test(s); }
 
 type CycleCode = '5_2' | '6_1' | '2_2' | '1_2' | '3_1';
 const VALID_CYCLES = new Set<CycleCode>(['5_2', '6_1', '2_2', '1_2', '3_1']);
@@ -21,6 +25,12 @@ function addDays(iso: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+function limitRange(from: string, to: string): { from: string; to: string } {
+  const diff = (new Date(to + 'T00:00:00Z').getTime() - new Date(from + 'T00:00:00Z').getTime()) / 86400_000;
+  if (diff > MAX_RANGE_DAYS) return { from, to: addDays(from, MAX_RANGE_DAYS) };
+  return { from, to };
+}
+
 function audit(_branchId: string, action: string, userId: string, by: string, details: unknown) {
   supabase.from('crm_audit_log').insert({
     entity_type: 'staff_schedule', entity_id: userId,
@@ -34,12 +44,20 @@ export function buildStaffScheduleRouter(): Router {
   // ── GET /staff/:id/schedule — cycle rule + manual days calendar ──────────────
 
   r.get('/kviz/api/staff/:id/schedule', async (req, res) => {
-    const s = getSession(req);
-    if (!s) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
 
     const userId = req.params.id;
-    const from = String(req.query.from || yekToday());
-    const to   = String(req.query.to   || addDays(from, 27)); // 4 weeks default
+    const isSelf = session.id === userId;
+    const hasRight = session.role === 'admin' || canDo(session, 'settings.control_schedule', 'view');
+    if (!isSelf && !hasRight && !(await isHeadOf(session.id, userId))) {
+      res.status(403).json({ error: 'Нет доступа к графику сотрудника' }); return;
+    }
+
+    const rawFrom = String(req.query.from || yekToday());
+    const rawTo   = String(req.query.to   || addDays(rawFrom, 27));
+    if (!isValidDate(rawFrom) || !isValidDate(rawTo)) { res.status(400).json({ error: 'Неверный формат даты (ГГГГ-ММ-ДД)' }); return; }
+    const { from, to } = limitRange(rawFrom, rawTo);
 
     try {
       const [rulesRes, daysRes, userRes] = await Promise.all([
@@ -283,9 +301,25 @@ export function buildStaffScheduleRouter(): Router {
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const branchId = getActiveBranchId(session);
 
-    const from   = String(req.query.from || yekToday());
-    const to     = String(req.query.to   || yekToday());
-    const userId = req.query.user_id ? String(req.query.user_id) : null;
+    const rawFrom = String(req.query.from || yekToday());
+    const rawTo   = String(req.query.to   || yekToday());
+    if (!isValidDate(rawFrom) || !isValidDate(rawTo)) { res.status(400).json({ error: 'Неверный формат даты (ГГГГ-ММ-ДД)' }); return; }
+    const { from, to } = limitRange(rawFrom, rawTo);
+
+    // Access control: admin OR reports.shift_plan_fact view OR own scope (force self user_id)
+    const isAdmin = session.role === 'admin';
+    const canViewAll = isAdmin || canDo(session, 'reports.shift_plan_fact', 'view', 'branch');
+    const canViewOwn = canViewAll || canDo(session, 'reports.shift_plan_fact', 'view', 'own');
+    if (!canViewOwn) { res.status(403).json({ error: 'Нет прав на просмотр план-факта смен' }); return; }
+
+    // 'own' scope: force user_id to self; without 'branch'/'network' scope can't see others
+    let userId = req.query.user_id ? String(req.query.user_id) : null;
+    if (userId && userId !== session.id && !canViewAll) {
+      if (!(await isHeadOf(session.id, userId))) {
+        res.status(403).json({ error: 'Нет доступа к данным этого сотрудника' }); return;
+      }
+    }
+    if (!canViewAll && !userId) userId = session.id;
 
     try {
       let q = supabase
@@ -386,12 +420,20 @@ export function buildStaffScheduleRouter(): Router {
   // ── GET /staff/:id/schedule/preview — preview effective days for calendar ────
 
   r.get('/kviz/api/staff/:id/schedule/preview', async (req, res) => {
-    const s = getSession(req);
-    if (!s) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
 
     const userId = req.params.id;
-    const from = String(req.query.from || yekToday());
-    const to   = String(req.query.to   || addDays(from, 27));
+    const isSelf = session.id === userId;
+    const hasRight = session.role === 'admin' || canDo(session, 'settings.control_schedule', 'view');
+    if (!isSelf && !hasRight && !(await isHeadOf(session.id, userId))) {
+      res.status(403).json({ error: 'Нет доступа к графику сотрудника' }); return;
+    }
+
+    const rawFrom = String(req.query.from || yekToday());
+    const rawTo   = String(req.query.to   || addDays(rawFrom, 27));
+    if (!isValidDate(rawFrom) || !isValidDate(rawTo)) { res.status(400).json({ error: 'Неверный формат даты (ГГГГ-ММ-ДД)' }); return; }
+    const { from, to } = limitRange(rawFrom, rawTo);
 
     try {
       const days: Record<string, unknown>[] = [];

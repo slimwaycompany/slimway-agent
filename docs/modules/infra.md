@@ -22,6 +22,7 @@
 
 ## Ключевые решения
 - **Мобильная версия — сразу в каждой задаче (04.11.2026).** Любой новый или изменённый экран сразу верстается под телефон (≤640), планшет и компьютер; задача без мобильной вёрстки не считается выполненной. Проверка `npm run check:mobile`, скриншоты 375 и 1440 в отчёте.
+- **postMessage-протокол открытия карточек (task 179+186).** Из любого iframe в оболочку: `{type:'open-entity', kind, id}` — переключить вкладку и открыть карточку (kind: booking/client/lead/task/bp/sale); `{type:'open-profile', id}` — открыть overlay профиля сотрудника. Оболочка проверяет `e.origin`, вид и право на вкладку. `_swOpenQueues` держит очередь пока страница не прислала `{type:'sw-opened', id}`. Нет права: «Нет доступа к разделу». Нет записи: понятное сообщение.
 - Render free (512 МБ), автодеплой из `main`; cron-job.org будит и запускает задачи. Часовой пояс Asia/Yekaterinburg (UTC+5).
 - Cron: `/health` 7:25, 7:35, 7:45, 7:55; trial каждые 5 мин 8–22; budget в 8,10,…,22; daily-summary 22:25 будни / 20:55 выходные.
 - Cookie `swtoken`: HMAC-SHA256 (ключ `WINDOW_SECRET || CRON_SECRET`), 30 дней, HttpOnly, Secure, SameSite=Lax. Bearer — для iframe расширения.
@@ -39,6 +40,10 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 24.12.2026 · task 186 · open-profile postMessage в оболочке
+**`public/shell-app.js`**: `openProfileOverlay(url, name)` — второй аргумент `name` используется как заголовок (раньше всегда «Мой профиль»); фон `var(--surface,#fff)` (убран несуществующий `--surface-1`). Добавлен обработчик `open-profile` в postMessage-listener: принимает `{type:'open-profile', id}` из любой вкладки, проверяет uuid-формат, открывает overlay с именем сотрудника.
+
+<!-- новые записи сверху -->
 ### 23.12.2026 · task 192 · Оболочка: левая панель, раздел-бар, три режима навигации
 **`src/http/shell.ts`:** `ui_prefs` из сессии → `window.SW_NAV_PREFS`; новые CSS-блоки и HTML-элементы оболочки (`#left-panel`, `#section-bar`, `#lp-hover-pop`, `#sb-menu-box`); ua-menu: убран переключатель темы, добавлен блок кэша.
 <!-- новые записи сверху -->

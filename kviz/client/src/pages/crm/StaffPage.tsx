@@ -2,7 +2,7 @@
 import { useNavigate } from 'react-router-dom';
 import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
-import { useRole, useUserId, useCanChangePasswords } from '../../lib/permContext';
+import { useRole, useUserId, useCanChangePasswords, useCan } from '../../lib/permContext';
 import { ACTION_COLUMNS } from '../../lib/accessLabels';
 import { Avatar } from '../../components/ui/Avatar';
 
@@ -718,6 +718,7 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
   const navigate = useNavigate();
   const currentUserId = useUserId();
   const canChangePasswords = useCanChangePasswords();
+  const canPrintActs = useCan('staff.print_acts', 'print');
   const isAdminMember = member.role === 'admin';
   const isFired = !member.is_active;
   const [form, setForm] = useState({ display_name: member.display_name, full_name: member.full_name ?? '', iin: member.iin ?? '', phone: member.phone ?? '', login: member.login, role: member.role, position_id: member.position_id ?? '', is_dietitian: member.is_dietitian, is_active: member.is_active });
@@ -1169,7 +1170,7 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
       )}
 
       <div style={S.divider} />
-      <ActsPrintSection member={member} positions={positions} />
+      {canPrintActs && <ActsPrintSection member={member} positions={positions} />}
 
       <div style={S.divider} />
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' as const }}>

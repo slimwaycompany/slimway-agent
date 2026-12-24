@@ -1,13 +1,30 @@
 import express from 'express';
 import multer from 'multer';
 import { supabase } from '../db/supabase';
-import { getSessionWithPerms, getSession, canDo } from './auth';
+import { getSessionWithPerms, getSession, canDo, loadOrgTree } from './auth';
 import * as presence from '../core/presence';
 import { buildMyMonth } from './manager';
 import { FIRST_BRANCH_ID } from '../core/branch';
 
 const upload    = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5  * 1024 * 1024 } });
 const docUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+
+/** Viewer heads target's unit or any ancestor unit (uses cached org tree). */
+export async function isHeadOf(viewerId: string, targetId: string): Promise<boolean> {
+  const { data: memberships } = await supabase.from('app_org_unit_members').select('unit_id').eq('user_id', targetId);
+  if (!memberships || memberships.length === 0) return false;
+  const nodes = await loadOrgTree();
+  for (const { unit_id } of memberships as { unit_id: string }[]) {
+    let cur: string | null = unit_id;
+    while (cur) {
+      const n = nodes.get(cur);
+      if (!n) break;
+      if (n.head_user_id === viewerId) return true;
+      cur = n.parent_id;
+    }
+  }
+  return false;
+}
 
 // 50-min signed URL cache for staff avatars
 const urlCache = new Map<string, { url: string; expires: number }>();
@@ -38,13 +55,7 @@ async function checkPrivateAccess(session: SessionT, targetId: string): Promise<
   if (session.id === targetId) return true;
   if (session.role === 'admin') return true;
   if (canDo(session, 'staff.profile_admin', 'view')) return true;
-  const { data: targetUnits } = await supabase.from('app_org_unit_members').select('unit_id').eq('user_id', targetId);
-  const unitIds = ((targetUnits || []) as R[]).map(r => r.unit_id as string);
-  if (unitIds.length > 0) {
-    const { data: headRows } = await supabase.from('app_org_units').select('id').eq('head_user_id', session.id).in('id', unitIds);
-    if (headRows && headRows.length > 0) return true;
-  }
-  return false;
+  return isHeadOf(session.id, targetId);
 }
 
 async function buildProfile(viewerId: string, viewerRole: string, viewerUnitIds: string[], canAdmin: boolean, targetId: string, isSelf: boolean) {
@@ -75,18 +86,7 @@ async function buildProfile(viewerId: string, viewerRole: string, viewerUnitIds:
     path: ((r.app_org_units as R)?.path as string) ?? '',
   }));
 
-  // Check if viewer can see private data
-  let canSeePrivate = isSelf || viewerRole === 'admin';
-  if (!canSeePrivate && units.length > 0) {
-    const unitIds = units.map(u2 => u2.id);
-    const { data: headRows } = await supabase.from('app_org_units')
-      .select('id').eq('head_user_id', viewerId).in('id', unitIds);
-    if (headRows && headRows.length > 0) canSeePrivate = true;
-  }
-  if (!canSeePrivate) {
-    // also check explicit permission
-    // (session object not available here — this check is done at the route level via checkPrivateAccess)
-  }
+  const canSeePrivate = canAdmin || isSelf || await isHeadOf(viewerId, targetId);
 
   const { data: allContacts } = await supabase.from('app_user_contacts')
     .select('id, kind, value, label, is_public, sort').eq('user_id', targetId).order('sort');
@@ -108,16 +108,7 @@ async function buildProfile(viewerId: string, viewerRole: string, viewerUnitIds:
     late_minutes: s.late_minutes !== null && s.late_minutes !== undefined ? Number(s.late_minutes) : null,
   }));
 
-  // Check canEditAdmin for this target
-  let canEditAdmin = canAdmin;
-  if (!canEditAdmin) {
-    const targetUnitIds = units.map(u2 => u2.id);
-    if (targetUnitIds.length > 0) {
-      const { data: headRows } = await supabase.from('app_org_units')
-        .select('id').eq('head_user_id', viewerId).in('id', targetUnitIds);
-      if (headRows && headRows.length > 0) canEditAdmin = true;
-    }
-  }
+  const canEditAdmin = canSeePrivate;
 
   // Supervisor: head of target's first unit (not self)
   let supervisor: { id: string; display_name: string; photo_url: string | null } | null = null;
@@ -159,7 +150,7 @@ async function buildProfile(viewerId: string, viewerRole: string, viewerUnitIds:
     id: targetId,
     display_name: u.display_name as string,
     full_name: u.full_name as string | null,
-    phone: u.phone as string | null,
+    phone: canSeePrivate ? (u.phone as string | null) : null,
     photo_url: photoUrl,
     about: u.about as string | null,
     preferences: u.preferences as string | null,
@@ -176,7 +167,7 @@ async function buildProfile(viewerId: string, viewerRole: string, viewerUnitIds:
     contacts,
     online: presence.online(targetId),
     last_seen_at: (lastSeenRes.data?.last_seen_at as string) ?? null,
-    shifts,
+    shifts: canSeePrivate ? shifts : [],
     thanks: ((thanksRes.data || []) as R[]).map(t => ({
       id: t.id as string, text: t.text as string, created_at: t.created_at as string, author_name: t.author_name as string | null,
     })),
@@ -184,6 +175,7 @@ async function buildProfile(viewerId: string, viewerRole: string, viewerUnitIds:
     canEditSelf: isSelf,
     canEditAdmin,
     canViewPrivate: canSeePrivate,
+    can_see_private: canSeePrivate,
     supervisor,
     subordinates,
     current_shift: todayShift ? {
@@ -252,15 +244,25 @@ export function buildProfileRouter() {
       if (error) { res.status(500).json({ error: error.message }); return; }
     }
     if (Array.isArray(contacts)) {
-      await supabase.from('app_user_contacts').delete().eq('user_id', session.id);
+      const ALLOWED_KINDS = ['phone','email','telegram','whatsapp','instagram','vk','facebook','tiktok','site','other'];
+      if (contacts.length > 20) { res.status(400).json({ error: 'Не более 20 контактов' }); return; }
+      for (const c of contacts as R[]) {
+        if (!ALLOWED_KINDS.includes(String(c.kind))) { res.status(400).json({ error: `Недопустимый вид контакта: ${c.kind}` }); return; }
+        if (!c.value || String(c.value).trim() === '') { res.status(400).json({ error: 'Значение контакта не может быть пустым' }); return; }
+        if (String(c.value).length > 200) { res.status(400).json({ error: 'Значение контакта не более 200 символов' }); return; }
+      }
+      // Fetch existing ids, insert new, then delete old — no data loss on insert error
+      const { data: existing } = await supabase.from('app_user_contacts').select('id').eq('user_id', session.id);
+      const oldIds = ((existing || []) as R[]).map(r => r.id as string);
       if (contacts.length > 0) {
-        const rows = contacts.map((c: R, i: number) => ({
+        const rows = (contacts as R[]).map((c, i) => ({
           user_id: session.id, kind: c.kind, value: c.value,
           label: c.label || null, is_public: c.is_public !== false, sort: i,
         }));
         const { error } = await supabase.from('app_user_contacts').insert(rows);
         if (error) { res.status(500).json({ error: error.message }); return; }
       }
+      if (oldIds.length > 0) await supabase.from('app_user_contacts').delete().in('id', oldIds);
     }
     await supabase.from('crm_audit_log').insert({
       entity_type: 'app_user_profile', entity_id: session.id, action: 'update',
@@ -320,7 +322,7 @@ export function buildProfileRouter() {
     if (uploadErr) {
       const msg = uploadErr.message;
       const friendly = /bucket/i.test(msg) ? 'Хранилище фото не настроено — обратитесь к администратору'
-        : /size|too large/i.test(msg) ? 'Файл слишком большой (максимум 10 МБ)'
+        : /size|too large/i.test(msg) ? 'Файл слишком большой (максимум 5 МБ)'
         : `Не удалось загрузить фото: ${msg}`;
       res.status(500).json({ error: friendly }); return;
     }
@@ -344,11 +346,13 @@ export function buildProfileRouter() {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const { data: oldUser } = await supabase.from('app_users').select('photo_path').eq('id', session.id).maybeSingle();
-    if (oldUser?.photo_path) {
-      await supabase.storage.from('staff-feed').remove([oldUser.photo_path as string]);
-      urlCache.delete(oldUser.photo_path as string);
-    }
+    const oldPath = (oldUser as R | null)?.photo_path as string | null;
+    // Clear DB first so a failed storage delete doesn't leave a broken reference
     await supabase.from('app_users').update({ photo_path: null }).eq('id', session.id);
+    if (oldPath) {
+      await supabase.storage.from('staff-feed').remove([oldPath]);
+      urlCache.delete(oldPath);
+    }
     shellPhotoCache.delete(session.id);
     await supabase.from('crm_audit_log').insert({
       entity_type: 'app_user_profile', entity_id: session.id, action: 'photo_delete',

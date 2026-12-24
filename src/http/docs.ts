@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { Router } from 'express';
 import { supabase } from '../db/supabase';
-import { getSession, getSessionWithPerms } from './auth';
+import { getSession, getSessionWithPerms, canDo } from './auth';
 import { getActiveBranchId, FIRST_BRANCH_ID, checkSql176 } from '../core/branch';
 import { fillXlsxTemplate, xlsxToPrintHtml, xlsxToSheetJson, amountInWords, type SheetModel } from '../lib/xlsxTemplate';
 
@@ -722,6 +722,11 @@ export function buildDocsRouter(): Router {
     const branchId = getActiveBranchId(session);
     const { code } = req.params;
     if (!CODE_META[code]) { res.status(404).send('Шаблон не найден'); return; }
+    if (['absence_act', 'explanatory'].includes(code)) {
+      if (session.role !== 'admin' && !canDo(session, 'staff.print_acts', 'print')) {
+        res.status(403).send('Нет прав на печать актов сотрудника'); return;
+      }
+    }
     const bodyVars = (req.body as { vars?: Record<string, string> }).vars ?? {};
     try {
       const { data: branchRaw } = await supabase.from('crm_branches').select('legal_name,bin,address,city').eq('id', branchId).single();

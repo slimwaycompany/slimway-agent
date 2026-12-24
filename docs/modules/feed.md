@@ -4,6 +4,14 @@
 
 ## Сделано
 
+### 24.12.2026 · task 186 · Защита данных профиля: isHeadOf, canSeePrivate, staffSchedule ACL, docs print
+- **`src/http/profile.ts`** — `isHeadOf(viewerId, targetId)` обходит `app_org_unit_members` + `loadOrgTree` вверх по цепочке parent_id; `checkPrivateAccess` сведён к self / admin / staff.profile_admin / isHeadOf; `buildProfile`: phone, непубличные контакты и смены только при `canSeePrivate`; ответ включает `can_see_private`. Безопасный PATCH контактов: проверить все (вид, значение, ≤200 симв., ≤20 шт.) → вставить новые → удалить старые по id. Удаление фото: очистить DB перед Storage. Текст ошибки: «5 МБ».
+- **`src/http/staffSchedule.ts`** — `GET /staff/:id/schedule`, `/preview`, `/staff-schedule/plan-fact`: доступ self / admin / isHeadOf / rights; `limitRange()` режет период до 92 дней; `isValidDate()` проверяет YYYY-MM-DD. Для plan-fact «Личный» охват сам подставляет userId.
+- **`src/http/docs.ts`** — `POST /docs/render/absence_act|explanatory` требует `staff.print_acts` print (admin обходит).
+- **`kviz/client/src/pages/crm/StaffPage.tsx`** — `ActsPrintSection` скрывается без `useCan('staff.print_acts', 'print')`.
+- **`kviz/client/src/pages/crm/ProfilePage.tsx`** — `useBreakpoint` вместо `window.innerWidth`; токены `--surface`/`--text`/`--success`/`--danger`; vk/facebook/tiktok/site в списке видов контактов.
+- **`public/shell-app.js`** — `openProfileOverlay(url, name)`: заголовок из `name`; `open-profile` постмессейдж: принимает `{type:'open-profile', id}`, валидирует uuid, открывает overlay.
+
 ### 23.12.2026 · 5ca766d · Лента по макету: раскладка, мой день, студия, фильтры, важное, фото авторов, виджеты
 - **FeedPage.tsx** — полный перевод: 1fr/3fr/1fr сетка (desktop), showSides toggle, FilterRow с быстрыми кнопками (Все/Важные/Мне/События/Опросы) + поиск 300 мс + GearDropdown; section=top/list загрузка; ImportantBlock (warning-soft, кнопка «Прочитано»); NewBanner («Новых сообщений: N ↑»); compound cursor пагинация; `<MyDay />` без пропсов.
 - **MyDay.tsx** — полная перезапись: новые интерфейсы ShiftInfo/PlanItem/StudioToday; параллельная загрузка `/feed/my-day` + `/feed/studio-today`; план 5 строк + раскрытие; шкала выручки; useLive throttle 5 с; cooldown ref.
@@ -74,7 +82,6 @@
 _Нет_
 
 ## Следующее
-- **ТЗ 186 commit 3 (части 7-9):** защита данных профиля, доступ к staffSchedule, PATCH контактов — ещё не сделано.
 - **23.12.2026 — список Сергея (50 пунктов), записано, ТЗ не собирать до «собирай».** План, причины, вопросы: `docs/plan-2026-12-23-tz.md`.
 - **22.12.2026 — список Сергея (24 пункта), записано, ТЗ не собирать до «собирай».** План: `docs/plan-2026-12-22-tz.md`.
   - Ответы 22.12: «На смене» и «В сети» отдельно (179). Лента и профиль теперь ТЗ 186, план §7 и макет: слева «Дальше по плану» и «Студия сегодня», фильтры над лентой.
