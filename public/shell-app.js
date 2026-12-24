@@ -703,16 +703,46 @@
     toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 3500);
   }
 
+  // ── Server retry state (for 502/503/504 / network errors) ──────────────────
+  var _svrDown = false;
+  var _svrRetryN = 0;
+  var _SRD = [5000, 15000, 30000, 60000];
+  var _svrTimer = null;
+  var _svrPolls = [];
+
+  function _svrBanner(show) {
+    var b = $('server-banner');
+    if (b) { if (show) b.classList.add('show'); else b.classList.remove('show'); }
+  }
+  function _svrOk() {
+    if (_svrDown) { _svrDown = false; _svrRetryN = 0; _svrBanner(false); }
+  }
+  function _svrFail() {
+    if (!_svrDown) { _svrDown = true; _svrBanner(true); }
+    clearTimeout(_svrTimer);
+    var delay = _SRD[Math.min(_svrRetryN, _SRD.length - 1)];
+    if (_svrRetryN < _SRD.length - 1) _svrRetryN++;
+    _svrTimer = setTimeout(function () { _svrPolls.forEach(function (fn) { fn(); }); }, delay);
+  }
+  function _isServerErr(status) { return status === 502 || status === 503 || status === 504; }
+
   // ── Poll kviz draft count ───────────────────────────────────────────────────
   function pollDrafts() {
+    if (_svrDown) return;
     fetch('/kviz/api/sessions?status=draft', { credentials: 'include' })
-      .then(function (r) { return r.ok ? r.json() : []; })
+      .then(function (r) {
+        if (_isServerErr(r.status)) { _svrFail(); return null; }
+        _svrOk();
+        return r.ok ? r.json() : [];
+      })
       .then(function (data) {
+        if (data === null) return;
         kvizDraftCount = Array.isArray(data) ? data.length : 0;
         updateBadges();
       })
-      .catch(function () {});
+      .catch(function () { _svrFail(); });
   }
+  _svrPolls.push(pollDrafts);
   pollDrafts();
   setInterval(pollDrafts, 30000);
 
@@ -734,10 +764,15 @@
 
   // ── Poll all badge counts in one request ─────────────────────────────────────
   function pollBadges() {
-    if (document.hidden) return;
+    if (document.hidden || _svrDown) return;
     fetch('/kviz/api/badges', { credentials: 'include' })
-      .then(function (r) { return r.ok ? r.json() : {}; })
+      .then(function (r) {
+        if (_isServerErr(r.status)) { _svrFail(); return null; }
+        _svrOk();
+        return r.ok ? r.json() : {};
+      })
       .then(function (data) {
+        if (data === null) return;
         chatsUnreadCount = typeof data.chats === 'number' ? data.chats : 0;
         bpNewCount = typeof data.refunds === 'number' ? data.refunds : 0;
         tasksBadgeCount = typeof data.tasks === 'number' ? data.tasks : 0;
@@ -750,8 +785,9 @@
         updateBadges();
         if (typeof data.sw_enabled === 'boolean') applySw(data.sw_enabled);
       })
-      .catch(function () {});
+      .catch(function () { _svrFail(); });
   }
+  _svrPolls.push(pollBadges);
   pollBadges();
   setInterval(pollBadges, 60000);
 
@@ -2971,17 +3007,23 @@
     }
 
     function pollStatus() {
-      if (!navigator.onLine) { updateStatus(null); return; }
+      if (!navigator.onLine || _svrDown) { updateStatus(null); return; }
       var t = Date.now();
       fetch('/kviz/api/status', { credentials: 'include' })
-        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (r) {
+          if (_isServerErr(r.status)) { _svrFail(); updateStatus(null); return null; }
+          _svrOk();
+          return r.ok ? r.json() : null;
+        })
         .then(function (d) {
+          if (d === undefined) return;
           var elapsed = Date.now() - t;
-          if (d && elapsed > 3000) d.db_ms = elapsed; // treat slow response as slow db
+          if (d && elapsed > 3000) d.db_ms = elapsed;
           updateStatus(d);
         })
-        .catch(function () { updateStatus(null); });
+        .catch(function () { updateStatus(null); _svrFail(); });
     }
+    _svrPolls.push(pollStatus);
 
     // Tooltip hover/tap on dot
     if (sfDot && sfTooltip) {

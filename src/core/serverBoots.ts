@@ -76,3 +76,14 @@ export async function markCleanShutdown(): Promise<void> {
       .eq('id', currentBootId);
   } catch (e) { console.error('[serverBoots] markCleanShutdown:', (e as Error).message); }
 }
+
+export async function markUncleanShutdown(): Promise<void> {
+  if (!currentBootId) return;
+  if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+  try {
+    await supabase
+      .from('server_boots')
+      .update({ ended_at: new Date().toISOString(), ended_clean: false })
+      .eq('id', currentBootId);
+  } catch (e) { console.error('[serverBoots] markUncleanShutdown:', (e as Error).message); }
+}

@@ -1,6 +1,6 @@
 /* CRM static-asset cache — /kviz/assets/*, /img/*, icons
    Scope: / (root). Does NOT intercept navigation, API calls, or /window/*. */
-const CACHE = 'kviz-v1';
+const CACHE = 'kviz-v2';
 const ASSET_RE = /^\/(kviz\/assets\/|img\/|ui\/icons\/|kviz\/[^/]+\.(png|ico|svg|webmanifest)$)/;
 
 self.addEventListener('install', () => self.skipWaiting());

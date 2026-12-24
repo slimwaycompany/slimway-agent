@@ -10,6 +10,10 @@ async function req(path: string, opts?: RequestInit) {
 async function parseJson(r: Response) {
   const ct = r.headers.get('content-type') ?? '';
   if (!ct.includes('application/json')) {
+    if (r.status === 502 || r.status === 503 || r.status === 504)
+      throw new Error('Сервер перезапускается, повторите через минуту');
+    if (r.status === 404)
+      throw new Error('Действие не найдено на сервере');
     throw new Error(`HTTP ${r.status}: сервер вернул не JSON`);
   }
   const json = await r.json();

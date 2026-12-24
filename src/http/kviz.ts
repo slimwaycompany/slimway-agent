@@ -66,6 +66,13 @@ function shareRateOk(ip: string): boolean {
   return entry.count <= 30;
 }
 
+// Active live SSE responses (for graceful shutdown)
+const liveClients = new Set<Response>();
+export function closeAllLiveSse(): void {
+  for (const r of liveClients) { try { r.end(); } catch {} }
+  liveClients.clear();
+}
+
 // sseCounts replaced by src/core/presence
 
 const _weatherCache = new Map<string, { ts: number; data: { icon: string; temp: number; description: string; city?: string } | null; lastOk?: { ts: number; data: { icon: string; temp: number; description: string; city?: string } } }>();
@@ -980,6 +987,7 @@ function buildRouter(): Router {
     res.write(`data: ${JSON.stringify({ type: 'connected' })}\n\n`);
 
     presence.track(sid, 1);
+    liveClients.add(res);
 
     const ping = setInterval(() => { try { res.write(':ping\n\n'); } catch {} }, 25_000);
 
@@ -996,6 +1004,7 @@ function buildRouter(): Router {
       clearInterval(ping);
       liveBus.off('live', onEvent);
       presence.track(sid, -1);
+      liveClients.delete(res);
     });
   });
 

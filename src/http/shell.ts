@@ -16,7 +16,7 @@ const SHELL_APP_JS = fs.readFileSync(
 );
 
 let _buildNum = '0';
-try { _buildNum = String(JSON.parse(fs.readFileSync(path.join(__dirname, '../buildInfo.json'), 'utf8')).number ?? 0); } catch {}
+try { _buildNum = String(JSON.parse(fs.readFileSync(path.join(__dirname, '../build-info.json'), 'utf8')).commit ?? 0); } catch {}
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -310,6 +310,12 @@ iframe.frame{flex:1;border:none;min-width:0;height:100%;display:block}
 .cbadge{position:absolute;top:8px;right:8px;min-width:20px;height:20px;border-radius:10px;
   background:var(--red);color:#fff;font-size:12px;font-weight:700;
   display:none;align-items:center;justify-content:center;padding:0 5px}
+
+/* Server retry banner */
+#server-banner{position:fixed;bottom:0;left:0;right:0;z-index:198;padding:7px 16px;
+  background:var(--warning,#f59e0b);color:#fff;font-size:13px;font-weight:600;text-align:center;
+  display:none;pointer-events:none}
+#server-banner.show{display:block}
 
 /* Toast */
 #shell-toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(16px);
@@ -911,6 +917,7 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
   <div id="idle-tagline">Делаем мир стройнее</div>
 </div>
 
+<div id="server-banner">Сервер перезапускается, подключаемся…</div>
 <div id="shell-toast"></div>
 
 <!-- Important FAB + panel -->

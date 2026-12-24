@@ -58,11 +58,33 @@ import { buildServiceRouter } from './http/service';
 import { evaluateDevices, checkSql188 } from './core/deviceService';
 import { buildStaffScheduleRouter } from './http/staffSchedule';
 import { materializeAllStaff } from './core/staffSchedule';
-import { initServerBoots, markCleanShutdown } from './core/serverBoots';
-import { monitorMiddleware, startMonitor } from './core/monitor';
+import { initServerBoots, markCleanShutdown, markUncleanShutdown } from './core/serverBoots';
+import { monitorMiddleware, startMonitor, addMonitorError } from './core/monitor';
+import { closeAllLiveSse } from './http/kviz';
+import { closeAllTvSse } from './http/tv';
 import { mountTeamChatRoutes } from './http/teamChat';
 
 const PROCESS_STARTED_AT = new Date().toISOString();
+
+// Patch Express Layer to auto-catch async handler rejections (before ANY route/app is created)
+{
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const Layer = require('express/lib/router/layer');
+  const origHandle: (req: express.Request, res: express.Response, next: express.NextFunction) => void =
+    Layer.prototype.handle_request;
+  Layer.prototype.handle_request = function (
+    req: express.Request, res: express.Response, next: express.NextFunction,
+  ) {
+    try {
+      const ret: unknown = origHandle.call(this, req, res, next);
+      if (ret && typeof (ret as Promise<unknown>).catch === 'function') {
+        (ret as Promise<unknown>).catch(next);
+      }
+    } catch (err) {
+      next(err);
+    }
+  };
+}
 
 const app = express();
 
@@ -814,6 +836,18 @@ app.use(buildControl2Router());
 app.use(buildServiceRouter());
 buildWebhookRoute(app);
 
+// Central error handler — must be last, 4-arg signature
+app.use((err: Error, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  const route = req.path ?? '';
+  const method = req.method ?? '';
+  const userId = (req as unknown as { session?: { id?: string } }).session?.id ?? null;
+  const text = `${err.message}\n${err.stack ?? ''}`.substring(0, 1000);
+  console.error(`[error] ${method} ${route} user=${userId ?? 'anon'}`, err);
+  addMonitorError(route, method, userId, text);
+  if (res.headersSent) { try { res.end(); } catch {} return; }
+  res.status(500).json({ error: 'Ошибка сервера, попробуйте ещё раз' });
+});
+
 // ── Startup: seed default permissions for managers without any ────────────────
 
 // New system positions added in ТЗ 140 (seed only if not present)
@@ -1227,24 +1261,42 @@ async function clearStaleLocks(): Promise<void> {
 // Server boots tracking
 initServerBoots().catch((e: Error) => console.error('[serverBoots] init:', e.message));
 
-// Clean shutdown on SIGTERM/SIGINT (Render deploy, Ctrl+C)
+// Log unhandled errors — async route rejections now go through the error handler,
+// but keep handlers for truly unexpected cases
+process.on('unhandledRejection', (reason: unknown) => {
+  // just log — do not exit; a single bad async call should not kill the server
+  console.error('[unhandledRejection]', reason);
+});
+process.on('uncaughtException', (err: Error) => {
+  console.error('[uncaughtException]', err);
+  markUncleanShutdown().catch(() => {}).finally(() => process.exit(1));
+});
+
+// Graceful SIGTERM (Render deploy) — stop accepting, drain in-flight, then exit
+let _server: ReturnType<typeof app.listen> | null = null;
 async function gracefulShutdown(signal: string): Promise<void> {
   console.log(`[server] ${signal} received, shutting down`);
+  closeAllLiveSse();
+  closeAllTvSse();
+  if (_server) _server.close();
   await markCleanShutdown();
+  // Wait up to 10 s for in-flight requests to finish
+  await new Promise<void>(resolve => setTimeout(resolve, 10_000));
   process.exit(0);
 }
 process.on('SIGTERM', () => { gracefulShutdown('SIGTERM').catch(() => process.exit(0)); });
 process.on('SIGINT',  () => { gracefulShutdown('SIGINT').catch(() => process.exit(0)); });
 
-// Log unhandled errors, mark boot as crashed, then exit
-process.on('uncaughtException', (err: Error) => {
-  console.error('[uncaughtException]', err);
-  markCleanShutdown().catch(() => {}).finally(() => process.exit(1));
-});
-process.on('unhandledRejection', (reason: unknown) => {
-  console.error('[unhandledRejection]', reason);
-  markCleanShutdown().catch(() => {}).finally(() => process.exit(1));
-});
+// Memory warning: log once/hour if RSS > 400 MB
+let _memWarnAt = 0;
+setInterval(() => {
+  const rss = process.memoryUsage().rss;
+  const now = Date.now();
+  if (rss > 400 * 1024 * 1024 && now - _memWarnAt > 3_600_000) {
+    _memWarnAt = now;
+    console.warn(`[memory] rss=${Math.round(rss / 1024 / 1024)} MB — высокое потребление памяти`);
+  }
+}, 60_000).unref();
 
 clearStaleLocks().catch(() => {/* already logged inside */});
 cleanLegacyPermKeys().catch(() => {/* already logged inside */});
@@ -1257,4 +1309,6 @@ seedDefaultVersions().catch((e: Error) => console.error('[startup] seedDefaultVe
 seedKb().catch((e: Error) => console.error('[startup] seedKb:', e.message));
 runFeedAuto().catch((e: Error) => console.error('[startup] runFeedAuto:', e.message));
 startMonitor();
-app.listen(env.PORT, () => console.log(`[server] port ${env.PORT}`));
+_server = app.listen(env.PORT, '0.0.0.0', () => console.log(`[server] port ${env.PORT}`));
+_server.keepAliveTimeout = 120_000;
+_server.headersTimeout   = 121_000;

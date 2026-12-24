@@ -7276,11 +7276,11 @@ interface SlowRow { at: string; route: string; method: string; ms: number }
 interface SnapShot { online: number; p95: number; rps: number; count_5xx: number; mem_rss_mb: number; mem_heap_mb: number; req_count: number; el_lag_ms: number; db_ping_ms?: number }
 
 function SparkLine({ data, color = 'var(--primary)' }: { data: number[]; color?: string }) {
-  if (data.length < 2) return null;
-  const clean = data.filter(v => !isNaN(v));
+  const clean = data.filter(v => !isNaN(v) && isFinite(v));
+  if (clean.length < 2) return <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Мало данных</span>;
   const max = Math.max(...clean, 1);
   const w = 120; const h = 36;
-  const pts = data.map((v, i) => `${(i / (data.length - 1)) * w},${h - (v / max) * h}`).join(' ');
+  const pts = clean.map((v, i) => `${(i / (clean.length - 1)) * w},${h - (v / max) * h}`).join(' ');
   return (
     <svg width={w} height={h} style={{ display: 'block', overflow: 'visible' }}>
       <polyline points={pts} fill="none" stroke={color} strokeWidth={1.5} strokeLinejoin="round" />

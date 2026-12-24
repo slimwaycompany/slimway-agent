@@ -85,6 +85,10 @@ function _addError(route: string, method: string, status: number, ms: number, us
   }
 }
 
+export function addMonitorError(route: string, method: string, userId: string | null, text: string) {
+  _addError(route, method, 500, 0, userId, text);
+}
+
 export function recordDbError()   { dbErrStreak++; }
 export function recordDbSuccess() { dbErrStreak = 0; }
 

@@ -7,6 +7,11 @@ import { FIRST_BRANCH_ID, checkSql178 } from '../core/branch';
 const BUCKET = 'tv-media';
 const sseClients = new Set<Response>();
 
+export function closeAllTvSse(): void {
+  for (const c of sseClients) { try { c.end(); } catch {} }
+  sseClients.clear();
+}
+
 export function tvNotify(): void {
   countersCache = null; // invalidate so next /api/tv/data fetch gets fresh data
   if (!sseClients.size) return;
