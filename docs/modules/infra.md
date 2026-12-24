@@ -40,6 +40,10 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 24.12.2026 · task 210 · runFeedAuto: newcomer и holiday поздравления
+
+**`src/http/feed.ts`** — `runFeedAuto()` теперь помимо ДР/годовщин создаёт два вида авто-постов: **newcomer** (нанятые в окно ±7 дней от `hired_on`; batch-fetch должностей и филиалов; `auto_key='newcomer:<userId>'`) и **holiday** (праздники из `crm_settings 'feed.holidays'` или DEFAULT_HOLIDAYS; сверяет дату MM-DD / YYYY-MM-DD; `auto_key='holiday:<date>:<code>'`). Дедупликация через `auto_key` — стандартная.
+
 ### 24.12.2026 · task 202 ч.1-2 · Сервер не падает от одной ошибки, retry при 502, buildInfo
 **`src/index.ts`**: `asyncWrap(router)` патчит все `router.get/post/patch/delete/put` — оборачивает async-хендлеры в try/catch → `next(err)`. Вызывается на каждом Router до монтирования. Общий обработчик ошибок Express пишет маршрут/метод/userId/стек в monitor (без тел запросов, телефонов, паролей). `unhandledRejection` → log + продолжение. `uncaughtException` → log + `process.exit(1)` + `ended_clean=false`. SIGTERM: грейсфул шутдаун 10 с (закрывает SSE), `ended_clean=true`. `app.listen('0.0.0.0')`, `keepAliveTimeout=120000`, `headersTimeout=121000`. RSS > 400 МБ → warning раз в час.
 

@@ -52,7 +52,7 @@ interface PromoCode { id: string; code: string; discount_type: string; discount_
 interface PaymentMethod { id: string; name: string; kind: string; is_system: boolean; is_active: boolean; sort: number }
 interface AdSource { id: string; name: string; requires_referrer: boolean; is_active: boolean; sort: number }
 
-type Section = 'appearance' |'sounds' | 'summary' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'branches' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'labels' | 'task-types' | 'tasks' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs' | 'monitoring';
+type Section = 'appearance' |'sounds' | 'summary' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'branches' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'labels' | 'task-types' | 'tasks' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs' | 'monitoring' | 'holidays' | 'important' | 'sounds-policy';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -7549,6 +7549,7 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
     { id: 'classes',  label: 'Занятия и расписание',   Icon: CalendarDays, permKey: 'settings.classes',   tip: 'Типы оборудования, аппараты, временная сетка и шаблоны расписания.' },
     { id: 'tv',       label: 'ТВ-экран',               Icon: Monitor,      permKey: 'settings.tv' },
     { id: 'docs',     label: 'Документы',              Icon: FileText,     permKey: 'settings.docs',      tip: 'Шаблоны договоров, анкет и актов; настройка полей и подписей.' },
+    { id: 'holidays', label: 'Праздники',              Icon: CalendarDays, permKey: 'feed.moderate',      tip: 'Даты праздников для автоматических поздравлений в ленте.' },
   ]},
   { id: 'sell',   label: 'Что продаём',   sections: [
     { id: 'abonements', label: 'Абонементы',    Icon: Ticket,   permKey: 'settings.abonements' },
@@ -9009,7 +9010,92 @@ export default function SettingsPage() {
         {section === 'important'        && <ImportantSection />}
         {section === 'sounds-policy'    && <SoundsPolicySection />}
         {section === 'monitoring'       && <MonitorSection />}
+        {section === 'holidays'         && <HolidaysSection />}
       </div>
+    </div>
+  );
+}
+
+// ── Holidays Section ─────────────────────────────────────────────────────────
+
+interface HolidayEntry { code: string; name: string; text: string; date: string; yearly: boolean; enabled: boolean }
+
+function HolidaysSection() {
+  const [hols, setHols] = useState<HolidayEntry[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    api('GET', '/kviz/api/settings/holidays').then(r => {
+      if (r.ok) { setHols(r.data as HolidayEntry[]); setLoaded(true); }
+    });
+  }, []);
+
+  function update(idx: number, patch: Partial<HolidayEntry>) {
+    setHols(prev => prev.map((h, i) => i === idx ? { ...h, ...patch } : h));
+  }
+
+  async function save() {
+    setSaving(true);
+    const r = await api('PUT', '/kviz/api/settings/holidays', hols);
+    setSaving(false);
+    if (r.ok) toast.success('Сохранено'); else toast.error((r.data as { error?: string }).error || 'Ошибка');
+  }
+
+  if (!loaded) return <div style={{ padding: 24, color: 'var(--text-2)', fontSize: 14 }}>Загрузка…</div>;
+
+  const yearly = hols.filter(h => h.yearly);
+  const oneTime = hols.filter(h => !h.yearly);
+
+  function HolRow({ h, idx }: { h: HolidayEntry; idx: number }) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <input type="checkbox" checked={h.enabled} onChange={e => update(idx, { enabled: e.target.checked })} style={{ flexShrink: 0 }} />
+          <Tip id="settings.holiday.name">
+            <input value={h.name} onChange={e => update(idx, { name: e.target.value })}
+              style={{ ...S.inp, flex: 1, fontWeight: 600 }} placeholder="Название праздника" />
+          </Tip>
+          <Tip id="settings.holiday.date">
+            <input value={h.date} onChange={e => update(idx, { date: e.target.value })}
+              style={{ ...S.inp, width: h.yearly ? 70 : 110 }} placeholder={h.yearly ? 'ДД-ММ' : 'ГГГГ-ММ-ДД'} />
+          </Tip>
+        </div>
+        <Tip id="settings.holiday.text">
+          <input value={h.text} onChange={e => update(idx, { text: e.target.value })}
+            style={{ ...S.inp, width: '100%' }} placeholder="Текст поздравления" />
+        </Tip>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ padding: 24, maxWidth: 640 }}>
+      <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--text)', marginBottom: 8 }}>Праздники</div>
+      <p style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 20 }}>
+        Автоматические посты в ленте. Каждый год — повторяются автоматически. Разовые (Ораза айт, Құрбан айт) вводятся вручную, дата уточняется ежегодно.
+      </p>
+
+      <div style={{ ...S.subTitle, marginBottom: 8, marginTop: 4 }}>Ежегодные</div>
+      <div style={{ marginBottom: 16 }}>
+        {yearly.map(h => <HolRow key={h.code} h={h} idx={hols.indexOf(h)} />)}
+      </div>
+
+      <div style={{ ...S.subTitle, marginBottom: 8, marginTop: 4 }}>Разовые (айты и другие)</div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+        <span style={{ fontSize: 12, color: 'var(--text-3)' }}>Формат даты: ГГГГ-ММ-ДД, например 2027-03-09. Даты айтов уточняйте ежегодно.</span>
+      </div>
+      <div style={{ marginBottom: 24 }}>
+        {oneTime.map(h => <HolRow key={h.code} h={h} idx={hols.indexOf(h)} />)}
+        <button onClick={() => setHols(prev => [...prev, { code: `custom_${Date.now()}`, name: '', text: '', date: '', yearly: false, enabled: true }])}
+          style={{ marginTop: 8, fontSize: 13, color: 'var(--accent)', background: 'none', border: 'none', cursor: 'pointer', padding: '4px 0', fontFamily: 'inherit' }}>
+          + Добавить
+        </button>
+      </div>
+
+      <button onClick={save} disabled={saving} style={{ ...S.btn, ...S.btnPrimary, opacity: saving ? 0.7 : 1 }}>
+        {saving ? 'Сохранение…' : 'Сохранить'}
+      </button>
     </div>
   );
 }

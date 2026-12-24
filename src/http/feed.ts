@@ -6,7 +6,7 @@ import { almatyNow } from '../core/almatyNow';
 import { emitLive } from '../core/liveBus';
 import { notify } from '../lib/notify';
 import { onlineIds } from '../core/presence';
-import { getActiveBranchId } from '../core/branch';
+import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
 import { effectiveDay } from '../core/staffSchedule';
 import { studioToday } from '../core/studioToday';
 
@@ -15,6 +15,51 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 
 function esc(s: string) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 
 type Row = Record<string, unknown>;
+
+interface HolidayEntry { code: string; name: string; text: string; date: string; yearly: boolean; enabled: boolean }
+
+const DEFAULT_HOLIDAYS: HolidayEntry[] = [
+  { code: 'new_year',     name: 'Новый год',                            text: '🎉 С Новым годом! Пусть год принесёт здоровье и успех!',       date: '01-01', yearly: true,  enabled: true },
+  { code: 'christmas',    name: 'Рождество',                           text: '🎄 С Рождеством Христовым!',                                    date: '01-07', yearly: true,  enabled: true },
+  { code: 'womens_day',   name: 'Международный женский день',          text: '🌷 С 8 Марта! Красоты и счастья нашим девочкам!',               date: '03-08', yearly: true,  enabled: true },
+  { code: 'constitution', name: 'День Конституции',                    text: '🇰🇿 С Днём Конституции!',                                        date: '03-15', yearly: true,  enabled: true },
+  { code: 'nauryz',       name: 'Наурыз',                              text: '🌸 С Наурызом! Пусть весна принесёт обновление и радость!',     date: '03-21', yearly: true,  enabled: true },
+  { code: 'unity',        name: 'Праздник единства народа Казахстана', text: '🤝 С Праздником единства народа!',                              date: '05-01', yearly: true,  enabled: true },
+  { code: 'defender',     name: 'День защитника Отечества',            text: '🎖 С Днём защитника!',                                          date: '05-07', yearly: true,  enabled: true },
+  { code: 'victory',      name: 'День Победы',                        text: '🕊 С Днём Победы!',                                             date: '05-09', yearly: true,  enabled: true },
+  { code: 'capital',      name: 'День столицы',                       text: '🏙 С Днём столицы!',                                            date: '07-06', yearly: true,  enabled: true },
+  { code: 'republic',     name: 'День Республики',                    text: '🇰🇿 С Днём Республики!',                                         date: '10-25', yearly: true,  enabled: true },
+  { code: 'independence', name: 'День Независимости',                 text: '🎉 С Днём Независимости!',                                      date: '12-16', yearly: true,  enabled: true },
+  { code: 'oraza_2027',   name: 'Ораза айт',                          text: '🌙 Ораза мейрамы! Мейрамдарыңыз құтты болсын!',                 date: '2027-03-09', yearly: false, enabled: true },
+  { code: 'kurban_2027',  name: 'Құрбан айт',                         text: '🕊 Құрбан айт мейрамы! Мейрамдарыңыз құтты болсын!',            date: '2027-05-16', yearly: false, enabled: true },
+];
+
+async function getHolidays(branchId: string): Promise<HolidayEntry[]> {
+  const { data } = await supabase.from('crm_settings')
+    .select('value').eq('branch_id', branchId).eq('key', 'feed.holidays').maybeSingle();
+  if (!data) return DEFAULT_HOLIDAYS;
+  try { return (data as Row).value as HolidayEntry[]; } catch { return DEFAULT_HOLIDAYS; }
+}
+
+function holidaysInRange(holidays: HolidayEntry[], todayMs: number, rangeDays: number, yyyy: number): { code: string; name: string; date_in_days: number }[] {
+  const result: { code: string; name: string; date_in_days: number }[] = [];
+  for (const h of holidays) {
+    if (!h.enabled) continue;
+    if (h.yearly) {
+      const [hm, hd] = h.date.split('-').map(Number);
+      let ms = Date.UTC(yyyy, hm - 1, hd);
+      let diff = Math.round((ms - todayMs) / 86400000);
+      if (diff < 0) { ms = Date.UTC(yyyy + 1, hm - 1, hd); diff = Math.round((ms - todayMs) / 86400000); }
+      if (diff >= 0 && diff <= rangeDays) result.push({ code: h.code, name: h.name, date_in_days: diff });
+    } else {
+      const [hy, hmo, hdd] = h.date.split('-').map(Number);
+      const ms = Date.UTC(hy, hmo - 1, hdd);
+      const diff = Math.round((ms - todayMs) / 86400000);
+      if (diff >= 0 && diff <= rangeDays) result.push({ code: h.code, name: h.name, date_in_days: diff });
+    }
+  }
+  return result;
+}
 
 // 30-second widget cache per user
 const widgetCache = new Map<string, { ts: number; data: unknown }>();
@@ -983,39 +1028,67 @@ export function mountFeedRoutes(app: Application): void {
       onShift = { working: working.length, finished, people: working };
     } catch {}
 
-    // Upcoming events (next 7 not deleted, starts_at >= today, 7-day window)
-    const sevenDaysEnd = new Date(Date.now() + 7 * 86400000).toISOString();
+    // Upcoming events (next 90 days)
+    const ninetyDaysEnd = new Date(Date.now() + 90 * 86400000).toISOString();
     const { data: events } = await supabase.from('staff_events')
       .select('id, title, starts_at, ends_at, place')
       .eq('is_deleted', false)
       .gte('starts_at', todayStart)
-      .lte('starts_at', sevenDaysEnd)
+      .lte('starts_at', ninetyDaysEnd)
       .order('starts_at', { ascending: true })
-      .limit(7);
+      .limit(50);
 
-    // Birthdays next 7 days
+    // Birthdays + anniversaries next 90 days
     const bdNow = almatyNow();
     const bdYear = bdNow.getUTCFullYear(), bdMon = bdNow.getUTCMonth() + 1, bdD = bdNow.getUTCDate();
     const todayMs = Date.UTC(bdYear, bdMon - 1, bdD);
     const isLeapYear = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
-    const { data: bdRows } = await supabase.from('app_users').select('id, display_name, birth_date').eq('is_active', true).is('fired_at', null).not('birth_date', 'is', null);
+    const { data: bdRows } = await supabase.from('app_users').select('id, display_name, birth_date, hired_on').eq('is_active', true).is('fired_at', null);
     const widgetBirthdays: { id: string; name: string; date_in_days: number }[] = [];
+    const widgetAnniversaries: { id: string; name: string; date_in_days: number; years: number }[] = [];
     for (const u of (bdRows || []) as Row[]) {
-      const bd = u.birth_date as string;
-      if (!bd || bd.length < 10) continue;
-      const bm = Number(bd.slice(5, 7)), bda = Number(bd.slice(8, 10));
-      const effD = (bm === 2 && bda === 29 && !isLeapYear(bdYear)) ? 28 : bda;
-      let ms = Date.UTC(bdYear, bm - 1, effD);
-      let diff = Math.round((ms - todayMs) / 86400000);
-      if (diff < 0) {
-        const ny = bdYear + 1;
-        const effD2 = (bm === 2 && bda === 29 && !isLeapYear(ny)) ? 28 : bda;
-        ms = Date.UTC(ny, bm - 1, effD2);
-        diff = Math.round((ms - todayMs) / 86400000);
+      if (u.birth_date) {
+        const bd = u.birth_date as string;
+        if (bd.length >= 10) {
+          const bm = Number(bd.slice(5, 7)), bda = Number(bd.slice(8, 10));
+          const effD = (bm === 2 && bda === 29 && !isLeapYear(bdYear)) ? 28 : bda;
+          let ms = Date.UTC(bdYear, bm - 1, effD);
+          let diff = Math.round((ms - todayMs) / 86400000);
+          if (diff < 0) {
+            const ny = bdYear + 1;
+            const effD2 = (bm === 2 && bda === 29 && !isLeapYear(ny)) ? 28 : bda;
+            ms = Date.UTC(ny, bm - 1, effD2);
+            diff = Math.round((ms - todayMs) / 86400000);
+          }
+          if (diff >= 0 && diff <= 90) widgetBirthdays.push({ id: u.id as string, name: (u.display_name as string) || '', date_in_days: diff });
+        }
       }
-      if (diff >= 0 && diff <= 7) widgetBirthdays.push({ id: u.id as string, name: (u.display_name as string) || '', date_in_days: diff });
+      if (u.hired_on) {
+        const hd = u.hired_on as string;
+        if (hd.length >= 10) {
+          const hm = Number(hd.slice(5, 7)), hdd = Number(hd.slice(8, 10));
+          const hYear = Number(hd.slice(0, 4));
+          let annYear = bdYear;
+          const effD = (hm === 2 && hdd === 29 && !isLeapYear(bdYear)) ? 28 : hdd;
+          let ms = Date.UTC(bdYear, hm - 1, effD);
+          let diff = Math.round((ms - todayMs) / 86400000);
+          if (diff < 0) {
+            annYear = bdYear + 1;
+            const effD2 = (hm === 2 && hdd === 29 && !isLeapYear(annYear)) ? 28 : hdd;
+            ms = Date.UTC(annYear, hm - 1, effD2);
+            diff = Math.round((ms - todayMs) / 86400000);
+          }
+          const years = annYear - hYear;
+          if (diff >= 0 && diff <= 90 && years > 0) widgetAnniversaries.push({ id: u.id as string, name: (u.display_name as string) || '', date_in_days: diff, years });
+        }
+      }
     }
     widgetBirthdays.sort((a, b) => a.date_in_days - b.date_in_days);
+    widgetAnniversaries.sort((a, b) => a.date_in_days - b.date_in_days);
+
+    // Holidays next 90 days
+    const holidays = await getHolidays(activeBranchId);
+    const widgetHolidays = holidaysInRange(holidays, todayMs, 90, bdYear);
 
     // BP: waiting (I'm approver) + mine (open cards I created)
     let bp: { waiting: number; mine: number } | null = null;
@@ -1104,6 +1177,8 @@ export function mountFeedRoutes(app: Application): void {
       online: { count: onlineUserIds.length, people: onlineUsers },
       events: events || [],
       birthdays: widgetBirthdays,
+      anniversaries: widgetAnniversaries,
+      holidays: widgetHolidays,
       bp,
       tasks: { doing: 0, helping: 0, assigned: 0, watching: 0, stub: true },
       popular,
@@ -1111,6 +1186,38 @@ export function mountFeedRoutes(app: Application): void {
 
     widgetCache.set(cacheKey, { ts: Date.now(), data: result });
     res.json(result);
+  });
+
+  // ── Holidays settings ────────────────────────────────────────────────────────
+
+  app.get('/kviz/api/settings/holidays', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'feed.moderate', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
+    const branchId = getActiveBranchId(session);
+    const hols = await getHolidays(branchId);
+    res.json(hols);
+  });
+
+  app.put('/kviz/api/settings/holidays', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'feed.moderate', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
+    const branchId = getActiveBranchId(session);
+    const body = req.body;
+    if (!Array.isArray(body)) { res.status(400).json({ error: 'Ожидается массив' }); return; }
+    const hols: HolidayEntry[] = (body as HolidayEntry[]).map(h => ({
+      code:    String(h.code    || '').slice(0, 100),
+      name:    esc(String(h.name    || '')).slice(0, 200),
+      text:    esc(String(h.text    || '')).slice(0, 500),
+      date:    String(h.date    || '').slice(0, 10),
+      yearly:  Boolean(h.yearly),
+      enabled: Boolean(h.enabled),
+    }));
+    await supabase.from('crm_settings').upsert({ branch_id: branchId, key: 'feed.holidays', value: hols }, { onConflict: 'branch_id,key' });
+    // Invalidate widget cache for all users of this branch
+    widgetCache.clear();
+    res.json({ ok: true });
   });
 
   // ── Staff list (for audience picker and thanks) ───────────────────────────────
@@ -1388,9 +1495,11 @@ export async function runFeedAuto(): Promise<{ created: number; skipped: number 
   const yyyy = now.getUTCFullYear();
   const mm   = String(now.getUTCMonth() + 1).padStart(2, '0');
   const dd   = String(now.getUTCDate()).padStart(2, '0');
+  const todayStr = `${yyyy}-${mm}-${dd}`;
+  const todayMs  = Date.UTC(yyyy, now.getUTCMonth(), now.getUTCDate());
 
   const { data: users } = await supabase.from('app_users')
-    .select('id, display_name, birth_date, hired_on')
+    .select('id, display_name, birth_date, hired_on, position_id, branch_id')
     .eq('is_active', true)
     .is('fired_at', null);
 
@@ -1400,6 +1509,7 @@ export async function runFeedAuto(): Promise<{ created: number; skipped: number 
     const uid  = u.id as string;
     const name = u.display_name as string;
 
+    // ── Birthday
     if (u.birth_date) {
       const bd = String(u.birth_date).slice(5);
       if (bd === `${mm}-${dd}`) {
@@ -1407,7 +1517,7 @@ export async function runFeedAuto(): Promise<{ created: number; skipped: number 
         const { data: ex } = await supabase.from('staff_feed_posts').select('id').eq('auto_key', key).maybeSingle();
         if (!ex) {
           await supabase.from('staff_feed_posts').insert({
-            branch_id: '00000000-0000-0000-0000-000000000001',
+            branch_id: FIRST_BRANCH_ID,
             kind: 'birthday', text: `🎂 С днём рождения, ${name}! Поздравляем!`,
             links: [], files: [], is_important: false, is_pinned: false, auto_key: key,
             audience_kind: 'all', audience_unit_ids: [], audience_user_ids: [],
@@ -1423,27 +1533,92 @@ export async function runFeedAuto(): Promise<{ created: number; skipped: number 
       }
     }
 
+    // ── Anniversary
     if (u.hired_on) {
       const hd = String(u.hired_on).slice(5);
       if (hd === `${mm}-${dd}`) {
         const start  = new Date(String(u.hired_on));
         const years  = yyyy - start.getFullYear();
-        if (years <= 0) continue;
-        const key = `anniversary:${uid}:${yyyy}`;
-        const { data: ex } = await supabase.from('staff_feed_posts').select('id').eq('auto_key', key).maybeSingle();
-        if (!ex) {
-          const label = years === 1 ? '1 год' : `${years} ${years < 5 ? 'года' : 'лет'}`;
-          await supabase.from('staff_feed_posts').insert({
-            branch_id: '00000000-0000-0000-0000-000000000001',
-            kind: 'anniversary', text: `🎉 ${name} с нами уже ${label}! Спасибо за работу!`,
-            links: [], files: [], is_important: false, is_pinned: false, auto_key: key,
-            audience_kind: 'all', audience_unit_ids: [], audience_user_ids: [],
-          });
-          created++;
-          emitLive({ topic: 'feed.changed' });
-        } else { skipped++; }
+        if (years > 0) {
+          const key = `anniversary:${uid}:${yyyy}`;
+          const { data: ex } = await supabase.from('staff_feed_posts').select('id').eq('auto_key', key).maybeSingle();
+          if (!ex) {
+            const label = years === 1 ? '1 год' : `${years} ${years < 5 ? 'года' : 'лет'}`;
+            await supabase.from('staff_feed_posts').insert({
+              branch_id: FIRST_BRANCH_ID,
+              kind: 'anniversary', text: `🎉 ${name} с нами уже ${label}! Спасибо за работу!`,
+              links: [], files: [], is_important: false, is_pinned: false, auto_key: key,
+              audience_kind: 'all', audience_unit_ids: [], audience_user_ids: [],
+            });
+            created++;
+            emitLive({ topic: 'feed.changed' });
+          } else { skipped++; }
+        }
       }
     }
+  }
+
+  // ── Newcomers (hired within last 7 days, no post yet)
+  const posIds = [...new Set((users || []).map(u => (u as Row).position_id as string | null).filter(Boolean) as string[])];
+  const brIds  = [...new Set((users || []).map(u => (u as Row).branch_id  as string | null).filter(Boolean) as string[])];
+  const [posRes, brRes] = await Promise.all([
+    posIds.length ? supabase.from('app_positions').select('id, name').in('id', posIds) : Promise.resolve({ data: [] as Row[] }),
+    brIds.length  ? supabase.from('crm_branches').select('id, name').in('id', brIds)   : Promise.resolve({ data: [] as Row[] }),
+  ]);
+  const posMap = new Map<string, string>(); for (const p of ((posRes as { data: Row[] }).data || []) as Row[]) posMap.set(p.id as string, p.name as string);
+  const brMap  = new Map<string, string>(); for (const b of ((brRes  as { data: Row[] }).data || []) as Row[]) brMap.set(b.id  as string, b.name as string);
+
+  for (const u of (users || []) as Row[]) {
+    if (!u.hired_on) continue;
+    const hiredStr = String(u.hired_on).slice(0, 10);
+    const hiredMs  = Date.UTC(Number(hiredStr.slice(0,4)), Number(hiredStr.slice(5,7))-1, Number(hiredStr.slice(8,10)));
+    const daysSince = Math.round((todayMs - hiredMs) / 86400000);
+    if (daysSince < 0 || daysSince >= 7) continue;
+    const key = `newcomer:${u.id as string}`;
+    const { data: ex } = await supabase.from('staff_feed_posts').select('id').eq('auto_key', key).maybeSingle();
+    if (!ex) {
+      const posName = u.position_id ? posMap.get(u.position_id as string) || '' : '';
+      const brName  = u.branch_id   ? brMap.get(u.branch_id   as string) || '' : '';
+      const parts   = [u.display_name as string, posName, brName].filter(Boolean);
+      await supabase.from('staff_feed_posts').insert({
+        branch_id: FIRST_BRANCH_ID,
+        kind: 'post', text: `👋 Встречаем: ${parts.join(', ')}!`,
+        links: [], files: [], is_important: false, is_pinned: false, auto_key: key,
+        audience_kind: 'all', audience_unit_ids: [], audience_user_ids: [],
+      });
+      const { data: others } = await supabase.from('app_users').select('id').eq('is_active', true).is('fired_at', null).neq('id', u.id as string);
+      await notify((others || []).map((o: Row) => o.id as string), {
+        kind: 'system', title: `Новый сотрудник: ${u.display_name as string}`,
+        body: posName || undefined, link: '#feed',
+      });
+      created++;
+      emitLive({ topic: 'feed.changed' });
+    } else { skipped++; }
+  }
+
+  // ── Holidays
+  const hols = await getHolidays(FIRST_BRANCH_ID);
+  for (const h of hols) {
+    if (!h.enabled) continue;
+    let matches = false;
+    if (h.yearly) {
+      matches = h.date === `${mm}-${dd}`;
+    } else {
+      matches = h.date === todayStr;
+    }
+    if (!matches) continue;
+    const key = `holiday:${todayStr}:${h.code}`;
+    const { data: ex } = await supabase.from('staff_feed_posts').select('id').eq('auto_key', key).maybeSingle();
+    if (!ex) {
+      await supabase.from('staff_feed_posts').insert({
+        branch_id: FIRST_BRANCH_ID,
+        kind: 'post', text: h.text,
+        links: [], files: [], is_important: false, is_pinned: false, auto_key: key,
+        audience_kind: 'all', audience_unit_ids: [], audience_user_ids: [],
+      });
+      created++;
+      emitLive({ topic: 'feed.changed' });
+    } else { skipped++; }
   }
 
   // Cleanup notifications older than 30 days

@@ -8,6 +8,8 @@ import { EventModal, EventDetailModal } from './EventModal';
 interface OnShift    { working: number; finished: number; people: { id: string; name: string; photo_url?: string | null }[] }
 interface Event      { id: string; title: string; starts_at: string | null; ends_at: string | null; place: string; description: string; created_by: string; created_by_name: string }
 interface Birthday   { id: string; name: string; date_in_days: number }
+interface Anniv      { id: string; name: string; date_in_days: number; years: number }
+interface Holiday    { code: string; name: string; date_in_days: number }
 interface BpData     { waiting: number; mine: number }
 interface PopularPost { post_id: string; author_name: string; title: string; score: number }
 
@@ -16,6 +18,8 @@ interface WidgetData {
   online?: { count: number; people: { id: string; name: string; photo_url?: string | null }[] };
   events: Event[];
   birthdays?: Birthday[];
+  anniversaries?: Anniv[];
+  holidays?: Holiday[];
   bp: BpData | null;
   tasks: { doing: number; helping: number; assigned: number; watching: number; stub: boolean };
   popular: PopularPost[];
@@ -121,9 +125,10 @@ export function Widgets({ onScrollToPost, onReload }: { onScrollToPost?: (postId
   const canEvent = usePerm('feed.event_create', 'edit');
   const isMod    = usePerm('feed.moderate', 'edit');
   const myId = useUserId();
-  const [data,   setData]   = useState<WidgetData | null>(null);
-  const [addOpen,    setAddOpen]    = useState(false);
+  const [data,        setData]        = useState<WidgetData | null>(null);
+  const [addOpen,     setAddOpen]     = useState(false);
   const [detailEvent, setDetailEvent] = useState<Event | null>(null);
+  const [eventsExpanded, setEventsExpanded] = useState(false);
 
   const load = useCallback(async () => {
     // Show stale cached data while loading
@@ -192,68 +197,135 @@ export function Widgets({ onScrollToPost, onReload }: { onScrollToPost?: (postId
           </div>
         </WidgetCard>
 
-        {/* Ближайшие события + дни рождения */}
+        {/* Ближайшие события + дни рождения + годовщины + праздники */}
         {(() => {
-          type CombinedItem = { key: string; sortMs: number } & (
-            | { type: 'event'; ev: Event }
-            | { type: 'birthday'; bd: Birthday }
+          type CombinedItem = { key: string; daysFromNow: number; sortMs: number } & (
+            | { type: 'event';       ev:  Event }
+            | { type: 'birthday';    bd:  Birthday }
+            | { type: 'anniversary'; ann: Anniv }
+            | { type: 'holiday';     hol: Holiday }
           );
           const now = Date.now();
           const combined: CombinedItem[] = [
-            ...(data.events || []).map(ev => ({
-              key: `ev-${ev.id}`, type: 'event' as const, ev,
-              sortMs: ev.starts_at ? new Date(ev.starts_at).getTime() : now,
-            })),
+            ...(data.events || []).map(ev => {
+              const ms = ev.starts_at ? new Date(ev.starts_at).getTime() : now;
+              return { key: `ev-${ev.id}`, type: 'event' as const, ev, sortMs: ms, daysFromNow: Math.round((ms - now) / 86400000) };
+            }),
             ...(data.birthdays || []).map(bd => ({
-              key: `bd-${bd.id}`, type: 'birthday' as const, bd,
+              key: `bd-${bd.id}`, type: 'birthday' as const, bd, daysFromNow: bd.date_in_days,
               sortMs: now + bd.date_in_days * 86400000,
             })),
-          ].sort((a, b) => a.sortMs - b.sortMs).slice(0, 5);
+            ...(data.anniversaries || []).map(ann => ({
+              key: `ann-${ann.id}`, type: 'anniversary' as const, ann, daysFromNow: ann.date_in_days,
+              sortMs: now + ann.date_in_days * 86400000,
+            })),
+            ...(data.holidays || []).map(hol => ({
+              key: `hol-${hol.code}`, type: 'holiday' as const, hol, daysFromNow: hol.date_in_days,
+              sortMs: now + hol.date_in_days * 86400000,
+            })),
+          ].sort((a, b) => a.sortMs - b.sortMs);
+
+          const visible = eventsExpanded ? combined : combined.slice(0, 7);
+          const hiddenCount = combined.length - 7;
+
+          function getGroup(daysFromNow: number): string {
+            if (daysFromNow <= 0) return 'Сегодня';
+            if (daysFromNow <= 7) return 'На этой неделе';
+            const d = new Date(now + daysFromNow * 86400000);
+            const months = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
+            return `${months[d.getMonth()]} ${d.getFullYear()}`;
+          }
+
+          function openProfile(id: string) {
+            window.top?.postMessage({ type: 'open-profile', id }, location.origin);
+          }
+
+          let lastGroup = '';
+          const rows: React.ReactNode[] = [];
+          for (const item of visible) {
+            const g = getGroup(item.daysFromNow);
+            if (g !== lastGroup) {
+              rows.push(<div key={`g-${g}`} style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.05em', marginTop: rows.length ? 8 : 0, marginBottom: 2 }}>{g}</div>);
+              lastGroup = g;
+            }
+            if (item.type === 'event') {
+              const ev = item.ev;
+              const starts = ev.starts_at ? new Date(ev.starts_at) : null;
+              rows.push(
+                <button key={item.key} onClick={() => setDetailEvent(ev)}
+                  style={{ display: 'flex', gap: 8, alignItems: 'flex-start', background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', padding: '2px 0', width: '100%' }}>
+                  <div style={{ width: 32, flexShrink: 0, background: 'var(--accent-soft)', borderRadius: 'var(--r-sm)', textAlign: 'center', padding: '3px 2px' }}>
+                    {starts ? <>
+                      <div style={{ fontSize: 8, fontWeight: 700, color: 'var(--accent)', textTransform: 'uppercase' }}>{['вс','пн','вт','ср','чт','пт','сб'][starts.getDay()]}</div>
+                      <div style={{ fontSize: 15, fontWeight: 800, color: 'var(--text)', lineHeight: 1 }}>{starts.getDate()}</div>
+                    </> : <div style={{ fontSize: 15, lineHeight: 1.4 }}>📅</div>}
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ev.title}</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-2)' }}>{fmtEventTime(ev.starts_at, ev.ends_at)}{ev.place ? ` · ${ev.place}` : ''}</div>
+                  </div>
+                </button>
+              );
+            } else if (item.type === 'birthday') {
+              const bd = item.bd;
+              rows.push(
+                <button key={item.key} onClick={() => openProfile(bd.id)}
+                  style={{ display: 'flex', gap: 8, alignItems: 'center', background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', padding: '2px 0', width: '100%' }}>
+                  <div style={{ width: 32, flexShrink: 0, background: 'var(--primary-soft)', borderRadius: 'var(--r-sm)', textAlign: 'center', padding: '5px 2px', fontSize: 15 }}>🎂</div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{bd.name}</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-2)' }}>День рождения</div>
+                  </div>
+                </button>
+              );
+            } else if (item.type === 'anniversary') {
+              const ann = item.ann;
+              const yLabel = ann.years === 1 ? '1 год' : ann.years < 5 ? `${ann.years} года` : `${ann.years} лет`;
+              rows.push(
+                <button key={item.key} onClick={() => openProfile(ann.id)}
+                  style={{ display: 'flex', gap: 8, alignItems: 'center', background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', padding: '2px 0', width: '100%' }}>
+                  <div style={{ width: 32, flexShrink: 0, background: 'var(--success-soft)', borderRadius: 'var(--r-sm)', textAlign: 'center', padding: '5px 2px', fontSize: 15 }}>🎉</div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ann.name}</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-2)' }}>{yLabel} в студии</div>
+                  </div>
+                </button>
+              );
+            } else {
+              const hol = item.hol;
+              rows.push(
+                <div key={item.key} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '2px 0' }}>
+                  <div style={{ width: 32, flexShrink: 0, background: 'var(--warning-soft, var(--accent-soft))', borderRadius: 'var(--r-sm)', textAlign: 'center', padding: '5px 2px', fontSize: 15 }}>🇰🇿</div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{hol.name}</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-2)' }}>Праздник</div>
+                  </div>
+                </div>
+              );
+            }
+          }
 
           return (
             <WidgetCard title="Ближайшие события" color="var(--accent)" action={canEvent ? plusBtn : undefined}>
               {combined.length === 0 ? (
-                <div style={{ fontSize: 13, color: 'var(--text-2)' }}>Событий нет</div>
+                <div style={{ fontSize: 13, color: 'var(--text-2)' }}>На 3 месяца событий нет</div>
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {combined.map(item => {
-                    if (item.type === 'event') {
-                      const ev = item.ev;
-                      const starts = ev.starts_at ? new Date(ev.starts_at) : null;
-                      return (
-                        <button key={item.key} onClick={() => setDetailEvent(ev)}
-                          style={{ display: 'flex', gap: 10, alignItems: 'flex-start', background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', padding: 0, width: '100%' }}>
-                          {starts && (
-                            <div style={{ width: 36, flexShrink: 0, background: 'var(--accent-soft)', borderRadius: 'var(--r-sm)', textAlign: 'center', padding: '4px 2px' }}>
-                              <div style={{ fontSize: 9, fontWeight: 700, color: 'var(--accent)', textTransform: 'uppercase' }}>
-                                {['вс','пн','вт','ср','чт','пт','сб'][starts.getDay()]}
-                              </div>
-                              <div style={{ fontSize: 16, fontWeight: 800, color: 'var(--text)', lineHeight: 1 }}>{starts.getDate()}</div>
-                            </div>
-                          )}
-                          <div>
-                            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{ev.title}</div>
-                            <div style={{ fontSize: 12, color: 'var(--text-2)' }}>{fmtEventTime(ev.starts_at, ev.ends_at)}</div>
-                            {ev.place && <div style={{ fontSize: 11, color: 'var(--text-3)' }}>{ev.place}</div>}
-                          </div>
-                        </button>
-                      );
-                    } else {
-                      const bd = item.bd;
-                      const label = bd.date_in_days === 0 ? 'сегодня' : bd.date_in_days === 1 ? 'завтра' : `через ${bd.date_in_days} дн.`;
-                      return (
-                        <div key={item.key} style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-                          <div style={{ width: 36, flexShrink: 0, background: 'var(--primary-soft)', borderRadius: 'var(--r-sm)', textAlign: 'center', padding: '4px 2px' }}>
-                            <div style={{ fontSize: 16, lineHeight: 1.4 }}>🎂</div>
-                          </div>
-                          <div>
-                            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{bd.name}</div>
-                            <div style={{ fontSize: 12, color: 'var(--text-2)' }}>{label}</div>
-                          </div>
-                        </div>
-                      );
-                    }
-                  })}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  {rows}
+                  {!eventsExpanded && hiddenCount > 0 && (
+                    <Tip id="feed.widget.show_all">
+                      <button onClick={() => setEventsExpanded(true)}
+                        style={{ marginTop: 6, fontSize: 12, color: 'var(--accent)', background: 'none', border: 'none', cursor: 'pointer', padding: '2px 0', fontFamily: 'inherit', textAlign: 'left' }}>
+                        Показать все ({combined.length})
+                      </button>
+                    </Tip>
+                  )}
+                  {eventsExpanded && (
+                    <button onClick={() => setEventsExpanded(false)}
+                      style={{ marginTop: 6, fontSize: 12, color: 'var(--text-3)', background: 'none', border: 'none', cursor: 'pointer', padding: '2px 0', fontFamily: 'inherit', textAlign: 'left' }}>
+                      Скрыть
+                    </button>
+                  )}
                 </div>
               )}
             </WidgetCard>
