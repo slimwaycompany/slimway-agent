@@ -63,28 +63,12 @@ import { monitorMiddleware, startMonitor, addMonitorError } from './core/monitor
 import { closeAllLiveSse } from './http/kviz';
 import { closeAllTvSse } from './http/tv';
 import { mountTeamChatRoutes } from './http/teamChat';
+import { patchExpressAsync } from './lib/expressAsync';
 
 const PROCESS_STARTED_AT = new Date().toISOString();
 
 // Patch Express Layer to auto-catch async handler rejections (before ANY route/app is created)
-{
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const Layer = require('express/lib/router/layer');
-  const origHandle: (req: express.Request, res: express.Response, next: express.NextFunction) => void =
-    Layer.prototype.handle_request;
-  Layer.prototype.handle_request = function (
-    req: express.Request, res: express.Response, next: express.NextFunction,
-  ) {
-    try {
-      const ret: unknown = origHandle.call(this, req, res, next);
-      if (ret && typeof (ret as Promise<unknown>).catch === 'function') {
-        (ret as Promise<unknown>).catch(next);
-      }
-    } catch (err) {
-      next(err);
-    }
-  };
-}
+patchExpressAsync();
 
 const app = express();
 
@@ -1266,6 +1250,7 @@ initServerBoots().catch((e: Error) => console.error('[serverBoots] init:', e.mes
 process.on('unhandledRejection', (reason: unknown) => {
   // just log — do not exit; a single bad async call should not kill the server
   console.error('[unhandledRejection]', reason);
+  addMonitorError('(unhandledRejection)', '', null, String(reason).substring(0, 1000));
 });
 process.on('uncaughtException', (err: Error) => {
   console.error('[uncaughtException]', err);

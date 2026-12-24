@@ -3364,6 +3364,8 @@
     var sumBody = $('sum-body');
     if (!sumBody) return;
 
+    var _sumAbort = null; // AbortController for in-flight request
+
     var BLOCK_LABEL = {
       my_bookings: 'Расписание', my_tasks: 'Мои задачи', my_sales_shift: 'Мои продажи',
       branch_plan: 'Продажи филиала', new_leads: 'Новые заявки', birthdays: 'Дни рождения',
@@ -3399,9 +3401,12 @@
         var w = d.weather;
         var wEl = document.createElement('div');
         wEl.className = 'sum-weather';
-        wEl.innerHTML = '<div class="sum-w-icon">' + (w.icon || '🌤️') + '</div>'
-          + '<div><div class="sum-w-temp">' + w.temp + '°C</div>'
-          + '<div class="sum-w-desc">' + (w.description || '') + '</div></div>';
+        var wIcon = document.createElement('div'); wIcon.className = 'sum-w-icon'; wIcon.textContent = w.icon || '🌤️';
+        var wInfo = document.createElement('div');
+        var wTemp = document.createElement('div'); wTemp.className = 'sum-w-temp'; wTemp.textContent = w.temp + '°C';
+        var wDesc = document.createElement('div'); wDesc.className = 'sum-w-desc'; wDesc.textContent = w.description || '';
+        wInfo.appendChild(wTemp); wInfo.appendChild(wDesc);
+        wEl.appendChild(wIcon); wEl.appendChild(wInfo);
         header.appendChild(wEl);
       }
       sumBody.appendChild(header);
@@ -3410,6 +3415,8 @@
         var grid = document.createElement('div');
         grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px';
         Object.keys(d.blocks).forEach(function(code) {
+          if (code === '_no_schedule') return; // rendered separately below
+          if (!BLOCK_LABEL[code]) return; // skip unknown codes
           var bdata = d.blocks[code];
           var card = document.createElement('div');
           card.style.cssText = 'background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px 14px;cursor:pointer;transition:background .12s';
@@ -3417,7 +3424,7 @@
           card.onmouseleave = function(){ card.style.background='var(--surface)'; };
           var lbl = document.createElement('div');
           lbl.style.cssText = 'font-size:11px;font-weight:700;color:var(--text-3);text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px';
-          lbl.textContent = BLOCK_LABEL[code] || code;
+          lbl.textContent = BLOCK_LABEL[code];
           card.appendChild(lbl);
           var content = document.createElement('div');
           content.style.cssText = 'font-size:13px;color:var(--text)';
@@ -3433,7 +3440,10 @@
             content.innerHTML = '<b style="font-size:20px">' + (bdata.count||0) + '</b> в очереди';
           } else if (code === 'birthdays') {
             var names = (bdata.items||[]).map(function(x){return x.name;}).join(', ');
-            content.innerHTML = names ? '<span style="font-size:13px">' + names + '</span>' : '<span style="color:var(--text-3)">Нет сегодня</span>';
+            var bdEl = document.createElement('span');
+            if (names) { bdEl.style.cssText = 'font-size:13px'; bdEl.textContent = names; }
+            else { bdEl.style.color = 'var(--text-3)'; bdEl.textContent = 'Нет сегодня'; }
+            content.appendChild(bdEl);
           } else if (code === 'plans_ending') {
             content.innerHTML = '<b style="font-size:20px">' + (bdata.count||0) + '</b> истекают скоро';
           } else if (code === 'cash_not_closed') {
@@ -3453,12 +3463,14 @@
               : '<span style="color:var(--text-3)">Нет расхождений</span>';
           } else if (code === 'next_shift') {
             if (bdata && bdata.date) {
-              content.innerHTML = '<b>' + bdata.date + '</b><br><span style="color:var(--text-2);font-size:12px">' + (bdata.time_from||'') + (bdata.time_to ? ' – '+bdata.time_to : '') + '</span>';
+              var nsDate = document.createElement('b'); nsDate.textContent = String(bdata.date);
+              var nsTime = document.createElement('span');
+              nsTime.style.cssText = 'color:var(--text-2);font-size:12px;display:block';
+              nsTime.textContent = (bdata.time_from||'') + (bdata.time_to ? ' – ' + bdata.time_to : '');
+              content.appendChild(nsDate); content.appendChild(document.createElement('br')); content.appendChild(nsTime);
             } else {
               content.textContent = 'Не задано'; content.style.color = 'var(--text-3)';
             }
-          } else {
-            content.textContent = JSON.stringify(bdata);
           }
           card.appendChild(content);
           var sec = BLOCK_SECTION[code];
@@ -3470,6 +3482,23 @@
           grid.appendChild(card);
         });
         sumBody.appendChild(grid);
+        // _no_schedule: show as footer line, not a card
+        if (d.blocks._no_schedule && d.blocks._no_schedule.length) {
+          var nsLine = document.createElement('div');
+          nsLine.style.cssText = 'font-size:12px;color:var(--text-3);margin-top:4px';
+          var canSettings = window.SW_PERMS && window.SW_PERMS['settings.branches'];
+          if (canSettings) {
+            var nsLink = document.createElement('a');
+            nsLink.href = '#';
+            nsLink.style.cssText = 'color:var(--primary);text-decoration:none';
+            nsLink.textContent = 'Не задан график филиала';
+            nsLink.onclick = function(e) { e.preventDefault(); closeSummary(); showTab('settings'); };
+            nsLine.appendChild(nsLink);
+          } else {
+            nsLine.textContent = 'Не задан график филиала';
+          }
+          sumBody.appendChild(nsLine);
+        }
       }
     }
 
@@ -3480,25 +3509,56 @@
       window.closeRailPanel && window.closeRailPanel();
     }
 
+    function showSumError(is401) {
+      if (!sumBody) return;
+      sumBody.innerHTML = '';
+      var errEl = document.createElement('div');
+      errEl.style.cssText = 'padding:32px;text-align:center;color:var(--text-2);font-size:14px;display:flex;flex-direction:column;align-items:center;gap:12px';
+      var msg = document.createElement('div');
+      msg.textContent = is401 ? 'Сессия закончилась, войдите заново' : 'Не загрузилось';
+      errEl.appendChild(msg);
+      if (is401) {
+        var loginBtn = document.createElement('button');
+        loginBtn.style.cssText = 'padding:10px 20px;background:var(--primary);color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;min-height:44px;font-family:inherit';
+        loginBtn.textContent = 'Войти';
+        loginBtn.onclick = function() { window.location.href = '/login'; };
+        errEl.appendChild(loginBtn);
+      } else {
+        var retry = document.createElement('button');
+        retry.style.cssText = 'padding:10px 20px;background:none;border:1px solid var(--border);border-radius:8px;font-size:14px;cursor:pointer;min-height:44px;font-family:inherit;color:var(--text-2)';
+        retry.textContent = 'Повторить';
+        if (window.ui && window.ui.tip) window.ui.tip(retry, 'Загрузить сводку ещё раз');
+        retry.onclick = loadSummary;
+        errEl.appendChild(retry);
+      }
+      sumBody.appendChild(errEl);
+    }
+
     function loadSummary() {
       if (!sumBody) return;
+      // Cancel previous in-flight request
+      if (_sumAbort) { try { _sumAbort.abort(); } catch(e) {} }
+      var ctrl = new AbortController();
+      _sumAbort = ctrl;
+      var timer = setTimeout(function() { try { ctrl.abort(); } catch(e) {} }, 15000);
       sumBody.innerHTML = '<div style="padding:32px;text-align:center;color:var(--text-2);font-size:14px">Загрузка…</div>';
-      fetch('/kviz/api/summary', { credentials: 'include' })
-        .then(function(r) { return r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)); })
-        .then(function(d) { renderSummary(d); })
-        .catch(function() {
-          if (!sumBody) return;
-          sumBody.innerHTML = '';
-          var errEl = document.createElement('div');
-          errEl.style.cssText = 'padding:32px;text-align:center;color:var(--text-2);font-size:14px;display:flex;flex-direction:column;align-items:center;gap:12px';
-          errEl.innerHTML = '<div>Не загрузилось</div>';
-          var retry = document.createElement('button');
-          retry.className = 'btn-secondary btn-sm';
-          retry.textContent = 'Повторить';
-          if (window.ui && window.ui.tip) window.ui.tip(retry, 'Загрузить сводку ещё раз');
-          retry.onclick = loadSummary;
-          errEl.appendChild(retry);
-          sumBody.appendChild(errEl);
+      fetch('/kviz/api/summary', { credentials: 'include', signal: ctrl.signal })
+        .then(function(r) {
+          if (r.status === 401) return Promise.reject({ is401: true });
+          if (!r.ok) return Promise.reject(new Error('HTTP ' + r.status));
+          return r.json();
+        })
+        .then(function(d) {
+          clearTimeout(timer);
+          if (_sumAbort !== ctrl) return; // superseded by newer request
+          _sumAbort = null;
+          renderSummary(d);
+        })
+        .catch(function(e) {
+          clearTimeout(timer);
+          if (_sumAbort !== ctrl) return; // superseded by a newer loadSummary call
+          _sumAbort = null;
+          showSumError(!!(e && e.is401));
         });
     }
 

@@ -46,6 +46,11 @@
 ## Сделано
 <!-- новые записи сверху -->
 
+### 24.12.2026 · task 219.1 · Сводка грузится, ошибки сервера видны
+**`src/http/kviz.ts`**: плохой `.catch` на supabase upsert заменён async IIFE с try/catch+лог; per-block 8-sec timeout через `_blockRun = Promise.race(work, timeout8s)`; `ctrlPromise` тоже 8 с; не класть в `_summaryCache` если хоть один блок вернул `{error:true}`. `/kviz/api` error handler — `next(err)` в центральный обработчик вместо self-handle.
+
+**`public/shell-app.js`**: `loadSummary` — AbortController 15 с, отмена предыдущего при повторном вызове; 401 → «Сессия закончилась» + кнопка входа; retry-кнопка без `btn-secondary btn-sm` (inline-стиль, `min-height:44px`). `renderSummary` — `_no_schedule` и неизвестные коды блоков не рисуются карточкой; `_no_schedule` — строка внизу «Не задан график филиала» (для admin — ссылка в Настройки); `textContent` для имён (birthdays) и погоды.
+
 ### 24.12.2026 · task 202 · Сводка: загрузка/ошибка, погода не блокирует, getBranchControl один раз
 **`public/shell-app.js`**: `loadSummary()` показывает спиннер во время загрузки; при ошибке показывает «Не загрузилось» и кнопку «Повторить»; каждый блок с `bdata.error` показывает «Не загрузилось» отдельно. **`src/http/kviz.ts`**: погода через `Promise.race([fetchWeather(), timeout(1000)])` — если не успела, сводка отдаётся без неё и `fetchWeather()` продолжает в фоне для обновления кэша. `getBranchControl` вызывается один раз (shared `ctrlPromise`) для всех трёх блоков (`cash_not_closed`, `shift_not_accepted`, `cash_diff`). `getSoundsPolicy` переведён на `app_org_unit_members` (убран ошибочный join `app_org_memberships`).
 

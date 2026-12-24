@@ -735,13 +735,18 @@ function buildRouter(): Router {
 
     const wantedBlocks: string[] = [...storedBlocks, ...newPrivBlocks].filter(b => KNOWN_BLOCKS.includes(b));
     if (newPrivBlocks.length) {
-      // Persist newly added blocks + seen_blocks update (best-effort, no await)
+      // Persist newly added blocks + seen_blocks update (best-effort, fire-and-forget)
       const newSeen = [...seenBlocks, ...newPrivBlocks];
-      (supabase.from('app_user_prefs').upsert({
-        user_id: session.id,
-        summary: { ...prefs, blocks: wantedBlocks, seen_blocks: newSeen },
-        updated_at: new Date().toISOString(),
-      }, { onConflict: 'user_id' }) as unknown as Promise<unknown>).catch(() => {});
+      void (async () => {
+        try {
+          const { error: prefErr } = await supabase.from('app_user_prefs').upsert({
+            user_id: session.id,
+            summary: { ...prefs, blocks: wantedBlocks, seen_blocks: newSeen },
+            updated_at: new Date().toISOString(),
+          }, { onConflict: 'user_id' });
+          if (prefErr) console.error('[summary] prefs upsert:', prefErr.code, prefErr.message);
+        } catch (e) { console.error('[summary] prefs upsert:', e); }
+      })();
     }
 
     const blocks: Record<string, unknown> = {};
@@ -750,9 +755,18 @@ function buildRouter(): Router {
     const needsCtrl = wantedBlocks.some(c => ['cash_not_closed','shift_not_accepted','cash_diff'].includes(c));
     const allowedBranchesOnce = getAllowedBranches(session);
     const bidsOnce = allowedBranchesOnce === 'all' ? [branchId] : (allowedBranchesOnce as string[]);
-    const ctrlPromise = needsCtrl ? getBranchControl(bidsOnce, tz).catch(() => null) : Promise.resolve(null);
+    const ctrlPromise = needsCtrl
+      ? Promise.race([
+          getBranchControl(bidsOnce, tz),
+          new Promise<null>((_, reject) => setTimeout(() => reject(new Error('ctrl timeout')), 8000)),
+        ]).catch(() => null)
+      : Promise.resolve(null);
 
-    await Promise.all(wantedBlocks.map(async (code) => {
+    const _blockRun = (code: string, work: Promise<void>): Promise<void> =>
+      Promise.race([work, new Promise<void>((_, reject) => setTimeout(() => reject(new Error('timeout')), 8000))])
+        .catch(e => { console.error('[summary] block', code, e); blocks[code] = { error: true }; });
+
+    await Promise.all(wantedBlocks.map((code) => _blockRun(code, (async () => {
       try {
         if (code === 'my_bookings' && can(session, 'schedule.main')) {
           const { data } = await supabase.from('crm_bookings')
@@ -873,7 +887,7 @@ function buildRouter(): Router {
         console.error('[summary] block error', code, e);
         blocks[code] = { error: true };
       }
-    }));
+    })())));
 
     const greeting_name = session.display_name.split(' ')[0];
     const weather = await Promise.race([
@@ -889,7 +903,8 @@ function buildRouter(): Router {
       blocks,
       server_time: new Date().toISOString(),
     };
-    _summaryCache.set(cacheKey, { ts: now, data });
+    const hasBlockError = Object.values(blocks).some(b => b && typeof b === 'object' && (b as Record<string,unknown>).error);
+    if (!hasBlockError) _summaryCache.set(cacheKey, { ts: now, data });
     res.json(data);
   });
 
@@ -1179,10 +1194,9 @@ function buildRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
-  // Error handler for /kviz/api (prevents uncaught errors from propagating)
-  router.use('/kviz/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    console.error('[kviz] API error:', err);
-    if (!res.headersSent) res.status(500).json({ error: 'Internal server error' });
+  // Error handler for /kviz/api — forward to central handler in index.ts (logs + Russian message)
+  router.use('/kviz/api', (err: unknown, _req: Request, _res: Response, next: NextFunction) => {
+    next(err);
   });
 
   // Public share page data (no auth, rate-limited)
