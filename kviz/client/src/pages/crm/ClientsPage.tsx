@@ -2630,22 +2630,19 @@ export default function ClientsPage() {
           <option value="14">14+ дн.</option>
           <option value="30">30+ дн.</option>
         </select>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-          <select style={tfSel} value={filterLabel} onChange={e => setFilterLabel(e.target.value)}>
-            <option value="">Все метки</option>
-            {allAutoLabels.length > 0 && (
-              <optgroup label="Автометки">
-                {allAutoLabels.map(a => <option key={a.code} value={a.code}>{a.emoji ? `${a.emoji} ` : ''}{a.name}</option>)}
-              </optgroup>
-            )}
-            {allClientTags.length > 0 && (
-              <optgroup label="Личные метки">
-                {allClientTags.map(t => <option key={t.id} value={`tag:${t.id}`}>{t.emoji ? `${t.emoji} ` : ''}{t.name}</option>)}
-              </optgroup>
-            )}
-          </select>
-          {labelsAt && <span style={{ fontSize: 10, color: 'var(--on-app,var(--text-3))', textAlign: 'center' }} title="Время последнего пересчёта автометок">Метки на {new Date(new Date(labelsAt).getTime() + 5*3600_000).toISOString().slice(11,16)}</span>}
-        </div>
+        <select style={tfSel} value={filterLabel} onChange={e => setFilterLabel(e.target.value)}>
+          <option value="">Все метки</option>
+          {allAutoLabels.length > 0 && (
+            <optgroup label="Автометки">
+              {allAutoLabels.map(a => <option key={a.code} value={a.code}>{a.emoji ? `${a.emoji} ` : ''}{a.name}</option>)}
+            </optgroup>
+          )}
+          {allClientTags.length > 0 && (
+            <optgroup label="Личные метки">
+              {allClientTags.map(t => <option key={t.id} value={`tag:${t.id}`}>{t.emoji ? `${t.emoji} ` : ''}{t.name}</option>)}
+            </optgroup>
+          )}
+        </select>
         <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 13, whiteSpace: 'nowrap', cursor: 'pointer', color: 'var(--on-app,var(--text))' }}>
           <input type="checkbox" checked={filterFrozen} onChange={e => setFilterFrozen(e.target.checked)} />
           ❄️ Заморожен

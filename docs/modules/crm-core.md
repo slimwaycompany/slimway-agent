@@ -62,6 +62,9 @@
 
 ## Сделано
 
+### 25.12.2026 · task 217.0 · убрана подпись «Метки на ЧЧ:ММ» в Клиентах
+`kviz/client/src/pages/crm/ClientsPage.tsx`: удалён `<div flexDirection=column>` вокруг фильтра «Все метки» и подпись со временем пересчёта. Фильтр теперь в одну линию с остальными.
+
 ### 24.12.2026 · task 219 · быстрый список клиентов и фильтры
 - **`src/http/crm.ts`:** `checkSql219()` — ленивая проверка таблицы `crm_client_label_cache`. GET `/clients`: если SQL-219 выполнен, вызывает `supabase.rpc('crm_clients_list', {...})` с полным набором фильтров и сортировок; маппит результат в прежний формат (`sessions_summary`, `auto_labels` из `label_codes` + кэш дефов). Fallback — старый двухпутевый код. Экспорт `/clients/export` тоже использует RPC страницами по 200. Поиск по телефону: порог 4 цифры вместо 7. `filterFrozen` добавлен в DB-sort путь. После чекаута — `refreshLabelCacheForClient`.
 - **`src/core/clientAutoLabels.ts`:** удалён `BRANCH_ID` (брони считаются по всем филиалам); `loadDefs` кэшируется в памяти, `invalidateDefsCache()` вызывается при сохранении настроек меток. `batchAutoLabelsToday` принимает `branchId?` третьим аргументом для `crm_settings`. Новые экспорты: `invalidateDefsCache`, `loadAutoLabelDefs`, `maybeRefreshLabelCache`, `refreshLabelCacheForClient`, `refreshLabelCacheFull` — полный пересчёт кэша под `acquireLock('label_cache_full')`, `emitLive` не чаще раза в 30 сек.

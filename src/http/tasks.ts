@@ -277,7 +277,21 @@ export function mountTasksRoutes(app: Application): void {
       .eq('is_archived', false)
       .neq('is_template', true);
 
-    if (boardId) cardQ = (cardQ as any).eq('board_id', boardId);
+    // staff_cards has no board_id column; filter by column_id of this board's columns
+    const colIds = (colsRes.data ?? []).map((c: Record<string, unknown>) => c.id as string);
+    if (boardId) {
+      if (colIds.length) cardQ = cardQ.in('column_id', colIds);
+      else {
+        // board exists but has no columns → no cards to show
+        return res.json({
+          board: board ? { id: board.id, name: board.name, background: board.background, member_ids: board.member_ids, is_default: board.is_default } : null,
+          columns: [],
+          labels: (labelsRes.data ?? []).map((l: Record<string, unknown>) => ({ ...l, title: l.name })),
+          cards: {},
+          counts: { assigned: 0, created: 0, watching: 0, all: 0, overdue: 0 },
+        });
+      }
+    }
 
     if (mode === 'assigned') {
       cardQ = cardQ.contains('assignee_ids', [session.id]);
@@ -316,7 +330,7 @@ export function mountTasksRoutes(app: Application): void {
         : Promise.resolve({ data: [] }),
       (() => {
         const clientIds = [...new Set(cards.map(c => c.client_id as string | null).filter(Boolean) as string[])];
-        return clientIds.length ? supabase.from('crm_clients').select('id,name').in('id', clientIds) : Promise.resolve({ data: [] });
+        return clientIds.length ? supabase.from('crm_clients').select('id,full_name').in('id', clientIds) : Promise.resolve({ data: [] });
       })(),
       (() => {
         const leadIds = [...new Set(cards.map(c => c.lead_id as string | null).filter(Boolean) as string[])];
@@ -356,7 +370,7 @@ export function mountTasksRoutes(app: Application): void {
     }
 
     const clientNames: Record<string, string> = {};
-    for (const c of (clientsRes.data ?? []) as Record<string, unknown>[]) clientNames[c.id as string] = c.name as string;
+    for (const c of (clientsRes.data ?? []) as Record<string, unknown>[]) clientNames[c.id as string] = c.full_name as string;
     const leadNames: Record<string, string> = {};
     for (const l of (leadsRes.data ?? []) as Record<string, unknown>[]) leadNames[l.id as string] = l.name as string;
 

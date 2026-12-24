@@ -157,7 +157,7 @@ export async function runTasksDue(): Promise<{ reminded: number; overdue: number
   let repeatOffset = 0;
   while (true) {
     const { data: repeatCards } = await supabase.from('staff_cards')
-      .select('id,board_id,column_id,title,description,assignee_ids,watcher_ids,label_ids,priority,repeat_rule,created_by,branch_id,due_at,created_at')
+      .select('id,column_id,title,description,assignee_ids,watcher_ids,label_ids,priority,repeat_rule,created_by,branch_id,due_at,created_at')
       .eq('is_archived', false)
       .neq('is_template', true)
       .not('repeat_rule', 'is', null)
@@ -174,12 +174,12 @@ export async function runTasksDue(): Promise<{ reminded: number; overdue: number
 
       const branchId = (c.branch_id as string | null) ?? null;
 
-      // Find first column of card's board
+      // Find first column of card's board (via column_id → board_id; staff_cards has no board_id)
       let colQ = supabase.from('staff_board_columns').select('id').eq('is_archived', false).order('sort').limit(1);
-      if (c.board_id) colQ = (colQ as any).eq('board_id', c.board_id);
-      else if (c.column_id) {
-        const { data: col } = await supabase.from('staff_board_columns')
+      if (c.column_id) {
+        const { data: col, error: colErr } = await supabase.from('staff_board_columns')
           .select('board_id').eq('id', c.column_id as string).maybeSingle();
+        if (colErr) console.error('[tasksDue] board lookup error', colErr.message);
         if ((col as Record<string, unknown> | null)?.board_id) colQ = (colQ as any).eq('board_id', (col as Record<string, unknown>).board_id);
       }
       const { data: firstColData } = await colQ.maybeSingle();
