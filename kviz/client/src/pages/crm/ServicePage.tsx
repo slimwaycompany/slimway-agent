@@ -555,11 +555,11 @@ export default function ServicePage() {
   const burning = devices.filter(d => d.labels.some(l => labelIsBurning(l)));
   const blocked = devices.filter(d => d.blocked_at);
 
-  if (loading) return <PageFrame><div style={{ padding: 32, textAlign: 'center', color: 'var(--text-2)' }}>Загрузка…</div></PageFrame>;
+  if (loading) return <PageFrame tone="open"><div style={{ padding: 32, textAlign: 'center', color: 'var(--text-2)' }}>Загрузка…</div></PageFrame>;
 
   if (sql189 === false) {
     return (
-      <PageFrame>
+      <PageFrame tone="open">
         <div style={{ padding: 32, textAlign: 'center' }}>
           <div style={{ fontSize: 15, color: 'var(--text-2)', marginBottom: 8 }}>Выполните SQL-189 для активации паспорта аппаратов</div>
           <div style={{ fontSize: 13, color: 'var(--text-2)' }}>SQL-188 должен быть выполнен ранее</div>
@@ -569,20 +569,18 @@ export default function ServicePage() {
   }
 
   return (
-    <PageFrame>
+    <PageFrame tone="open">
       {doneLabelId && <DoneModal labelId={doneLabelId} onDone={() => { setDoneLabelId(null); load(); }} onClose={() => setDoneLabelId(null)} />}
       {unblockLabelId && <UnblockModal labelId={unblockLabelId} onDone={() => { setUnblockLabelId(null); load(); }} onClose={() => setUnblockLabelId(null)} />}
       {passportDeviceId && <PassportModal deviceId={passportDeviceId} canEdit={canEdit || canLabels} onClose={() => setPassportDeviceId(null)} />}
 
-      {/* Header with section switcher */}
-      <div style={{ padding: '12px 16px 0', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        <h2 style={{ fontWeight: 700, fontSize: 20, margin: 0, flex: 1, minWidth: 0 }}>Сервис</h2>
-        <div style={{ display: 'flex', gap: 4, background: 'var(--surface-2)', borderRadius: 10, padding: 3 }}>
+      {/* Header with section pills */}
+      <div style={{ padding: '14px 16px 0', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <h1 style={{ fontWeight: 800, fontSize: 25, margin: 0, color: 'var(--on-app,var(--text))' }}>Сервис</h1>
+        <div style={{ display: 'inline-flex', background: 'var(--bar)', borderRadius: 11, padding: 3, gap: 2 }}>
           {([['burning', `Горит (${burning.length})`], ['devices', `Аппараты (${devices.length})`]] as [Section, string][]).map(([s, label]) => (
             <button key={s} onClick={() => setSection(s)}
-              style={{ padding: '5px 14px', borderRadius: 8, border: 'none', cursor: 'pointer', fontSize: 13, fontFamily: 'inherit', fontWeight: section === s ? 600 : 400,
-                background: section === s ? 'var(--surface)' : 'transparent', color: section === s ? 'var(--text)' : 'var(--text-2)',
-                boxShadow: section === s ? 'var(--shadow-sm)' : 'none', transition: 'all .15s' }}>
+              style={{ background: section === s ? '#fff' : 'transparent', color: section === s ? 'var(--text)' : 'rgba(255,255,255,.75)', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontWeight: section === s ? 700 : 600, fontSize: 13, height: 32, padding: '0 14px', borderRadius: 9, whiteSpace: 'nowrap' as const }}>
               {label}
             </button>
           ))}

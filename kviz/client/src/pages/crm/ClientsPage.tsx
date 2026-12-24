@@ -13,6 +13,9 @@ import PlanWindow from './PlanWindow';
 import { useLive } from '../../lib/live';
 import { BirthdayBalloons } from '../../components/BirthdayBalloons';
 import { Tip } from '../../components/Tip';
+import { PageToolbar } from '../../components/ui/PageToolbar';
+import { Card } from '../../components/ui/Card';
+import { PageFrame } from '../../components/ui/PageFrame';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -249,12 +252,12 @@ function Sparkline({ pts }: { pts: { x: number; y: number }[] }) {
 
 
 const PLAN_STATUS: Record<string, { text: string; color: string; bg: string }> = {
-  not_activated: { text: 'Не активирован', color: '#92400e', bg: '#fef3c7' },
-  active:        { text: 'Активен',         color: '#064e3b', bg: '#d1fae5' },
-  frozen:        { text: 'Заморожен',        color: '#fff',    bg: '#6366f1' },
-  expired:       { text: 'Истёк',            color: '#fff',    bg: '#ef4444' },
-  refunded:      { text: 'Возвращён',        color: '#6b7280', bg: '#f3f4f6' },
-  cancelled:     { text: 'Отменён',          color: '#6b7280', bg: '#f3f4f6' },
+  not_activated: { text: 'Не активирован', color: 'var(--warning)',        bg: 'var(--warning-soft)' },
+  active:        { text: 'Активен',         color: 'var(--status-ok-text)', bg: 'var(--success-soft)' },
+  frozen:        { text: 'Заморожен',        color: '#fff',                  bg: 'var(--accent)' },
+  expired:       { text: 'Истёк',            color: '#fff',                  bg: 'var(--danger)' },
+  refunded:      { text: 'Возвращён',        color: 'var(--text-3)',         bg: 'var(--surface-2)' },
+  cancelled:     { text: 'Отменён',          color: 'var(--text-3)',         bg: 'var(--surface-2)' },
 };
 
 // ── ClientForm ─────────────────────────────────────────────────────────────────
@@ -1166,7 +1169,7 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
               {/* Anketa sign status */}
               <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
                 {client.anketa_signed_at ? (
-                  <span style={{ fontSize: 12, color: 'var(--success, #16a34a)', background: '#dcfce7', padding: '2px 8px', borderRadius: 20, fontWeight: 500 }}>
+                  <span style={{ fontSize: 12, color: 'var(--success)', background: 'var(--success-soft)', padding: '2px 8px', borderRadius: 20, fontWeight: 500 }}>
                     ✓ Анкета подписана {client.anketa_signed_at.slice(0, 10).split('-').reverse().join('.')}{client.anketa_signed_by ? ` · ${client.anketa_signed_by}` : ''}
                   </span>
                 ) : (
@@ -1176,7 +1179,7 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
                   <button className="cp-btn" style={{ fontSize: 12 }} onClick={() => { setAnketaDate(new Date().toISOString().slice(0, 10)); setAnketaSignOpen(true); }}>Отметить подписанной</button>
                 )}
                 {canSignAnketa && client.anketa_signed_at && (
-                  <button className="cp-btn" style={{ fontSize: 12, color: 'var(--error, #dc2626)' }} onClick={removeAnketa}>Снять отметку</button>
+                  <button className="cp-btn" style={{ fontSize: 12, color: 'var(--danger)' }} onClick={removeAnketa}>Снять отметку</button>
                 )}
               </div>
               <iframe ref={anketaPrintRef} style={{ display: 'none' }} title="anketa-print" />
@@ -1187,7 +1190,7 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
                 if (client.freeze_until) {
                   return (
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: 13, fontWeight: 600, color: '#3730a3', background: '#e0e7ff', padding: '2px 10px', borderRadius: 20 }}>
+                      <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent)', background: 'var(--info-soft)', padding: '2px 10px', borderRadius: 20 }}>
                         ❄ Заморожен до {fmtDate(client.freeze_until)}
                       </span>
                       <button className="cp-btn" style={{ fontSize: 12 }} onClick={() => setClientUnfreezeOpen(true)}>Разморозить</button>
@@ -1259,7 +1262,7 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
                                 <button style={{ fontSize: 11, background: 'none', border: '1px solid var(--border)', borderRadius: 10, padding: '1px 7px', cursor: 'pointer', color: 'var(--text-2)', fontFamily: 'inherit' }}
                                   onClick={e => { e.stopPropagation(); void setMainPlan(cp.id); }}>Сделать основным</button>
                               )}
-                              {cp.paused_by_main && <span style={{ fontSize: 11, background: '#fef9c3', color: '#92400e', padding: '1px 7px', borderRadius: 10, fontWeight: 600 }}>⏸ Пауза</span>}
+                              {cp.paused_by_main && <span style={{ fontSize: 11, background: 'var(--warning-soft)', color: 'var(--warning)', padding: '1px 7px', borderRadius: 10, fontWeight: 600 }}>⏸ Пауза</span>}
                               <span className="cp-plan-status" style={{ background: st.bg, color: st.color }}>{st.text}</span>
                             </div>
                           </div>
@@ -1288,8 +1291,8 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
 
               {/* Gender conflict banner */}
               {summary?.gender_conflict && (
-                <div style={{ background: 'rgba(249,115,22,0.08)', border: '1px solid rgba(249,115,22,0.3)', borderRadius: 8, padding: '8px 12px', marginTop: 8, fontSize: 13 }}>
-                  <div style={{ color: '#c2410c', fontWeight: 600, marginBottom: 6 }}>
+                <div style={{ background: 'var(--warning-soft)', border: '1px solid var(--warning)', borderRadius: 8, padding: '8px 12px', marginTop: 8, fontSize: 13 }}>
+                  <div style={{ color: 'var(--warning)', fontWeight: 600, marginBottom: 6 }}>
                     InBody: пол {summary.gender_conflict.qr === 'male' ? 'Мужской' : 'Женский'}, в карточке — {summary.gender_conflict.card === 'female' ? 'Женский' : 'Мужской'}
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
@@ -1375,7 +1378,7 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
                     {!visitsLoading && visits?.length === 0 && <div style={{ padding: 12, fontSize: 13, color: 'var(--text-3)' }}>Нет посещений</div>}
                     {(visits ?? []).map(v => {
                       const statusLabel: Record<string, string> = { attended: 'Пришла', no_show: 'Не пришла', cancelled: 'Отменена', late_cancel: 'Поздняя отмена' };
-                      const statusColor: Record<string, string> = { attended: 'var(--success)', no_show: 'var(--danger)', cancelled: 'var(--text-3)', late_cancel: 'var(--warning,#f59e0b)' };
+                      const statusColor: Record<string, string> = { attended: 'var(--success)', no_show: 'var(--danger)', cancelled: 'var(--text-3)', late_cancel: 'var(--warning)' };
                       return (
                         <div key={v.id} style={{ padding: '8px 14px', borderBottom: '1px solid var(--border)', fontSize: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                           <div>
@@ -1420,7 +1423,7 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
                     {!bookingsLoading && bookings?.length === 0 && <div style={{ padding: 12, fontSize: 13, color: 'var(--text-3)' }}>Нет записей</div>}
                     {(bookings ?? []).map(bk => {
                       const statusLabel: Record<string, string> = { booked: 'Запись', confirmed: 'Подтверждена', attended: 'Пришла', no_show: 'Не пришла', cancelled: 'Отменена', late_cancel: 'Поздняя отмена' };
-                      const statusColor: Record<string, string> = { booked: 'var(--text-2)', confirmed: 'var(--accent)', attended: 'var(--success)', no_show: 'var(--danger)', cancelled: 'var(--text-3)', late_cancel: 'var(--warning,#f59e0b)' };
+                      const statusColor: Record<string, string> = { booked: 'var(--text-2)', confirmed: 'var(--accent)', attended: 'var(--success)', no_show: 'var(--danger)', cancelled: 'var(--text-3)', late_cancel: 'var(--warning)' };
                       const dateStr = bk.booking_date.split('-').reverse().join('.');
                       const isFitbase = bk.kind === 'fitbase';
                       return (
@@ -1463,7 +1466,7 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
                       {bpData.cards.map(c => {
                         const d = (c.data ?? {}) as Record<string,unknown>;
                         const dateStr = String(c.created_at ?? '').slice(0, 10).split('-').reverse().join('.');
-                        const stageColors: Record<string,string> = { success: '#16a34a', rejected: '#dc2626', approved: '#2563eb', review: '#d97706', pending: '#6b7280', clarify: '#7c3aed', draft: '#9ca3af' };
+                        const stageColors: Record<string,string> = { success: 'var(--success)', rejected: 'var(--danger)', approved: 'var(--info)', review: 'var(--warning)', pending: 'var(--text-3)', clarify: 'var(--accent)', draft: 'var(--text-3)' };
                         const stageLabels: Record<string,string> = { success: 'Успех', rejected: 'Отказ', approved: 'Одобрено', review: 'На проверке', pending: 'Ожидает', clarify: 'Уточнение', draft: 'Черновик' };
                         const stage = String(c.stage ?? '');
                         const processLabels: Record<string,string> = { client_statement: 'Заявление', expense: 'ЗРС', z_report: 'Z-отчёт', shift_accept: 'Приём смены', checkin: 'Отметка' };
@@ -1483,7 +1486,7 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
                       })}
                       {bpData.refunds.map(r => {
                         const dateStr = String(r.created_at ?? '').slice(0, 10).split('-').reverse().join('.');
-                        const statusColors: Record<string,string> = { pending: '#d97706', approved: '#16a34a', rejected: '#dc2626' };
+                        const statusColors: Record<string,string> = { pending: 'var(--warning)', approved: 'var(--success)', rejected: 'var(--danger)' };
                         return (
                           <div key={String(r.id)} style={{ padding: '8px 14px', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
@@ -1638,7 +1641,7 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
                         {(() => {
                           const lbl = timerLabel(summary.inbody_last, inbodyInterval);
                           if (!lbl) return null;
-                          const color = lbl.cls === 'cp-timer--ok' ? 'var(--primary)' : lbl.cls === 'cp-timer--warn' ? 'var(--warning,#f59e0b)' : 'var(--danger)';
+                          const color = lbl.cls === 'cp-timer--ok' ? 'var(--primary)' : lbl.cls === 'cp-timer--warn' ? 'var(--warning)' : 'var(--danger)';
                           return <div style={{ background: 'var(--border)', borderRadius: 2, height: 3 }}><div style={{ background: color, height: '100%', width: `${lbl.pct}%`, borderRadius: 2 }} /></div>;
                         })()}
                       </div>
@@ -1754,7 +1757,7 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
                         {(() => {
                           const lbl = timerLabel(summary.measure_last, bodyInterval);
                           if (!lbl) return null;
-                          const color = lbl.cls === 'cp-timer--ok' ? 'var(--primary)' : lbl.cls === 'cp-timer--warn' ? 'var(--warning,#f59e0b)' : 'var(--danger)';
+                          const color = lbl.cls === 'cp-timer--ok' ? 'var(--primary)' : lbl.cls === 'cp-timer--warn' ? 'var(--warning)' : 'var(--danger)';
                           return <div style={{ background: 'var(--border)', borderRadius: 2, height: 3 }}><div style={{ background: color, height: '100%', width: `${lbl.pct}%`, borderRadius: 2 }} /></div>;
                         })()}
                       </div>
@@ -2159,7 +2162,7 @@ function FitbaseImport({ onDone }: { onDone: () => void }) {
       {fillResult && (
         <div style={{ background: 'var(--success-soft)', border: '1px solid var(--success)', borderRadius: 8, padding: '8px 12px', marginBottom: 10, fontSize: 13 }}>
           Дозаполнено: <b>{fillResult.updated}</b>
-          {fillResult.not_found_sources.length > 0 && <span style={{ color: 'var(--warning,#f59e0b)', marginLeft: 8 }}>Источники не найдены: {fillResult.not_found_sources.join(', ')}</span>}
+          {fillResult.not_found_sources.length > 0 && <span style={{ color: 'var(--warning)', marginLeft: 8 }}>Источники не найдены: {fillResult.not_found_sources.join(', ')}</span>}
         </div>
       )}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -2234,7 +2237,7 @@ function ClientsTable({ cols, rows, sortCol, sortDir, activeId, onSort, onRowCli
       case 'days': {
         const d = row.days_since_visit;
         if (d == null) return '—';
-        const color = d >= 30 ? 'var(--danger)' : d >= 14 ? 'var(--warning,#f59e0b)' : 'inherit';
+        const color = d >= 30 ? 'var(--danger)' : d >= 14 ? 'var(--warning)' : 'inherit';
         return <span style={{ color }}>{d === 0 ? 'Сегодня' : d}</span>;
       }
       case 'tags': {
@@ -2557,27 +2560,34 @@ export default function ClientsPage() {
     );
   }
 
+  // Toolbar filter / button styles for gradient background
+  const tfSel: React.CSSProperties = { padding: '7px 10px', borderRadius: 11, fontSize: 12, fontFamily: 'inherit', outline: 'none', background: 'var(--bar)', border: '1px solid rgba(255,255,255,.18)', color: 'var(--on-app,var(--text))', height: 44 };
+  const tfBtn: React.CSSProperties = { ...tfSel, cursor: 'pointer', fontWeight: 500 };
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh' as React.CSSProperties['height'], fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--surface-2)' }}>
-      {/* Toolbar */}
-      <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--border)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', background: 'var(--surface)', flexShrink: 0 }}>
-        <input style={SL.search} value={search} onChange={e => setSearch(e.target.value)} placeholder="Поиск по имени или телефону" />
-        <select style={SL.filter} value={filterSource} onChange={e => setFilterSource(e.target.value)}>
+    <PageFrame tone="open" style={{ height: '100dvh' as React.CSSProperties['height'], flexDirection: 'column' }}>
+      <PageToolbar
+        title="Клиенты"
+        titleCount={total}
+        action={{ label: '+ Клиент', onClick: () => setEditClient('new') }}
+        search={{ value: search, onChange: setSearch, placeholder: 'Поиск по имени или телефону' }}
+      >
+        <select style={tfSel} value={filterSource} onChange={e => setFilterSource(e.target.value)}>
           <option value="">Все источники</option>
           {adSources.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
-        <select style={SL.filter} value={filterComplete} onChange={e => setFilterComplete(e.target.value)}>
+        <select style={tfSel} value={filterComplete} onChange={e => setFilterComplete(e.target.value)}>
           <option value="">Все анкеты</option>
           <option value="true">Заполнена</option>
           <option value="false">Не заполнена</option>
         </select>
-        <select style={SL.filter} value={filterMinDays} onChange={e => setFilterMinDays(e.target.value)}>
+        <select style={tfSel} value={filterMinDays} onChange={e => setFilterMinDays(e.target.value)}>
           <option value="">Все визиты</option>
           <option value="7">7+ дн. без визита</option>
           <option value="14">14+ дн.</option>
           <option value="30">30+ дн.</option>
         </select>
-        <select style={SL.filter} value={filterLabel} onChange={e => setFilterLabel(e.target.value)}>
+        <select style={tfSel} value={filterLabel} onChange={e => setFilterLabel(e.target.value)}>
           <option value="">Все метки</option>
           {allAutoLabels.length > 0 && (
             <optgroup label="Автометки">
@@ -2590,19 +2600,18 @@ export default function ClientsPage() {
             </optgroup>
           )}
         </select>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 13, whiteSpace: 'nowrap', cursor: 'pointer' }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 13, whiteSpace: 'nowrap', cursor: 'pointer', color: 'var(--on-app,var(--text))' }}>
           <input type="checkbox" checked={filterFrozen} onChange={e => setFilterFrozen(e.target.checked)} />
           ❄️ Заморожен
         </label>
         {(role === 'admin' || canOtherBranches) && (
-          <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 13, whiteSpace: 'nowrap', cursor: 'pointer' }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 13, whiteSpace: 'nowrap', cursor: 'pointer', color: 'var(--on-app,var(--text))' }}>
             <input type="checkbox" checked={showAllBranches} onChange={e => setShowAllBranches(e.target.checked)} />
             🌐 Все филиалы
           </label>
         )}
-        {/* Mobile sort select */}
         {isMobile && (
-          <select style={SL.filter} value={`${sortCol}_${sortDir}`} onChange={e => {
+          <select style={tfSel} value={`${sortCol}_${sortDir}`} onChange={e => {
             const [col, dir] = e.target.value.split('_') as [string, 'asc'|'desc'];
             handleSort(col, dir);
           }}>
@@ -2614,10 +2623,9 @@ export default function ClientsPage() {
             <option value="ltv_desc">По LTV</option>
           </select>
         )}
-        <button style={SL.addBtn} onClick={() => setEditClient('new')}>+ Клиент</button>
         {!isMobile && (
           <div style={{ position: 'relative' }}>
-            <button style={SL.outlineBtn} onClick={() => setShowColPanel(v => !v)}>Колонки</button>
+            <button style={tfBtn} onClick={() => setShowColPanel(v => !v)}>Колонки</button>
             {showColPanel && (
               <ColumnsPanel
                 order={ts.order}
@@ -2630,83 +2638,91 @@ export default function ClientsPage() {
             )}
           </div>
         )}
-        {role === 'admin' && <button style={SL.outlineBtn} onClick={() => setShowImport(v => !v)}>↓ Fitbase</button>}
-        {role === 'admin' && <button style={SL.outlineBtn} onClick={loadJunkReport}>Мусор</button>}
-        {canExport && <button style={SL.outlineBtn} disabled={exporting} onClick={exportClients}>{exporting ? '…' : 'Excel'}</button>}
-      </div>
-      {showImport && role === 'admin' && <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--border)' }}><FitbaseImport onDone={load} /></div>}
-      {junkReport && role === 'admin' && (
-        <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--border)', background: 'var(--surface-2)', fontSize: 13 }}>
-          <strong>Мусорные записи:</strong> всего {junkReport.total}, без активности {junkReport.no_activity}.
-          {' '}Примеры: {junkReport.examples.map(e => e.full_name).join(', ')}.
-          <button onClick={() => setJunkReport(null)} style={{ marginLeft: 8, background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: 'var(--text-3)' }}>✕</button>
-        </div>
-      )}
+        {role === 'admin' && <button style={tfBtn} onClick={() => setShowImport(v => !v)}>↓ Fitbase</button>}
+        {role === 'admin' && <button style={tfBtn} onClick={loadJunkReport}>Мусор</button>}
+        {canExport && <button style={tfBtn} disabled={exporting} onClick={exportClients}>{exporting ? '…' : 'Excel'}</button>}
+      </PageToolbar>
 
-      {/* Table (desktop/tablet) or Cards (mobile) */}
-      {loading && <div style={{ padding: 16, color: 'var(--text-3)', fontSize: 13 }}>Загрузка…</div>}
-      {!loading && !clients.length && <div style={{ padding: 16, color: 'var(--text-3)', fontSize: 13 }}>Клиенты не найдены</div>}
+      <div style={{ flex: 1, padding: '8px 16px 16px', display: 'flex', flexDirection: 'column', gap: 8, minHeight: 0 }}>
+        {showImport && role === 'admin' && (
+          <div style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--surface)', border: '1px solid var(--border)' }}>
+            <FitbaseImport onDone={load} />
+          </div>
+        )}
+        {junkReport && role === 'admin' && (
+          <div style={{ padding: '8px 12px', borderRadius: 10, background: 'var(--surface)', border: '1px solid var(--border)', fontSize: 13 }}>
+            <strong>Мусорные записи:</strong> всего {junkReport.total}, без активности {junkReport.no_activity}.
+            {' '}Примеры: {junkReport.examples.map(e => e.full_name).join(', ')}.
+            <button onClick={() => setJunkReport(null)} style={{ marginLeft: 8, background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: 'var(--text-3)' }}>✕</button>
+          </div>
+        )}
 
-      {!isMobile ? (
-        <ClientsTable
-          cols={visibleCols}
-          rows={clients}
-          sortCol={sortCol}
-          sortDir={sortDir}
-          activeId={popupId}
-          onSort={handleSort}
-          onRowClick={id => setPopupId(id)}
-          onColResize={handleColResize}
-          onColReorder={handleColReorder}
-        />
-      ) : (
-        <div style={{ flex: 1, overflowY: 'auto', background: 'var(--surface)' }}>
-          {clients.map(c => (
-            <div key={c.id}
-              style={{ ...SL.row, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, background: popupId === c.id ? 'rgba(2,189,182,0.06)' : 'var(--surface)', borderLeft: popupId === c.id ? '3px solid var(--primary)' : '3px solid transparent' }}
-              onClick={() => setPopupId(c.id)}>
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ fontWeight: 600, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.full_name}</div>
-                <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>
-                  {c.phone ?? '—'}
-                  {c.birth_date && <span style={{ marginLeft: 8 }}>{fmtDate(c.birth_date)}</span>}
+        <Card style={{ flex: 1, padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+          {loading && <div style={{ padding: 16, color: 'var(--text-3)', fontSize: 13 }}>Загрузка…</div>}
+          {!loading && !clients.length && <div style={{ padding: 16, color: 'var(--text-3)', fontSize: 13 }}>Клиенты не найдены</div>}
+
+          {!isMobile ? (
+            <ClientsTable
+              cols={visibleCols}
+              rows={clients}
+              sortCol={sortCol}
+              sortDir={sortDir}
+              activeId={popupId}
+              onSort={handleSort}
+              onRowClick={id => setPopupId(id)}
+              onColResize={handleColResize}
+              onColReorder={handleColReorder}
+            />
+          ) : (
+            <div style={{ flex: 1, overflowY: 'auto' }}>
+              {clients.map(c => (
+                <div key={c.id}
+                  style={{ ...SL.row, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, background: popupId === c.id ? 'rgba(2,189,182,0.06)' : 'transparent', borderLeft: popupId === c.id ? '3px solid var(--primary)' : '3px solid transparent' }}
+                  onClick={() => setPopupId(c.id)}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontWeight: 600, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.full_name}</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>
+                      {c.phone ?? '—'}
+                      {c.birth_date && <span style={{ marginLeft: 8 }}>{fmtDate(c.birth_date)}</span>}
+                    </div>
+                    {(c.ad_source_id || c.profile_complete) && (
+                      <div style={{ display: 'flex', gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
+                        {c.ad_source_id && <span style={SL.chip}>{sourceMap.get(c.ad_source_id) ?? '?'}</span>}
+                        {c.profile_complete && <span style={{ ...SL.chip, background: 'var(--success-soft)', color: 'var(--success)' }}>✓</span>}
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ flexShrink: 0, textAlign: 'right', fontSize: 12, minWidth: 100 }}>
+                    {c.plan_name && (
+                      <div style={{ fontWeight: 500, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 140 }}>
+                        {c.plan_name}{(c.extra_plans_count ?? 0) > 0 ? ` +${c.extra_plans_count}` : ''}
+                      </div>
+                    )}
+                    {c.sessions_summary && <div style={{ color: 'var(--text-2)', marginTop: 1 }}>{c.sessions_summary}</div>}
+                    {c.days_since_visit != null ? (
+                      <div style={{ marginTop: 1, color: (c.days_since_visit ?? 0) >= 30 ? 'var(--danger)' : (c.days_since_visit ?? 0) >= 14 ? 'var(--warning)' : 'var(--text-3)' }}>
+                        {c.days_since_visit === 0 ? 'Сегодня' : `${c.days_since_visit} дн. назад`}
+                      </div>
+                    ) : (
+                      !c.plan_name && <div style={{ color: 'var(--text-3)', marginTop: 1 }}>нет визитов</div>
+                    )}
+                  </div>
                 </div>
-                {(c.ad_source_id || c.profile_complete) && (
-                  <div style={{ display: 'flex', gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
-                    {c.ad_source_id && <span style={SL.chip}>{sourceMap.get(c.ad_source_id) ?? '?'}</span>}
-                    {c.profile_complete && <span style={{ ...SL.chip, background: 'var(--success-soft)', color: 'var(--success)' }}>✓</span>}
-                  </div>
-                )}
-              </div>
-              <div style={{ flexShrink: 0, textAlign: 'right', fontSize: 12, minWidth: 100 }}>
-                {c.plan_name && (
-                  <div style={{ fontWeight: 500, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 140 }}>
-                    {c.plan_name}{(c.extra_plans_count ?? 0) > 0 ? ` +${c.extra_plans_count}` : ''}
-                  </div>
-                )}
-                {c.sessions_summary && <div style={{ color: 'var(--text-2)', marginTop: 1 }}>{c.sessions_summary}</div>}
-                {c.days_since_visit != null ? (
-                  <div style={{ marginTop: 1, color: (c.days_since_visit ?? 0) >= 30 ? 'var(--danger)' : (c.days_since_visit ?? 0) >= 14 ? 'var(--warning,#f59e0b)' : 'var(--text-3)' }}>
-                    {c.days_since_visit === 0 ? 'Сегодня' : `${c.days_since_visit} дн. назад`}
-                  </div>
-                ) : (
-                  !c.plan_name && <div style={{ color: 'var(--text-3)', marginTop: 1 }}>нет визитов</div>
-                )}
-              </div>
+              ))}
             </div>
-          ))}
-        </div>
-      )}
+          )}
 
-      {clients.length < total && !loading && (
-        <div style={{ padding: '8px 12px', borderTop: '1px solid var(--border)', background: 'var(--surface)' }}>
-          <button style={{ ...SL.outlineBtn, width: '100%', fontSize: 12 }} onClick={loadMore}>
-            Показать ещё ({total - clients.length})
-          </button>
-        </div>
-      )}
-      <div style={{ padding: '6px 12px', borderTop: '1px solid var(--border)', fontSize: 12, color: 'var(--text-3)', background: 'var(--surface)' }}>
-        {clients.length} из {total} клиентов
+          {clients.length < total && !loading && (
+            <div style={{ padding: '8px 12px', borderTop: '1px solid var(--border)', flexShrink: 0 }}>
+              <button style={{ ...SL.outlineBtn, width: '100%', fontSize: 12 }} onClick={loadMore}>
+                Показать ещё ({total - clients.length})
+              </button>
+            </div>
+          )}
+          <div style={{ padding: '6px 12px', borderTop: '1px solid var(--border)', fontSize: 12, color: 'var(--text-3)', flexShrink: 0 }}>
+            {clients.length} из {total} клиентов
+          </div>
+        </Card>
       </div>
 
       {/* Popup */}
@@ -2722,7 +2738,7 @@ export default function ClientsPage() {
           />
         </PopupErrorBoundary>
       )}
-    </div>
+    </PageFrame>
   );
 }
 

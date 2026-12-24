@@ -256,7 +256,7 @@ function ClientPlanWindow({ plan, dtNameMap, canEdit, onClose, onFreeze, onUnfre
           {/* Status + Fitbase */}
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <span className={`pw-comp-badge ${st.cls}`} style={{ padding: '3px 10px', borderRadius: 20, fontSize: 13 }}>{st.text}</span>
-            {plan.paused_by_main && <span style={{ fontSize: 11, background: '#fef9c3', color: '#92400e', padding: '2px 7px', borderRadius: 10, fontWeight: 600 }}>⏸ Пауза</span>}
+            {plan.paused_by_main && <span style={{ fontSize: 11, background: 'var(--warning-soft)', color: 'var(--warning)', padding: '2px 7px', borderRadius: 10, fontWeight: 600 }}>⏸ Пауза</span>}
             {plan.source === 'fitbase' && (
               <span style={{ fontSize: 11, color: 'var(--accent)', background: 'var(--accent-soft)', padding: '2px 7px', borderRadius: 20 }}>Fitbase</span>
             )}

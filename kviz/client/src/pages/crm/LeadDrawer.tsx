@@ -633,7 +633,7 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onUpdate
                   if (origin === 'fitbase') { setToastMsg('Запись доступна только для заявок в нашей CRM'); setTimeout(() => setToastMsg(''), 3000); return; }
                   postToParent({ type: 'open-schedule' });
                 }}
-                style={{ padding: '7px 14px', background: 'none', border: '1.5px solid #02BDB6', color: 'var(--primary)', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
+                style={{ padding: '7px 14px', background: 'none', border: '1.5px solid var(--primary)', color: 'var(--primary)', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
               >
                 Записать на пробное
               </button>
@@ -645,7 +645,7 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onUpdate
                   💬 Чат
                 </button>
               )}
-              {toastMsg && <div style={{ width: '100%', background: 'var(--warning-soft)', color: '#92400e', borderRadius: 7, padding: '6px 10px', fontSize: 12, fontWeight: 500 }}>{toastMsg}</div>}
+              {toastMsg && <div style={{ width: '100%', background: 'var(--warning-soft)', color: 'var(--warning)', borderRadius: 7, padding: '6px 10px', fontSize: 12, fontWeight: 500 }}>{toastMsg}</div>}
             </div>
           </>
         )}

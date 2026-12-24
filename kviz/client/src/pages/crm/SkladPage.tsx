@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { apiGet, apiPost, apiPatch } from '../../api';
 import { usePerm, useRole } from '../../lib/permContext';
+import { Card } from '../../components/ui/Card';
+import { PageFrame } from '../../components/ui/PageFrame';
 import { toast } from '../../lib/toast';
 import { transferDocHtml } from '../../lib/print/transferDocHtml';
 import { writeoffActHtml } from '../../lib/print/writeoffActHtml';
@@ -188,7 +190,7 @@ function Journal({ kind, warehouses, allWarehouses, canPost, canDelete, onNew }:
           <label style={{ fontSize: 12, color: 'var(--text-2)', display: 'flex', gap: 4, alignItems: 'center', cursor: 'pointer' }}>
             <input type="checkbox" checked={showDeleted} onChange={e => setShowDeleted(e.target.checked)} /> Помеченные
           </label>
-          <button onClick={onNew} style={btnPrimary}>+ Новая</button>
+          <button onClick={onNew} style={{ ...btnPrimary, background: 'var(--act)', color: 'var(--on-act)' }}>+ Новая</button>
         </div>
       </div>
 
@@ -613,34 +615,47 @@ export default function SkladPage() {
   const activeSection = SECTIONS.find(s => s.key === activeKey);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--bg)', color: 'var(--text)' }}>
-      <div style={{ flex: 1, overflowY: 'auto' }}>
+    <PageFrame tone="open" style={{ height: '100dvh' as React.CSSProperties['height'], flexDirection: 'column' }}>
+      {/* Section pills */}
+      <div style={{ padding: '12px 16px 4px' }}>
+        <div style={{ display: 'inline-flex', background: 'var(--bar)', borderRadius: 11, padding: 3, gap: 2 }}>
+          {SECTIONS.map(s => (
+            <button key={s.key} onClick={() => navigate(`/crm/sklad/${s.key}`)}
+              style={{ background: activeKey === s.key ? '#fff' : 'transparent', color: activeKey === s.key ? 'var(--text)' : 'rgba(255,255,255,.75)', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontWeight: activeKey === s.key ? 700 : 600, fontSize: 13, height: 32, padding: '0 14px', borderRadius: 9, whiteSpace: 'nowrap' as const }}>
+              {s.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div style={{ flex: 1, padding: '4px 16px 16px', display: 'flex', flexDirection: 'column', gap: 8, minHeight: 0, overflow: 'auto' }}>
         {!activeKey && (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-2)', fontSize: 14 }}>Выберите раздел</div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1, color: 'var(--text-2)', fontSize: 14 }}>Выберите раздел</div>
         )}
         {activeKey && (
-          showDoc ? (
-            <DocForm
-              kind={activeKey}
-              warehouses={warehouses}
-              allWarehouses={allWarehouses}
-              canPost={canPost(activeKey)}
-              canDelete={canDelete}
-              onClose={() => setShowDoc(false)}
-            />
-          ) : (
-            <Journal
-              kind={activeKey}
-              warehouses={warehouses}
-              allWarehouses={allWarehouses}
-              canPost={canPost(activeKey)}
-              canDelete={canDelete}
-              onNew={() => setShowDoc(true)}
-            />
-          )
+          <Card style={{ flex: 1, padding: 0, overflow: 'auto', display: 'flex', flexDirection: 'column' }}>
+            {showDoc ? (
+              <DocForm
+                kind={activeKey}
+                warehouses={warehouses}
+                allWarehouses={allWarehouses}
+                canPost={canPost(activeKey)}
+                canDelete={canDelete}
+                onClose={() => setShowDoc(false)}
+              />
+            ) : (
+              <Journal
+                kind={activeKey}
+                warehouses={warehouses}
+                allWarehouses={allWarehouses}
+                canPost={canPost(activeKey)}
+                canDelete={canDelete}
+                onNew={() => setShowDoc(true)}
+              />
+            )}
+          </Card>
         )}
       </div>
-    </div>
+    </PageFrame>
   );
 }
 

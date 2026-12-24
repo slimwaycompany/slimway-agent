@@ -4450,20 +4450,20 @@ const PF_MONTH_NAMES = ['ЯНВАРЬ','ФЕВРАЛЬ','МАРТ','АПРЕЛЬ
 const PF_STEP_HDRS = Array.from({length:10},(_,i)=>`${i*3+1}-${Math.min(i*3+3,30)}`);
 
 function pfStatusStyle(pct: number): React.CSSProperties {
-  if (pct >= 100) return { background: '#C6EFCE', color: '#1E7B34', fontWeight: 600 };
-  if (pct >= 90)  return { background: '#FFEB9C', color: '#6B4F1D', fontWeight: 600 };
-  return { background: '#FFC7CE', color: '#C00000', fontWeight: 600 };
+  if (pct >= 100) return { background: 'var(--success-soft)', color: 'var(--status-ok-text)', fontWeight: 600 };
+  if (pct >= 90)  return { background: 'var(--warning-soft)', color: 'var(--warning)', fontWeight: 600 };
+  return { background: 'var(--danger-soft)', color: 'var(--status-bad-text)', fontWeight: 600 };
 }
 function pfStepStyle(fact: number|null, stepPlan: number): React.CSSProperties {
-  if (fact === null) return { color: '#ccc' };
+  if (fact === null) return { color: 'var(--border)' };
   const p = stepPlan > 0 ? fact / stepPlan : (fact > 0 ? 1 : 0);
-  if (p >= 1)   return { background: '#C6EFCE', color: '#1E7B34' };
-  if (p >= 0.9) return { background: '#FFEB9C', color: '#6B4F1D' };
-  return { background: '#FFC7CE', color: '#C00000' };
+  if (p >= 1)   return { background: 'var(--success-soft)', color: 'var(--status-ok-text)' };
+  if (p >= 0.9) return { background: 'var(--warning-soft)', color: 'var(--warning)' };
+  return { background: 'var(--danger-soft)', color: 'var(--status-bad-text)' };
 }
 function pfRunStyle(v: number|null): React.CSSProperties {
-  if (v === null) return { color: '#ccc', fontSize: 10 };
-  return { color: v >= 0 ? '#1E7B34' : '#C00000', fontSize: 10 };
+  if (v === null) return { color: 'var(--border)', fontSize: 10 };
+  return { color: v >= 0 ? 'var(--status-ok-text)' : 'var(--status-bad-text)', fontSize: 10 };
 }
 
 function pfRecomputeMgr(m: PlanFactSeller, steps: (number|null)[], d: PlanFactData): PlanFactSeller {
@@ -4593,7 +4593,7 @@ function PlanFactSection() {
       {data && activeDept && (
         <div>
           {/* Preview badge */}
-          {preview && <div style={{background:'#FFEB9C',color:'#6B4F1D',fontWeight:700,fontSize:13,padding:'6px 16px',borderRadius:8,marginBottom:12,display:'inline-block'}}>ПРЕВЬЮ — не сохранено</div>}
+          {preview && <div style={{background:'var(--warning-soft)',color:'var(--warning)',fontWeight:700,fontSize:13,padding:'6px 16px',borderRadius:8,marginBottom:12,display:'inline-block'}}>ПРЕВЬЮ — не сохранено</div>}
 
           {/* Title */}
           <div style={{marginBottom:4}}>
@@ -4601,7 +4601,7 @@ function PlanFactSection() {
             <div style={{fontSize:11,color:'var(--text-2)',marginTop:3}}>
               Срез на {dateLabel} ({data.steps_done} шагов из {data.total_steps} пройдено) · общий план {fmtT(data.month_plan)} · шаг {data.step_days} дня = {fmtT(data.personal_step_plan)} на продавца
             </div>
-            {data.has_hidden_sellers && <div style={{fontSize:11,color:'#6B4F1D',marginTop:2}}>* сумма строк продавцов может не совпадать с ОТДЕЛОМ (есть скрытые продавцы или продажи без продавца)</div>}
+            {data.has_hidden_sellers && <div style={{fontSize:11,color:'var(--warning)',marginTop:2}}>* сумма строк продавцов может не совпадать с ОТДЕЛОМ (есть скрытые продавцы или продажи без продавца)</div>}
           </div>
 
           {/* Table 1: who is on plan */}
@@ -4627,7 +4627,7 @@ function PlanFactSection() {
                       }
                     </td>
                     <td style={{...TD,...pfStatusStyle(m.pct_of_step)}}>{m.pct_of_step}%</td>
-                    <td style={{...TD,color:m.deviation<0?'#C00000':'inherit',fontWeight:m.deviation<0?700:400}}>{m.deviation>=0?'+':''}{fmt(m.deviation)}</td>
+                    <td style={{...TD,color:m.deviation<0?'var(--status-bad-text)':'inherit',fontWeight:m.deviation<0?700:400}}>{m.deviation>=0?'+':''}{fmt(m.deviation)}</td>
                     <td style={TD}>{m.pct_of_month}%</td>
                     <td style={TD}>{fmtT(m.forecast)} <span style={{color:'var(--text-3)',fontSize:10}}>({m.forecast_pct}%)</span></td>
                     <td style={TD}>{fmtT(m.needed_per_day)}</td>
@@ -4639,7 +4639,7 @@ function PlanFactSection() {
                   <td style={TD}>{fmtT(activeDept.plan_on_date)}</td>
                   <td style={TD}>{fmtT(activeDept.fact)}</td>
                   <td style={{...TD,...pfStatusStyle(activeDept.pct_of_step)}}>{activeDept.pct_of_step}%</td>
-                  <td style={{...TD,color:activeDept.deviation<0?'#C00000':'inherit'}}>{activeDept.deviation>=0?'+':''}{fmt(activeDept.deviation)}</td>
+                  <td style={{...TD,color:activeDept.deviation<0?'var(--status-bad-text)':'inherit'}}>{activeDept.deviation>=0?'+':''}{fmt(activeDept.deviation)}</td>
                   <td style={TD}>{activeDept.pct_of_month}%</td>
                   <td style={TD}>{fmtT(activeDept.forecast)} <span style={{fontSize:10,fontWeight:400}}>({activeDept.forecast_pct}%)</span></td>
                   <td style={TD}>{fmtT(activeDept.needed_per_day)}</td>

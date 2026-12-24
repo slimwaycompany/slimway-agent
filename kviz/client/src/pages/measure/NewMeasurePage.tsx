@@ -2,6 +2,7 @@
 import { toast } from '../../lib/toast';
 import { useNavigate } from 'react-router-dom';
 import { apiGet, apiPost } from '../../api';
+import { Card } from '../../components/ui/Card';
 import { MeasureLayout } from './MeasureLayout';
 
 const FIELDS = [
@@ -282,7 +283,7 @@ export default function NewMeasurePage() {
     return (
       <MeasureLayout>
         <div style={{ padding: '0 16px 80px', maxWidth: 560, margin: '0 auto' }}>
-          <div style={{ background: 'linear-gradient(135deg,#02BDB6,#263CD9)', borderRadius: 16, padding: '20px 24px', color: 'var(--surface)', marginBottom: 20, textAlign: 'center' }}>
+          <div style={{ background: 'linear-gradient(135deg, var(--brand), var(--accent))', borderRadius: 16, padding: '20px 24px', color: 'var(--surface)', marginBottom: 20, textAlign: 'center' }}>
             <div style={{ fontSize: 32, fontWeight: 700 }}>Замер №{m.measure_no} сохранён</div>
             <div style={{ opacity: 0.85, marginTop: 4 }}>{client.name} · {fmtDate(m.measured_at)}</div>
             {client.fitbase_client_id && (
@@ -331,7 +332,7 @@ export default function NewMeasurePage() {
           </div>
 
           {studioWarn && (
-            <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 10, padding: '10px 14px', marginBottom: 12, fontSize: 13, color: '#92400e' }}>
+            <div style={{ background: 'var(--warning-soft)', border: '1px solid var(--warning)', borderRadius: 10, padding: '10px 14px', marginBottom: 12, fontSize: 13, color: 'var(--warning)' }}>
               ⚠ {studioWarn}
             </div>
           )}
@@ -374,7 +375,7 @@ export default function NewMeasurePage() {
           <label style={{ fontSize: 13, color: 'var(--text-2)', fontWeight: 500, display: 'block', marginBottom: 6 }}>Клиент</label>
           <input
             className="field input"
-            style={{ width: '100%', padding: '12px 14px', border: '2px solid #e2e6ea', borderRadius: 8, fontSize: 15 }}
+            style={{ width: '100%', padding: '12px 14px', border: '2px solid var(--border)', borderRadius: 8, fontSize: 15 }}
             placeholder="Имя или телефон"
             value={query}
             onChange={e => { setQuery(e.target.value); setSelectedClient(null); setNewClientMode(false); }}
@@ -405,13 +406,13 @@ export default function NewMeasurePage() {
 
         {/* New client form */}
         {newClientMode && !selectedClient && (
-          <div style={{ background: '#f9fafb', border: '1px solid var(--border)', borderRadius: 12, padding: '16px', marginBottom: 16 }}>
+          <Card style={{ marginBottom: 16 }}>
             <div style={{ fontWeight: 600, marginBottom: 12 }}>Новый клиент</div>
             <div className="field"><label>Имя *</label><input value={newName} onChange={e => setNewName(e.target.value)} placeholder="Имя клиента" /></div>
             <div className="field"><label>Телефон *</label><input value={newPhone} onChange={e => { setNewPhone(e.target.value); setPhoneSuggestions([]); }} placeholder="+7..." inputMode="tel" /></div>
             {phoneSuggestions.length > 0 && (
-              <div style={{ background: 'var(--warning-soft)', border: '1px solid #fde68a', borderRadius: 8, padding: '10px 12px', marginBottom: 8 }}>
-                <div style={{ fontSize: 12, color: '#92400e', marginBottom: 6 }}>Найдено совпадение по телефону — выбрать существующего?</div>
+              <div style={{ background: 'var(--warning-soft)', border: '1px solid var(--warning)', borderRadius: 8, padding: '10px 12px', marginBottom: 8 }}>
+                <div style={{ fontSize: 12, color: 'var(--warning)', marginBottom: 6 }}>Найдено совпадение по телефону — выбрать существующего?</div>
                 {phoneSuggestions.map((c, i) => (
                   <div key={i} onClick={() => { setPhoneSuggestions([]); selectSuggestion(c); setNewClientMode(false); }}
                     style={{ cursor: 'pointer', padding: '6px 8px', borderRadius: 6, display: 'flex', alignItems: 'center', gap: 8, background: 'var(--surface)', marginBottom: 4, border: '1px solid var(--border)' }}>
@@ -427,12 +428,12 @@ export default function NewMeasurePage() {
               <button className="btn btn-primary" style={{ flex: 1 }} onClick={createNewClient}>Создать</button>
               <button className="btn btn-secondary" onClick={() => setNewClientMode(false)}>Отмена</button>
             </div>
-          </div>
+          </Card>
         )}
 
         {/* Client card */}
         {selectedClient && (
-          <div style={{ background: 'rgba(2,189,182,0.06)', border: '1px solid rgba(2,189,182,0.3)', borderRadius: 12, padding: '12px 16px', marginBottom: 20 }}>
+          <Card style={{ padding: '12px 16px', marginBottom: 20 }}>
             <div style={{ fontWeight: 700, fontSize: 16 }}>{selectedClient.name}</div>
             <div style={{ fontSize: 13, color: 'var(--text-2)', marginTop: 2, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
               {selectedClient.phone && <span>{fmtPhone(selectedClient.phone)}</span>}
@@ -442,7 +443,7 @@ export default function NewMeasurePage() {
                 <span>Посл.: {fmtDate(selectedClient.measurements.at(-1)!.measured_at)} · {Number(selectedClient.measurements.at(-1)!.total_cm).toFixed(1)} см</span>
               )}
             </div>
-          </div>
+          </Card>
         )}
 
         {/* Measurement form */}
@@ -470,7 +471,7 @@ export default function NewMeasurePage() {
                         onChange={e => handleValueChange(f.key, e.target.value)}
                         onKeyDown={e => handleKeyDown(e, idx)}
                         placeholder={f.optional ? 'необяз.' : ''}
-                        style={{ width: 90, padding: '10px 10px', border: '2px solid #e2e6ea', borderRadius: 8, fontSize: 16, textAlign: 'right',
+                        style={{ width: 90, padding: '10px 10px', border: '2px solid var(--border)', borderRadius: 8, fontSize: 16, textAlign: 'right',
                           borderColor: v && (isNaN(num) || num < f.min || num > f.max) ? 'var(--danger)' : 'var(--border)' }}
                       />
                       <span style={{ color: 'var(--text-3)', fontSize: 13, minWidth: 22 }}>{f.unit}</span>
@@ -490,7 +491,7 @@ export default function NewMeasurePage() {
 
             {/* Live total */}
             {sum !== null && (
-              <div style={{ background: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: 10, padding: '12px 16px', margin: '16px 0', fontSize: 14 }}>
+              <div style={{ background: 'var(--info-soft)', border: '1px solid var(--border)', borderRadius: 10, padding: '12px 16px', margin: '16px 0', fontSize: 14 }}>
                 <strong>Сумма обхватов: {sum.toFixed(1)} см</strong>
                 {prevM && (
                   <span style={{ marginLeft: 10, color: sum - Number(prevM.total_cm) < 0 ? 'var(--success)' : 'var(--warning)', fontWeight: 600 }}>

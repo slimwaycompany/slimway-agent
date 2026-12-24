@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { Card } from '../../../components/ui/Card';
 import { apiGet, apiPost, apiPatch } from '../../../api';
 import { usePerm, useRole } from '../../../lib/permContext';
 import { Tip } from '../../../components/Tip';
@@ -219,10 +220,10 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
                   {BP_STAGE_LABELS[stage]}
                 </span>
                 {card.has_discrepancy && (
-                  <span style={{ background: '#FEF3C7', color: '#92400E', borderRadius: 6, padding: '2px 8px', fontSize: 12, fontWeight: 600 }}>Расхождение</span>
+                  <span style={{ background: 'var(--warning-soft)', color: 'var(--warning)', borderRadius: 6, padding: '2px 8px', fontSize: 12, fontWeight: 600 }}>Расхождение</span>
                 )}
                 {(card.data as Record<string, unknown>)?.result && (
-                  <span style={{ background: (card.data as Record<string, unknown>).result === 'even' ? '#D1FAE5' : '#FEE2E2', color: (card.data as Record<string, unknown>).result === 'even' ? '#065F46' : '#991B1B', borderRadius: 6, padding: '2px 8px', fontSize: 12, fontWeight: 600 }}>
+                  <span style={{ background: (card.data as Record<string, unknown>).result === 'even' ? 'var(--success-soft)' : 'var(--danger-soft)', color: (card.data as Record<string, unknown>).result === 'even' ? 'var(--status-ok-text)' : 'var(--status-bad-text)', borderRadius: 6, padding: '2px 8px', fontSize: 12, fontWeight: 600 }}>
                     {(card.data as Record<string, unknown>).result === 'even' ? 'Ровно' : 'Не ровно'}
                   </span>
                 )}
@@ -240,14 +241,14 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
               {stage === 'rework' && (() => {
                 const reworkEvt = [...events].reverse().find(e => String(e.to_stage) === 'rework' && e.text);
                 return reworkEvt ? (
-                  <div style={{ margin: '12px 20px 0', padding: '10px 14px', background: 'var(--warn-soft, #FEF3C7)', border: '1px solid #FCD34D', borderRadius: 8, fontSize: 13, color: '#92400E' }}>
+                  <div style={{ margin: '12px 20px 0', padding: '10px 14px', background: 'var(--warning-soft)', border: '1px solid var(--warning)', borderRadius: 8, fontSize: 13, color: 'var(--warning)' }}>
                     <span style={{ fontWeight: 700 }}>На доработке: </span>{String(reworkEvt.text)}
                   </div>
                 ) : null;
               })()}
 
               {/* Fields */}
-              <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 8, borderBottom: '1px solid var(--border)' }}>
+              <Card style={{ margin: '8px 12px', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <Field label="Процесс" value={cfg.label} />
                 <Field label="Автор" value={String(card?.author_name ?? '—')} />
                 {card?.subject_name !== card?.author_name && <Field label="Сотрудник" value={String(card?.subject_name ?? '—')} />}
@@ -279,16 +280,16 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
                   <div style={{ marginTop: 8 }}>
                     <Tip id="bp.card.recount">
                       <button onClick={() => setShowZFix(true)}
-                        style={{ background: 'var(--warn, #F59E0B)', color: '#fff', border: 'none', borderRadius: 8, padding: '8px 16px', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
+                        style={{ background: 'var(--warning)', color: '#fff', border: 'none', borderRadius: 8, padding: '8px 16px', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
                         Пересчёт купюр
                       </button>
                     </Tip>
                   </div>
                 )}
-              </div>
+              </Card>
 
               {/* Files */}
-              <div style={{ padding: '12px 20px', borderBottom: '1px solid var(--border)' }}>
+              <Card style={{ margin: '0 12px', padding: '12px 16px' }}>
                 <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text)', marginBottom: 8 }}>Файлы ({files.length})</div>
                 {isZReport ? (
                   <>
@@ -321,17 +322,17 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
                     </label>
                   </>
                 )}
-              </div>
+              </Card>
 
               {/* Events */}
-              <div style={{ padding: '12px 20px', borderBottom: '1px solid var(--border)', flex: 1 }}>
+              <Card style={{ margin: '8px 12px', padding: '12px 16px', flex: 1 }}>
                 <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text)', marginBottom: 8 }}>История</div>
                 {events.map((e, i) => <EventRow key={i} evt={e} />)}
-              </div>
+              </Card>
 
               {/* Comment + actions */}
               {!cfg.terminalStages.includes(stage) && (
-                <div style={{ padding: '12px 20px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <Card style={{ margin: '0 12px 12px', padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <textarea
                     value={comment} onChange={e => setComment(e.target.value)}
                     placeholder="Комментарий…"
@@ -341,8 +342,8 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
                   {myTransitions.some(tx => tx.requireResult) && (
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                       <span style={{ fontSize: 13, color: 'var(--text-2)' }}>Итог:</span>
-                      <button onClick={() => setResult('even')} style={{ background: result === 'even' ? '#D1FAE5' : 'var(--border)', color: result === 'even' ? '#065F46' : 'var(--text)', border: `2px solid ${result === 'even' ? '#10B981' : 'transparent'}`, borderRadius: 8, padding: '6px 14px', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>Ровно</button>
-                      <button onClick={() => setResult('uneven')} style={{ background: result === 'uneven' ? '#FEE2E2' : 'var(--border)', color: result === 'uneven' ? '#991B1B' : 'var(--text)', border: `2px solid ${result === 'uneven' ? '#EF4444' : 'transparent'}`, borderRadius: 8, padding: '6px 14px', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>Не ровно</button>
+                      <button onClick={() => setResult('even')} style={{ background: result === 'even' ? 'var(--success-soft)' : 'var(--border)', color: result === 'even' ? 'var(--status-ok-text)' : 'var(--text)', border: `2px solid ${result === 'even' ? 'var(--success)' : 'transparent'}`, borderRadius: 8, padding: '6px 14px', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>Ровно</button>
+                      <button onClick={() => setResult('uneven')} style={{ background: result === 'uneven' ? 'var(--danger-soft)' : 'var(--border)', color: result === 'uneven' ? 'var(--status-bad-text)' : 'var(--text)', border: `2px solid ${result === 'uneven' ? 'var(--danger)' : 'transparent'}`, borderRadius: 8, padding: '6px 14px', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>Не ровно</button>
                     </div>
                   )}
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -370,7 +371,7 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
                   </div>
                   {movingTo && <div style={{ fontSize: 12, color: 'var(--text-2)' }}>* Для перехода необходим комментарий</div>}
                   {myTransitions.some(tx => tx.requireResult) && <div style={{ fontSize: 12, color: 'var(--text-2)' }}>◇ Для перехода выберите итог</div>}
-                </div>
+                </Card>
               )}
             </div>
           )}
@@ -384,7 +385,7 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
       {showZFix && card && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.7)', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
           onClick={e => { if (e.target === e.currentTarget) setShowZFix(false); }}>
-          <div style={{ width: '100%', maxWidth: 440, background: 'var(--surface)', borderRadius: 12, padding: '20px', boxShadow: '0 8px 32px rgba(0,0,0,.3)', maxHeight: '90vh', overflowY: 'auto' }}>
+          <div style={{ width: '100%', maxWidth: 440, background: 'var(--card-glass)', border: '1px solid var(--card-edge)', borderRadius: 'var(--r-card)', padding: '20px', boxShadow: '0 8px 32px rgba(0,0,0,.3)', maxHeight: '90vh', overflowY: 'auto' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
               <h3 style={{ margin: 0, fontSize: 16, color: 'var(--text)' }}>Пересчёт купюр Z-отчёта</h3>
               <button onClick={() => setShowZFix(false)} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', color: 'var(--text-2)', lineHeight: 1 }}>×</button>
@@ -413,7 +414,7 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
             <div style={{ marginTop: 16, display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
               <button onClick={() => setShowZFix(false)} style={{ padding: '9px 18px', background: 'var(--border)', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer', color: 'var(--text)', fontFamily: 'inherit' }}>Отмена</button>
               <button onClick={submitZFix} disabled={zFixSaving}
-                style={{ padding: '9px 18px', background: 'var(--warn, #F59E0B)', color: '#fff', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', minHeight: 44 }}>
+                style={{ padding: '9px 18px', background: 'var(--warning)', color: '#fff', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', minHeight: 44 }}>
                 {zFixSaving ? '…' : 'Сохранить'}
               </button>
             </div>
@@ -424,7 +425,7 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
       {showEdit && rights && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.7)', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
           onClick={e => { if (e.target === e.currentTarget) setShowEdit(false); }}>
-          <div style={{ width: '100%', maxWidth: 440, background: 'var(--surface)', borderRadius: 12, padding: '20px', boxShadow: '0 8px 32px rgba(0,0,0,.3)', maxHeight: '90vh', overflowY: 'auto' }}>
+          <div style={{ width: '100%', maxWidth: 440, background: 'var(--card-glass)', border: '1px solid var(--card-edge)', borderRadius: 'var(--r-card)', padding: '20px', boxShadow: '0 8px 32px rgba(0,0,0,.3)', maxHeight: '90vh', overflowY: 'auto' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
               <h3 style={{ margin: 0, fontSize: 16, color: 'var(--text)' }}>Изменить карточку</h3>
               <button onClick={() => setShowEdit(false)} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', color: 'var(--text-2)', lineHeight: 1 }}>×</button>

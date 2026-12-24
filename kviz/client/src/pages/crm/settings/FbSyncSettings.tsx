@@ -76,9 +76,9 @@ function fmtTime(iso?: string | null) {
 }
 
 function statusColor(s: string) {
-  if (s === 'running') return '#d97706';
-  if (s === 'done')    return '#16a34a';
-  if (s === 'error')   return '#dc2626';
+  if (s === 'running') return 'var(--warning)';
+  if (s === 'done')    return 'var(--success)';
+  if (s === 'error')   return 'var(--danger)';
   return 'var(--text-3)';
 }
 
@@ -491,7 +491,7 @@ function MirrorHistoryCard() {
           )}
         </div>
       )}
-      {running && <div style={{ fontSize: 12, color: '#d97706', marginBottom: 8 }}>Идёт зеркалирование…</div>}
+      {running && <div style={{ fontSize: 12, color: 'var(--warning)', marginBottom: 8 }}>Идёт зеркалирование…</div>}
       {err && <div style={{ color: 'var(--danger)', fontSize: 12, marginBottom: 8 }}>{err}</div>}
       <Btn onClick={start} loading={loading || running}>
         {running ? 'Идёт…' : 'Запустить сейчас'}

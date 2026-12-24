@@ -3,6 +3,10 @@ import { useLive } from '../../lib/live';
 import { usePerm } from '../../lib/permContext';
 import { PermContext } from '../../lib/permContext';
 import { toast } from '../../lib/toast';
+import { showConfirm } from '../../lib/confirm';
+import { PageFrame } from '../../components/ui/PageFrame';
+import { PageToolbar } from '../../components/ui/PageToolbar';
+import { Card } from '../../components/ui/Card';
 
 type IdeaStatus = 'new' | 'accepted' | 'in_progress' | 'implemented' | 'rejected';
 type Idea = {
@@ -18,8 +22,12 @@ const STATUS_LABEL: Record<IdeaStatus, string> = {
   implemented: 'Внедрена', rejected: 'Отклонена',
 };
 const STATUS_COLOR: Record<IdeaStatus, string> = {
-  new: '#888', accepted: '#02BDB6', in_progress: '#263CD9',
-  implemented: '#22c55e', rejected: '#ef4444',
+  new: 'var(--text-3)', accepted: 'var(--brand)', in_progress: 'var(--accent)',
+  implemented: 'var(--success)', rejected: 'var(--danger)',
+};
+const STATUS_BG: Record<IdeaStatus, string> = {
+  new: 'var(--surface-2)', accepted: 'rgba(2,189,182,.12)', in_progress: 'rgba(38,61,217,.12)',
+  implemented: 'var(--success-soft)', rejected: 'var(--danger-soft)',
 };
 const ALL_STATUSES = ['all', 'new', 'accepted', 'in_progress', 'implemented', 'rejected'] as const;
 
@@ -40,19 +48,18 @@ function IdeaCard({ idea, canManage, onLike, onDelete, onManage }: {
   const [expanded, setExpanded] = useState(false);
 
   return (
-    <div style={{
-      background: 'var(--surface)', borderRadius: 14, padding: '16px 18px', marginBottom: 10,
-      border: idea.status === 'implemented' ? '2px solid #22c55e' : '1px solid var(--border)',
-      boxShadow: 'var(--shadow)',
+    <Card style={{
+      marginBottom: 10,
+      border: idea.status === 'implemented' ? '2px solid var(--success)' : '1px solid var(--card-edge)',
     }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 6 }}>
             <span style={{
               fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 6,
-              background: STATUS_COLOR[idea.status] + '20', color: STATUS_COLOR[idea.status],
+              background: STATUS_BG[idea.status], color: STATUS_COLOR[idea.status],
             }}>{STATUS_LABEL[idea.status]}</span>
-            {idea.reward && <span style={{ fontSize: 11, background: '#fef9c3', color: '#a16207', borderRadius: 6, padding: '2px 8px', fontWeight: 600 }}>🎁 {idea.reward}</span>}
+            {idea.reward && <span style={{ fontSize: 11, background: 'var(--warning-soft)', color: 'var(--warning)', borderRadius: 6, padding: '2px 8px', fontWeight: 600 }}>🎁 {idea.reward}</span>}
           </div>
           <div style={{ fontWeight: 700, fontSize: 15, color: 'var(--text)', marginBottom: 4 }}>{idea.title}</div>
           {idea.text && (
@@ -99,7 +106,7 @@ function IdeaCard({ idea, canManage, onLike, onDelete, onManage }: {
           )}
         </div>
       </div>
-    </div>
+    </Card>
   );
 }
 
@@ -219,7 +226,7 @@ export default function IdeasPage() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!window.confirm('Удалить идею?')) return;
+    if (!await showConfirm('Удалить идею?')) return;
     const r = await fetch(`/kviz/api/ideas/${id}`, { method: 'DELETE', credentials: 'include' });
     if (r.ok) setIdeas(is => is.filter(i => i.id !== id));
     else toast.error('Ошибка удаления');
@@ -250,27 +257,42 @@ export default function IdeasPage() {
   const statusCounts: Record<string, number> = { all: ideas.length };
   for (const idea of ideas) statusCounts[idea.status] = (statusCounts[idea.status] || 0) + 1;
 
+  const statusPills = ALL_STATUSES.map(s => ({
+    id: s,
+    label: s === 'all' ? `Все ${ideas.length > 0 ? '' : ''}` : STATUS_LABEL[s as IdeaStatus],
+    count: s === 'all' ? undefined : (statusCounts[s] || undefined),
+    active: statusFilter === s,
+    onClick: () => setStatusFilter(s),
+  }));
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', fontFamily: "'Manrope',system-ui,sans-serif", color: 'var(--text)' }}>
-      <div style={{ flex: 1, overflowY: 'auto', padding: '16px' }}>
+    <PageFrame tone="open" style={{ height: '100dvh' as React.CSSProperties['height'], flexDirection: 'column' }}>
+      <PageToolbar
+        title="Идеи"
+        titleCount={ideas.length}
+        action={canEdit ? { label: '+ Идея', onClick: () => setFormOpen(o => !o) } : undefined}
+        pills={statusPills}
+      >
+        <div style={{ display: 'inline-flex', background: 'var(--bar)', borderRadius: 11, padding: 3, gap: 2, marginLeft: 'auto' }}>
+          {(['new', 'popular'] as const).map(s => (
+            <button key={s} onClick={() => setSort(s)}
+              style={{ background: sort === s ? '#fff' : 'transparent', color: sort === s ? 'var(--text)' : 'rgba(255,255,255,.75)', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontWeight: sort === s ? 700 : 600, fontSize: 12, height: 32, padding: '0 12px', borderRadius: 9, whiteSpace: 'nowrap' as const }}>
+              {s === 'new' ? '🕐 Новые' : '🔥 Популярные'}
+            </button>
+          ))}
+        </div>
+      </PageToolbar>
+
+      <div style={{ flex: 1, overflowY: 'auto', padding: '8px 16px 24px' }}>
         <div style={{ maxWidth: 680, margin: '0 auto' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-            <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--text)' }}>💡 Идеи</div>
-            {canEdit && (
-              <button onClick={() => setFormOpen(o => !o)}
-                style={{ padding: '8px 16px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 10, cursor: 'pointer', fontSize: 14, fontWeight: 700, fontFamily: 'inherit' }}>
-                + Предложить идею
-              </button>
-            )}
-          </div>
 
           {/* Submit form */}
           {formOpen && canEdit && (
-            <div style={{ background: 'var(--surface)', borderRadius: 14, padding: '16px 18px', marginBottom: 16, border: '1px solid var(--border)', boxShadow: 'var(--shadow)' }}>
+            <Card style={{ marginBottom: 12 }}>
               <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Суть идеи (кратко)"
-                style={{ width: '100%', padding: '10px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)', fontSize: 14, fontFamily: 'inherit', boxSizing: 'border-box', marginBottom: 8 }} />
+                style={{ width: '100%', padding: '10px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', fontSize: 14, fontFamily: 'inherit', boxSizing: 'border-box' as const, marginBottom: 8 }} />
               <textarea value={text} onChange={e => setText(e.target.value)} placeholder="Подробности, обоснование…" rows={3}
-                style={{ width: '100%', padding: '10px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)', fontSize: 14, fontFamily: 'inherit', resize: 'vertical', boxSizing: 'border-box', marginBottom: 10 }} />
+                style={{ width: '100%', padding: '10px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', fontSize: 14, fontFamily: 'inherit', resize: 'vertical', boxSizing: 'border-box' as const, marginBottom: 10 }} />
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--text)', cursor: 'pointer' }}>
                   <input type="checkbox" checked={isAnon} onChange={e => setIsAnon(e.target.checked)} style={{ accentColor: 'var(--primary)', width: 15, height: 15 }} />
@@ -278,41 +300,17 @@ export default function IdeasPage() {
                 </label>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <button onClick={() => setFormOpen(false)}
-                    style={{ padding: '8px 14px', background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 9, cursor: 'pointer', fontSize: 13, color: 'var(--text)', fontFamily: 'inherit' }}>
+                    style={{ padding: '8px 14px', background: 'var(--border)', border: 'none', borderRadius: 9, cursor: 'pointer', fontSize: 13, color: 'var(--text)', fontFamily: 'inherit' }}>
                     Отмена
                   </button>
                   <button onClick={submit} disabled={sending}
-                    style={{ padding: '8px 18px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 9, cursor: 'pointer', fontSize: 13, fontWeight: 700, fontFamily: 'inherit', opacity: sending ? 0.6 : 1 }}>
+                    style={{ padding: '8px 18px', background: 'var(--act)', color: 'var(--on-act)', border: 'none', borderRadius: 9, cursor: 'pointer', fontSize: 13, fontWeight: 700, fontFamily: 'inherit' }}>
                     {sending ? '…' : 'Отправить'}
                   </button>
                 </div>
               </div>
-            </div>
+            </Card>
           )}
-
-          {/* Filters */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 16 }}>
-            {ALL_STATUSES.map(s => {
-              const label = s === 'all' ? 'Все' : STATUS_LABEL[s as IdeaStatus];
-              const isActive = statusFilter === s;
-              return (
-                <button key={s} onClick={() => setStatusFilter(s)}
-                  style={{ padding: '5px 12px', borderRadius: 20, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600, fontFamily: 'inherit',
-                    background: isActive ? 'var(--primary)' : 'var(--surface)', color: isActive ? '#fff' : 'var(--text-2)' }}>
-                  {label}
-                </button>
-              );
-            })}
-            <div style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
-              {(['new', 'popular'] as const).map(s => (
-                <button key={s} onClick={() => setSort(s)}
-                  style={{ padding: '5px 10px', borderRadius: 20, border: 'none', cursor: 'pointer', fontSize: 12, fontFamily: 'inherit',
-                    background: sort === s ? 'var(--surface)' : 'transparent', color: 'var(--text-2)', fontWeight: sort === s ? 700 : 400 }}>
-                  {s === 'new' ? '🕐 Новые' : '🔥 Популярные'}
-                </button>
-              ))}
-            </div>
-          </div>
 
           {/* List */}
           {loading ? (
@@ -351,6 +349,6 @@ export default function IdeasPage() {
           }
         }
       `}</style>
-    </div>
+    </PageFrame>
   );
 }

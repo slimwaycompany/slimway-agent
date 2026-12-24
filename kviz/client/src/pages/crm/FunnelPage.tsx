@@ -226,13 +226,13 @@ function StageColumn({ stage, leads, onCardClick, onMoveClick, onAdd, overdueFil
 function MiniDropZone({ stage, leadCount }: { stage: Stage; leadCount: number }) {
   const { isOver, setNodeRef } = useDroppable({ id: stage.id });
   const isSuccess = stage.kind === 'success';
-  const color = isSuccess ? '#16a34a' : '#dc2626';
+  const color = isSuccess ? 'var(--success)' : 'var(--danger)';
   return (
     <div ref={setNodeRef} style={{
       display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
       minWidth: 90, padding: '8px 14px', borderRadius: 10,
       border: `2px dashed ${isOver ? color : 'var(--border)'}`,
-      background: isOver ? (isSuccess ? 'rgba(22,163,74,0.08)' : 'rgba(220,38,38,0.08)') : 'transparent',
+      background: isOver ? (isSuccess ? 'var(--success-soft)' : 'var(--danger-soft)') : 'transparent',
       transition: 'all 0.15s', cursor: 'copy', flexShrink: 0,
     }}>
       <span style={{ fontSize: 12, fontWeight: 700, color, whiteSpace: 'nowrap' }}>{stage.name}</span>
@@ -244,7 +244,7 @@ function MiniDropZone({ stage, leadCount }: { stage: Stage; leadCount: number })
 function BottomDropZone({ stage }: { stage: Stage }) {
   const { isOver, setNodeRef } = useDroppable({ id: stage.id });
   const isSuccess = stage.kind === 'success';
-  const color = isSuccess ? '#16a34a' : '#dc2626';
+  const color = isSuccess ? 'var(--success)' : 'var(--danger)';
   return (
     <div ref={setNodeRef} style={{
       flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -988,7 +988,7 @@ export default function FunnelPage() {
         {/* Terminal stage visibility chips */}
         {!isMobile && terminalStages.map(s => {
           const active = showKinds.has(s.kind);
-          const col = s.kind === 'success' ? '#16a34a' : '#dc2626';
+          const col = s.kind === 'success' ? 'var(--success)' : 'var(--danger)';
           return (
             <button key={s.id} onClick={() => toggleKind(s.kind)}
               style={{ padding: '5px 10px', border: `1.5px solid ${col}`, borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', flexShrink: 0, background: active ? col : 'var(--surface)', color: active ? '#fff' : col }}>

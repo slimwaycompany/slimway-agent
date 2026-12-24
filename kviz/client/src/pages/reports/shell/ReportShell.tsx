@@ -1,6 +1,8 @@
 import React, { useState, useCallback, useRef } from 'react';
 import * as XLSX from 'xlsx';
 import { PageFrame } from '../../../components/ui/PageFrame';
+import { PageToolbar } from '../../../components/ui/PageToolbar';
+import { Card } from '../../../components/ui/Card';
 import { ReportConfig, ColDef } from './reportConfigs';
 import { ReportSettings, ReportSettingsValue, defaultSettings, formatFilterSummary } from './ReportSettings';
 import { ReportTable, ReportData, ReportRow } from './ReportTable';
@@ -83,104 +85,89 @@ export function ReportShell({ config, onFetch, onPrint, onExcel, renderData, ext
     exportReportExcel(config, applied, data);
   }, [data, applied, config, onExcel]);
 
-  const actionBtn: React.CSSProperties = {
-    padding: '0 14px', height: 'var(--btn)',
-    borderRadius: 'var(--r-sm)', border: '1px solid var(--border)',
+  const secBtn: React.CSSProperties = {
+    padding: '0 14px', height: 44,
+    borderRadius: 11, border: '1px solid rgba(255,255,255,.25)',
     cursor: 'pointer', fontSize: 13, fontFamily: 'inherit',
+    background: 'var(--bar)', color: 'var(--on-app, var(--text-2))',
+    display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap' as const,
+  };
+  const cardSecBtn: React.CSSProperties = {
+    padding: '0 12px', height: 32,
+    borderRadius: 'var(--r-sm)', border: '1px solid var(--border)',
+    cursor: 'pointer', fontSize: 12, fontFamily: 'inherit',
     background: 'var(--surface-2)', color: 'var(--text-2)',
-    display: 'inline-flex', alignItems: 'center',
+    display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap' as const,
   };
 
   return (
-    <PageFrame tone="solid" style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-      {/* ── Action bar ──────────────────────────────────────────────────────── */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 16px', borderBottom: '1px solid var(--border)', flexShrink: 0, flexWrap: 'wrap' }}>
-        <Tip id="reports.shell.run">
-          <button
-            onClick={() => run(settings)}
-            disabled={loading}
-            style={{ ...actionBtn, background: 'var(--primary)', color: 'var(--on-primary)', border: 'none', fontWeight: 600 }}
-          >
-            {loading ? 'Загрузка…' : 'Сформировать'}
-          </button>
-        </Tip>
-
+    <PageFrame tone="open" style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+      {/* ── Title + action bar ─────────────────────────────────────────────── */}
+      <PageToolbar
+        title={config.label}
+        action={{ label: loading ? 'Загрузка…' : 'Сформировать', onClick: () => run(settings) }}
+      >
         <Tip id="reports.shell.settings">
-          <button onClick={() => setSettingsOpen(true)} style={actionBtn}>Настройки</button>
+          <button onClick={() => setSettingsOpen(true)} style={secBtn}>Настройки</button>
         </Tip>
-
         {extraActions}
-
         {onVariants && (
           <Tip id="reports.shell.variants">
-            <button onClick={onVariants} style={actionBtn}>Варианты</button>
+            <button onClick={onVariants} style={secBtn}>Варианты</button>
           </Tip>
         )}
+        {data && <button onClick={handlePrint} style={secBtn}>Печать</button>}
+        {data && <button onClick={handleExcel} style={secBtn}>Excel</button>}
+      </PageToolbar>
 
-        <div style={{ flex: 1 }} />
-
-        {data && (
-          <button onClick={handlePrint} style={actionBtn}>Печать</button>
+      {/* ── Card: banners + table ──────────────────────────────────────────── */}
+      <Card style={{ flex: 1, margin: '8px 16px 16px', padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+        {/* Settings-changed banner */}
+        {dirty && data && (
+          <div style={{ padding: '7px 14px', background: 'var(--warning-soft)', color: 'var(--warning)', fontSize: 13, display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, flexWrap: 'wrap', borderBottom: '1px solid var(--border)' }}>
+            Настройки изменены — сформируйте отчёт заново
+            <button onClick={() => run(settings)} style={cardSecBtn}>Сформировать</button>
+          </div>
         )}
-        {data && (
-          <button onClick={handleExcel} style={actionBtn}>Excel</button>
-        )}
-      </div>
 
-      {/* ── Settings-changed banner ──────────────────────────────────────────── */}
-      {dirty && data && (
-        <div style={{ padding: '7px 16px', background: 'var(--warning-soft)', color: 'var(--warning)', fontSize: 13, display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, flexWrap: 'wrap' }}>
-          Настройки изменены — сформируйте отчёт заново
-          <button
-            onClick={() => run(settings)}
-            style={{ ...actionBtn, height: 28, padding: '0 10px', fontSize: 12 }}
+        {/* Filter summary (clickable, opens settings) */}
+        {applied && !dirty && (
+          <div
+            role="button" tabIndex={0}
+            onClick={() => setSettingsOpen(true)}
+            onKeyDown={e => e.key === 'Enter' && setSettingsOpen(true)}
+            style={{ padding: '5px 14px', fontSize: 12, color: 'var(--text-2)', borderBottom: '1px solid var(--border)', cursor: 'pointer', flexShrink: 0, userSelect: 'none' }}
+            onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = 'var(--row-hover)'; }}
+            onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = ''; }}
           >
-            Сформировать
-          </button>
-        </div>
-      )}
-
-      {/* ── Filter summary (clickable, opens settings) ───────────────────────── */}
-      {applied && !dirty && (
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => setSettingsOpen(true)}
-          onKeyDown={e => e.key === 'Enter' && setSettingsOpen(true)}
-          style={{ padding: '5px 16px', fontSize: 12, color: 'var(--text-2)', borderBottom: '1px solid var(--border)', cursor: 'pointer', flexShrink: 0, userSelect: 'none' }}
-          onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = 'var(--row-hover)'; }}
-          onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = ''; }}
-        >
-          Отбор: {formatFilterSummary(config, applied)}
-        </div>
-      )}
-
-      {/* ── Body ────────────────────────────────────────────────────────────── */}
-      <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-        {!applied && !loading && !error && (
-          <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-3)', fontSize: 14 }}>
-            Отчёт не сформирован. Нажмите «Сформировать».
+            Отбор: {formatFilterSummary(config, applied)}
           </div>
         )}
 
-        {error && (
-          <div style={{ padding: 20, color: 'var(--danger)', fontSize: 14 }}>{error}</div>
-        )}
+        {/* Body */}
+        <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+          {!applied && !loading && !error && (
+            <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-3)', fontSize: 14 }}>
+              Нажмите «Сформировать» для построения отчёта
+            </div>
+          )}
+          {error && (
+            <div style={{ padding: 20, color: 'var(--danger)', fontSize: 14 }}>{error}</div>
+          )}
+          {loading && (
+            <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-3)', fontSize: 14 }}>
+              Загрузка…
+            </div>
+          )}
+          {data && !loading && (
+            renderData
+              ? renderData(data, applied ?? settings, dirty)
+              : <ReportTable columns={config.columns} data={data} faded={dirty} />
+          )}
+        </div>
+      </Card>
 
-        {loading && (
-          <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-3)', fontSize: 14 }}>
-            Загрузка…
-          </div>
-        )}
-
-        {data && !loading && (
-          renderData
-            ? renderData(data, applied ?? settings, dirty)
-            : <ReportTable columns={config.columns} data={data} faded={dirty} />
-        )}
-      </div>
-
-      {/* ── Settings modal ──────────────────────────────────────────────────── */}
+      {/* Settings modal */}
       {settingsOpen && (
         <ReportSettings
           config={config}

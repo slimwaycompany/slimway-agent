@@ -1319,7 +1319,7 @@ function WarehousesSection() {
               <td style={{ padding: '8px 12px', textAlign: 'right', color: 'var(--text-2)' }}>{w.stock_qty ?? 0}</td>
               <td style={{ padding: '8px 4px', textAlign: 'right' }}>
                 <button onClick={() => setEdit({ ...w })} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--accent)', fontSize: 12, padding: '2px 8px' }}>Изм.</button>
-                <button onClick={() => del(w.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#DC2626', fontSize: 12, padding: '2px 8px' }}>Удал.</button>
+                <button onClick={() => del(w.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--danger)', fontSize: 12, padding: '2px 8px' }}>Удал.</button>
               </td>
             </tr>
           ))}
@@ -1331,7 +1331,7 @@ function WarehousesSection() {
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }} onClick={() => setEdit(null)}>
           <div style={{ background: 'var(--bg)', borderRadius: 16, padding: 24, width: 360, maxWidth: '95vw', boxShadow: '0 8px 32px rgba(0,0,0,.2)' }} onClick={e => e.stopPropagation()}>
             <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 16 }}>{edit.id ? 'Изменить склад' : 'Новый склад'}</div>
-            {err && <div style={{ background: '#FEE2E2', color: '#991B1B', borderRadius: 8, padding: '8px 12px', fontSize: 13, marginBottom: 12 }}>{err}</div>}
+            {err && <div style={{ background: 'var(--danger-soft)', color: 'var(--status-bad-text)', borderRadius: 8, padding: '8px 12px', fontSize: 13, marginBottom: 12 }}>{err}</div>}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <label style={{ fontSize: 12, color: 'var(--text-2)', fontWeight: 600 }}>Название *
                 <input value={edit.name ?? ''} onChange={e => setEdit(v => ({ ...v!, name: e.target.value }))}

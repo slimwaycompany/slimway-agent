@@ -985,7 +985,7 @@ img, video, svg, iframe { max-width: 100%; }
 .cp-col-left  { border-right: 1px solid var(--border); }
 .cp-col-right { border-left:  1px solid var(--border); }
 .cp-window {
-  background: var(--surface-2); border-radius: 12px;
+  background: var(--card-glass); border-radius: var(--r-card);
   border: 1px solid var(--border); margin-bottom: 12px;
   overflow: hidden;
 }
@@ -994,7 +994,7 @@ img, video, svg, iframe { max-width: 100%; }
   text-transform: uppercase; letter-spacing: .04em;
   border-bottom: 1px solid var(--border);
   display: flex; justify-content: space-between; align-items: center;
-  background: var(--surface-2);
+  background: transparent;
 }
 .cp-window-body { padding: 10px 14px; }
 .cp-row { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; font-size: 13px; }
@@ -1220,6 +1220,11 @@ img, video, svg, iframe { max-width: 100%; }
 }
 @media (min-width: 641px) {
   .settings-back-btn { display: none !important; }
+}
+/* On desktop the top-bar already has section groups — no need for the sidebar */
+@media (min-width: 1025px) {
+  .settings-sidebar { display: none !important; }
+  .settings-content--hidden { display: flex !important; }
 }
 
 /* ClientsPage — list hidden when detail open on mobile */

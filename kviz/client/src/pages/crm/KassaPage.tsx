@@ -905,11 +905,11 @@ function RefundExecuteModal({ rqId, onClose, onDone }: { rqId: string; onClose: 
                     </div>
                   )}
                   {cashNegErr && (
-                    <div style={{ background: '#FEE2E2', border: '1px solid #EF4444', borderRadius: 8, padding: '10px 12px', marginBottom: 8 }}>
-                      <div style={{ fontWeight: 600, color: '#991B1B', marginBottom: 6, fontSize: 13 }}>
+                    <div style={{ background: 'var(--danger-soft)', border: '1px solid var(--danger)', borderRadius: 8, padding: '10px 12px', marginBottom: 8 }}>
+                      <div style={{ fontWeight: 600, color: 'var(--status-bad-text)', marginBottom: 6, fontSize: 13 }}>
                         В кассе {fmtMoney(cashNegErr.have)}, нужно {fmtMoney(cashNegErr.need)}.
                       </div>
-                      {canNeg && <button onClick={() => execute(true)} style={{ padding: '6px 14px', background: '#EF4444', color: '#fff', border: 'none', borderRadius: 7, fontWeight: 600, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit' }}>Провести в минус</button>}
+                      {canNeg && <button onClick={() => execute(true)} style={{ padding: '6px 14px', background: 'var(--danger)', color: '#fff', border: 'none', borderRadius: 7, fontWeight: 600, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit' }}>Провести в минус</button>}
                     </div>
                   )}
                   {canPost && (
@@ -924,8 +924,8 @@ function RefundExecuteModal({ rqId, onClose, onDone }: { rqId: string; onClose: 
             )}
 
             {done && (
-              <div style={{ background: '#d1fae5', borderRadius: 10, padding: '12px 16px', textAlign: 'center' }}>
-                <div style={{ fontWeight: 700, color: '#065F46', fontSize: 15, marginBottom: 8 }}>Возврат проведён</div>
+              <div style={{ background: 'var(--success-soft)', borderRadius: 10, padding: '12px 16px', textAlign: 'center' }}>
+                <div style={{ fontWeight: 700, color: 'var(--status-ok-text)', fontSize: 15, marginBottom: 8 }}>Возврат проведён</div>
                 <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>Повторная печать документов:</div>
                 <div style={{ display: 'flex', gap: 8 }}>
                   {btnPrint('РКО', 'rko', true, rq.rko_printed_at, rq.rko_printed_by_name)}
@@ -1160,7 +1160,7 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
             <div>
               <div style={{ fontWeight: 600, fontSize: 14 }}>
                 #{sale.number} · {fmtMoney(sale.total)}
-                {Number(sale.debt_amount) > 0 && <span style={{ marginLeft: 6, fontSize: 11, background: '#fef9c3', color: '#92400e', padding: '1px 5px', borderRadius: 4 }}>Долг {fmtMoney(Number(sale.debt_amount))}</span>}
+                {Number(sale.debt_amount) > 0 && <span style={{ marginLeft: 6, fontSize: 11, background: 'var(--warning-soft)', color: 'var(--warning)', padding: '1px 5px', borderRadius: 4 }}>Долг {fmtMoney(Number(sale.debt_amount))}</span>}
                 {sale.status !== 'completed' && <span style={{ marginLeft: 6, fontSize: 11, background: 'var(--danger-soft)', color: 'var(--danger)', padding: '1px 5px', borderRadius: 4 }}>{sale.status}</span>}
               </div>
               <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>

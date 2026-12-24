@@ -190,6 +190,27 @@
 
 ## Сделано
 
+### 24.12.2026 · task 200 · Остальные экраны в новом виде: PageFrame/Card/PageToolbar, hex→токены
+
+**Части 1–3 — вид экранов:**
+- `ClientsPage.tsx`: `PageFrame tone="open"` + `Card`, `PageToolbar`, таблица в блоке; карточка клиента блоками.
+- `ChatsPage.tsx`: два `Card`-блока (список / переписка); на телефоне — отдельные экраны.
+- `BpCardModal.tsx`, `BpCreateModal.tsx`: секции карточки и формы создания процессов в `Card`-блоках.
+- `NewMeasurePage.tsx`: форма замера в `Card`, градиентный заголовок `--brand/--accent`.
+- `SkladPage.tsx`, `BpPage.tsx`, `ServicePage.tsx`: `PageFrame` + `PageToolbar` + таблицы в `Card`.
+- `ReportShell.tsx`: `tone="open"` + `PageToolbar` + `Card` для блока таблиц.
+- `SettingsPage.tsx`: дублирующий список разделов убран (группы уже в верхней полосе из 192).
+- `IdeasPage.tsx`: `PageToolbar` + таблетки-статусы + `Card`.
+
+**Часть 4 — hex → токены (~14 файлов):**
+Все вручную прописанные hex-цвета в страницах CRM/отчётов переведены на CSS-токены.
+Ключевые паттерны: `--warning`/`--warning-soft`, `--danger`/`--danger-soft`, `--success`/`--success-soft`, `--info-soft`, `--border`, `--text-3`, `--surface-2`, `--brand`, `--accent`, `--act`/`--on-act`.
+Исключения (сознательно): Расписание, Лента (решение Сергея 23.12), печать, ТВ, Recharts SVG `fill` цвета серий, BpConfig цвета этапов из базы.
+`IdeasPage`: создан отдельный `STATUS_BG` вместо `hex+'20'` (CSS var + hex-суффикс не работает).
+Удалены fallback-значения `var(--act, #f59e0b)` → `var(--act)` и т.п.
+
+**Часть 5 — подсказки:** проверены — все Tip IDs из задачи (`reports.shell.settings`, `reports.shell.variants`, `bp.card.edit`, `bp.card.recount`) уже были в `tips.ts`.
+
 ### 24.12.2026 · task 195 · Компонент CtxMenu и BoardShared
 
 **`kviz/client/src/components/ui/CtxMenu.tsx`** (новый) — универсальный контекстный компонент: правая кнопка на десктопе + 500 мс долгое нажатие на тач; `display:contents`-обёртка; авто-позиционирование в пределах вьюпорта; `danger`+`confirm` для опасных пунктов; не открывается при right-click в полях ввода. Используется в FunnelPage, BpBoard, BpPage.

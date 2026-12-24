@@ -307,8 +307,8 @@ function ShiftAcceptForm({ onSubmit, sending }: { onSubmit: SubmitFn; sending: b
         <DenomCounter counts={counts} onChange={setCounts} />
       </div>
       {counted > 0 && (
-        <div style={{ padding: 12, borderRadius: 8, background: diff === 0 ? 'var(--success-soft,#d1fae5)' : 'var(--danger-soft,#fee2e2)', fontSize: 14 }}>
-          Разница с отчётом: <strong style={{ color: diff === 0 ? '#10B981' : '#EF4444' }}>{diff > 0 ? '+' : ''}{formatMoney(diff)}</strong>
+        <div style={{ padding: 12, borderRadius: 8, background: diff === 0 ? 'var(--success-soft)' : 'var(--danger-soft)', fontSize: 14 }}>
+          Разница с отчётом: <strong style={{ color: diff === 0 ? 'var(--success)' : 'var(--danger)' }}>{diff > 0 ? '+' : ''}{formatMoney(diff)}</strong>
         </div>
       )}
       {diff !== 0 && counted > 0 && (
@@ -730,7 +730,7 @@ export default function BpCreateModal({ cfg, onClose, onCreated }: {
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
       onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div style={{ background: 'var(--surface)', borderRadius: 16, padding: 24, width: '100%', maxWidth: 520, maxHeight: '90dvh', overflowY: 'auto', boxShadow: 'var(--shadow)' }}>
+      <div style={{ background: 'var(--card-glass)', border: '1px solid var(--card-edge)', borderRadius: 'var(--r-card)', padding: 24, width: '100%', maxWidth: 520, maxHeight: '90dvh', overflowY: 'auto', boxShadow: 'var(--shadow)' }}>
         <div style={{ display: 'flex', alignItems: 'center', marginBottom: 20 }}>
           <div style={{ fontWeight: 700, fontSize: 17, color: 'var(--text)', flex: 1 }}>Новая карточка: {cfg.label}</div>
           <button onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', color: 'var(--text-2)', lineHeight: 1, padding: 4 }}>×</button>

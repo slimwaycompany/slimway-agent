@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
+import type { CSSProperties } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useOpenEntity } from '../../lib/useOpenEntity';
 import { usePerm, useRole } from '../../lib/permContext';
+import { PageFrame } from '../../components/ui/PageFrame';
 import { StageArrowHeader } from './BoardShared';
 import { CtxMenu } from '../../components/ui/CtxMenu';
 import { toast } from '../../lib/toast';
@@ -286,7 +288,7 @@ function RqChip({ rq, onClick, isDragging }: { rq: RefundRequest; onClick: () =>
     }}>
       <div style={{ fontWeight: 700, color: 'var(--text)', marginBottom: 2 }}>
         #{rq.number}
-        {days >= 3 && rq.status === 'new' && <span style={{ background: '#FEF3C7', color: '#92400E', borderRadius: 4, fontSize: 10, padding: '1px 5px', fontWeight: 600, marginLeft: 6 }}>{days} дн.</span>}
+        {days >= 3 && rq.status === 'new' && <span style={{ background: 'var(--warning-soft)', color: 'var(--warning)', borderRadius: 4, fontSize: 10, padding: '1px 5px', fontWeight: 600, marginLeft: 6 }}>{days} дн.</span>}
       </div>
       <div style={{ color: 'var(--text-2)', fontSize: 12 }}>{rq.crm_clients?.full_name ?? '—'}</div>
       <div style={{ color: 'var(--primary)', fontWeight: 600, marginTop: 3, fontSize: 12 }}>{fmtMoney(amount)}</div>
@@ -408,7 +410,7 @@ function RefundsKanban() {
       <div style={{ display: 'flex', alignItems: 'center', padding: '10px 16px', borderBottom: '1px solid var(--border)', gap: 10, flexShrink: 0 }}>
         <span style={{ fontWeight: 700, fontSize: 15, color: 'var(--text)', flex: 1 }}>Возвраты</span>
         {canCreate && (
-          <button onClick={() => setShowCreate(true)} style={{ padding: '7px 14px', borderRadius: 8, border: 'none', background: 'var(--act, #f59e0b)', color: 'var(--on-act, #1a1a2e)', fontWeight: 700, cursor: 'pointer', fontSize: 13, fontFamily: 'inherit' }}>
+          <button onClick={() => setShowCreate(true)} style={{ padding: '7px 14px', borderRadius: 8, border: 'none', background: 'var(--act)', color: 'var(--on-act)', fontWeight: 700, cursor: 'pointer', fontSize: 13, fontFamily: 'inherit' }}>
             + Заявка
           </button>
         )}
@@ -474,7 +476,7 @@ function RefundsKanban() {
                 </button>
               )}
               {selected.status === 'approved' && (
-                <div style={{ padding: '8px 12px', background: '#d1fae5', borderRadius: 8, fontSize: 13, color: '#065F46', fontWeight: 500, width: '100%' }}>
+                <div style={{ padding: '8px 12px', background: 'var(--success-soft)', borderRadius: 8, fontSize: 13, color: 'var(--status-ok-text)', fontWeight: 500, width: '100%' }}>
                   Одобрено. Возврат проводит касса.
                 </div>
               )}
@@ -533,21 +535,23 @@ export default function BpPage() {
   const activeCfg = active && active.key !== 'refunds' ? BP_PROCESS_MAP.get(active.key as BpProcess) : null;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', fontFamily: "'Manrope',system-ui,sans-serif", color: 'var(--text)' }}>
-      {/* Process type tabs */}
-      <div style={{ display: 'flex', overflowX: 'auto', gap: 6, padding: '8px 12px', flexShrink: 0, background: 'var(--surface)', borderBottom: '1px solid var(--border)', scrollbarWidth: 'none' }}>
-        {NAV_ITEMS.map(item => {
-          const isActive = active?.key === item.key;
-          return (
-            <button
-              key={item.key}
-              onClick={() => navigate(item.path)}
-              style={{ flexShrink: 0, padding: '5px 14px', borderRadius: 20, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: isActive ? 700 : 500, fontFamily: 'inherit', background: isActive ? 'var(--primary)' : 'var(--surface-2)', color: isActive ? '#fff' : 'var(--text-2)', transition: 'background .15s' }}
-            >
-              {item.label}
-            </button>
-          );
-        })}
+    <PageFrame tone="open" style={{ height: '100dvh' as React.CSSProperties['height'], flexDirection: 'column' }}>
+      {/* Process type pills */}
+      <div style={{ padding: '10px 12px 4px', overflowX: 'auto', scrollbarWidth: 'none' as const, flexShrink: 0 }}>
+        <div style={{ display: 'inline-flex', background: 'var(--bar)', borderRadius: 11, padding: 3, gap: 2, minWidth: 'max-content' }}>
+          {NAV_ITEMS.map(item => {
+            const isActive = active?.key === item.key;
+            return (
+              <button
+                key={item.key}
+                onClick={() => navigate(item.path)}
+                style={{ background: isActive ? '#fff' : 'transparent', color: isActive ? 'var(--text)' : 'rgba(255,255,255,.75)', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontWeight: isActive ? 700 : 600, fontSize: 13, height: 32, padding: '0 14px', borderRadius: 9, whiteSpace: 'nowrap' as const, flexShrink: 0 }}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
       {/* Content */}
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
@@ -563,6 +567,6 @@ export default function BpPage() {
           </div>
         )}
       </div>
-    </div>
+    </PageFrame>
   );
 }

@@ -51,11 +51,11 @@ function CardChip({ card, onClick }: { card: Card; onClick: () => void }) {
       onMouseLeave={e => (e.currentTarget.style.transform = '')}>
       <div style={{ fontWeight: 700, color: 'var(--text)', marginBottom: 2, display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
         №{String(card.no)}
-        {disc && <span style={{ background: '#FEF3C7', color: '#92400E', borderRadius: 4, fontSize: 11, padding: '1px 5px', fontWeight: 600 }}>Расхождение</span>}
-        {result && <span style={{ background: result === 'even' ? '#D1FAE5' : '#FEE2E2', color: result === 'even' ? '#065F46' : '#991B1B', borderRadius: 4, fontSize: 11, padding: '1px 5px', fontWeight: 600 }}>{result === 'even' ? 'Ровно' : 'Не ровно'}</span>}
-        {shift && lateMin > 0 && <span style={{ background: '#FEE2E2', color: '#991B1B', borderRadius: 4, fontSize: 11, padding: '1px 5px', fontWeight: 600 }}>Опоздал {lateMin}мин</span>}
-        {shift && leftEarlyMin > 0 && <span style={{ background: '#FEF3C7', color: '#92400E', borderRadius: 4, fontSize: 11, padding: '1px 5px', fontWeight: 600 }}>Ушёл раньше {leftEarlyMin}мин</span>}
-        {shift && lateMin === 0 && leftEarlyMin === 0 && <span style={{ background: '#D1FAE5', color: '#065F46', borderRadius: 4, fontSize: 11, padding: '1px 5px', fontWeight: 600 }}>Вовремя</span>}
+        {disc && <span style={{ background: 'var(--warning-soft)', color: 'var(--warning)', borderRadius: 4, fontSize: 11, padding: '1px 5px', fontWeight: 600 }}>Расхождение</span>}
+        {result && <span style={{ background: result === 'even' ? 'var(--success-soft)' : 'var(--danger-soft)', color: result === 'even' ? 'var(--status-ok-text)' : 'var(--status-bad-text)', borderRadius: 4, fontSize: 11, padding: '1px 5px', fontWeight: 600 }}>{result === 'even' ? 'Ровно' : 'Не ровно'}</span>}
+        {shift && lateMin > 0 && <span style={{ background: 'var(--danger-soft)', color: 'var(--status-bad-text)', borderRadius: 4, fontSize: 11, padding: '1px 5px', fontWeight: 600 }}>Опоздал {lateMin}мин</span>}
+        {shift && leftEarlyMin > 0 && <span style={{ background: 'var(--warning-soft)', color: 'var(--warning)', borderRadius: 4, fontSize: 11, padding: '1px 5px', fontWeight: 600 }}>Ушёл раньше {leftEarlyMin}мин</span>}
+        {shift && lateMin === 0 && leftEarlyMin === 0 && <span style={{ background: 'var(--success-soft)', color: 'var(--status-ok-text)', borderRadius: 4, fontSize: 11, padding: '1px 5px', fontWeight: 600 }}>Вовремя</span>}
       </div>
       <div style={{ color: 'var(--text-2)', fontSize: 12 }}>{title}</div>
       {amount && <div style={{ color: 'var(--primary)', fontWeight: 600, marginTop: 4, fontSize: 12 }}>{amount}</div>}
@@ -331,7 +331,7 @@ export default function BpBoard({ cfg }: { cfg: BpProcessConfig }) {
           )}
           {(canBase || canApprove || role === 'admin') && cfg.key !== 'checkin' && (
             <button onClick={() => setShowCreate(true)} style={{
-              background: 'var(--act, #f59e0b)', color: 'var(--on-act, #1a1a2e)', border: 'none', borderRadius: 8,
+              background: 'var(--act)', color: 'var(--on-act)', border: 'none', borderRadius: 8,
               padding: '7px 14px', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit',
             }}>+ Процесс</button>
           )}
@@ -474,10 +474,10 @@ function ResultDialog({ card, toStage, onDone, onCancel }: { card: Card; toStage
       <div style={{ background: 'var(--surface)', borderRadius: 16, padding: 24, width: 340, maxWidth: '95vw', boxShadow: '0 8px 32px rgba(0,0,0,.18)' }} onClick={e => e.stopPropagation()}>
         <div style={{ fontWeight: 700, fontSize: 15, color: 'var(--text)', marginBottom: 16 }}>Итог смены №{String(card.no)}</div>
         <div style={{ display: 'flex', gap: 10, marginBottom: 16 }}>
-          <button onClick={() => setResult('even')} style={{ flex: 1, padding: '14px 0', borderRadius: 12, border: `2px solid ${result === 'even' ? '#059669' : 'var(--border)'}`, background: result === 'even' ? '#D1FAE5' : 'var(--bg)', color: result === 'even' ? '#065F46' : 'var(--text)', fontWeight: 700, fontSize: 15, cursor: 'pointer', fontFamily: 'inherit', transition: 'all .15s' }}>
+          <button onClick={() => setResult('even')} style={{ flex: 1, padding: '14px 0', borderRadius: 12, border: `2px solid ${result === 'even' ? 'var(--success)' : 'var(--border)'}`, background: result === 'even' ? 'var(--success-soft)' : 'var(--bg)', color: result === 'even' ? 'var(--status-ok-text)' : 'var(--text)', fontWeight: 700, fontSize: 15, cursor: 'pointer', fontFamily: 'inherit', transition: 'all .15s' }}>
             Ровно
           </button>
-          <button onClick={() => setResult('uneven')} style={{ flex: 1, padding: '14px 0', borderRadius: 12, border: `2px solid ${result === 'uneven' ? '#DC2626' : 'var(--border)'}`, background: result === 'uneven' ? '#FEE2E2' : 'var(--bg)', color: result === 'uneven' ? '#991B1B' : 'var(--text)', fontWeight: 700, fontSize: 15, cursor: 'pointer', fontFamily: 'inherit', transition: 'all .15s' }}>
+          <button onClick={() => setResult('uneven')} style={{ flex: 1, padding: '14px 0', borderRadius: 12, border: `2px solid ${result === 'uneven' ? 'var(--danger)' : 'var(--border)'}`, background: result === 'uneven' ? 'var(--danger-soft)' : 'var(--bg)', color: result === 'uneven' ? 'var(--status-bad-text)' : 'var(--text)', fontWeight: 700, fontSize: 15, cursor: 'pointer', fontFamily: 'inherit', transition: 'all .15s' }}>
             Не ровно
           </button>
         </div>
