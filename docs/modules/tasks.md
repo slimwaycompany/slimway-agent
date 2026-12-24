@@ -6,29 +6,34 @@
 Один общий канбан задач студии. Механика и вид — как в Trello (образец: `templates/канбан/`, сохранённые страницы доски). Каждый сотрудник видит канбан в режиме постановщик / исполнитель / наблюдатель.
 
 ## Где код
-- **Сервер:** `src/http/tasks.ts` — все `/kviz/api/tasks/*` эндпоинты (колонки, метки, доска, карточки, перемещение, наблюдение, комментарии, чеклисты, бейдж, my-counts, staff).
-- **Core:** `src/core/tasks.ts` — `createCard()`, `createTaskForBooking()`.
+- **Сервер:** `src/http/tasks.ts` — все `/kviz/api/tasks/*` эндпоинты (колонки, метки, доска, карточки, перемещение, наблюдение, комментарии, чеклисты, файлы, бейдж, my-counts, staff).
+- **Сервер:** `src/http/links.ts` — `GET /kviz/api/links/resolve?items=kind:id,...` — метки-чипы документов.
+- **Core:** `src/core/tasks.ts` — `createCard()`, `moveCard()`, `createTaskForBooking()`.
 - **Compat:** `src/core/tasksCompat.ts` — `hasOpenTask()`, `openTasksForLead()` — проверяют оба источника (`staff_cards` + `crm_lead_tasks`).
-- **Клиент:** `kviz/client/src/pages/crm/tasks/TasksPage.tsx` — Trello-доска (@dnd-kit/core DnD).
-- **Клиент:** `kviz/client/src/pages/crm/tasks/CardWindow.tsx` — окно карточки (детали, чеклисты, комментарии, наблюдение, архивирование).
+- **Клиент:** `kviz/client/src/pages/crm/tasks/TasksPage.tsx` — Trello-доска (@dnd-kit/core DnD) + `CreateTaskModal` + `MyTasksPanel`.
+- **Клиент:** `kviz/client/src/pages/crm/tasks/CardWindow.tsx` — окно карточки (детали, чеклисты, вложения, ссылки-чипы, комментарии, наблюдение, архивирование).
 - **Клиент:** `kviz/client/src/pages/crm/tasks/BoardsModal.tsx` — выбор/создание/удаление досок (SQL-198).
 - **Клиент:** `kviz/client/src/pages/crm/tasks/TasksBoardSettingsPanel.tsx` — настройки доски внутри канбана (право tasks.boards).
+- **Клиент:** `kviz/client/src/components/DocLinkChip.tsx` — `DocLinkText` (чипы ссылок в тексте), `copyDocLink` (копировать ссылку).
 - **Маршрут:** `/kviz/crm/tasks` → `TasksPage` в `App.tsx`.
 
 ## Таблицы
 - `staff_boards` — доски: `id, name (1–80 зн.), background (green|blue|purple|orange|red|grey, not null), member_ids uuid[], is_default, is_archived, sort, created_by, created_at` — SQL-198 guard.
 - `staff_board_columns` — колонки доски: `id, name, color, sort, is_done, is_collapsed_default, is_archived, board_id, created_at`.
 - `staff_card_labels` — метки: `color, sort, is_archived`.
-- `staff_cards` — карточки: `id, column_id, title, description, priority (low|medium|high), sort double, assignee_ids uuid[], watcher_ids uuid[], label_ids uuid[], due_at date, is_done, is_archived, source (manual|booking_move|automation|legacy_task|process|feed), branch_id, lead_id, client_id, created_by`. Шаблоны: `is_template = true`, source = `manual`.
+- `staff_cards` — карточки: `id, branch_id, column_id, title, description, priority (low|medium|high), sort double, assignee_ids uuid[], watcher_ids uuid[], label_ids uuid[], due_at **timestamptz**, start_at timestamptz, remind_before_min int, is_done, done_at, done_by, check_result, review_requested_at, review_requested_by, is_archived, archived_at, source (manual|booking_move|automation|legacy_task|process|feed|template|repeat), files jsonb [{path,name,mime,size,by,at}], lead_id, client_id, created_by uuid (nullable=система), created_by_name, is_template, template_name, repeat_rule, repeat_parent_id, next_run_at, reminded_at, overdue_notified_at, updated_at, created_at`.
 - `staff_card_checklists` — чеклисты: `id, card_id, title, sort`.
 - `staff_card_checklist_items` — пункты чеклиста: `id, checklist_id, text, done, done_at, assignee_id, due_at, sort`. ⚠️ **Нет `title` и `is_done`** — только `text` и `done`.
 - `staff_card_events` — события и комментарии: `id, card_id, kind, user_id, user_name, text, data, created_at`. ⚠️ **Нет `author_id`, `author_name`, `body`, `meta`**. kind: `comment, created, moved, assigned, due, edited, checklist, archived, done, attachment, label`.
 
 ## Ключевые решения
 - **Мобильная версия — сразу в каждой задаче (04.11.2026).**
-- **Канбан один (04.12.2026, Сергей).** Нет личных и командных досок. Режимы вверху: «Я исполнитель» (по умолчанию) · «Я постановщик» · «Я наблюдатель» · «Все» (право `tasks.all`, admin). Счётчик у каждого режима. Карточку видят только её участники и `tasks.all`.
-- **Колонки и метки настраивает Сергей сам (04.12.2026)** — в Настройках (раздел «Задачи»: колонки — название, порядок, цвет, «колонка выполнено»; метки — название + цвет). Захардкоженных статусов и карточек «ℹ️ Как работает» нет. Тексты из Trello не переносим.
-- **Из Trello берём механику и визуал целиком, не содержимое (04.12.2026).**
+- **Несколько досок (04.12.2026).** Есть дефолтная (`is_default`) и дополнительные. Видимость: участник доски/автор видят все задачи на своей; дефолтная доска — только свои задачи (assignee/creator/watcher) без участия.
+- **createCard / moveCard (24.12.2026, task 217).** Единая точка создания (`src/core/tasks.ts:createCard`): принимает board_id или column_id, подставляет первую колонку, если не указана. Без исполнителя — ставит автора. Система передаёт `created_by: null`. `moveCard` синхронизирует `is_done/done_at/done_by` при переходе в/из колонки `is_done`.
+- **due_at — timestamptz (24.12.2026, task 217).** Сравнивается с текущим UTC-моментом (`new Date()`). Прежний хак `T18:59:00Z` убран из tasksDue.
+- **Файлы — бакет task-files (24.12.2026, task 217).** Путь `tasks/<card_id>/<uuid>.<ext>`. Метаданные в `staff_cards.files` jsonb. Доступ: участник задачи; путь проверяется по files, а не от клиента. Удаляет загрузивший, автор задачи или admin.
+- **Ссылки-чипы (24.12.2026, task 217).** `GET /kviz/api/links/resolve?items=kind:id,...` — возвращает метку для чипа с проверкой права. Клиент: `DocLinkChip.tsx` заменяет `?open=kind:id` в тексте комментариев на кликабельный чип. Оболочка: KIND_TAB расширен (rko, pko, measure), дублирующий обработчик open-entity удалён, URL-роутинг при загрузке (`?open=` → openEntity).
+- **Колонки и метки настраивает Сергей сам (04.12.2026)** — в Настройках.
 - **Роли в карточке:** постановщик (`created_by`), исполнители (`assignee_ids`), наблюдатели (`watcher_ids`; «Подписаться» = стать наблюдателем).
 
 ### Механика Trello (что повторяем)
@@ -75,6 +80,28 @@
 
 ## Сделано
 <!-- новые записи сверху -->
+
+### 24.12.2026 · tasks 9402f17..3d99cc9 · task 217: механика, постановка, Мои задачи, файлы, ссылки
+
+**`src/core/tasks.ts`**: `createCard(opts)` — единая функция создания (board_id или column_id, нет исполнителя → автор, система → created_by:null); `moveCard(cardId, targetColumnId, sort, userId, userName)` — синхронизирует is_done/done_at/done_by по is_done колонки, пишет событие moved/done.
+
+**`src/http/tasks.ts`**: `GET /tasks/my` — группировка по UTC+5: Просрочено/Сегодня/Завтра/На неделе/Позже/Без срока; `POST /tasks/cards` — через createCard(); `PATCH /tasks/cards/:id` — серверные поля (is_template, done_at, done_by, reminded_at, review_*, archived_at) не принимает от клиента; column_id/is_done → moveCard(); файловые маршруты: `POST/GET/DELETE /tasks/cards/:id/files` через multer + bucket task-files.
+
+**`src/http/links.ts`** (новый): `GET /kviz/api/links/resolve?items=kind:id,...` — до 20 пар, проверка прав, метки для чипов. Поддерживаемые виды: task, bp, lead, client, sklad_doc, rko, pko, sale, refund, measure, booking.
+
+**`src/http/tasksDue.ts`**: due_at как timestamptz (убран хак T18:59:00Z); overdue сравнивается с new Date(); правильные поля event (user_id, user_name, text) и checklist items (text, done); пагинация страницами (page_size 100); repeat-копии не наследуют repeat_rule; notify() проверяет error; emitLive только после успеха.
+
+**`src/core/permissions.ts`**: добавлен tasks.boards в каталог прав, все наборы с tasks.columns получают tasks.boards.
+
+**`src/core/automation/engine.ts`, `src/core/leadRules.ts`**: created_by: null вместо строки 'system'.
+
+**`kviz/client/src/pages/crm/tasks/TasksPage.tsx`**: `CreateTaskModal` — большое окно постановки (название, Важная, описание, колонка, исполнители, срок+время, напоминание, метки, check_result, Ctrl+Enter, dirty-check); `MyTasksPanel` — переключатель Мне/Поставил/Наблюдаю, группы с подписями, свёрнутый блок «Готовые».
+
+**`kviz/client/src/pages/crm/tasks/CardWindow.tsx`**: исправлено чтение колонок (`{columns:[]}` вместо массива); startCard — вторая незаконченная колонка; finishCard → `patch({is_done})`, moveCard на сервере; вложения (секция «Вложения», upload/download/delete, drag-drop); DocLinkText в комментариях; «Копировать ссылку» в меню «Ещё».
+
+**`kviz/client/src/components/DocLinkChip.tsx`** (новый): `DocLinkText` заменяет `?open=kind:id` в тексте на кликабельный чип; `copyDocLink` — копирование ссылки.
+
+**`public/shell-app.js`**: KIND_TAB расширен (rko, pko, measure); дублирующий обработчик open-entity удалён; URL-роутинг при загрузке — `?open=kind:id` → openEntity + history.replaceState.
 
 ### 24.12.2026 · task 215 · Доска: плавающий BottomPanel; CardWindow: стиль Битрикс24
 
@@ -168,10 +195,13 @@
 - **Tips:** `tips.ts` — 13 новых записей для канбана.
 
 ## Открытые баги
+- 24.12.2026 (по коду): напоминания и просрочки не доходят: `notify()` делает upsert по `dedupe_key`, а индекс из SQL-177 частичный, база отклоняет, ошибка не проверяется. Исправляют SQL-217 и ТЗ 217.
+- 24.12.2026 (по коду e4416f8, на сайте не проверено): новая задача пропадает с «Моих», завершённая исчезает, перенос в «Готово» не завершает, «Начать» и «Переместить» пустые, колонки всех досок смешаны, ошибки молчат, шаблоны, повтор и автоматизации отклоняет база. Список: `docs/plan-2026-12-24-4-tz.md`, п.6 → ТЗ 217.
 - Перетаскивание колонок не реализовано (только карточки).
 - Быстрое меню (✎) на карточке — не реализовано.
 
 ## Следующее
+- **24.12.2026, 22:03, список Сергея (11 пунктов), ТЗ 217–221 собраны (`docs/tasks`).** ТЗ 217: починить механику доски и окна, большое окно постановки и ссылки (долг 215). Обсуждается первым. Причины и решения: `docs/plan-2026-12-24-4-tz.md`.
 - **24.12.2026:** собрано ТЗ 205 (канбан и окно задачи по макету `docs/reference/maket-visual-2026-12-24/`).
 - **24.12.2026, список Сергея (42 пункта).** ТЗ 202 (имена колонок, перемещение, новая доска; собрано), ТЗ 205 (вид, окно задачи, перетаскивание колонок, закреплённые названия, Типы задач). Причины и решения: `docs/plan-2026-12-24-tz.md`.
 - **23.12.2026 — список Сергея (50 пунктов), записано, ТЗ не собирать до «собирай».** План, причины, вопросы: `docs/plan-2026-12-23-tz.md`.
