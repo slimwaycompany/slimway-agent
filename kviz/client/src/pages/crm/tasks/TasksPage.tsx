@@ -4,7 +4,7 @@ import { useOpenEntity } from '../../../lib/useOpenEntity';
 import {
   DndContext, DragOverlay, useDraggable, useDroppable,
   type DragEndEvent, type DragStartEvent, type DragOverEvent,
-  PointerSensor, useSensor, useSensors,
+  PointerSensor, TouchSensor, useSensor, useSensors,
 } from '@dnd-kit/core';
 import { apiGet, apiPost, apiPatch } from '../../../api';
 import { useLive } from '../../../lib/live';
@@ -259,7 +259,7 @@ function BoardColumn(p: BoardColumnProps) {
     <div
       ref={setRef}
       style={{
-        flex: '0 0 260px', minWidth: 260, maxWidth: 260,
+        flex: '1 1 260px', minWidth: 260, maxWidth: 260,
         background: 'var(--col)', borderRadius: 16,
         display: 'flex', flexDirection: 'column',
         maxHeight: '100%',
@@ -440,7 +440,9 @@ function CreateTaskModal({ columns, labels, staff, initialTitle, initialColId, o
       onClick={e => { if (e.target === e.currentTarget) handleClose(); }}>
       <div
         onKeyDown={e => { if (e.key === 'Escape') handleClose(); if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); if (!saving && title.trim()) submit(createMore); } }}
-        style={{ width: 'min(900px, 96vw)', height: 'min(760px, 92dvh)', background: 'var(--surface)', borderRadius: 20, boxShadow: 'var(--shadow-modal)', display: 'flex', flexDirection: 'column', overflow: 'hidden', zIndex: 1000 }}
+        style={window.innerWidth <= 640
+          ? { width: '100%', height: '100dvh', background: 'var(--surface)', borderRadius: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden', zIndex: 1000 }
+          : { width: 'min(900px, 96vw)', height: 'min(760px, 92dvh)', background: 'var(--surface)', borderRadius: 20, boxShadow: 'var(--shadow-modal)', display: 'flex', flexDirection: 'column', overflow: 'hidden', zIndex: 1000 }}
       >
         {/* Title row */}
         <div style={{ padding: '20px 24px 12px', borderBottom: '1px solid var(--line)', flexShrink: 0 }}>
@@ -710,7 +712,12 @@ export default function TasksPage() {
   const [addColSaving, setAddColSaving] = useState(false);
   const newColInputRef = useRef<HTMLInputElement | null>(null);
 
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 300, tolerance: 5 } }),
+  );
+
+  const isMobile = typeof window !== 'undefined' && window.innerWidth <= 640;
 
   const effectiveMode: Mode = bottomView === 'my' ? 'assigned' : mode;
 
@@ -1044,7 +1051,7 @@ export default function TasksPage() {
                 {sortedColumns.map((col, i) => {
                   const colCards = filteredCards[col.id] ?? [];
                   return (
-                    <div key={col.id} style={{ scrollSnapAlign: 'start', flexShrink: 0, height: '100%', display: 'flex' }}>
+                    <div key={col.id} style={{ scrollSnapAlign: 'start', flexShrink: 0, height: '100%', display: 'flex', width: isMobile ? 'calc(100vw - 32px)' : undefined }}>
                       <BoardColumn
                         col={col} colIndex={i} cards={colCards} staffMap={staffMap}
                         canDrag={canEdit} canEdit={canEdit} canCreate={canCreate}
@@ -1176,6 +1183,7 @@ function BottomPanel({ view, canCalendar, onMyTasks, onCalendar, onBoard, onOthe
   view: BottomView; canCalendar: boolean;
   onMyTasks: () => void; onCalendar: () => void; onBoard: () => void; onOtherBoard: () => void;
 }) {
+  const isNarrow = typeof window !== 'undefined' && window.innerWidth <= 400;
   const items = [
     { id: 'my', label: 'Мои задачи', icon: CheckSquare, action: onMyTasks },
     ...(canCalendar ? [{ id: 'calendar', label: 'Календарь', icon: CalIcon, action: onCalendar }] : []),
@@ -1196,13 +1204,13 @@ function BottomPanel({ view, canCalendar, onMyTasks, onCalendar, onBoard, onOthe
                 background: view === item.id ? 'var(--seg-on-bg)' : 'transparent',
                 color: view === item.id ? 'var(--seg-on-text)' : 'var(--text-2)',
                 border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontWeight: view === item.id ? 700 : 600,
-                fontSize: 13, height: 32, padding: '0 14px', borderRadius: 9,
+                fontSize: 13, height: 32, padding: isNarrow ? '0 10px' : '0 14px', borderRadius: 9,
                 display: 'flex', alignItems: 'center', gap: 5,
                 transition: 'background .15s, color .15s', whiteSpace: 'nowrap',
               }}
             >
               <Icon icon={item.icon} size={13} />
-              {item.label}
+              {!isNarrow && item.label}
             </button>
           </Tip>
         ))}

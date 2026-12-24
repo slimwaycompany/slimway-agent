@@ -411,7 +411,14 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
         <Dialog.Overlay style={{ position: 'fixed', inset: 0, background: 'var(--overlay)', zIndex: 999 }} />
         <Dialog.Content
           aria-label={card.title}
-          style={{
+          style={window.innerWidth <= 640 ? {
+            position: 'fixed', inset: 0,
+            width: '100%', height: '100%', height: '100dvh' as string,
+            borderRadius: 0, boxShadow: 'none',
+            background: 'var(--surface)',
+            display: 'flex', flexDirection: 'column',
+            overflow: 'hidden', zIndex: 1000,
+          } : {
             position: 'fixed', top: '50%', left: '50%',
             transform: 'translate(-50%,-50%)',
             width: 'min(1040px, 96vw)',
