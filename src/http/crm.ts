@@ -3913,7 +3913,7 @@ export function buildCrmRouter(): Router {
   r.post('/kviz/api/crm/clients/:id/tags', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (!can(session, 'clients.edit', 'edit') && session.role !== 'admin') {
+    if (!can(session, 'clients.edit', 'edit') && !can(session, 'schedule.book', 'edit') && session.role !== 'admin') {
       res.status(403).json({ error: 'Нет прав для добавления меток' }); return;
     }
     try {
@@ -3924,6 +3924,7 @@ export function buildCrmRouter(): Router {
       );
       if (error) { res.status(500).json({ error: error.message }); return; }
       await writeAudit('client', req.params.id, `add_tag:${b.tag_id}`, session.display_name);
+      emitLive({ topic: 'schedule' });
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -3931,7 +3932,7 @@ export function buildCrmRouter(): Router {
   r.delete('/kviz/api/crm/clients/:id/tags/:tagId', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (!can(session, 'clients.edit', 'edit') && session.role !== 'admin') {
+    if (!can(session, 'clients.edit', 'edit') && !can(session, 'schedule.book', 'edit') && session.role !== 'admin') {
       res.status(403).json({ error: 'Нет прав для удаления меток' }); return;
     }
     try {
@@ -3939,6 +3940,7 @@ export function buildCrmRouter(): Router {
         .delete().eq('client_id', req.params.id).eq('tag_id', req.params.tagId);
       if (error) { res.status(500).json({ error: error.message }); return; }
       await writeAudit('client', req.params.id, `remove_tag:${req.params.tagId}`, session.display_name);
+      emitLive({ topic: 'schedule' });
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -5547,16 +5549,24 @@ export function buildCrmRouter(): Router {
       const tomorrowUTC5 = fmt.format(new Date(Date.now() + 86400_000));
       let origDate = todayUTC5;
       let clientIdForEffect: string | null = null;
+      let origGroupId: string | null = null;
+      let origMovesCount = 0;
       if (b.date || b.time) {
         const destDate = String(b.date ?? '');
-        const { data: origBk } = await supabase.from('crm_bookings').select('starts_at, client_id, phone, client_plan_id, crm_clients!client_id(full_name)').eq('id', req.params.id).single();
+        const { data: origBk } = await supabase.from('crm_bookings').select('starts_at, client_id, phone, client_plan_id, group_id, moves_count, crm_clients!client_id(full_name)').eq('id', req.params.id).single();
         clientIdForEffect = (origBk as Record<string,unknown> | null)?.client_id as string | null;
         origDate = origBk ? String((origBk as Record<string,unknown>).starts_at).slice(0, 10) : todayUTC5;
+        origGroupId = (origBk as Record<string,unknown> | null)?.group_id as string | null;
+        origMovesCount = Number((origBk as Record<string,unknown> | null)?.moves_count ?? 0);
         const isTodayOrTomorrow = (d: string) => d === todayUTC5 || d === tomorrowUTC5;
         const needsRight = !(isTodayOrTomorrow(destDate || origDate) && isTodayOrTomorrow(origDate));
         const hasRescheduleRight = allow(session, 'schedule.reschedule', 'edit', 'schedule.reschedule_future', 'edit');
         if (needsRight && !hasRescheduleRight) {
           res.status(403).json({ error: 'На другой день переносит управляющий. Нажмите «Перенести и поставить задачу»' });
+          return;
+        }
+        if (origMovesCount >= 1 && !hasRescheduleRight) {
+          res.status(409).json({ error: 'Запись уже переносили. Второй перенос делает управляющий' });
           return;
         }
         const moveCpId = (origBk as Record<string,unknown> | null)?.client_plan_id as string | null;
@@ -5573,6 +5583,13 @@ export function buildCrmRouter(): Router {
         res.status(409).json({ error: translateScheduleRpcError(error.message) }); return;
       }
       await writeAudit('booking', req.params.id, 'move', session.display_name);
+      if (b.date || b.time) {
+        if (origGroupId) {
+          await supabase.from('crm_bookings').update({ moves_count: origMovesCount + 1 }).eq('group_id', origGroupId);
+        } else {
+          await supabase.from('crm_bookings').update({ moves_count: origMovesCount + 1 }).eq('id', req.params.id);
+        }
+      }
       const newDate = String(b.date ?? origDate);
       let effects: RescheduleEffectsResult = { touch: 'no_lead', task: 'none' };
       if (b.date) {
@@ -5624,7 +5641,7 @@ export function buildCrmRouter(): Router {
 
   r.post('/kviz/api/crm/schedule/bookings/:id/move-with-task', async (req, res) => {
     const session = await getSessionWithPerms(req);
-    if (!requirePerm(req, res, 'schedule.reschedule_task', 'edit', session)) return;
+    if (!requirePerm(req, res, 'schedule.book', 'edit', session)) return;
     const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
@@ -5632,19 +5649,31 @@ export function buildCrmRouter(): Router {
       const fmt = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Yekaterinburg' });
       const origDate = fmt.format(new Date());
       const { data: origBk } = await supabase.from('crm_bookings')
-        .select('starts_at, client_id, phone, client_plan_id, crm_clients!client_id(full_name)').eq('id', req.params.id).single();
+        .select('starts_at, client_id, phone, client_plan_id, group_id, moves_count, crm_clients!client_id(full_name)').eq('id', req.params.id).single();
       const origBkR = origBk as Record<string,unknown> | null;
       const origDateActual = origBkR ? String(origBkR.starts_at).slice(0, 10) : origDate;
       const clientId = origBkR?.client_id as string | null;
       const phone    = origBkR?.phone as string | null;
       const clientName = (origBkR?.crm_clients as Record<string,unknown> | null)?.full_name as string | null;
       const mwtCpId = origBkR?.client_plan_id as string | null;
+      const mwtGroupId = origBkR?.group_id as string | null;
+      const mwtMovesCount = Number(origBkR?.moves_count ?? 0);
+      const hasRescheduleRightMwt = allow(session, 'schedule.reschedule', 'edit', 'schedule.reschedule_future', 'edit');
+      if (mwtMovesCount >= 1 && !hasRescheduleRightMwt) {
+        res.status(409).json({ error: 'Запись уже переносили. Второй перенос делает управляющий' });
+        return;
+      }
       if (mwtCpId) {
         const ptErr = await checkPlanTime(mwtCpId, String(b.date), String(b.time));
         if (ptErr) { res.status(409).json({ error: ptErr.error, code: ptErr.code }); return; }
       }
       const { data, error } = await supabase.rpc('crm_booking_move', { p: { booking_id: req.params.id, date: b.date, time: b.time, device_id: b.device_id ?? null } });
       if (error) { res.status(409).json({ error: translateScheduleRpcError(error.message) }); return; }
+      if (mwtGroupId) {
+        await supabase.from('crm_bookings').update({ moves_count: mwtMovesCount + 1 }).eq('group_id', mwtGroupId);
+      } else {
+        await supabase.from('crm_bookings').update({ moves_count: mwtMovesCount + 1 }).eq('id', req.params.id);
+      }
       const reason = b.reason ? String(b.reason) : null;
       const comment = b.comment ? String(b.comment) : null;
       const auditDetail = [reason, comment].filter(Boolean).join(': ');
@@ -5675,7 +5704,7 @@ export function buildCrmRouter(): Router {
       const today = fmt.format(new Date());
       const thresholdISO = new Date(Date.now() - popupMinutes * 60_000).toISOString();
       const { data: bkgs } = await supabase.from('crm_bookings')
-        .select('id,group_id,starts_at,booking_date,client_id,device_type_code,client_plan_id,session_no,sessions_total,crm_clients(full_name,phone)')
+        .select('id,group_id,starts_at,booking_date,client_id,device_type_code,client_plan_id,session_no,sessions_total,moves_count,crm_clients(full_name,phone)')
         .eq('branch_id', branchId).eq('booking_date', today)
         .in('status', ['booked', 'confirmed'])
         .lte('starts_at', thresholdISO)

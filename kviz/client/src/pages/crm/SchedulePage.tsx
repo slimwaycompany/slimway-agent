@@ -49,6 +49,7 @@ interface BookingData {
   auto_labels: AutoLabelData[];
   tags: ClientTagData[];
   booking_tag_ids: string[];
+  moves_count?: number;
   is_main_plan?: boolean;
   plan_paused_by_main?: boolean;
   plan_allowed_weekdays?: number[] | null;
@@ -722,12 +723,14 @@ function BookingFormPanel({
 
 // ── NoShowOutcome ─────────────────────────────────────────────────────────────
 
-function NoShowOutcome({ bookingId, clientName, startsAt, onClose, onDone }: {
+function NoShowOutcome({ bookingId, clientName, startsAt, onClose, onDone, movesCount, canReschedule }: {
   bookingId: string;
   clientName: string;
   startsAt: string;
   onClose: () => void;
   onDone: () => void;
+  movesCount?: number;
+  canReschedule?: boolean;
 }) {
   const [moveDate, setMoveDate] = useState(todayISO());
   const [moveTime, setMoveTime] = useState('');
@@ -748,6 +751,7 @@ function NoShowOutcome({ bookingId, clientName, startsAt, onClose, onDone }: {
   const timeStr = new Date(startsAt).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Yekaterinburg' });
   const isFutureDate = moveDate > tomorrowISO();
   const isMobile = typeof window !== 'undefined' && window.innerWidth <= 640;
+  const blockedByMoves = (movesCount ?? 0) >= 1 && !canReschedule;
 
   async function doNoShow() {
     setBusy('no_show');
@@ -814,7 +818,11 @@ function NoShowOutcome({ bookingId, clientName, startsAt, onClose, onDone }: {
               <input type="time" value={moveTime} onChange={e => setMoveTime(e.target.value)} style={{ ...SS.inp, margin: 0, width: 100, fontSize: 12 }} />
             </div>
           </div>
-          {!isFutureDate ? (
+          {blockedByMoves ? (
+            <div style={{ fontSize: 12, color: 'var(--text-2)', background: 'var(--bg)', padding: '8px 10px', borderRadius: 6 }}>
+              Запись уже переносили. Второй перенос делает управляющий
+            </div>
+          ) : !isFutureDate ? (
             <button disabled={!moveDate || !moveTime || !!busy} onClick={doMove}
               style={{ padding: '6px 14px', border: 'none', borderRadius: 7, background: 'var(--primary)', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer', opacity: (!moveDate || !moveTime) ? 0.5 : 1 }}>
               {busy === 'move' ? '...' : 'Перенести'}
@@ -874,11 +882,11 @@ function fmtDate(iso: string): string {
 }
 
 function BookingDetailModal({
-  booking, allBookings, canBook, canAttend, canRescheduleFuture, canRescheduleTask, canCancelEarly, isAdmin,
+  booking, allBookings, canBook, canAttend, canReschedule, canCancelEarly, isAdmin,
   onClose, onDone, onRefresh, onClientPopup, onOpenClientLead, onOpenDietReport,
 }: {
   booking: BookingData; allBookings: BookingData[];
-  canBook: boolean; canAttend: boolean; canRescheduleFuture: boolean; canRescheduleTask: boolean; canCancelEarly: boolean; isAdmin: boolean;
+  canBook: boolean; canAttend: boolean; canReschedule: boolean; canCancelEarly: boolean; isAdmin: boolean;
   onClose: () => void; onDone: (changed: boolean) => void; onRefresh: () => void;
   onClientPopup: () => void;
   onOpenClientLead: (clientId: string) => void;
@@ -893,9 +901,7 @@ function BookingDetailModal({
   const [onlyThis, setOnlyThis]   = useState(false);
   const [showMove, setShowMove]   = useState(false);
   const [showNoShowOutcome, setShowNoShowOutcome] = useState(false);
-  const [showCancel, setShowCancel] = useState(false);
-  const [showTrainer, setShowTrainer] = useState(false);
-  const [showTagPicker, setShowTagPicker] = useState(false);
+  const [showMenu, setShowMenu]   = useState(false);
   const [moveDate, setMoveDate]   = useState(booking.booking_date);
   const [moveTime, setMoveTime]   = useState(bookingSlotTime(booking.starts_at));
   const [moveReason, setMoveReason] = useState('');
@@ -905,6 +911,7 @@ function BookingDetailModal({
   const [forceEarly, setForceEarly]     = useState(false);
   const [allTags, setAllTags]     = useState<ClientTagData[]>([]);
   const [selTagIds, setSelTagIds] = useState<Set<string>>(new Set(booking.booking_tag_ids ?? []));
+  const [clientTagIds, setClientTagIds] = useState<Set<string>>(new Set((booking.tags ?? []).map(t => t.id)));
 
   const group = allBookings.filter(b => b.group_id === booking.group_id).sort((a, b) => a.starts_at.localeCompare(b.starts_at));
 
@@ -922,6 +929,13 @@ function BookingDetailModal({
     });
   }, [booking.id]);
 
+  useEffect(() => {
+    if (!showMenu) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setShowMenu(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showMenu]);
+
   async function setStatus(status: string) {
     setBusy(status);
     const { ok, data } = await apiJ('POST', `/kviz/api/crm/schedule/bookings/${booking.id}/status`, { status, only_this: onlyThis });
@@ -936,17 +950,21 @@ function BookingDetailModal({
     else onRefresh();
   }
 
+  async function toggleClientTag(tagId: string, checked: boolean) {
+    if (checked) {
+      const { ok, data } = await apiJ('POST', `/kviz/api/crm/clients/${booking.client_id}/tags`, { tag_id: tagId });
+      if (ok) { setClientTagIds(s => new Set([...s, tagId])); onRefresh(); }
+      else toast.error((data as { error: string }).error);
+    } else {
+      const { ok, data } = await apiJ('DELETE', `/kviz/api/crm/clients/${booking.client_id}/tags/${tagId}`);
+      if (ok) { setClientTagIds(s => { const n = new Set(s); n.delete(tagId); return n; }); onRefresh(); }
+      else toast.error((data as { error: string }).error);
+    }
+  }
+
   async function saveNote() {
     const { ok, data } = await apiJ('PATCH', `/kviz/api/crm/schedule/bookings/${booking.id}`, { note, trainer, only_this: onlyThis });
     if (ok) { setShowTrainer(false); onRefresh(); }
-    else toast.error((data as { error: string }).error);
-  }
-
-  async function doMove() {
-    setBusy('move');
-    const { ok, data } = await apiJ('POST', `/kviz/api/crm/schedule/bookings/${booking.id}/move`, { date: moveDate, time: moveTime });
-    setBusy(null);
-    if (ok) { toast.success('Запись перенесена'); onDone(true); }
     else toast.error((data as { error: string }).error);
   }
 
@@ -1196,95 +1214,49 @@ function BookingDetailModal({
               <Tip id="schedule.transfer"><button style={SS.smallBtn} onClick={() => { setShowMove(!showMove); setMoveReason(''); setMoveComment(''); }}>Перенести</button></Tip>
             )}
             {canBook && !isCancelled && (
-              <div style={{ position: 'relative', display: 'inline-block' }}>
-                <button style={{ ...SS.smallBtn }} onClick={e => { e.stopPropagation(); setShowCancel(v => !v); setShowTrainer(false); setShowTagPicker(false); }}>⋯</button>
-                {showCancel && (
-                  <div style={{ position: 'absolute', right: 0, top: '110%', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: 8, minWidth: 200, zIndex: 50, boxShadow: '0 4px 16px rgba(0,0,0,.12)' }}
-                    onClick={e => e.stopPropagation()}>
-                    <div style={{ marginBottom: 8 }}>
-                      <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Тренер</div>
-                      <select style={SS.inp} value={trainer} onChange={e => setTrainer(e.target.value)}>
-                        <option value="">—</option>
-                        {users.map(u => <option key={u.display_name} value={u.display_name}>{u.display_name}</option>)}
-                      </select>
-                    </div>
-                    <div style={{ marginBottom: 8 }}>
-                      <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Метки записи {group.length >= 2 ? '(только эта)' : ''}</div>
-                      {allTags.map(t => (
-                        <label key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4, cursor: 'pointer', fontSize: 13 }}>
-                          <input type="checkbox" checked={selTagIds.has(t.id)} onChange={e => {
-                            const s = new Set(selTagIds);
-                            e.target.checked ? s.add(t.id) : s.delete(t.id);
-                            setSelTagIds(s);
-                          }} />
-                          <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: '50%', background: t.color, flexShrink: 0 }} />
-                          {t.name}
-                        </label>
-                      ))}
-                      <button style={{ ...SS.smallBtn, marginTop: 4 }} onClick={async () => { await saveTagsForBooking([...selTagIds]); setShowCancel(false); }}>Сохранить метки</button>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, color: 'var(--danger)' }}>
-                        {canCancelEarly ? 'Отменить запись' : 'Отмена (поздняя)'}
-                      </div>
-                      <input style={SS.inp} placeholder="Причина (обязательно)" value={cancelReason} onChange={e => setCancelReason(e.target.value)} />
-                      {canCancelEarly && (
-                        <label style={SS.checkLabel}>
-                          <input type="checkbox" checked={forceEarly} onChange={e => setForceEarly(e.target.checked)} />
-                          {' '}Ранняя отмена (сеанс не сгорит)
-                        </label>
-                      )}
-                      <button style={{ ...SS.smallBtn, background: 'var(--danger)', color: '#fff', marginTop: 6 }}
-                        disabled={busy === 'cancel'} onClick={doCancel}>
-                        {busy === 'cancel' ? '…' : 'Подтвердить отмену'}
-                      </button>
-                    </div>
-                    <button style={{ ...SS.smallBtn, marginTop: 8 }} onClick={saveNote}>Сохранить тренера</button>
-                  </div>
-                )}
-              </div>
+              <Tip id="schedule.menu"><button style={SS.smallBtn} onClick={e => { e.stopPropagation(); setShowMenu(v => !v); }}>⋯</button></Tip>
             )}
           </div>
         )}
 
-        {/* Move panel — smart: today/tomorrow → /move, future + task right → /move-with-task */}
+        {/* Move panel — always with task, any date, reason required */}
         {showMove && canBook && !isCancelled && !isAttended && (
           <div style={{ marginBottom: 10, padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 8 }}>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 8 }}>
               <div>
                 <label style={SS.lbl}>Дата</label>
-                <input type="date" style={SS.inp} value={moveDate} onChange={e => { setMoveDate(e.target.value); setMoveReason(''); setMoveComment(''); }}
-                  {...(!canRescheduleFuture && !canRescheduleTask ? { min: todayISO(), max: tomorrowISO() } : { min: todayISO() })} />
+                <input type="date" style={SS.inp} value={moveDate} onChange={e => { setMoveDate(e.target.value); setMoveReason(''); setMoveComment(''); }} min={todayISO()} />
               </div>
               <div>
                 <label style={SS.lbl}>Время</label>
                 <input type="time" step={60} style={SS.inp} value={moveTime} onChange={e => setMoveTime(e.target.value)} />
               </div>
             </div>
-            {moveDate > tomorrowISO() && canRescheduleTask ? (
-              <div>
-                <div style={{ marginBottom: 6 }}>
-                  <label style={SS.lbl}>Причина</label>
-                  <select value={moveReason} onChange={e => setMoveReason(e.target.value)} style={{ ...SS.inp, margin: 0 }}>
-                    <option value="">— выбрать —</option>
-                    {moveReasons.map(r => <option key={r} value={r}>{r}</option>)}
-                  </select>
-                </div>
-                {moveReason === 'Другое' && (
-                  <div style={{ marginBottom: 6 }}>
-                    <label style={SS.lbl}>Комментарий</label>
-                    <input value={moveComment} onChange={e => setMoveComment(e.target.value)} style={{ ...SS.inp, margin: 0 }} placeholder="Укажите причину" />
-                  </div>
-                )}
-                <button style={{ ...SS.smallBtn, background: 'var(--accent)', color: '#fff' }} disabled={busy === 'moveTask' || !moveReason} onClick={doMoveWithTask}>
-                  {busy === 'moveTask' ? '…' : 'Перенести + задача'}
-                </button>
+            <div style={{ marginBottom: 6 }}>
+              <label style={SS.lbl}>Причина</label>
+              <select value={moveReason} onChange={e => setMoveReason(e.target.value)} style={{ ...SS.inp, margin: 0 }}>
+                <option value="">— выбрать —</option>
+                {moveReasons.map(r => <option key={r} value={r}>{r}</option>)}
+              </select>
+            </div>
+            {moveReason === 'Другое' && (
+              <div style={{ marginBottom: 6 }}>
+                <label style={SS.lbl}>Комментарий</label>
+                <input value={moveComment} onChange={e => setMoveComment(e.target.value)} style={{ ...SS.inp, margin: 0 }} placeholder="Укажите причину" />
               </div>
-            ) : (
-              <button style={{ ...SS.smallBtn, background: 'var(--primary)', color: '#fff' }} disabled={busy === 'move'} onClick={doMove}>
-                {busy === 'move' ? '…' : 'Перенести'}
-              </button>
             )}
+            {(booking.moves_count ?? 0) >= 1 && !canReschedule && (
+              <Tip id="schedule.transfer.second">
+                <div style={{ fontSize: 12, color: 'var(--text-2)', background: 'var(--bg)', padding: '7px 10px', borderRadius: 6, marginBottom: 6 }}>
+                  Запись уже переносили. Второй перенос делает управляющий
+                </div>
+              </Tip>
+            )}
+            <button style={{ ...SS.smallBtn, background: 'var(--accent)', color: '#fff' }}
+              disabled={busy === 'moveTask' || !moveReason || (moveReason === 'Другое' && !moveComment.trim()) || ((booking.moves_count ?? 0) >= 1 && !canReschedule)}
+              onClick={doMoveWithTask}>
+              {busy === 'moveTask' ? '…' : 'Перенести + задача'}
+            </button>
           </div>
         )}
 
@@ -1298,11 +1270,101 @@ function BookingDetailModal({
             onClick={() => { onClose(); onOpenClientLead(booking.client_id); }}>Заявка в воронке</button>
         </div>
       </div>
+      {showMenu && (
+        <>
+          <div style={{ position: 'fixed', inset: 0, zIndex: 201 }} onClick={() => setShowMenu(false)} />
+          <div style={{ position: 'fixed', right: 0, top: 0, bottom: 0, width: isMobile ? '100%' : 320, background: 'var(--surface)', borderLeft: '1px solid var(--border)', zIndex: 202, overflowY: 'auto', boxSizing: 'border-box', padding: 16, fontFamily: "'Manrope',system-ui,sans-serif" }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <span style={{ fontWeight: 700, fontSize: 15 }}>Параметры записи</span>
+              <button style={SS.iconBtn} onClick={() => setShowMenu(false)}>✕</button>
+            </div>
+
+            {/* Auto-labels — read-only */}
+            {(booking.auto_labels?.length ?? 0) > 0 && (
+              <div style={{ marginBottom: 14 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', marginBottom: 6 }}>Авто-метки</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  {(booking.auto_labels || []).map((a, i) => (
+                    <span key={i} style={{ padding: '2px 8px', borderRadius: 20, fontSize: 11, fontWeight: 600, background: (a.color ?? '#888') + '22', color: a.color ?? '#888' }}>
+                      {a.emoji ? `${a.emoji} ` : ''}{a.name}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Client tags */}
+            {!!booking.client_id && (
+              <div style={{ marginBottom: 14 }}>
+                <Tip id="schedule.client_tags">
+                  <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', marginBottom: 6 }}>Метки клиента</div>
+                </Tip>
+                {allTags.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-3)' }}>Метки не заведены</div>}
+                {allTags.map(t => (
+                  <label key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 5, cursor: 'pointer', fontSize: 13 }}>
+                    <input type="checkbox" checked={clientTagIds.has(t.id)} onChange={e => toggleClientTag(t.id, e.target.checked)} />
+                    <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: '50%', background: t.color, flexShrink: 0 }} />
+                    {t.name}
+                  </label>
+                ))}
+              </div>
+            )}
+
+            {/* Booking labels */}
+            <div style={{ marginBottom: 14 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', marginBottom: 6 }}>Только эта запись</div>
+              {allTags.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-3)' }}>Метки не заведены</div>}
+              {allTags.map(t => (
+                <label key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 5, cursor: 'pointer', fontSize: 13 }}>
+                  <input type="checkbox" checked={selTagIds.has(t.id)} onChange={e => {
+                    const s = new Set(selTagIds);
+                    e.target.checked ? s.add(t.id) : s.delete(t.id);
+                    setSelTagIds(s);
+                  }} />
+                  <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: '50%', background: t.color, flexShrink: 0 }} />
+                  {t.name}
+                </label>
+              ))}
+              <button style={{ ...SS.smallBtn, marginTop: 4 }} onClick={async () => { await saveTagsForBooking([...selTagIds]); setShowMenu(false); }}>Сохранить</button>
+            </div>
+
+            {/* Trainer */}
+            <div style={{ marginBottom: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', marginBottom: 6 }}>Тренер</div>
+              <select style={SS.inp} value={trainer} onChange={e => setTrainer(e.target.value)}>
+                <option value="">—</option>
+                {users.map(u => <option key={u.display_name} value={u.display_name}>{u.display_name}</option>)}
+              </select>
+              <button style={SS.smallBtn} onClick={saveNote}>Сохранить тренера</button>
+            </div>
+
+            {/* Cancel */}
+            <div style={{ paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--danger)', marginBottom: 6 }}>
+                {canCancelEarly ? 'Отменить запись' : 'Отмена (поздняя)'}
+              </div>
+              <input style={SS.inp} placeholder="Причина (обязательно)" value={cancelReason} onChange={e => setCancelReason(e.target.value)} />
+              {canCancelEarly && (
+                <label style={SS.checkLabel}>
+                  <input type="checkbox" checked={forceEarly} onChange={e => setForceEarly(e.target.checked)} />
+                  {' '}Ранняя отмена (сеанс не сгорит)
+                </label>
+              )}
+              <button style={{ ...SS.smallBtn, background: 'var(--danger)', color: '#fff', marginTop: 6 }}
+                disabled={busy === 'cancel'} onClick={doCancel}>
+                {busy === 'cancel' ? '…' : 'Подтвердить отмену'}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
       {showNoShowOutcome && (
         <NoShowOutcome
           bookingId={booking.id}
           clientName={booking.client?.full_name ?? '—'}
           startsAt={booking.starts_at}
+          movesCount={booking.moves_count}
+          canReschedule={canReschedule}
           onClose={() => setShowNoShowOutcome(false)}
           onDone={() => { setShowNoShowOutcome(false); onDone(true); }}
         />
@@ -1453,6 +1515,7 @@ export default function SchedulePage() {
   const canAttend            = usePerm('schedule.attend', 'edit');
   const canRescheduleFuture  = usePerm('schedule.reschedule_future', 'edit');
   const canRescheduleTask    = usePerm('schedule.reschedule_task', 'edit');
+  const canReschedule        = usePerm('schedule.reschedule', 'edit');
   const canCancelEarly       = usePerm('schedule.cancel_early', 'edit');
   const canMinimizeNoshow    = usePerm('schedule.noshow_popup_minimize', 'edit');
   const isAdmin              = role === 'admin';
@@ -1461,7 +1524,7 @@ export default function SchedulePage() {
   const canServiceStatus     = useCan('service.labels', 'status') || isAdmin;
 
   // Noshow popup state
-  interface OverdueBooking { id: string; group_id: string; starts_at: string; client_id: string; device_type_code: string; session_no: number | null; sessions_total: number | null; crm_clients: { full_name: string; phone: string | null } | null }
+  interface OverdueBooking { id: string; group_id: string; starts_at: string; client_id: string; device_type_code: string; session_no: number | null; sessions_total: number | null; moves_count?: number; crm_clients: { full_name: string; phone: string | null } | null }
   const [overdueBookings, setOverdueBookings] = useState<OverdueBooking[]>([]);
   const [noshowOpen, setNoshowOpen]       = useState(false);
   const [noshowMinimized, setNoshowMinimized] = useState(false);
@@ -2188,7 +2251,7 @@ export default function SchedulePage() {
       )}
       {detail && dayData && (
         <BookingDetailModal booking={detail} allBookings={dayData.bookings}
-          canBook={canBook} canAttend={canAttend} canRescheduleFuture={canRescheduleFuture} canRescheduleTask={canRescheduleTask} canCancelEarly={canCancelEarly} isAdmin={isAdmin}
+          canBook={canBook} canAttend={canAttend} canReschedule={canReschedule} canCancelEarly={canCancelEarly} isAdmin={isAdmin}
           onClose={() => setDetail(null)}
           onDone={(ch) => { if (ch) loadDay(date); setDetail(null); }}
           onRefresh={() => loadDay(date)}
@@ -2343,6 +2406,8 @@ export default function SchedulePage() {
           bookingId={noshowOutcomeBooking.id}
           clientName={noshowOutcomeBooking.crm_clients?.full_name ?? '—'}
           startsAt={noshowOutcomeBooking.starts_at}
+          movesCount={noshowOutcomeBooking.moves_count}
+          canReschedule={canReschedule}
           onClose={() => setNoshowOutcomeBooking(null)}
           onDone={() => { setNoshowOutcomeBooking(null); loadOverdueBookings(); loadDay(date); }}
         />

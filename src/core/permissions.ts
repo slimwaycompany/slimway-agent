@@ -377,7 +377,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
   ],
   branch_manager: [
     e('manager.tasks', true), e('manager.shift'), e('manager.cash_closing'), e('manager.templates'),
-    e('schedule.main'), e('schedule.book'), e('schedule.reschedule_future'), e('schedule.reschedule_task'), e('schedule.attend'), e('schedule.cancel_early'), e('schedule.noshow_popup_minimize'),
+    e('schedule.main'), e('schedule.book'), e('schedule.reschedule_future'), e('schedule.reschedule_task'), e('schedule.reschedule'), e('schedule.attend'), e('schedule.cancel_early'), e('schedule.noshow_popup_minimize'),
     e('clients.list'), e('clients.phone'), e('clients.documents'), e('clients.export'),
     e('clients.plans'), e('clients.sales'), e('clients.import'),
     e('funnel.leads', true), e('funnel.lost'),
@@ -454,7 +454,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
   })(),
   rop: [
     e('manager.tasks', true, 'all'), e('manager.shift'), e('manager.cash_closing'), e('manager.templates'),
-    e('schedule.main'), e('schedule.book'), e('schedule.reschedule_future'), e('schedule.reschedule_task'), e('schedule.attend'), e('schedule.cancel_early'), e('schedule.noshow_popup_minimize'),
+    e('schedule.main'), e('schedule.book'), e('schedule.reschedule_future'), e('schedule.reschedule_task'), e('schedule.reschedule'), e('schedule.attend'), e('schedule.cancel_early'), e('schedule.noshow_popup_minimize'),
     e('clients.list', false, 'all'), e('clients.phone'), e('clients.documents'), e('clients.export'),
     e('clients.plans'), e('clients.sales'), e('clients.import'),
     e('funnel.leads', true, 'all'), e('funnel.lost'),

@@ -39,6 +39,22 @@
 
 ## Сделано
 
+### 24.12.2026 · task 209 · один перенос на запись, метки клиента, меню справа
+
+**`src/core/permissions.ts`**: `schedule.reschedule` добавлен в пресеты `branch_manager` и `rop`.
+
+**`src/http/crm.ts`**:
+- `/move-with-task`: право изменено с `schedule.reschedule_task` на `schedule.book`; добавлена проверка `moves_count >= 1` (409 без права `schedule.reschedule`); после RPC инкрементирует `moves_count` по `group_id`.
+- `/move`: аналогичная проверка `moves_count` для переносов на другую дату; инкремент после RPC.
+- `/overdue-bookings`: добавлено `moves_count` в SELECT.
+- `/clients/:id/tags` POST/DELETE: добавлено `emitLive({ topic: 'schedule' })`; право расширено — `schedule.book` теперь тоже разрешает.
+
+**`kviz/client/src/pages/crm/SchedulePage.tsx`**:
+- `BookingData` и `OverdueBooking`: добавлено поле `moves_count?: number`.
+- Главный компонент: `canReschedule = usePerm('schedule.reschedule', 'edit')`.
+- `NoShowOutcome`: props `movesCount?/canReschedule?`; при `moves_count >= 1` и нет права — блокирующее сообщение вместо кнопки.
+- `BookingDetailModal`: удалены `canRescheduleFuture`/`canRescheduleTask`, добавлен `canReschedule`; панель «Перенести» — всегда `/move-with-task`, дата любая, причина обязательна, кнопка блокируется при `moves_count >= 1 && !canReschedule`; кнопка «⋯» открывает правую панель (zIndex 202) с авто-метками (read-only), метками клиента (toggle → `crm_client_tag_links`), метками записи (toggle → `crm_booking_tag_links`), тренером, отменой; Esc / клик-мимо / крестик закрывают панель; на телефоне — полный экран.
+
 ### 24.12.2026 · task 206 · пробные включены по умолчанию; GET classes для schedule.main; crmLeads upsert
 - **`src/http/crm.ts`:** `GET /settings/classes` доступен для `schedule.main` (не только `settings.classes`).
 - **`kviz/client/src/pages/crm/SettingsPage.tsx`:** `bool('schedule.trial_enabled', false)` → `true`.

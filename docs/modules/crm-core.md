@@ -62,6 +62,9 @@
 
 ## Сделано
 
+### 24.12.2026 · task 209 · право на метки клиента расширено до schedule.book
+- **`src/http/crm.ts`**: `/clients/:id/tags` POST и DELETE — добавлен `can(session, 'schedule.book', 'edit')` как альтернатива `clients.edit`; добавлен `emitLive({ topic: 'schedule' })` после успешного изменения.
+
 ### 24.12.2026 · task 211 · загрузка своих xlsx и docx в документах
 - **`src/http/docs.ts`:** `multer` и `mammoth` подключены. `POST /import-xlsx` теперь принимает `multipart/form-data` с полем `file`; без файла — восстанавливает из `XLSX_FALLBACK` (прежнее поведение). Валидация: только `.xlsx`, не `.xls`, до 2 МБ, пустой буфер → 400. `POST /:code/import-docx` — новый маршрут: принимает `.docx` через multer, конвертирует через `mammoth.convertToHtml` с inline data-URI изображениями, зачищает `<script>`/`<link>`/внешние `src`, применяет `fixSplitVars()` для сборки `{{var}}`, которые Word разбивает на XML-runs.
 - **`kviz/client/src/pages/crm/SettingsPage.tsx`** `DocumentsSection`: два скрытых `<input type="file">` с `ref`; кнопка «Загрузить xlsx» (только sheet) → выбор файла → `uploadXlsx()`; кнопка «Вернуть исходный бланк» → прежнее поведение `importFromXlsx(code, withConfirm)`; кнопка «Загрузить Word» (только html) → `uploadDocx()`. После загрузки DOCX — предупреждение об неизвестных переменных (`unknownVars` state). `restoreVersion` обёрнут в `<Tip id="settings.docs.restore-version">`.
