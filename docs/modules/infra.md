@@ -372,6 +372,7 @@
 - **48 ошибок `tsc --noEmit`** в несвязанных модулях (выявлено хотфикс 89b-1, 24.11.2026): `App.tsx`, `kviz/client/src/components/tv/` (ImageBox, TvBackground, TvScreen, TvScreenEditor, tvScreenLayout.ts), `src/pages/ResultsPage.tsx`, `SummaryPage.tsx`, `src/pages/crm/FunnelPage.tsx`, `StagePopup.tsx`, `src/pages/manager/ManagerPage.tsx`, `src/pages/crm/ClientPage.tsx` (если есть), `src/pages/measure/NewMeasurePage.tsx`, `src/pages/reports/ReportsPage.tsx`, `src/utils/inbody.ts`, `parseLookinBodyCSV.ts`. Не добавлять `tsc --noEmit` в `npm run build` — слишком много, в чужих модулях. Чинить по одному при работе с соответствующим модулем.
 
 ## Следующее
+- **24.12.2026, список Сергея (42 пункта).** ТЗ 202 (собрано): сервер завершается на unhandledRejection, async-маршруты без обёртки; падение пишется как чистая остановка. Причины и решения: `docs/plan-2026-12-24-tz.md`.
 - **23.12.2026 — список Сергея (50 пунктов), записано, ТЗ не собирать до «собирай».** План, причины, вопросы: `docs/plan-2026-12-23-tz.md`.
   - ТЗ 190: п.12 меню профиля под правой панелью (слои), п.14 мониторинг ждёт не те имена полей, п.16 `useOpenEntity` не подключён ни на одной странице (делает ТЗ 186, проверить), п.35 кружки онлайн, п.49 фон экрана выбора, п.50 кнопка сворачивания.
   - ТЗ 191: п.11 p95 2613 мс, п.27 sw.js:25 клонирует ответ слишком поздно, п.47 кэшем пользуются только Воронка и Расписание.

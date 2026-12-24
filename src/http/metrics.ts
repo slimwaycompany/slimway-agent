@@ -6,6 +6,7 @@ import { runFitbaseCrmSync } from '../jobs/fitbaseCrmSync';
 import { TRIAL_SERVICE_NAMES, VISIT_STATUS_VISITED, VISIT_CANCELLED_STATUSES } from '../config';
 import { getStaffMap } from './fin';
 import { getReportSource, leadsInRange, visitsInRange, salesInRange, refundsInRange, clientLeadMap as crmClientLeadMap, crmContractsByFbClient, crmAllTrialVisits, CrmLeadRow, CrmVisitRow, CrmSaleRow, CrmRefundRow, CrmContractRec } from '../lib/reportData';
+import { resolveBranches, parseReportSettings } from '../core/reportFilter';
 
 interface Lead { fitbase_id: string; source: string | null; stage: string | null; funnel: string | null; status: string | null; manager: string | null; client_fitbase_id: number | null; client_phone: string | null; client_name: string | null; created_date: string | null }
 interface Visit { client_fitbase_id: number | null; status: number | null; is_trial: boolean; client_phone: string | null }
@@ -1950,10 +1951,26 @@ export function buildMetricsRouter(): Router {
     }
     const { from, to } = req.query as Record<string, string>;
     if (!from || !to) { res.status(400).json({ error: 'from и to обязательны' }); return; }
+
+    // Parse s param for branch/city filter
+    const sParam = req.query.s as string | undefined;
+    const settings = sParam ? parseReportSettings(sParam, 'branch_compare') : {};
+    if ('error' in settings) { res.status((settings as any).status).json({ error: (settings as any).error }); return; }
+
+    const resolved = await resolveBranches(session, 'branch_compare', settings);
+    if (resolved.branches === null) { res.status(resolved.status).json({ error: resolved.error }); return; }
+
     try {
       // Branches in scope
-      const { data: branches } = await supabase.from('crm_branches')
+      let branchQ = supabase.from('crm_branches')
         .select('id, short_code, name, city, sort').eq('is_active', true).order('sort');
+      if (resolved.branches !== 'all' && (resolved.branches as string[]).length > 0) {
+        branchQ = branchQ.in('id', resolved.branches as string[]);
+      } else if (resolved.branches !== 'all' && (resolved.branches as string[]).length === 0) {
+        res.json([]); return;
+      }
+      const { data: branches, error: brErr } = await branchQ;
+      if (brErr) throw new Error(brErr.message);
       const branchList = (branches ?? []) as Array<{ id: string; short_code: string | null; name: string; city: string | null }>;
       if (!branchList.length) { res.json([]); return; }
       const brIds = branchList.map(b => b.id);
@@ -1965,48 +1982,58 @@ export function buildMetricsRouter(): Router {
       const byBranch = new Map<string, ByBranch>();
       for (const b of branchList) byBranch.set(b.id, { revenue: 0, sales_count: 0, new_clients: 0, refunds: 0, visits: 0 });
 
-      // Revenue: income - expense from report_money_lines (excluding safe, rko/pko)
-      const { data: revLines, error: revErr } = await supabase.from('report_money_lines')
-        .select('branch_id, income, expense')
-        .gte('ts', fromUtc).lte('ts', toUtc)
-        .in('branch_id', brIds)
-        .neq('account', 'safe')
-        .not('line_kind', 'in', '(rko,pko,rko_cancel,pko_cancel)');
-      if (!revErr) {
-        for (const l of (revLines ?? []) as Array<Record<string, unknown>>) {
-          const rec = byBranch.get(String(l.branch_id));
-          if (rec) rec.revenue += Number(l.income ?? 0) - Number(l.expense ?? 0);
-        }
+      // Revenue: paginated
+      const revLines = await fetchAll((off, lim) =>
+        supabase.from('report_money_lines')
+          .select('branch_id, income, expense')
+          .gte('ts', fromUtc).lte('ts', toUtc)
+          .in('branch_id', brIds)
+          .neq('account', 'safe')
+          .not('line_kind', 'in', '(rko,pko,rko_cancel,pko_cancel)')
+          .range(off, off + lim - 1),
+      );
+      for (const l of revLines) {
+        const rec = byBranch.get(String(l.branch_id));
+        if (rec) rec.revenue += Number(l.income ?? 0) - Number(l.expense ?? 0);
       }
 
-      // Sales count
-      const { data: salesRows } = await supabase.from('crm_sales')
-        .select('branch_id')
-        .in('status', ['completed', 'refunded', 'partially_refunded'])
-        .gte('paid_at', fromUtc).lte('paid_at', toUtc)
-        .in('branch_id', brIds);
-      for (const s of (salesRows ?? []) as Array<Record<string, unknown>>) {
+      // Sales count: paginated
+      const salesRows = await fetchAll((off, lim) =>
+        supabase.from('crm_sales')
+          .select('branch_id')
+          .in('status', ['completed', 'refunded', 'partially_refunded'])
+          .gte('paid_at', fromUtc).lte('paid_at', toUtc)
+          .in('branch_id', brIds)
+          .range(off, off + lim - 1),
+      );
+      for (const s of salesRows) {
         const rec = byBranch.get(String(s.branch_id));
         if (rec) rec.sales_count += 1;
       }
 
-      // Visits: attended bookings
-      const { data: visitRows } = await supabase.from('crm_bookings')
-        .select('branch_id')
-        .eq('status', 'attended')
-        .gte('starts_at', fromUtc).lte('starts_at', toUtc)
-        .in('branch_id', brIds);
-      for (const v of (visitRows ?? []) as Array<Record<string, unknown>>) {
+      // Visits: paginated
+      const visitRows = await fetchAll((off, lim) =>
+        supabase.from('crm_bookings')
+          .select('branch_id')
+          .eq('status', 'attended')
+          .gte('starts_at', fromUtc).lte('starts_at', toUtc)
+          .in('branch_id', brIds)
+          .range(off, off + lim - 1),
+      );
+      for (const v of visitRows) {
         const rec = byBranch.get(String(v.branch_id));
         if (rec) rec.visits += 1;
       }
 
-      // New clients: created in period
-      const { data: clientRows } = await supabase.from('crm_clients')
-        .select('branch_id')
-        .gte('created_at', fromUtc).lte('created_at', toUtc)
-        .in('branch_id', brIds);
-      for (const c of (clientRows ?? []) as Array<Record<string, unknown>>) {
+      // New clients: paginated
+      const clientRows = await fetchAll((off, lim) =>
+        supabase.from('crm_clients')
+          .select('branch_id')
+          .gte('created_at', fromUtc).lte('created_at', toUtc)
+          .in('branch_id', brIds)
+          .range(off, off + lim - 1),
+      );
+      for (const c of clientRows) {
         const rec = byBranch.get(String(c.branch_id));
         if (rec) rec.new_clients += 1;
       }

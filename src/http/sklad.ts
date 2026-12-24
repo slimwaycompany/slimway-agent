@@ -14,6 +14,20 @@ const KIND_LABEL: Record<string, string> = {
   writeoff: 'Списание', reprice: 'Переоценка', branch_transfer: 'Межфилиальное',
 };
 
+async function fetchAllRows(q: any): Promise<Row[]> {
+  const all: Row[] = [];
+  let off = 0;
+  for (;;) {
+    const { data, error } = await q.range(off, off + 999);
+    if (error) throw new Error((error as {message: string}).message);
+    const page = (data ?? []) as Row[];
+    all.push(...page);
+    if (page.length < 1000) break;
+    off += 1000;
+  }
+  return all;
+}
+
 function tableCheck(err: unknown): boolean {
   const msg = String((err as Row).message ?? (err as Row).code ?? err);
   return msg.includes('42P01') || msg.includes('does not exist');
@@ -849,8 +863,9 @@ export function buildSkladRouter(): Router {
 
     const resolved = await resolveBranches(session, 'sklad_moves', settings);
     if (resolved.branches === null) { res.status(resolved.status).json({ error: resolved.error }); return; }
-    const effectiveBranches = resolved.branches === 'all'
-      ? [getActiveBranchId(session)]
+    // null = no branch filter (admin seeing all); array = specific branches
+    const effectiveBranches: string[] | null = resolved.branches === 'all'
+      ? null
       : resolved.branches as string[];
 
     const sp = settings.period as Record<string, string> | undefined;
@@ -859,22 +874,54 @@ export function buildSkladRouter(): Router {
     const kindFilterItem = settings.filters?.find(f => f.field === 'kind' && f.values.length > 0);
     const kind = kindFilterItem?.values?.[0] || String(req.query.kind || '');
     const whFilterItem = settings.filters?.find(f => f.field === 'warehouse' && f.values.length > 0);
+    const prodFilterItem = settings.filters?.find(f => f.field === 'product' && f.values.length > 0);
     if (!from || !to) { res.status(400).json({ error: 'Укажите период' }); return; }
     try {
+      // Load user's warehouse IDs for cross-branch transfer visibility
+      let userWhIds: string[] = [];
+      if (effectiveBranches !== null && effectiveBranches.length > 0) {
+        const { data: whData } = await supabase.from('sklad_warehouses')
+          .select('id').in('branch_id', effectiveBranches).eq('is_deleted', false);
+        userWhIds = (whData ?? []).map(w => String((w as Row).id));
+      }
+
+      // Main docs query (paginated)
       let docsQ = supabase.from('sklad_docs')
         .select('id,kind,number,doc_date,status,warehouse_from_id,warehouse_to_id,comment,branch_id')
         .in('status', ['posted', 'in_transit'])
         .gte('doc_date', from).lte('doc_date', to)
         .order('doc_date', { ascending: false }).order('number', { ascending: false });
-      if (effectiveBranches.length === 1) docsQ = docsQ.eq('branch_id', effectiveBranches[0]);
-      else if (effectiveBranches.length > 1) docsQ = docsQ.in('branch_id', effectiveBranches);
-      if (kind) docsQ = docsQ.eq('kind', kind);
-      const { data: docs, error: docsErr } = await docsQ;
-      if (docsErr) {
-        if (tableCheck(docsErr)) { res.status(503).json({ error: 'Не выполнен SQL-135-A' }); return; }
-        res.status(500).json({ error: docsErr.message }); return;
+      if (effectiveBranches !== null) {
+        if (effectiveBranches.length === 1) docsQ = docsQ.eq('branch_id', effectiveBranches[0]);
+        else if (effectiveBranches.length > 1) docsQ = docsQ.in('branch_id', effectiveBranches);
+        else { res.json({ rows: [], truncated: false }); return; }
       }
-      let docList = (docs ?? []) as Row[];
+      if (kind) docsQ = docsQ.eq('kind', kind);
+
+      let docList: Row[];
+      try {
+        docList = await fetchAllRows(docsQ);
+      } catch (e) {
+        if (tableCheck(e)) { res.status(503).json({ error: 'Не выполнен SQL-135-A' }); return; }
+        throw e;
+      }
+
+      // Cross-branch transfers: also include docs where warehouse_to_id is in user's warehouses
+      if (userWhIds.length > 0) {
+        let xferQ = supabase.from('sklad_docs')
+          .select('id,kind,number,doc_date,status,warehouse_from_id,warehouse_to_id,comment,branch_id')
+          .in('status', ['posted', 'in_transit'])
+          .gte('doc_date', from).lte('doc_date', to)
+          .in('kind', ['transfer', 'branch_transfer'])
+          .in('warehouse_to_id', userWhIds);
+        if (kind && (kind === 'transfer' || kind === 'branch_transfer')) xferQ = xferQ.eq('kind', kind);
+        const xferDocs = await fetchAllRows(xferQ);
+        const existing = new Set(docList.map(d => String(d.id)));
+        for (const d of xferDocs) {
+          if (!existing.has(String(d.id))) { docList.push(d); existing.add(String(d.id)); }
+        }
+      }
+
       // Apply warehouse filter post-query
       if (whFilterItem && whFilterItem.values.length > 0) {
         const whSet = new Set(whFilterItem.values);
@@ -893,25 +940,32 @@ export function buildSkladRouter(): Router {
         if (d.warehouse_to_id)   whIdSet.add(String(d.warehouse_to_id));
       }
 
-      const [linesRes, whRes] = await Promise.all([
-        supabase.from('sklad_doc_lines')
-          .select('id,doc_id,product_id,qty,purchase_price,retail_price')
-          .in('doc_id', docIds).order('doc_id').order('sort'),
-        whIdSet.size > 0
-          ? supabase.from('sklad_warehouses').select('id,name').in('id', [...whIdSet])
-          : Promise.resolve({ data: [], error: null }),
-      ]);
+      // Paginate doc_lines (batch docIds to avoid huge IN)
+      const chunks2 = <T>(arr: T[], n: number): T[][] => { const out: T[][] = []; for (let i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n)); return out; };
+      const lines: Row[] = [];
+      for (const batch of chunks2(docIds, 500)) {
+        const batch2 = await fetchAllRows(
+          supabase.from('sklad_doc_lines')
+            .select('id,doc_id,product_id,qty,purchase_price,retail_price')
+            .in('doc_id', batch).order('doc_id').order('sort'),
+        );
+        lines.push(...batch2);
+      }
 
-      const lines = (linesRes.data ?? []) as Row[];
       const whMap = new Map<string, string>();
-      for (const w of ((whRes.data ?? []) as Row[])) whMap.set(String(w.id), String(w.name ?? ''));
+      if (whIdSet.size > 0) {
+        const { data: whRows } = await supabase.from('sklad_warehouses').select('id,name').in('id', [...whIdSet]);
+        for (const w of ((whRows ?? []) as Row[])) whMap.set(String(w.id), String(w.name ?? ''));
+      }
 
       // Product names
       const pidSet = new Set(lines.map(l => String(l.product_id)));
-      let prodMap = new Map<string, string>();
+      const prodMap = new Map<string, string>();
       if (pidSet.size > 0) {
-        const { data: prods } = await supabase.from('crm_products').select('id,name').in('id', [...pidSet]);
-        for (const p of ((prods ?? []) as Row[])) prodMap.set(String(p.id), String(p.name ?? ''));
+        for (const batch of chunks2([...pidSet], 500)) {
+          const { data: prods } = await supabase.from('crm_products').select('id,name').in('id', batch);
+          for (const pp of ((prods ?? []) as Row[])) prodMap.set(String(pp.id), String(pp.name ?? ''));
+        }
       }
 
       const docMap = new Map(docList.map(d => [String(d.id), d]));
@@ -921,11 +975,21 @@ export function buildSkladRouter(): Router {
         if (rows.length >= 20000) { truncated = true; break; }
         const d = docMap.get(String(l.doc_id));
         if (!d) continue;
-        const isIn = d.kind === 'receipt' || (d.kind === 'transfer' && Number(l.qty ?? 0) > 0);
         const qty = Number(l.qty ?? 0);
         const price = Number(l.purchase_price ?? l.retail_price ?? 0);
-        rows.push({
-          line_id:   String(l.id),
+        const pid = String(l.product_id);
+        const pname = prodMap.get(pid) ?? pid;
+
+        // Product filter
+        if (prodFilterItem) {
+          const pf = prodFilterItem;
+          if (pf.op === 'contains') { if (!pname.toLowerCase().includes((pf.values[0] ?? '').toLowerCase())) continue; }
+          else if (pf.op === 'in')     { if (!pf.values.includes(pid)) continue; }
+          else if (pf.op === 'not_in') { if (pf.values.includes(pid)) continue; }
+          else if (pf.op === 'eq')     { if (pid !== pf.values[0]) continue; }
+        }
+
+        const base = {
           doc_id:    String(d.id),
           doc_kind:  String(d.kind),
           kind_label: KIND_LABEL[String(d.kind)] ?? String(d.kind),
@@ -934,11 +998,26 @@ export function buildSkladRouter(): Router {
           status:    String(d.status ?? ''),
           wh_from:   d.warehouse_from_id ? (whMap.get(String(d.warehouse_from_id)) ?? '') : '',
           wh_to:     d.warehouse_to_id   ? (whMap.get(String(d.warehouse_to_id))   ?? '') : '',
-          product:   prodMap.get(String(l.product_id)) ?? String(l.product_id),
-          qty_in:    isIn  ? qty : 0,
-          qty_out:   !isIn ? qty : 0,
-          amount:    qty * price,
-        });
+          product:   pname,
+        };
+
+        const isTransfer = d.kind === 'transfer' || d.kind === 'branch_transfer';
+        if (isTransfer) {
+          // Emit debit (expense from source) and credit (income to destination)
+          rows.push({ ...base, line_id: `${l.id}_out`, qty_in: 0, qty_out: qty, amount: qty * price });
+          if (rows.length < 20000) {
+            rows.push({ ...base, line_id: `${l.id}_in`, qty_in: qty, qty_out: 0, amount: 0 });
+          }
+        } else {
+          const isIn = d.kind === 'receipt';
+          rows.push({
+            ...base,
+            line_id: String(l.id),
+            qty_in:  isIn  ? qty : 0,
+            qty_out: !isIn ? qty : 0,
+            amount:  qty * price,
+          });
+        }
       }
       res.json({ rows, truncated });
     } catch (e) { res.status(500).json({ error: String(e) }); }

@@ -34,6 +34,20 @@ function chunks<T>(arr: T[], n: number): T[][] {
   return out;
 }
 
+async function fetchAllRows(q: any): Promise<Row[]> {
+  const all: Row[] = [];
+  let off = 0;
+  for (;;) {
+    const { data, error } = await q.range(off, off + 999);
+    if (error) throw new Error((error as {message: string}).message);
+    const page = (data ?? []) as Row[];
+    all.push(...page);
+    if (page.length < 1000) break;
+    off += 1000;
+  }
+  return all;
+}
+
 // ── 503 guard: SQL-187 ────────────────────────────────────────────────────────
 
 let _sql187: boolean | null = null;
@@ -313,84 +327,102 @@ export function buildCashReportsRouter(): Router {
     const resolved = await resolveBranches(session, 'cash_statement', settings);
     if (resolved.branches === null) { res.status(resolved.status).json({ error: resolved.error }); return; }
 
-    const effectiveBranches = resolved.branches === 'all'
-      ? [getActiveBranchId(session)]
-      : resolved.branches as string[];
+    let effectiveBranches: string[];
+    if (resolved.branches === 'all') {
+      const { data: allBr } = await supabase.from('crm_branches').select('id').eq('is_active', true);
+      effectiveBranches = (allBr ?? []).map((b: unknown) => String((b as Row).id));
+    } else {
+      effectiveBranches = resolved.branches as string[];
+    }
     if (effectiveBranches.length === 0) {
       res.json({ accounts: [], total: { opening: 0, income: 0, expense: 0, closing: 0 } }); return;
     }
-    const branchId = effectiveBranches[0];
 
     const p = settings.period as Record<string, string> | undefined;
     const fromDate = p?.from || String(req.query.from || `${yek.date.slice(0, 7)}-01`);
     const toDate   = p?.to   || String(req.query.to   || yek.date);
 
-    // Account filter from settings (name-based); map names → account keys
+    // Account filter by display name (account_name in view)
     const accFilterItem = settings.filters?.find(f => f.field === 'account');
-    let accountKeys: string[] | null = null;
-    if (accFilterItem && accFilterItem.values.length > 0) {
-      const nameToKey: Record<string, string> = { 'Наличная касса': 'cash', 'Сейф': 'safe' };
-      const { data: methods2 } = await supabase.from('crm_payment_methods')
-        .select('id, name, kind').eq('branch_id', branchId);
-      for (const m of (methods2 ?? []) as Row[]) {
-        const key = m.kind === 'cash' ? 'cash' : String(m.id);
-        nameToKey[String(m.name)] = key;
-      }
-      accountKeys = [...new Set(accFilterItem.values.map(n => nameToKey[n] ?? n))];
-    }
+    const accFilterNames: string[] | null = accFilterItem && accFilterItem.values.length > 0 ? accFilterItem.values : null;
+    const accFilterOp: string = accFilterItem?.op ?? 'in';
 
     try {
-      // Load lines from view for the period
-      let linesQuery = supabase.from('report_money_lines')
-        .select('*').eq('branch_id', branchId)
-        .gte('ts', utcFrom(fromDate)).lt('ts', utcFrom(nextDay(toDate)));
-      if (accountKeys) {
-        if (accountKeys.length === 1) linesQuery = linesQuery.eq('account', accountKeys[0]);
-        else linesQuery = linesQuery.in('account', accountKeys);
+      // Load branch metadata
+      const { data: branchData } = await supabase.from('crm_branches')
+        .select('id, name, city, city_id').in('id', effectiveBranches);
+      const branchInfo = new Map<string, { name: string; city: string | null; city_id: string | null }>();
+      for (const b of (branchData ?? []) as Row[]) {
+        branchInfo.set(String(b.id), { name: String(b.name ?? ''), city: b.city ? String(b.city) : null, city_id: b.city_id ? String(b.city_id) : null });
       }
-      const { data: linesData, error: lineErr } = await linesQuery.order('ts');
-      if (lineErr) { res.status(500).json({ error: `Ошибка чтения данных: ${lineErr.message}` }); return; }
-      const lines = (linesData ?? []) as Row[];
 
-      // Build account list from lines + payment methods
-      const accountMap = new Map<string, string>();
-      accountMap.set('cash', 'Наличная касса');
-      accountMap.set('safe', 'Сейф');
-      for (const l of lines) {
-        if (!accountMap.has(String(l.account))) {
-          accountMap.set(String(l.account), String(l.account_name ?? l.account));
+      // Payment methods per branch (to include configured accounts even with no lines)
+      const pmByBranch = new Map<string, Row[]>();
+      for (const batch of chunks(effectiveBranches, 200)) {
+        const { data: methods } = await supabase.from('crm_payment_methods')
+          .select('id, name, kind, branch_id').in('branch_id', batch);
+        for (const m of (methods ?? []) as Row[]) {
+          const bid = String(m.branch_id);
+          if (!pmByBranch.has(bid)) pmByBranch.set(bid, []);
+          pmByBranch.get(bid)!.push(m);
         }
       }
-      // Also load configured payment methods (even if no lines in period)
-      const { data: methods } = await supabase.from('crm_payment_methods')
-        .select('id, name, kind').eq('branch_id', branchId);
-      for (const m of (methods ?? []) as Row[]) {
-        if (m.kind === 'deposit' || m.kind === 'bonus') continue;
-        const acct = m.kind === 'cash' ? 'cash' : String(m.id);
-        if (!accountMap.has(acct)) accountMap.set(acct, String(m.name));
-      }
 
-      // Load client names
+      // Load all lines paginated, all branches at once
+      let linesQ = supabase.from('report_money_lines')
+        .select('*').in('branch_id', effectiveBranches)
+        .gte('ts', utcFrom(fromDate)).lt('ts', utcFrom(nextDay(toDate)))
+        .order('ts').order('line_id');
+      if (accFilterNames && accFilterOp === 'in') {
+        linesQ = linesQ.in('account_name', accFilterNames);
+      }
+      const allLines = await fetchAllRows(linesQ);
+      const lines = accFilterNames && accFilterOp === 'not_in'
+        ? allLines.filter(l => !accFilterNames!.includes(String(l.account_name ?? '')))
+        : allLines;
+
+      // Build set of (branch_id, account) pairs
+      type Pair = { branch_id: string; account: string; name: string };
+      const pairMap = new Map<string, Pair>();
+
+      if (!accFilterNames) {
+        // Always include all configured accounts per branch
+        for (const bid of effectiveBranches) {
+          pairMap.set(`${bid}:cash`, { branch_id: bid, account: 'cash', name: 'Наличная касса' });
+          pairMap.set(`${bid}:safe`, { branch_id: bid, account: 'safe', name: 'Сейф' });
+          for (const m of (pmByBranch.get(bid) ?? [])) {
+            if (m.kind === 'deposit' || m.kind === 'bonus' || m.kind === 'cash') continue;
+            const acct = String(m.id);
+            pairMap.set(`${bid}:${acct}`, { branch_id: bid, account: acct, name: String(m.name) });
+          }
+        }
+      }
+      // Also add from actual lines (covers any unlisted accounts in filter)
+      for (const l of lines) {
+        const pk = `${l.branch_id}:${l.account}`;
+        if (!pairMap.has(pk)) {
+          pairMap.set(pk, { branch_id: String(l.branch_id), account: String(l.account), name: String(l.account_name ?? l.account) });
+        }
+      }
+      const pairList = [...pairMap.values()];
+
+      // Client names
       const clientIds = [...new Set(lines.filter(l => l.client_id).map(l => String(l.client_id)))];
       const clientNames = await loadClientNames(clientIds);
 
-      // For each account, compute opening and build result
-      const accountList = accountKeys
-        ? accountKeys.map(k => [k, accountMap.get(k) ?? k])
-        : [...accountMap.entries()];
+      // Per-pair: opening + build docs
+      const results = await Promise.all(pairList.map(async (pair) => {
+        const { amount: opening, hasOpening, noOpeningFlag } = await computeOpening(pair.branch_id, pair.account, fromDate);
+        const br = branchInfo.get(pair.branch_id);
 
-      const results = await Promise.all(accountList.map(async ([acct, acctName]) => {
-        const { amount: opening, hasOpening, noOpeningFlag } = await computeOpening(branchId, acct, fromDate);
-
-        const acctLines = lines.filter(l => l.account === acct);
+        const acctLines = lines.filter(l => l.branch_id === pair.branch_id && l.account === pair.account);
         let income = 0, expense = 0;
         const docs: Row[] = [];
 
         for (const l of acctLines) {
           const inc = Number(l.income ?? 0);
           const exp = Number(l.expense ?? 0);
-          income += inc;
-          expense += exp;
+          income += inc; expense += exp;
           const clientName = l.client_id ? (clientNames.get(String(l.client_id)) ?? '') : '';
           const { date, time } = isoToYek5(String(l.ts));
           docs.push({
@@ -405,7 +437,11 @@ export function buildCashReportsRouter(): Router {
         }
 
         return {
-          account: acct, name: acctName,
+          account: pair.account, name: pair.name,
+          branch_id: pair.branch_id,
+          branch_name: br?.name ?? pair.branch_id,
+          city: br?.city ?? null,
+          city_id: br?.city_id ?? null,
           opening, income, expense, closing: opening + income - expense,
           hasOpening: hasOpening && !noOpeningFlag,
           noOpening: !!noOpeningFlag,
@@ -413,8 +449,8 @@ export function buildCashReportsRouter(): Router {
         };
       }));
 
-      // Drop accounts with no movement and no balance (unless explicitly filtered)
-      const nonEmpty = accountKeys
+      // Drop accounts with no movement and no balance (unless filtered)
+      const nonEmpty = accFilterNames
         ? results
         : results.filter(r =>
             r.income > 0 || r.expense > 0 ||
@@ -433,22 +469,29 @@ export function buildCashReportsRouter(): Router {
                          .reduce((s, a) => s + a.closing, 0),
       };
 
-      // Discrepancy: compare computed cash closing with open shift balance (today only)
-      let discrepancy: { computed: number; shift_cash: number; diff: number } | null = null;
-      if (cashAcc && toDate === todayYek5()) {
-        const { data: shiftRows } = await supabase.from('crm_cash_shifts')
-          .select('id').eq('branch_id', branchId).eq('status', 'open')
-          .order('opened_at', { ascending: false }).limit(1);
-        const shift = (shiftRows as Row[] | null)?.[0];
-        if (shift) {
-          const bal = await shiftBalance(String(shift.id));
-          if (bal.cash !== undefined) {
-            discrepancy = { computed: cashAcc.closing, shift_cash: bal.cash, diff: cashAcc.closing - bal.cash };
-          }
-        }
+      // Discrepancy per branch (cash only, today only)
+      const discrepancyByBranch: Record<string, { computed: number; shift_cash: number; diff: number }> = {};
+      if (toDate === todayYek5()) {
+        await Promise.all(
+          nonEmpty.filter(a => a.account === 'cash').map(async ca => {
+            const { data: shiftRows } = await supabase.from('crm_cash_shifts')
+              .select('id').eq('branch_id', ca.branch_id).eq('status', 'open')
+              .order('opened_at', { ascending: false }).limit(1);
+            const shift = (shiftRows as Row[] | null)?.[0];
+            if (shift) {
+              const bal = await shiftBalance(String(shift.id));
+              if (bal.cash !== undefined) {
+                discrepancyByBranch[ca.branch_id] = { computed: ca.closing, shift_cash: bal.cash, diff: ca.closing - bal.cash };
+              }
+            }
+          }),
+        );
       }
 
-      res.json({ accounts: nonEmpty, total, split, discrepancy });
+      res.json({
+        accounts: nonEmpty, total, split,
+        discrepancy_by_branch: Object.keys(discrepancyByBranch).length ? discrepancyByBranch : null,
+      });
     } catch (e) { res.status(500).json({ error: String((e as Error).message ?? e) }); }
   });
 
@@ -472,65 +515,62 @@ export function buildCashReportsRouter(): Router {
     const resolved = await resolveBranches(session, 'cash_flow', settings);
     if (resolved.branches === null) { res.status(resolved.status).json({ error: resolved.error }); return; }
 
-    const effectiveBranchesCf = resolved.branches === 'all'
-      ? [getActiveBranchId(session)]
-      : resolved.branches as string[];
+    let effectiveBranchesCf: string[];
+    if (resolved.branches === 'all') {
+      const { data: allBr } = await supabase.from('crm_branches').select('id').eq('is_active', true);
+      effectiveBranchesCf = (allBr ?? []).map((b: unknown) => String((b as Row).id));
+    } else {
+      effectiveBranchesCf = resolved.branches as string[];
+    }
     if (effectiveBranchesCf.length === 0) {
       res.json({ opening: null, rows: [], closing: null, totals: { income: 0, expense: 0 } }); return;
     }
-    const branchId = effectiveBranchesCf[0];
 
     const p = settings.period as Record<string, string> | undefined;
     const fromDate = p?.from || String(req.query.from || `${yek.date.slice(0, 7)}-01`);
     const toDate   = p?.to   || String(req.query.to   || yek.date);
 
-    // Account filter: name → db key mapping
-    const accFilterItem = settings.filters?.find(f => f.field === 'account');
-    let accountKeys: string[] | null = null;
-    if (accFilterItem && accFilterItem.values.length > 0) {
-      const nameToKey: Record<string, string> = { 'Наличная касса': 'cash', 'Сейф': 'safe' };
-      const { data: methods2 } = await supabase.from('crm_payment_methods')
-        .select('id, name, kind').eq('branch_id', branchId);
-      for (const m of (methods2 ?? []) as Row[]) {
-        const key = m.kind === 'cash' ? 'cash' : String(m.id);
-        nameToKey[String(m.name)] = key;
-      }
-      accountKeys = [...new Set(accFilterItem.values.map(n => nameToKey[n] ?? n))];
-    }
+    // Account filter by display name
+    const accFilterItemCf = settings.filters?.find(f => f.field === 'account');
+    const accFilterNamesCf: string[] | null = accFilterItemCf && accFilterItemCf.values.length > 0 ? accFilterItemCf.values : null;
+    const accFilterOpCf: string = accFilterItemCf?.op ?? 'in';
 
     const kindFilterItem = settings.filters?.find(f => f.field === 'kind');
     const kindFilter = kindFilterItem && kindFilterItem.values.length > 0 ? kindFilterItem.values[0] : null;
-    const q = req.query.q ? String(req.query.q).toLowerCase() : null;
+
+    // Text search: from settings or legacy q param
+    const searchFilterItem = settings.filters?.find(f => f.field === 'search');
+    const q = searchFilterItem && searchFilterItem.values.length > 0
+      ? searchFilterItem.values[0].toLowerCase()
+      : (req.query.q ? String(req.query.q).toLowerCase() : null);
     const hasKindOrSearch = !!(kindFilter || q);
 
     try {
-      let linesQuery = supabase.from('report_money_lines')
-        .select('*').eq('branch_id', branchId)
-        .gte('ts', utcFrom(fromDate)).lt('ts', utcFrom(nextDay(toDate)));
-      if (accountKeys) {
-        if (accountKeys.length === 1) linesQuery = linesQuery.eq('account', accountKeys[0]);
-        else linesQuery = linesQuery.in('account', accountKeys);
+      let linesQ = supabase.from('report_money_lines')
+        .select('*').in('branch_id', effectiveBranchesCf)
+        .gte('ts', utcFrom(fromDate)).lt('ts', utcFrom(nextDay(toDate)))
+        .order('ts').order('line_id');
+      if (accFilterNamesCf && accFilterOpCf === 'in') {
+        linesQ = linesQ.in('account_name', accFilterNamesCf);
       }
-      if (kindFilter) linesQuery = linesQuery.eq('line_kind', kindFilter);
+      if (kindFilter) linesQ = linesQ.eq('line_kind', kindFilter);
+      const allLinesCf = await fetchAllRows(linesQ);
+      const lines = accFilterNamesCf && accFilterOpCf === 'not_in'
+        ? allLinesCf.filter(l => !accFilterNamesCf!.includes(String(l.account_name ?? '')))
+        : allLinesCf;
 
-      const { data: linesData, error: lineErr } = await linesQuery.order('ts');
-      if (lineErr) { res.status(500).json({ error: `Ошибка чтения данных: ${lineErr.message}` }); return; }
-      const lines = (linesData ?? []) as Row[];
-
-      // Load client names
+      // Client names
       const clientIds = [...new Set(lines.filter(l => l.client_id).map(l => String(l.client_id)))];
       const clientNames = await loadClientNames(clientIds);
 
-      // Build flat rows with optional search filter
       const flat = lines
         .map(l => {
           const clientName = l.client_id ? (clientNames.get(String(l.client_id)) ?? '') : '';
-          const title = buildTitle(l, '');
           return {
             ts: l.ts, date: isoToYek5(String(l.ts)).date, time: isoToYek5(String(l.ts)).time,
             account: l.account, accountName: l.account_name ?? l.account,
             kind: l.line_kind, number: l.sale_number ?? l.doc_id ?? '',
-            title, client: clientName, comment: l.comment ?? '',
+            title: buildTitle(l, ''), client: clientName, comment: l.comment ?? '',
             income: Number(l.income ?? 0), expense: Number(l.expense ?? 0),
             sale_id: l.sale_id, refund_id: l.refund_id, doc_id: l.doc_id, doc_kind: l.doc_kind,
           };
@@ -538,32 +578,33 @@ export function buildCashReportsRouter(): Router {
         .filter(r => !q || r.title.toLowerCase().includes(q) ||
           r.client.toLowerCase().includes(q) || String(r.number).includes(q));
 
-      // Opening balance — only show when no kind/search filter (otherwise balance is meaningless)
+      // Opening: sum across all (branch, account) pairs
       let opening = 0;
       if (!hasKindOrSearch) {
-        if (accountKeys && accountKeys.length === 1) {
-          const { amount } = await computeOpening(branchId, accountKeys[0], fromDate);
-          opening = amount;
-        } else if (accountKeys && accountKeys.length > 1) {
-          const openings = await Promise.all(
-            accountKeys.map(a => computeOpening(branchId, a, fromDate).then(r => r.amount)),
-          );
-          opening = openings.reduce((s, v) => s + v, 0);
-        } else {
-          // Load all accounts then sum openings
-          const { data: methods } = await supabase.from('crm_payment_methods')
-            .select('id, name, kind').eq('branch_id', branchId);
-          const accts = ['cash', 'safe'];
-          for (const m of (methods ?? []) as Row[]) {
+        type P2 = { bid: string; acct: string; name: string };
+        const pairsForOpen: P2[] = [];
+        for (const bid of effectiveBranchesCf) {
+          pairsForOpen.push({ bid, acct: 'cash', name: 'Наличная касса' });
+          pairsForOpen.push({ bid, acct: 'safe', name: 'Сейф' });
+        }
+        for (const batch of chunks(effectiveBranchesCf, 200)) {
+          const { data: m2 } = await supabase.from('crm_payment_methods')
+            .select('id, name, kind, branch_id').in('branch_id', batch);
+          for (const m of (m2 ?? []) as Row[]) {
             if (m.kind !== 'deposit' && m.kind !== 'bonus' && m.kind !== 'cash') {
-              accts.push(String(m.id));
+              pairsForOpen.push({ bid: String(m.branch_id), acct: String(m.id), name: String(m.name) });
             }
           }
-          const openings = await Promise.all(
-            accts.map(a => computeOpening(branchId, a, fromDate).then(r => r.amount)),
-          );
-          opening = openings.reduce((s, v) => s + v, 0);
         }
+        const relevantPairs = accFilterNamesCf
+          ? pairsForOpen.filter(pp => accFilterOpCf === 'in'
+              ? accFilterNamesCf.includes(pp.name)
+              : !accFilterNamesCf.includes(pp.name))
+          : pairsForOpen;
+        const openings = await Promise.all(
+          relevantPairs.map(pp => computeOpening(pp.bid, pp.acct, fromDate).then(r => r.amount)),
+        );
+        opening = openings.reduce((s, v) => s + v, 0);
       }
 
       let runBalance = opening;
@@ -580,31 +621,6 @@ export function buildCashReportsRouter(): Router {
 
       res.json({ opening: hasKindOrSearch ? null : opening, rows, closing, totals });
     } catch (e) { res.status(500).json({ error: String((e as Error).message ?? e) }); }
-  });
-
-  // ── GET /print ──────────────────────────────────────────────────────────────
-
-  r.get('/kviz/api/cash-reports/print', async (req, res) => {
-    const session = await getSessionWithPerms(req);
-    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    const report = String(req.query.report || 'statement');
-    const permKey = report === 'flow' ? 'reports.cash_flow' : 'reports.cash_statement';
-    if (!allow(session, permKey, 'print', permKey, 'view')) {
-      res.status(403).json({ error: 'Нет прав' }); return;
-    }
-    if (!await checkSql166(res)) return;
-    if (!await checkSql187(res)) return;
-
-    const fmtD = (d: string) => d.split('-').reverse().join('.');
-    const fromDate = String(req.query.from || '');
-    const toDate   = String(req.query.to   || '');
-    const title = report === 'flow'
-      ? `Движение ДС за ${fmtD(fromDate)} — ${fmtD(toDate)}`
-      : `Ведомость по кассе за ${fmtD(fromDate)} — ${fmtD(toDate)}`;
-
-    // Full print is implemented in ReportShell client-side; this stub is for direct URL access
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.send(printHtml(title, `<h2>${title}</h2><p class="sub">Используйте кнопку «Печать» в интерфейсе отчёта.</p>`));
   });
 
   // ── GET /opening ───────────────────────────────────────────────────────────

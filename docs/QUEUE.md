@@ -16,6 +16,9 @@
 
 | № | Модуль | Задача | ТЗ | Статус |
 |---|--------|--------|----|--------|
+| 201 | ui, bp, sklad, zamery | Хотфикс: Настройки во всех режимах меню, списки БП и Склада, левая панель на всю высоту | `docs/tasks/201-hotfix-settings-nav-modes.md` | ⏳ ждёт |
+| 202 | infra, tasks, service, crm-schedule, vazhnoe, bp, ui | Хотфикс: 502, задачи, паспорт аппарата, звуки, сводка, мелкие поломки (после 201) | `docs/tasks/202-hotfix-502-errors.md` | ⏳ ждёт |
+| 203 | crm-core, crm-kassa, crm-schedule | Абонементы: сохранение, рассрочка на всю сумму, метки (после 202) | `docs/tasks/203-plans-installment-labels.md` | ⏳ ждёт |
 | 199.1 | team-chat | Чат сотрудников: имена в списке, проверка ошибок при создании чата | `docs/tasks/199-1-team-chat-fix.md` | ✅ готово |
 | 199 | team-chat, infra, logins | Чат сотрудников, первый этап: оболочка, типы чатов, сообщения, файлы/голос, SSE, права, подсказки | `docs/tasks/199-team-chat.md` | 🟡 частично — код готов; ждёт SQL-199 и bucket `team-chat` (Сергей) |
 | 200 | ui, crm-core, bp, zamery, sklad, service, reports | Остальные экраны в новом виде: PageFrame/Card/PageToolbar, hex→токены | `docs/tasks/200-screens-new-look.md` | ✅ готово |

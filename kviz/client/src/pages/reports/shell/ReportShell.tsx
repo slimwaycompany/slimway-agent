@@ -85,6 +85,10 @@ export function ReportShell({ config, onFetch, onPrint, onExcel, renderData, ext
     exportReportExcel(config, applied, data);
   }, [data, applied, config, onExcel]);
 
+  const handleEntityClick = useCallback((kind: string, id: string) => {
+    window.parent.postMessage({ type: 'open-entity', kind, id }, '*');
+  }, []);
+
   const secBtn: React.CSSProperties = {
     padding: '0 14px', height: 44,
     borderRadius: 11, border: '1px solid rgba(255,255,255,.25)',
@@ -162,7 +166,7 @@ export function ReportShell({ config, onFetch, onPrint, onExcel, renderData, ext
           {data && !loading && (
             renderData
               ? renderData(data, applied ?? settings, dirty)
-              : <ReportTable columns={config.columns} data={data} faded={dirty} />
+              : <ReportTable columns={config.columns} data={data} faded={dirty} onEntityClick={handleEntityClick} />
           )}
         </div>
       </Card>

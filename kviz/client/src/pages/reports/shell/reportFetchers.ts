@@ -24,7 +24,7 @@ async function getJson(url: string): Promise<unknown> {
 
 // ── Branch Compare ─────────────────────────────────────────────────────────────
 
-interface BcRow { id: string; name: string; city: string | null; revenue: number; sales_count: number; visits: number; new_clients: number }
+interface BcRow { id: string; name: string; city: string | null; revenue: number; sales: number; attended: number; new_clients: number }
 
 export async function fetchBranchCompare(settings: ReportSettingsValue): Promise<ReportData> {
   const p = periodFrom(settings);
@@ -41,15 +41,15 @@ export async function fetchBranchCompare(settings: ReportSettingsValue): Promise
     for (const b of data) { const c = b.city ?? '—'; (byCity.get(c) ?? (byCity.set(c, []), byCity.get(c)))!.push(b); }
     for (const [city, brs] of byCity) {
       const ck = `city:${city}`;
-      const tot = brs.reduce((a, b) => ({ revenue: a.revenue + b.revenue, sales_count: a.sales_count + b.sales_count, visits: a.visits + b.visits, new_clients: a.new_clients + b.new_clients }), { revenue: 0, sales_count: 0, visits: 0, new_clients: 0 });
+      const tot = brs.reduce((a, b) => ({ revenue: a.revenue + b.revenue, sales: a.sales + b.sales, attended: a.attended + b.attended, new_clients: a.new_clients + b.new_clients }), { revenue: 0, sales: 0, attended: 0, new_clients: 0 });
       rows.push({ _key: ck, _kind: 'group', _level: 0, _groupId: ck, _parents: [], cells: { name: city, ...tot } });
-      for (const b of brs) rows.push({ _key: b.id, _kind: 'data', _level: 1, _parents: [ck], cells: { name: b.name, revenue: b.revenue, sales_count: b.sales_count, visits: b.visits, new_clients: b.new_clients } });
+      for (const b of brs) rows.push({ _key: b.id, _kind: 'data', _level: 1, _parents: [ck], cells: { name: b.name, revenue: b.revenue, sales: b.sales, attended: b.attended, new_clients: b.new_clients } });
     }
   } else {
-    for (const b of data) rows.push({ _key: b.id, _kind: 'data', _level: 0, _parents: [], cells: { name: b.name, revenue: b.revenue, sales_count: b.sales_count, visits: b.visits, new_clients: b.new_clients } });
+    for (const b of data) rows.push({ _key: b.id, _kind: 'data', _level: 0, _parents: [], cells: { name: b.name, revenue: b.revenue, sales: b.sales, attended: b.attended, new_clients: b.new_clients } });
   }
 
-  const gt = data.reduce((a, b) => ({ revenue: a.revenue + b.revenue, sales_count: a.sales_count + b.sales_count, visits: a.visits + b.visits, new_clients: a.new_clients + b.new_clients }), { revenue: 0, sales_count: 0, visits: 0, new_clients: 0 });
+  const gt = data.reduce((a, b) => ({ revenue: a.revenue + b.revenue, sales: a.sales + b.sales, attended: a.attended + b.attended, new_clients: a.new_clients + b.new_clients }), { revenue: 0, sales: 0, attended: 0, new_clients: 0 });
   rows.push({ _key: '_gt', _kind: 'grand-total', _level: 0, _parents: [], cells: { name: 'Итого', ...gt } });
   return { rows };
 }
@@ -57,8 +57,12 @@ export async function fetchBranchCompare(settings: ReportSettingsValue): Promise
 // ── Cash Statement ─────────────────────────────────────────────────────────────
 
 interface CsDoc { ts: string; date: string; time: string; kind: string; number: string; title: string; comment: string; income: number; expense: number; balance?: number; sale_id?: string; refund_id?: string; doc_id?: string; doc_kind?: string }
-interface CsAccount { account: string; name: string; opening: number; income: number; expense: number; closing: number; docs: CsDoc[] }
+interface CsAccount { account: string; name: string; branch_id: string; branch_name: string; city: string | null; city_id: string | null; opening: number; income: number; expense: number; closing: number; docs: CsDoc[] }
 interface CsResp { accounts: CsAccount[]; total: { opening: number; income: number; expense: number; closing: number } }
+
+function sumMoney(arr: CsAccount[]) {
+  return arr.reduce((a, b) => ({ opening: a.opening + b.opening, income: a.income + b.income, expense: a.expense + b.expense, closing: a.closing + b.closing }), { opening: 0, income: 0, expense: 0, closing: 0 });
+}
 
 export async function fetchCashStatement(settings: ReportSettingsValue): Promise<ReportData> {
   const p = periodFrom(settings);
@@ -67,19 +71,55 @@ export async function fetchCashStatement(settings: ReportSettingsValue): Promise
   const data = await getJson(`/kviz/api/cash-reports/statement?${qs}`) as CsResp;
 
   const rows: ReportRow[] = [];
+  const accounts = data.accounts ?? [];
+  const useCity   = settings.group.includes('city');
+  const useBranch = settings.group.includes('branch');
+  const useDoc    = settings.group.includes('doc') || (settings.detail ?? true);
   let n = 0;
-  for (const a of data.accounts ?? []) {
-    const ak = `acc:${a.account}`;
-    rows.push({ _key: ak, _kind: 'group', _level: 0, _groupId: ak, _parents: [], cells: { name: a.name, opening: a.opening, income: a.income, expense: a.expense, closing: a.closing } });
+
+  function pushDocs(a: CsAccount, level: number, parents: string[]) {
+    const ak = `acc:${a.branch_id}:${a.account}`;
+    rows.push({ _key: ak, _kind: 'group', _level: level, _groupId: ak, _parents: parents, cells: { name: a.name, opening: a.opening, income: a.income, expense: a.expense, closing: a.closing } });
+    if (!useDoc) return;
     for (const d of a.docs) {
       rows.push({
-        _key: `${ak}:${n++}`, _kind: 'data', _level: 1, _parents: [ak],
+        _key: `${ak}:${n++}`, _kind: 'data', _level: level + 1, _parents: [...parents, ak],
         _entityId: d.sale_id ?? d.refund_id ?? d.doc_id,
         _entityKind: d.sale_id ? 'sale' : d.refund_id ? 'refund' : (d.doc_kind ?? undefined),
         cells: { name: `${d.title}${d.comment ? ', ' + d.comment : ''}`, opening: null, income: d.income || null, expense: d.expense || null, closing: d.balance ?? null },
       });
     }
   }
+
+  if (useCity && useBranch) {
+    const byCity = new Map<string, CsAccount[]>();
+    for (const a of accounts) { const c = a.city ?? '—'; (byCity.get(c) ?? (byCity.set(c, []), byCity.get(c)))!.push(a); }
+    for (const [city, cAccs] of byCity) {
+      const ck = `city:${city}`;
+      const cs = sumMoney(cAccs);
+      rows.push({ _key: ck, _kind: 'group', _level: 0, _groupId: ck, _parents: [], cells: { name: city, ...cs } });
+      const byBranch = new Map<string, CsAccount[]>();
+      for (const a of cAccs) { (byBranch.get(a.branch_id) ?? (byBranch.set(a.branch_id, []), byBranch.get(a.branch_id)))!.push(a); }
+      for (const [, bAccs] of byBranch) {
+        const bk = `branch:${bAccs[0].branch_id}`;
+        const bs = sumMoney(bAccs);
+        rows.push({ _key: bk, _kind: 'group', _level: 1, _groupId: bk, _parents: [ck], cells: { name: bAccs[0].branch_name, ...bs } });
+        for (const a of bAccs) pushDocs(a, 2, [ck, bk]);
+      }
+    }
+  } else if (useBranch) {
+    const byBranch = new Map<string, CsAccount[]>();
+    for (const a of accounts) { (byBranch.get(a.branch_id) ?? (byBranch.set(a.branch_id, []), byBranch.get(a.branch_id)))!.push(a); }
+    for (const [, bAccs] of byBranch) {
+      const bk = `branch:${bAccs[0].branch_id}`;
+      const bs = sumMoney(bAccs);
+      rows.push({ _key: bk, _kind: 'group', _level: 0, _groupId: bk, _parents: [], cells: { name: bAccs[0].branch_name, ...bs } });
+      for (const a of bAccs) pushDocs(a, 1, [bk]);
+    }
+  } else {
+    for (const a of accounts) pushDocs(a, 0, []);
+  }
+
   const { total } = data;
   rows.push({ _key: '_gt', _kind: 'grand-total', _level: 0, _parents: [], cells: { name: 'Итого', opening: total?.opening ?? 0, income: total?.income ?? 0, expense: total?.expense ?? 0, closing: total?.closing ?? 0 } });
   return { rows };
