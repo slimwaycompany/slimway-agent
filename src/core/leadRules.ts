@@ -57,7 +57,9 @@ async function applyRule(
     const title = '[АВТО] ' + String(p.text ?? 'Первый контакт');
     const managerId = (lead as Record<string, unknown>).manager_user_id as string | null ?? null;
 
-    await createCard({ title, source: 'automation', lead_id: event.leadId, due_at: dueAt, assignee_ids: managerId ? [managerId] : [], created_by: 'system' });
+    try {
+      await createCard({ title, source: 'automation', lead_id: event.leadId, due_at: dueAt, assignee_ids: managerId ? [managerId] : [], created_by: null });
+    } catch (e) { console.error('[leadRules] createCard:', e); }
     await supabase.from('crm_lead_activity').insert({
       branch_id: BRANCH_ID, lead_id: event.leadId,
       kind: 'task', text: title, author: 'система', meta: { rule_code: rule.code },
@@ -97,7 +99,9 @@ async function applyRule(
     const title = '[АВТО] ' + String(p.text ?? 'Задача по этапу');
     const managerId = (lead as Record<string, unknown>).manager_user_id as string | null ?? null;
 
-    await createCard({ title, source: 'automation', lead_id: event.leadId, due_at: dueAt, assignee_ids: managerId ? [managerId] : [], created_by: 'system' });
+    try {
+      await createCard({ title, source: 'automation', lead_id: event.leadId, due_at: dueAt, assignee_ids: managerId ? [managerId] : [], created_by: null });
+    } catch (e) { console.error('[leadRules] createCard stage_task:', e); }
     await supabase.from('crm_lead_activity').insert({
       branch_id: BRANCH_ID, lead_id: event.leadId,
       kind: 'task', text: title, author: 'система',

@@ -531,7 +531,9 @@ async function createRuleTask(rule: AutoRule, lead: LeadRow): Promise<void> {
   else if (task.responsible && !['lead_manager','all_managers'].includes(task.responsible)) responsible = task.responsible;
 
   const title = '[АВТО] ' + task.text;
-  await createCard({ title, source: 'automation', lead_id: lead.id, due_at: dueAt, assignee_ids: responsible ? [responsible] : [], created_by: 'system' });
+  try {
+    await createCard({ title, source: 'automation', lead_id: lead.id, due_at: dueAt, assignee_ids: responsible ? [responsible] : [], created_by: null });
+  } catch (e) { console.error('[engine] createCard failed:', e); }
   await supabase.from('crm_lead_activity').insert({
     branch_id: BRANCH_ID, lead_id: lead.id, kind: 'task',
     text: title, author: 'Автоматизация', meta: { rule_id: rule.id },

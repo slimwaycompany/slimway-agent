@@ -6,6 +6,7 @@ import { notify } from '../lib/notify';
 import { almatyNow } from '../core/almatyNow';
 import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
 import { closeDeviceLabelByTaskCard } from '../core/deviceService';
+import { createCard, moveCard } from '../core/tasks';
 
 // Lazy check: returns true once SQL-165.1 columns exist in staff_cards
 let _sql165: boolean | null = null;
@@ -228,6 +229,7 @@ export function mountTasksRoutes(app: Application): void {
 
     const branchId = getActiveBranchId(session);
     const seeAll = canSeeAll(session);
+    const isSupervisor = session.role === 'admin' || can(session, 'tasks.boards', 'view');
     const mode = String(req.query.mode ?? 'assigned');
     const q_text = req.query.q ? String(req.query.q) : null;
     const q_label = req.query.label ? String(req.query.label) : null;
@@ -236,23 +238,42 @@ export function mountTasksRoutes(app: Application): void {
     const q_done = req.query.done === '1';
     const q_board_id = req.query.board_id ? String(req.query.board_id) : null;
 
-    const sql198 = await checkSQL198();
+    // Resolve board
+    let boardId = q_board_id;
+    let board: Record<string, unknown> | null = null;
+    if (boardId) {
+      const { data: b } = await supabase.from('staff_boards').select('id,name,background,member_ids,is_default').eq('id', boardId).maybeSingle();
+      board = (b as Record<string, unknown> | null);
+    } else {
+      const { data: b } = await supabase.from('staff_boards').select('id,name,background,member_ids,is_default').eq('is_default', true).eq('is_archived', false).limit(1).maybeSingle();
+      board = (b as Record<string, unknown> | null);
+      boardId = board?.id as string | null;
+    }
+
+    // Columns for this board
     let colsQ = supabase.from('staff_board_columns').select('id,name,color,sort,is_done,is_collapsed_default').eq('is_archived', false).order('sort');
-    if (sql198 && q_board_id && q_board_id !== 'default') colsQ = (colsQ as any).eq('board_id', q_board_id);
+    if (boardId) colsQ = (colsQ as any).eq('board_id', boardId);
 
     const [colsRes, labelsRes] = await Promise.all([
       colsQ,
       supabase.from('staff_card_labels').select('id,name,color,sort').eq('is_archived', false).order('sort'),
     ]);
 
-    const sql165 = await checkSQL165();
+    // Visibility: board members + supervisor see all; others see only own tasks
+    const isBoardMember = !!(board?.member_ids as string[] | null | undefined)?.includes(session.id)
+      || !!(board?.is_default); // main board: apply role filter
+    const isNonDefaultBoard = board && !board.is_default;
+    const canSeeAllOnBoard = seeAll || isSupervisor
+      || (isNonDefaultBoard && (isBoardMember || isSupervisor));
 
-    const baseSelect = 'id,column_id,title,sort,created_by,assignee_ids,watcher_ids,label_ids,due_at,is_done,done_at,is_archived,client_id,lead_id,source,files,priority';
+    const baseSelect = 'id,column_id,title,sort,created_by,assignee_ids,watcher_ids,label_ids,due_at,is_done,done_at,is_archived,client_id,lead_id,source,files,priority,start_at';
     let cardQ = supabase.from('staff_cards')
-      .select(sql165 ? baseSelect + ',start_at' : baseSelect)
+      .select(baseSelect)
       .eq('branch_id', branchId)
-      .eq('is_archived', false);
-    if (sql165) cardQ = (cardQ as any).neq('is_template', true);
+      .eq('is_archived', false)
+      .neq('is_template', true);
+
+    if (boardId) cardQ = (cardQ as any).eq('board_id', boardId);
 
     if (mode === 'assigned') {
       cardQ = cardQ.contains('assignee_ids', [session.id]);
@@ -260,14 +281,17 @@ export function mountTasksRoutes(app: Application): void {
       cardQ = cardQ.eq('created_by', session.id);
     } else if (mode === 'watching') {
       cardQ = cardQ.contains('watcher_ids', [session.id]);
-    } else if (mode === 'all') {
-      if (!seeAll) cardQ = cardQ.or(participantFilter(session.id));
     } else {
-      if (!seeAll) cardQ = cardQ.or(participantFilter(session.id));
+      // mode 'all' or default
+      if (!canSeeAllOnBoard) cardQ = cardQ.or(participantFilter(session.id));
     }
 
-    if (!q_done) cardQ = cardQ.eq('is_done', false);
-    if (q_overdue) cardQ = cardQ.lt('due_at', todayStr()).not('due_at', 'is', null);
+    // Show undone + recently done (last 7 days) unless ?done=1 (all done)
+    if (!q_done) {
+      const sevenDaysAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
+      cardQ = (cardQ as any).or(`is_done.eq.false,and(is_done.eq.true,done_at.gte.${sevenDaysAgo})`);
+    }
+    if (q_overdue) cardQ = (cardQ as any).lt('due_at', new Date().toISOString()).not('due_at', 'is', null);
     if (q_text) cardQ = cardQ.ilike('title', `%${q_text}%`);
     if (q_label) cardQ = cardQ.contains('label_ids', [q_label]);
     if (q_assignee) cardQ = cardQ.contains('assignee_ids', [q_assignee]);
@@ -276,32 +300,175 @@ export function mountTasksRoutes(app: Application): void {
     if (cardsErr) return res.status(500).json({ error: cardsErr.message });
     const cards = (cardsRaw ?? []) as unknown as Record<string, unknown>[];
 
-    // Group cards by column_id
-    const grouped: Record<string, typeof cards> = {};
-    for (const c of cards) {
-      const colId = c.column_id as string;
+    // Batch counters
+    const cardIds = cards.map(c => c.id as string);
+
+    const [eventsRes, checklistsRes, clientsRes, leadsRes] = await Promise.all([
+      cardIds.length
+        ? supabase.from('staff_card_events').select('card_id').in('card_id', cardIds).eq('kind', 'comment')
+        : Promise.resolve({ data: [] }),
+      cardIds.length
+        ? supabase.from('staff_card_checklists').select('id,card_id').in('card_id', cardIds)
+        : Promise.resolve({ data: [] }),
+      (() => {
+        const clientIds = [...new Set(cards.map(c => c.client_id as string | null).filter(Boolean) as string[])];
+        return clientIds.length ? supabase.from('crm_clients').select('id,name').in('id', clientIds) : Promise.resolve({ data: [] });
+      })(),
+      (() => {
+        const leadIds = [...new Set(cards.map(c => c.lead_id as string | null).filter(Boolean) as string[])];
+        return leadIds.length ? supabase.from('crm_leads').select('id,name').in('id', leadIds) : Promise.resolve({ data: [] });
+      })(),
+    ]);
+
+    const commentCounts: Record<string, number> = {};
+    for (const ev of (eventsRes.data ?? []) as Record<string, unknown>[]) {
+      const cid = ev.card_id as string;
+      commentCounts[cid] = (commentCounts[cid] ?? 0) + 1;
+    }
+
+    const checklistsByCard: Record<string, string[]> = {};
+    for (const cl of (checklistsRes.data ?? []) as Record<string, unknown>[]) {
+      const cid = cl.card_id as string;
+      if (!checklistsByCard[cid]) checklistsByCard[cid] = [];
+      checklistsByCard[cid].push(cl.id as string);
+    }
+
+    const allClIds = Object.values(checklistsByCard).flat();
+    const { data: itemsData } = allClIds.length
+      ? await supabase.from('staff_card_checklist_items').select('checklist_id,done').in('checklist_id', allClIds)
+      : { data: [] };
+
+    const clToCard: Record<string, string> = {};
+    for (const [cardId, clIds] of Object.entries(checklistsByCard)) {
+      for (const clId of clIds) clToCard[clId] = cardId;
+    }
+    const checkStats: Record<string, { total: number; done: number }> = {};
+    for (const item of (itemsData ?? []) as Record<string, unknown>[]) {
+      const cardId = clToCard[item.checklist_id as string];
+      if (!cardId) continue;
+      if (!checkStats[cardId]) checkStats[cardId] = { total: 0, done: 0 };
+      checkStats[cardId].total++;
+      if (item.done) checkStats[cardId].done++;
+    }
+
+    const clientNames: Record<string, string> = {};
+    for (const c of (clientsRes.data ?? []) as Record<string, unknown>[]) clientNames[c.id as string] = c.name as string;
+    const leadNames: Record<string, string> = {};
+    for (const l of (leadsRes.data ?? []) as Record<string, unknown>[]) leadNames[l.id as string] = l.name as string;
+
+    // Enrich and group cards
+    const enrichedCards = cards.map(c => ({
+      ...c,
+      comments_count: commentCounts[c.id as string] ?? 0,
+      checklist_total: checkStats[c.id as string]?.total ?? 0,
+      checklist_done: checkStats[c.id as string]?.done ?? 0,
+      files_count: Array.isArray(c.files) ? (c.files as unknown[]).length : 0,
+      client_name: c.client_id ? (clientNames[c.client_id as string] ?? null) : null,
+      lead_name: c.lead_id ? (leadNames[c.lead_id as string] ?? null) : null,
+    }));
+
+    const grouped: Record<string, typeof enrichedCards> = {};
+    for (const c of enrichedCards) {
+      const colId = (c as Record<string, unknown>).column_id as string;
       if (!grouped[colId]) grouped[colId] = [];
       grouped[colId]!.push(c);
     }
 
     const baseCountQ = () => supabase.from('staff_cards').select('id', { count: 'exact', head: true })
-      .eq('branch_id', branchId).eq('is_archived', false).eq('is_done', false);
-    const noTmpl = (q: any) => sql165 ? q.neq('is_template', true) : q;
+      .eq('branch_id', branchId).eq('is_archived', false).eq('is_done', false).neq('is_template', true);
 
     const [assigned, created, watching, all, overdue] = await Promise.all([
-      noTmpl(baseCountQ()).contains('assignee_ids', [session.id]),
-      noTmpl(baseCountQ()).eq('created_by', session.id),
-      noTmpl(baseCountQ()).contains('watcher_ids', [session.id]),
-      seeAll ? noTmpl(baseCountQ()) : Promise.resolve({ count: null }),
-      noTmpl(baseCountQ()).contains('assignee_ids', [session.id]).lt('due_at', todayStr()).not('due_at', 'is', null),
+      baseCountQ().contains('assignee_ids', [session.id]),
+      baseCountQ().eq('created_by', session.id),
+      baseCountQ().contains('watcher_ids', [session.id]),
+      seeAll ? baseCountQ() : Promise.resolve({ count: null }),
+      baseCountQ().contains('assignee_ids', [session.id]).lt('due_at', new Date().toISOString()).not('due_at', 'is', null),
     ]);
 
     res.json({
+      board: board ? { id: board.id, name: board.name, background: board.background, member_ids: board.member_ids, is_default: board.is_default } : null,
       columns: (colsRes.data ?? []).map(c => ({ ...c, title: c.name })),
       labels: (labelsRes.data ?? []).map(l => ({ ...l, title: l.name })),
       cards: grouped,
       counts: { assigned: assigned.count ?? 0, created: created.count ?? 0, watching: watching.count ?? 0, all: all.count ?? 0, overdue: overdue.count ?? 0 },
     });
+  });
+
+  // ── My Tasks ─────────────────────────────────────────────────────────────────
+
+  app.get('/kviz/api/tasks/my', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+
+    const branchId = getActiveBranchId(session);
+    const role = String(req.query.role ?? 'assignee');
+
+    let cardQ = supabase.from('staff_cards')
+      .select('id,column_id,title,due_at,is_done,done_at,priority,assignee_ids,watcher_ids,created_by,created_by_name,label_ids,files')
+      .eq('branch_id', branchId)
+      .eq('is_archived', false)
+      .neq('is_template', true);
+
+    if (role === 'creator') cardQ = cardQ.eq('created_by', session.id);
+    else if (role === 'watcher') cardQ = cardQ.contains('watcher_ids', [session.id]);
+    else cardQ = cardQ.contains('assignee_ids', [session.id]);
+
+    const sevenDaysAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
+    cardQ = (cardQ as any).or(`is_done.eq.false,and(is_done.eq.true,done_at.gte.${sevenDaysAgo})`);
+
+    const { data: cardsRaw, error } = await (cardQ as any).order('due_at', { ascending: true, nullsFirst: false });
+    if (error) return res.status(500).json({ error: error.message });
+    const cards = (cardsRaw ?? []) as Record<string, unknown>[];
+
+    // Resolve board names via column_id → board_id
+    const colIds = [...new Set(cards.map(c => c.column_id as string).filter(Boolean))];
+    const { data: colData } = colIds.length
+      ? await supabase.from('staff_board_columns').select('id,board_id').in('id', colIds)
+      : { data: [] as Record<string, unknown>[] };
+    const colToBoard: Record<string, string> = {};
+    for (const col of (colData ?? []) as Record<string, unknown>[]) {
+      if (col.board_id) colToBoard[col.id as string] = col.board_id as string;
+    }
+    const boardIds = [...new Set(Object.values(colToBoard))];
+    const { data: boardData } = boardIds.length
+      ? await supabase.from('staff_boards').select('id,name').in('id', boardIds)
+      : { data: [] as Record<string, unknown>[] };
+    const boardNames: Record<string, string> = {};
+    for (const b of (boardData ?? []) as Record<string, unknown>[]) boardNames[b.id as string] = b.name as string;
+
+    // Group by UTC+5 date
+    const now = new Date();
+    const utc5 = new Date(now.getTime() + 5 * 3600_000);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const todayStr = `${utc5.getUTCFullYear()}-${pad(utc5.getUTCMonth() + 1)}-${pad(utc5.getUTCDate())}`;
+    const tomorrowU5 = new Date(utc5.getTime() + 86400_000);
+    const tomorrowStr = `${tomorrowU5.getUTCFullYear()}-${pad(tomorrowU5.getUTCMonth() + 1)}-${pad(tomorrowU5.getUTCDate())}`;
+    const dow = utc5.getUTCDay();
+    const weekEnd = new Date(utc5.getTime() + (dow === 0 ? 0 : 7 - dow) * 86400_000);
+    const weekEndStr = `${weekEnd.getUTCFullYear()}-${pad(weekEnd.getUTCMonth() + 1)}-${pad(weekEnd.getUTCDate())}`;
+
+    const groups: Record<string, Record<string, unknown>[]> = {};
+    const addTo = (key: string, c: Record<string, unknown>) => { if (!groups[key]) groups[key] = []; groups[key]!.push(c); };
+
+    for (const c of cards) {
+      const boardId = colToBoard[c.column_id as string];
+      c.board_name = boardId ? (boardNames[boardId] ?? null) : null;
+
+      if (c.is_done) { addTo('done', c); continue; }
+      if (!c.due_at) { addTo('no_due', c); continue; }
+
+      const due = new Date(c.due_at as string);
+      const dueU5 = new Date(due.getTime() + 5 * 3600_000);
+      const dueDateStr = `${dueU5.getUTCFullYear()}-${pad(dueU5.getUTCMonth() + 1)}-${pad(dueU5.getUTCDate())}`;
+
+      if (due.getTime() < now.getTime()) addTo('overdue', c);
+      else if (dueDateStr === todayStr) addTo('today', c);
+      else if (dueDateStr === tomorrowStr) addTo('tomorrow', c);
+      else if (dueDateStr <= weekEndStr) addTo('week', c);
+      else addTo('later', c);
+    }
+
+    res.json({ groups });
   });
 
   // ── Calendar ─────────────────────────────────────────────────────────────────
@@ -634,41 +801,39 @@ export function mountTasksRoutes(app: Application): void {
       return res.status(403).json({ error: 'forbidden' });
 
     const branchId = getActiveBranchId(session);
-    const { column_id, title, description, assignee_ids, watcher_ids, label_ids, due_at, start_at, client_id, lead_id, priority } =
+    const { column_id, board_id, title, description, assignee_ids, watcher_ids, label_ids, due_at, start_at, client_id, lead_id, priority, remind_before_min, check_result, repeat_rule } =
       req.body as Record<string, unknown>;
 
-    if (!column_id || !title) return res.status(400).json({ error: 'column_id and title required' });
+    if (!title) return res.status(400).json({ error: 'title required' });
+    if (!column_id && !board_id) return res.status(400).json({ error: 'column_id or board_id required' });
 
-    const sql165 = await checkSQL165();
-    const { data: maxRow } = await supabase.from('staff_cards').select('sort')
-      .eq('column_id', String(column_id)).order('sort', { ascending: false }).limit(1).maybeSingle();
-    const sort = ((maxRow?.sort as number | null) ?? 0) + 65536;
-
-    const insertData: Record<string, unknown> = {
-      column_id, title: String(title).trim(), description: description ?? null,
-      sort, created_by: session.id, branch_id: branchId,
-      assignee_ids: (assignee_ids as string[]) ?? [], watcher_ids: (watcher_ids as string[]) ?? [],
-      label_ids: (label_ids as string[]) ?? [], due_at: due_at ?? null,
-      client_id: client_id ?? null, lead_id: lead_id ?? null, source: 'manual',
-      priority: (priority as string) ?? 'low',
-    };
-    if (sql165) insertData.start_at = start_at ?? null;
-
-    const { data, error } = await supabase.from('staff_cards').insert(insertData).select('id').single();
-    if (error) return res.status(500).json({ error: error.message });
-
-    await supabase.from('staff_card_events').insert({
-      card_id: data.id, kind: 'created',
-      user_id: session.id, user_name: session.display_name ?? session.login, text: null,
-    });
-
-    const toNotify = ((assignee_ids as string[]) ?? []).filter(id => id !== session.id);
-    if (toNotify.length) {
-      await notify(toNotify, { kind: 'task_assigned', title: 'Вам назначена задача', body: String(title), link: `#tasks/${data.id}` });
+    try {
+      const id = await createCard({
+        title: String(title).trim(), description: (description as string | null) ?? null,
+        column_id: column_id ? String(column_id) : undefined,
+        board_id: board_id ? String(board_id) : undefined,
+        assignee_ids: assignee_ids as string[] | undefined,
+        watcher_ids: (watcher_ids as string[]) ?? [],
+        label_ids: (label_ids as string[]) ?? [],
+        due_at: (due_at as string | null) ?? null,
+        start_at: (start_at as string | null) ?? null,
+        client_id: (client_id as string | null) ?? null,
+        lead_id: (lead_id as string | null) ?? null,
+        source: 'manual', branch_id: branchId,
+        created_by: session.id,
+        created_by_name: session.display_name ?? session.login,
+        priority: (priority as string) ?? 'low',
+      });
+      const extra: Record<string, unknown> = {};
+      if (remind_before_min !== undefined) extra.remind_before_min = remind_before_min;
+      if (check_result !== undefined) extra.check_result = check_result;
+      if (repeat_rule !== undefined) extra.repeat_rule = repeat_rule;
+      if (Object.keys(extra).length > 0) await supabase.from('staff_cards').update(extra).eq('id', id);
+      emitLive({ topic: 'tasks' });
+      res.json({ id });
+    } catch (e) {
+      return res.status(500).json({ error: (e as Error).message });
     }
-
-    emitLive({ topic: 'tasks' });
-    res.json({ id: data.id });
   });
 
   app.get('/kviz/api/tasks/cards/:id', async (req, res) => {
@@ -742,7 +907,9 @@ export function mountTasksRoutes(app: Application): void {
     if (!session) return res.status(401).json({ error: 'auth' });
 
     const branchId = getActiveBranchId(session);
-    const { data: card } = await supabase.from('staff_cards').select('created_by,assignee_ids,watcher_ids,due_at,is_archived').eq('id', req.params.id).eq('branch_id', branchId).maybeSingle();
+    const { data: card } = await supabase.from('staff_cards')
+      .select('created_by,assignee_ids,watcher_ids,due_at,is_archived,column_id,is_done')
+      .eq('id', req.params.id).eq('branch_id', branchId).maybeSingle();
     if (!card) return res.status(404).json({ error: 'not found' });
     const c = card as Record<string, unknown>;
     const seeAll = canSeeAll(session);
@@ -751,45 +918,33 @@ export function mountTasksRoutes(app: Application): void {
       if (!canEdit && session.role !== 'admin') return res.status(403).json({ error: 'forbidden' });
     }
 
-    const sql165 = await checkSQL165();
     const patch = req.body as Record<string, unknown>;
-    const baseAllowed = ['title', 'description', 'assignee_ids', 'watcher_ids', 'label_ids', 'due_at', 'is_done', 'done_at', 'client_id', 'lead_id', 'column_id', 'sort', 'files', 'priority', 'is_archived'];
-    const sql165Allowed = ['start_at', 'remind_before_min', 'repeat_rule', 'is_template', 'template_name', 'next_run_at', 'archived_at', 'reminded_at'];
-    const allowed = sql165 ? [...baseAllowed, ...sql165Allowed] : baseAllowed;
+    // Server-only fields (is_template, next_run_at, reminded_at, done_at, done_by, archived_at, review_*) not accepted
+    const allowed = [
+      'title', 'description', 'assignee_ids', 'watcher_ids', 'label_ids',
+      'due_at', 'client_id', 'lead_id', 'sort', 'files', 'priority',
+      'start_at', 'remind_before_min', 'repeat_rule', 'template_name', 'check_result',
+    ];
     const safe: Record<string, unknown> = {};
     for (const k of allowed) if (k in patch) safe[k] = patch[k];
 
-    if (safe.is_done !== undefined) {
-      safe.done_at = safe.is_done ? new Date().toISOString() : null;
-      if (safe.is_done) {
-        const { data: fullCard } = await supabase.from('staff_cards').select('created_by,title').eq('id', req.params.id).maybeSingle();
-        const fc = fullCard as Record<string, unknown>;
-        if (fc?.created_by && fc.created_by !== session.id) {
-          await notify([String(fc.created_by)], { kind: 'task_done', title: 'Задача выполнена', body: String(fc.title ?? ''), link: `#tasks/${req.params.id}` });
-        }
-        await supabase.from('staff_card_events').insert({
-          card_id: req.params.id, kind: 'done',
-          user_id: session.id, user_name: session.display_name ?? session.login, text: null,
-        });
-        // Close linked service label if any (bidirectional, SQL-208 guard)
-        closeDeviceLabelByTaskCard(req.params.id, session.id, session.display_name).catch(() => {});
-      }
-    }
-
-    // Reset reminder when due_at changes (only if column exists)
-    if (sql165 && 'due_at' in safe && safe.due_at !== c.due_at) {
-      safe.reminded_at = null;
-    }
-
-    // Set archived_at when archiving (only if column exists)
-    if (sql165 && safe.is_archived === true && !c.is_archived) {
+    // Handle is_archived
+    if (patch.is_archived === true && !c.is_archived) {
+      safe.is_archived = true;
       safe.archived_at = new Date().toISOString();
       await supabase.from('staff_card_events').insert({
         card_id: req.params.id, kind: 'archived',
         user_id: session.id, user_name: session.display_name ?? session.login, text: null,
       });
+    } else if (patch.is_archived === false) {
+      safe.is_archived = false;
+      safe.archived_at = null;
     }
 
+    // Reset reminder when due_at changes
+    if ('due_at' in safe && safe.due_at !== c.due_at) safe.reminded_at = null;
+
+    // Notify new assignees
     if (safe.assignee_ids) {
       const prevIds = (c.assignee_ids as string[]) ?? [];
       const newIds = safe.assignee_ids as string[];
@@ -800,8 +955,52 @@ export function mountTasksRoutes(app: Application): void {
       }
     }
 
-    const { error } = await supabase.from('staff_cards').update(safe).eq('id', req.params.id);
-    if (error) return res.status(500).json({ error: error.message });
+    // Route column change and is_done through moveCard
+    const hasColumnChange = 'column_id' in patch;
+    const hasDoneChange = 'is_done' in patch;
+    if (hasColumnChange || hasDoneChange) {
+      const { data: curCol } = await supabase.from('staff_board_columns')
+        .select('board_id').eq('id', c.column_id as string).maybeSingle();
+      const boardId = (curCol as Record<string, unknown> | null)?.board_id as string | null;
+
+      let targetColId: string | null = null;
+      if (hasColumnChange) {
+        targetColId = patch.column_id as string;
+      } else if (patch.is_done === true) {
+        let q = supabase.from('staff_board_columns').select('id').eq('is_done', true).eq('is_archived', false).order('sort').limit(1);
+        if (boardId) q = (q as any).eq('board_id', boardId);
+        const { data: doneCol } = await q.maybeSingle();
+        targetColId = (doneCol as Record<string, unknown> | null)?.id as string ?? null;
+      } else if (patch.is_done === false) {
+        let q = supabase.from('staff_board_columns').select('id').eq('is_done', false).eq('is_archived', false).order('sort').limit(1);
+        if (boardId) q = (q as any).eq('board_id', boardId);
+        const { data: firstCol } = await q.maybeSingle();
+        targetColId = (firstCol as Record<string, unknown> | null)?.id as string ?? null;
+      }
+
+      if (targetColId) {
+        const sortVal = typeof patch.sort === 'number' ? patch.sort : null;
+        let targetSort: number;
+        if (sortVal != null) {
+          targetSort = sortVal;
+          delete safe.sort;
+        } else {
+          const { data: maxRow } = await supabase.from('staff_cards').select('sort').eq('column_id', targetColId).order('sort', { ascending: false }).limit(1).maybeSingle();
+          targetSort = ((maxRow?.sort as number | null) ?? 0) + 65536;
+        }
+        await moveCard(req.params.id, targetColId, targetSort, session.id, session.display_name ?? session.login);
+        // Close linked device label if card is now done
+        const { data: upd } = await supabase.from('staff_cards').select('is_done').eq('id', req.params.id).maybeSingle();
+        if ((upd as Record<string, unknown>)?.is_done) {
+          closeDeviceLabelByTaskCard(req.params.id, session.id, session.display_name).catch(() => {});
+        }
+      }
+    }
+
+    if (Object.keys(safe).length > 0) {
+      const { error } = await supabase.from('staff_cards').update(safe).eq('id', req.params.id);
+      if (error) return res.status(500).json({ error: error.message });
+    }
 
     emitLive({ topic: 'tasks' });
     res.json({ ok: true });
@@ -815,17 +1014,13 @@ export function mountTasksRoutes(app: Application): void {
     const { column_id, sort } = req.body as { column_id: string; sort: number };
     if (!column_id || sort == null) return res.status(400).json({ error: 'column_id and sort required' });
 
-    const { data: before } = await supabase.from('staff_cards').select('column_id,title').eq('id', req.params.id).maybeSingle();
-    const { error } = await supabase.from('staff_cards').update({ column_id, sort }).eq('id', req.params.id).eq('branch_id', branchId);
-    if (error) return res.status(500).json({ error: error.message });
+    const { data: card } = await supabase.from('staff_cards').select('id').eq('id', req.params.id).eq('branch_id', branchId).maybeSingle();
+    if (!card) return res.status(404).json({ error: 'not found' });
 
-    if ((before as Record<string, unknown>)?.column_id !== column_id) {
-      const { data: col } = await supabase.from('staff_board_columns').select('name').eq('id', column_id).maybeSingle();
-      await supabase.from('staff_card_events').insert({
-        card_id: req.params.id, kind: 'moved',
-        user_id: session.id, user_name: session.display_name ?? session.login,
-        text: null, data: { to_column: (col as Record<string, unknown>)?.name ?? column_id },
-      });
+    await moveCard(req.params.id, column_id, sort, session.id, session.display_name ?? session.login);
+    const { data: upd } = await supabase.from('staff_cards').select('is_done').eq('id', req.params.id).maybeSingle();
+    if ((upd as Record<string, unknown>)?.is_done) {
+      closeDeviceLabelByTaskCard(req.params.id, session.id, session.display_name).catch(() => {});
     }
     emitLive({ topic: 'tasks' });
     res.json({ ok: true });
