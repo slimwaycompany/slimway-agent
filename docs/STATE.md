@@ -12,18 +12,18 @@
 | Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 22.12.2026 | task 179: writeAuditLog, audit log columns actor/details, friendly storage errors |
 | Задачи (канбан) | `modules/tasks.md` | Спроектировать канбан и базу знаний | 🟢 | 24.12.2026 | task 205: канбан по макету (колонки --col/r16, CardChip, DnD колонок), CardWindow на Radix Dialog (1040×780, пикеры) |
 | База знаний и обучение | `modules/kb.md` | Спроектировать канбан и базу знаний | 🟢 | 05.12.2026 | task 132: 5 вкладок, типы статей, картинки/галерея/вложения, 40+ статей (оборудование, скрипты, обучение Хармози, регламенты/СОП/бланки) |
-| Склад | `modules/sklad.md` | Спроектировать модуль Склад | 🟡 | 23.12.2026 | ТЗ 187.1 этап 1: stock-at через resolveBranches, многофилиальность, sklad.money; ждёт SQL-176 |
+| Склад | `modules/sklad.md` | Спроектировать модуль Склад | 🟡 | 24.12.2026 | task 214: SkladDocModal экспортирован для открытия из отчётов; ждёт SQL-176 |
 | Агент воронки Fitbase | `modules/agent.md` | Агент и овчарка | 🟢 | 24.12.2026 | task 196: вкладка «Агент» удалена; watch_alerts → «Важное» с кнопкой «Принял»; ack/unack эндпоинты |
 | Овчарка (окно уведомлений) | `modules/ovcharka.md` | Агент и овчарка | 🟢 | 19.11.2026 | task 72: sw.js не перехватывает navigate-запросы — FetchEvent network error исправлен |
 | Бизнес-процессы (BP) | `modules/bp.md` | CRM: касса | 🟢 | 24.12.2026 | task 204: колонки var(--col), StageArrowHeader без стрелки, сегментные табы на токенах |
 | Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 24.12.2026 | task 196: вкладка «Менеджер» удалена; migrate-checklists; agent-events; права hidden |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 23.12.2026 | task 178: recalcStudioResultForClient пишет branch_id в studio_results (после SQL-178) |
-| Отчёты | `modules/reports.md` | Отчёты | 🟡 | 24.12.2026 | ТЗ 187.1 этап 3: Продажи/Возвраты/Предоплаты/Рассрочки/РКО/ПКО/Z-отчёты/ПриёмСмены/ЗРС на ReportShell; ждёт документация 187.1 ч.5 |
+| Отчёты | `modules/reports.md` | Отчёты | 🟡 | 24.12.2026 | task 214: клик по строке открывает документ в оверлее; ждёт документация 187.1 ч.5 |
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 24.12.2026 | task 213: branch_ids на слайдах (SQL-213), вращение всегда, branch_id в studio_results из сессии/bulk |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
 | CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 24.12.2026 | task 211: загрузка своих xlsx и docx в документах, multer+mammoth на сервере |
-| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 24.12.2026 | task 203: рассрочка на полную сумму — скрыт блок платежей, график, payments:[], кнопка переименована |
+| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 24.12.2026 | task 214: документы из отчётов (оверлей), кнопки РКО/ПКО (unpost/delete), убран branch-фильтр в finance.ts |
 | CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 24.12.2026 | task 209: один перенос на запись (moves_count), метки клиента в записи, меню ⋯ как правая панель |
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 24.12.2026 | task 212: сверка с Fitbase (группы а–г), дубли по телефону, произвольные поля; ждёт SQL-212 |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |

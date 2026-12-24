@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useMemo, useEffect, useRef, Fragment, useContext } from 'react';
 import { PermContext, useAllow, useCan, useRole } from '../../lib/permContext';
-import CashDocsJournal from '../finance/CashDocsJournal';
+import CashDocsJournal, { DocForm as CashDocForm, DocFormProps as CashDocFormProps } from '../finance/CashDocsJournal';
+import { SkladDocModal } from '../crm/SkladPage';
 import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import Modal from '../../components/ui/Modal';
@@ -6501,6 +6502,123 @@ function CashOpeningModal({ onClose }: { onClose: () => void }) {
 
 function lsKey(id: string) { return `report_settings_v1_${id}`; }
 
+// ── Entity modals for report rows ─────────────────────────────────────────────
+
+function CashDocModal({ kind, docId, onClose, onChanged }: { kind: 'rko' | 'pko'; docId: string; onClose: () => void; onChanged: () => void }) {
+  const canCreate = useAllow(`finance.${kind}`, 'create', `finance.${kind}`, 'edit');
+  const canEdit   = useAllow(`finance.${kind}`, 'edit',   `finance.${kind}`, 'edit');
+  const canPost   = useAllow(`finance.${kind}`, 'post',   `finance.${kind}_post`, 'edit');
+  const canUnpost = useAllow(`finance.${kind}`, 'unpost', `finance.${kind}_post`, 'edit');
+  const canDelete = useAllow(`finance.${kind}`, 'delete', `finance.${kind}_post`, 'edit');
+  const canPrint  = useAllow(`finance.${kind}`, 'print',  `finance.${kind}`, 'view');
+  const canExport = useAllow(`finance.${kind}`, 'export', `finance.${kind}`, 'view');
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={onClose}>
+      <div style={{ background: 'var(--surface)', borderRadius: 16, width: 640, maxWidth: '95vw', maxHeight: '90vh', overflow: 'auto', display: 'flex', flexDirection: 'column' }} onClick={e => e.stopPropagation()}>
+        <CashDocForm kind={kind} docId={docId} canCreate={canCreate} canEdit={canEdit} canPost={canPost} canUnpost={canUnpost} canDelete={canDelete} canPrint={canPrint} canExport={canExport} onSaved={onChanged as CashDocFormProps['onSaved']} onClose={onClose} />
+      </div>
+    </div>
+  );
+}
+
+interface SaleDetail {
+  id: string; number: string; created_at: string; cashier_name: string | null;
+  branch_id: string; status: string; total_amount: number; paid_amount: number;
+  crm_clients: { full_name: string; phone: string } | null;
+  crm_sale_items: Array<Record<string, unknown>>;
+  crm_sale_payments: Array<{ amount: number; crm_payment_methods: { kind: string; name: string } | null }>;
+}
+
+function SaleViewModal({ id, onClose }: { id: string; onClose: () => void }) {
+  const [sale, setSale] = useState<SaleDetail | null>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    fetch(`/kviz/api/reports/sale/${id}`, { credentials: 'include' })
+      .then(r => r.json()).then(d => { if (d?.error) setErr(d.error); else setSale(d); })
+      .catch(() => setErr('Ошибка загрузки'));
+  }, [id]);
+  const fmtDt = (iso: string) => { const d = new Date(new Date(iso).getTime() + 5 * 3600_000); return `${String(d.getUTCDate()).padStart(2,'0')}.${String(d.getUTCMonth()+1).padStart(2,'0')}.${d.getUTCFullYear()}`; };
+  const fmtM = (n: number) => Number(n).toLocaleString('ru') + ' ₸';
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={onClose}>
+      <div style={{ background: 'var(--surface)', borderRadius: 16, width: 560, maxWidth: '95vw', maxHeight: '90vh', overflow: 'auto', padding: 24, display: 'flex', flexDirection: 'column', gap: 12 }} onClick={e => e.stopPropagation()}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ fontWeight: 700, fontSize: 15, flex: 1 }}>{sale ? `Продажа № ${sale.number}` : 'Продажа'}</span>
+          <button onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', color: 'var(--text-2)' }}>×</button>
+        </div>
+        {err && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{err}</div>}
+        {!sale && !err && <div style={{ color: 'var(--text-2)', fontSize: 13 }}>Загрузка…</div>}
+        {sale && (<>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px 16px', fontSize: 13 }}>
+            <div><span style={{ color: 'var(--text-2)' }}>Дата</span><div>{fmtDt(sale.created_at)}</div></div>
+            <div><span style={{ color: 'var(--text-2)' }}>Кассир</span><div>{sale.cashier_name ?? '—'}</div></div>
+            <div><span style={{ color: 'var(--text-2)' }}>Клиент</span><div>{sale.crm_clients?.full_name ?? '—'}</div></div>
+            <div><span style={{ color: 'var(--text-2)' }}>Телефон</span><div>{sale.crm_clients?.phone ?? '—'}</div></div>
+            <div><span style={{ color: 'var(--text-2)' }}>Сумма</span><div style={{ fontWeight: 700 }}>{fmtM(sale.total_amount)}</div></div>
+            <div><span style={{ color: 'var(--text-2)' }}>Оплачено</span><div>{fmtM(sale.paid_amount)}</div></div>
+          </div>
+          {sale.crm_sale_items?.length > 0 && (<div>
+            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 6 }}>ПОЗИЦИИ</div>
+            {sale.crm_sale_items.map((item, i) => (
+              <div key={i} style={{ fontSize: 13, padding: '4px 0', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between' }}>
+                <span>{String(item.name ?? '')}</span>
+                <span style={{ color: 'var(--text-2)' }}>{item.qty != null ? `${item.qty} × ` : ''}{item.price != null ? fmtM(Number(item.price)) : ''}</span>
+              </div>
+            ))}
+          </div>)}
+          {sale.crm_sale_payments?.length > 0 && (<div>
+            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 6 }}>ОПЛАТЫ</div>
+            {sale.crm_sale_payments.map((p, i) => (
+              <div key={i} style={{ fontSize: 13, display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}>
+                <span>{p.crm_payment_methods?.name ?? p.crm_payment_methods?.kind ?? '—'}</span>
+                <span style={{ fontWeight: 600 }}>{fmtM(p.amount)}</span>
+              </div>
+            ))}
+          </div>)}
+        </>)}
+      </div>
+    </div>
+  );
+}
+
+function RefundDocByIdModal({ id, onClose }: { id: string; onClose: () => void }) {
+  const [rq, setRq] = useState<RefundRq | null>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    fetch(`/kviz/api/crm/refund-requests/${id}`, { credentials: 'include' })
+      .then(r => r.json()).then(d => { if (d?.error) setErr(d.error); else setRq(d); })
+      .catch(() => setErr('Ошибка загрузки'));
+  }, [id]);
+  if (err) return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={onClose}>
+      <div style={{ background: 'var(--surface)', borderRadius: 16, padding: 24, maxWidth: 400, fontSize: 13 }} onClick={e => e.stopPropagation()}>
+        <div style={{ color: 'var(--danger)', marginBottom: 12 }}>{err}</div>
+        <button onClick={onClose} style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 14px', cursor: 'pointer', fontFamily: 'inherit' }}>Закрыть</button>
+      </div>
+    </div>
+  );
+  if (!rq) return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <div style={{ color: 'var(--text-2)', fontSize: 14 }}>Загрузка…</div>
+    </div>
+  );
+  return <RefundDocModal rq={rq} onClose={onClose} />;
+}
+
+function EntityModalRouter({ kind, id, onClose, onChanged }: { kind: string; id: string; onClose: () => void; onChanged: () => void }) {
+  useEffect(() => {
+    if (kind !== 'rko' && kind !== 'pko' && kind !== 'sklad_doc' && kind !== 'refund' && kind !== 'sale') {
+      window.parent.postMessage({ type: 'open-entity', kind, id }, '*');
+      onClose();
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (kind === 'rko' || kind === 'pko') return <CashDocModal kind={kind} docId={id} onClose={onClose} onChanged={onChanged} />;
+  if (kind === 'sklad_doc') return <SkladDocModal docId={id} onClose={onClose} onChanged={onChanged} />;
+  if (kind === 'refund') return <RefundDocByIdModal id={id} onClose={onClose} />;
+  if (kind === 'sale') return <SaleViewModal id={id} onClose={onClose} />;
+  return null;
+}
+
 function ReportShellSection({ configId, fetcher, extraActions }: {
   configId: string;
   fetcher: (s: ReportSettingsValue) => Promise<ReportData>;
@@ -6533,6 +6651,9 @@ function ReportShellSection({ configId, fetcher, extraActions }: {
         onFetch={fetcher}
         onVariants={() => setVariantsOpen(true)}
         extraActions={extraActions ? extraActions(applyVariant) : undefined}
+        renderEntityModal={(kind, id, onClose, onChanged) => (
+          <EntityModalRouter kind={kind} id={id} onClose={onClose} onChanged={onChanged} />
+        )}
       />
       {variantsOpen && (
         <VariantsPanel

@@ -666,6 +666,34 @@ export default function SkladPage() {
   );
 }
 
+// ── SkladDocModal — overlay for opening a sklad doc from reports ──────────────
+
+export function SkladDocModal({ docId, onClose, onChanged }: { docId: string; onClose: () => void; onChanged: () => void }) {
+  const role = useRole();
+  const canPost   = role === 'admin';
+  const canDelete = role === 'admin';
+  const [kind, setKind] = useState<string | null>(null);
+  const [warehouses, setWarehouses]       = useState<Warehouse[]>([]);
+  const [allWarehouses, setAllWarehouses] = useState<Warehouse[]>([]);
+
+  useEffect(() => {
+    apiGet(`/api/sklad/docs/${docId}`).then(r => { if (r?.kind) setKind(r.kind as string); });
+    apiGet('/api/sklad/warehouses').then(r => { if (Array.isArray(r)) setWarehouses(r); });
+    apiGet('/api/sklad/warehouses?all=1').then(r => { if (Array.isArray(r)) setAllWarehouses(r); });
+  }, [docId]);
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={onClose}>
+      <div style={{ background: 'var(--surface)', borderRadius: 16, width: 860, maxWidth: '95vw', maxHeight: '90vh', overflow: 'auto', display: 'flex', flexDirection: 'column' }} onClick={e => e.stopPropagation()}>
+        {!kind
+          ? <div style={{ padding: 32, color: 'var(--text-2)', textAlign: 'center' }}>Загрузка…</div>
+          : <DocForm docId={docId} kind={kind} warehouses={warehouses} allWarehouses={allWarehouses} canPost={canPost} canDelete={canDelete} onClose={() => { onChanged(); onClose(); }} />
+        }
+      </div>
+    </div>
+  );
+}
+
 // ── Shared styles ─────────────────────────────────────────────────────────────
 
 const inp: React.CSSProperties = {

@@ -27,6 +27,13 @@
 
 ## Сделано
 
+### 24.12.2026 · task 214 · документы из отчётов, кнопки РКО и ПКО
+- `kviz/client/src/pages/finance/CashDocsJournal.tsx`: `DocForm` и `DocFormProps` экспортированы; кнопка «Пометить на удаление» заменена на «Отменить проведение» (`POST /unpost`) и «Удалить» (`DELETE /:id`); «Печать» добавлена в черновик.
+- `src/http/finance.ts`: убран лишний `.eq('branch_id', branchId)` из GET/:id, unpost, DELETE, print — документ теперь доступен при городском/сетевом скоупе; `scopeCoversDoc` проверяет доступ. Добавлен `GET /kviz/api/reports/sale/:id` для просмотра продажи из отчёта.
+- `kviz/client/src/pages/reports/ReportsPage.tsx`: `EntityModalRouter` — клик по строке отчёта открывает `CashDocModal`, `SkladDocModal`, `SaleViewModal` или `RefundDocByIdModal` прямо в отчёте без потери позиции.
+- `kviz/client/src/pages/reports/shell/ReportShell.tsx`: новый prop `renderEntityModal`; обработчик клика по строке либо открывает модалку, либо шлёт `postMessage` как раньше.
+- `kviz/client/src/pages/crm/SkladPage.tsx`: экспортирован `SkladDocModal`.
+
 ### 24.12.2026 · task 203 · рассрочка на всю сумму
 
 **`kviz/client/src/pages/crm/KassaPage.tsx`**:
@@ -298,6 +305,7 @@
 - Ждём отчёт.
 
 ## Открытые баги
+- 24.12.2026: из отчётов не открывается документ по клику. РКО/ПКО: в public/shell-app.js в KIND_TAB нет rko и pko, сообщение open-entity отбрасывается (окно с печатью и пометкой на удаление не открыть; обход для печати: Касса → «− РКО» / «+ ПКО»; «Пометить на удаление» там вызывает несуществующий маршрут). sale/refund/sklad_doc: вкладка переключается, но KassaPage и Склад документ не открывают (по коду). Собрано ТЗ 214.
 **03.12.2026 — тред «Доделать хвосты пакета 120–122» (найдено по коду, ТЗ по «собирай»):**
 - **Заявка на возврат не создаётся (ТЗ 121).** `POST /kviz/api/crm/refund-requests` (`src/http/crm.ts` ~5391) читает из `crm_sale_items` колонки `client_id, client_plan_id` — их в таблице нет (есть sale_id, item_type, plan_id, name, qty, unit_price, total) → select падает → 404 «Позиция продажи не найдена». Чинить: клиент — из `crm_sales.client_id`, абонемент — `crm_client_plans` где `sale_id`=продажа и `plan_id`=позиция (запасной вариант client_id+plan_id), сумма — `total` позиции. То же в `GET /bp/sale/:id/items` (сеансы считаются по несуществующему `item.client_plan_id`, поэтому в окне «plan · 59 000 ₸» без названия и посещений).
 - **Список заявок 500.** `GET /refund-requests` встраивает `crm_clients(...)`, `crm_sales(...)`, `crm_sale_items(name)`, а в SQL-121 у `crm_refund_requests` нет внешних ключей → PostgREST не находит связь. Нужен SQL с FK (выдан в чате 03.12) + reload schema.

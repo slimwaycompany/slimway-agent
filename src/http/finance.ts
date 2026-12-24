@@ -216,7 +216,7 @@ export function buildFinanceRouter(): Router {
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const branchId = getActiveBranchId(session);
     try {
-      const { data, error } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', branchId).single();
+      const { data, error } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).single();
       if (error) {
         { const tce = tableCheck(error); if (tce) { res.status(503).json({ error: tce }); return; } }
         res.status(error.code === 'PGRST116' ? 404 : 500).json({ error: error.message }); return;
@@ -462,7 +462,7 @@ export function buildFinanceRouter(): Router {
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const branchId = getActiveBranchId(session);
     try {
-      const { data: existing, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', branchId).single();
+      const { data: existing, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).single();
       if (ge) {
         { const tce = tableCheck(ge); if (tce) { res.status(503).json({ error: tce }); return; } }
         res.status(ge.code === 'PGRST116' ? 404 : 500).json({ error: ge.message }); return;
@@ -516,7 +516,7 @@ export function buildFinanceRouter(): Router {
       }
 
       await supabase.from('finance_cash_docs').update({ status: 'deleted', deleted_by: session.display_name, deleted_at: new Date().toISOString() }).eq('id', req.params.id);
-      await writeAudit('finance_cash_doc', req.params.id, 'unposted', session.display_name, branchId);
+      await writeAudit('finance_cash_doc', req.params.id, 'unposted', session.display_name, String(doc.branch_id ?? branchId));
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -528,7 +528,7 @@ export function buildFinanceRouter(): Router {
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const branchId = getActiveBranchId(session);
     try {
-      const { data: existing, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', branchId).single();
+      const { data: existing, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).single();
       if (ge) {
         { const tce = tableCheck(ge); if (tce) { res.status(503).json({ error: tce }); return; } }
         res.status(ge.code === 'PGRST116' ? 404 : 500).json({ error: ge.message }); return;
@@ -548,7 +548,7 @@ export function buildFinanceRouter(): Router {
       }
       // Аудит с копией документа
       try { await supabase.from('crm_audit_log').insert({ entity_type: 'finance_cash_doc', entity_id: req.params.id, action: 'hard_deleted', actor: session.display_name, details: doc }); } catch { /* ignore */ }
-      const { error: de } = await supabase.from('finance_cash_docs').delete().eq('id', req.params.id).eq('branch_id', branchId);
+      const { error: de } = await supabase.from('finance_cash_docs').delete().eq('id', req.params.id);
       if (de) { res.status(500).json({ error: de.message }); return; }
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -561,7 +561,7 @@ export function buildFinanceRouter(): Router {
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const branchId = getActiveBranchId(session);
     try {
-      const { data, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).eq('branch_id', branchId).single();
+      const { data, error: ge } = await supabase.from('finance_cash_docs').select('*').eq('id', req.params.id).single();
       if (ge) {
         { const tce = tableCheck(ge); if (tce) { res.status(503).json({ error: tce }); return; } }
         res.status(ge.code === 'PGRST116' ? 404 : 500).json({ error: ge.message }); return;
@@ -572,11 +572,34 @@ export function buildFinanceRouter(): Router {
       if (!allow(session, permKey, 'print', permKey, 'view')) {
         res.status(403).json({ error: 'Нет прав' }); return;
       }
+      if (!scopeCoversDoc(session, permKey, 'print', doc)) {
+        res.status(403).json({ error: 'Нет доступа к этому документу' }); return;
+      }
 
-      const values = await buildValues(doc, branchId);
+      const values = await buildValues(doc, String(doc.branch_id ?? branchId));
       const html = await renderDoc(kind, values);
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.send(html);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Sale view for reports (no kassa token required) ───────────────────────────
+
+  r.get('/kviz/api/reports/sale/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!allow(session, 'reports.sales', 'view', 'reports.sales', 'view')) {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    try {
+      const { data, error } = await supabase.from('crm_sales')
+        .select('id,number,created_at,cashier_name,branch_id,status,total_amount,paid_amount,crm_clients(full_name,phone),crm_sale_items(*),crm_sale_payments(*,crm_payment_methods(kind,name))')
+        .eq('id', req.params.id).single();
+      if (error || !data) { res.status(404).json({ error: 'Продажа не найдена' }); return; }
+      if (!scopeCoversDoc(session, 'reports.sales', 'view', data as Row)) {
+        res.status(403).json({ error: 'Нет доступа к этой записи' }); return;
+      }
+      res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

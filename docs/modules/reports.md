@@ -37,6 +37,9 @@
 
 ## Сделано (верхние записи)
 
+### 24.12.2026 · task 214 · клик по строке открывает документ
+`ReportsPage.tsx`: `EntityModalRouter` — клик по строке с `_entityKind` открывает `CashDocModal`/`SkladDocModal`/`SaleViewModal`/`RefundDocByIdModal` прямо в отчёте. `ReportShell.tsx`: новый prop `renderEntityModal`.
+
 ### 24.12.2026 · ТЗ 187.1 этап 3 · Остальные отчёты на ReportShell
 
 **`src/http/crm.ts`**: `/crm/installments` и `/crm/sales/with-debt` — `s` param + `resolveBranches` + `fetchAll` без лимита. `/crm/refund-requests` — двойной режим: с `s` → resolveBranches + fetchAll; без `s` → старый BP-режим (лимит+offset). Import `resolveBranches, parseReportSettings`.

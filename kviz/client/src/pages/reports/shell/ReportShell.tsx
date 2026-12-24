@@ -21,6 +21,8 @@ interface Props {
   /** Extra buttons rendered between «Настройки» and «Варианты» */
   extraActions?: React.ReactNode;
   onVariants?: () => void;
+  /** When set, entity clicks open an inline modal instead of switching tab via postMessage. */
+  renderEntityModal?: (kind: string, id: string, onClose: () => void, onChanged: () => void) => React.ReactNode;
 }
 
 function lsKey(id: string) { return `report_settings_v1_${id}`; }
@@ -36,7 +38,7 @@ function loadFromLS(id: string): ReportSettingsValue | null {
   } catch { return null; }
 }
 
-export function ReportShell({ config, onFetch, onPrint, onExcel, renderData, extraActions, onVariants }: Props) {
+export function ReportShell({ config, onFetch, onPrint, onExcel, renderData, extraActions, onVariants, renderEntityModal }: Props) {
   const [settings, setSettings]         = useState<ReportSettingsValue>(() => loadFromLS(config.id) ?? defaultSettings(config));
   const [applied, setApplied]           = useState<ReportSettingsValue | null>(null);
   const [data, setData]                 = useState<ReportData | null>(null);
@@ -44,6 +46,7 @@ export function ReportShell({ config, onFetch, onPrint, onExcel, renderData, ext
   const [error, setError]               = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [dirty, setDirty]               = useState(false);
+  const [openEntity, setOpenEntity]     = useState<{ kind: string; id: string } | null>(null);
   const printFrameRef                   = useRef<HTMLIFrameElement>(null);
 
   const run = useCallback(async (s: ReportSettingsValue) => {
@@ -86,8 +89,12 @@ export function ReportShell({ config, onFetch, onPrint, onExcel, renderData, ext
   }, [data, applied, config, onExcel]);
 
   const handleEntityClick = useCallback((kind: string, id: string) => {
-    window.parent.postMessage({ type: 'open-entity', kind, id }, '*');
-  }, []);
+    if (renderEntityModal) {
+      setOpenEntity({ kind, id });
+    } else {
+      window.parent.postMessage({ type: 'open-entity', kind, id }, '*');
+    }
+  }, [renderEntityModal]);
 
   const secBtn: React.CSSProperties = {
     padding: '0 14px', height: 44,
@@ -184,6 +191,13 @@ export function ReportShell({ config, onFetch, onPrint, onExcel, renderData, ext
 
       {/* Hidden iframe for printing */}
       <iframe ref={printFrameRef} style={{ display: 'none' }} title="print" />
+
+      {/* Entity modal overlay */}
+      {openEntity && renderEntityModal && renderEntityModal(
+        openEntity.kind, openEntity.id,
+        () => setOpenEntity(null),
+        () => { setOpenEntity(null); if (applied) run(applied); },
+      )}
     </PageFrame>
   );
 }

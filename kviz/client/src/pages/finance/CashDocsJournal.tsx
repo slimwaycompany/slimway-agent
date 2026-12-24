@@ -48,7 +48,7 @@ function fmtDT(iso: string): string {
 
 // ── DocForm ───────────────────────────────────────────────────────────────────
 
-interface DocFormProps {
+export interface DocFormProps {
   kind: 'rko' | 'pko';
   docId: string | null;        // null = new
   initialData?: Partial<CashDoc> & Record<string, unknown>;
@@ -63,7 +63,7 @@ interface DocFormProps {
   onClose: () => void;
 }
 
-function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost, canUnpost, canDelete, canPrint, canExport, onSaved, onClose }: DocFormProps) {
+export function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost, canUnpost, canDelete, canPrint, canExport, onSaved, onClose }: DocFormProps) {
   const [doc, setDoc] = useState<(CashDoc & Record<string, unknown>) | null>(null);
   const [loading, setLoading] = useState(!!docId);
   const [saving, setSaving] = useState(false);
@@ -187,14 +187,25 @@ function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost, canUnp
     if (printNow) printDoc(r.id);
   }
 
-  async function markDelete() {
+  async function unpost() {
     if (!doc) return;
-    const ok = await showConfirm('Пометить документ на удаление?');
+    const ok = await showConfirm('Отменить проведение? Движение денег будет аннулировано.');
     if (!ok) return;
-    const r = await apiPost(`/api/finance/cash-docs/${doc.id}/delete`, {});
+    const r = await apiPost(`/api/finance/cash-docs/${doc.id}/unpost`, {});
     if (r?.error) { toast.error(r.error); return; }
-    toast.success('Помечен на удаление');
+    toast.success('Проведение отменено');
     onSaved({ ...doc, status: 'deleted' });
+    load();
+  }
+
+  async function deleteDoc() {
+    if (!doc) return;
+    const ok = await showConfirm('Удалить без возможности восстановить?');
+    if (!ok) return;
+    const resp = await fetch(`/kviz/api/finance/cash-docs/${doc.id}`, { method: 'DELETE', credentials: 'include' });
+    const r = await resp.json().catch(() => ({}));
+    if (r?.error) { toast.error(r.error); return; }
+    toast.success('Удалён');
     onClose();
   }
 
@@ -367,15 +378,21 @@ function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost, canUnp
                 </button>
               </>
             )}
+            {canPrint && doc && <button onClick={() => printDoc(doc.id)} style={Sf.btnOutline}>Печать</button>}
           </>
+        )}
+        {isDraft && canDelete && canDeleteDoc && doc && (
+          <button onClick={deleteDoc} style={{ ...Sf.btnOutline, color: 'var(--danger)', borderColor: 'var(--danger)' }}>
+            Удалить
+          </button>
         )}
         {isPosted && (
           <>
-            {canPrint && <button onClick={() => printDoc(doc!.id)} style={Sf.btnOutline}>Печать</button>}
-            {canExport && <button onClick={() => downloadXlsx(doc!.id)} style={Sf.btnOutline}>Скачать Excel</button>}
-            {canUnpost && canDelete && canUnpostDoc && canDeleteDoc && (
-              <button onClick={markDelete} style={{ ...Sf.btnOutline, color: 'var(--danger)', borderColor: 'var(--danger)' }}>
-                Пометить на удаление
+            {canPrint && doc && <button onClick={() => printDoc(doc.id)} style={Sf.btnOutline}>Печать</button>}
+            {canExport && doc && <button onClick={() => downloadXlsx(doc.id)} style={Sf.btnOutline}>Скачать Excel</button>}
+            {canUnpost && canUnpostDoc && (
+              <button onClick={unpost} style={{ ...Sf.btnOutline, color: 'var(--danger)', borderColor: 'var(--danger)' }}>
+                Отменить проведение
               </button>
             )}
           </>
@@ -384,6 +401,11 @@ function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost, canUnp
           <>
             {canPrint && <button onClick={() => printDoc(doc.id)} style={Sf.btnOutline}>Печать</button>}
             {canExport && <button onClick={() => downloadXlsx(doc.id)} style={Sf.btnOutline}>Скачать Excel</button>}
+            {canDelete && canDeleteDoc && (
+              <button onClick={deleteDoc} style={{ ...Sf.btnOutline, color: 'var(--danger)', borderColor: 'var(--danger)' }}>
+                Удалить
+              </button>
+            )}
           </>
         )}
         <button onClick={onClose} style={Sf.btnOutline}>Закрыть</button>
