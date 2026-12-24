@@ -34,19 +34,20 @@
 - `crm_devices`: `blocked_at` (timestamp), `blocked_prev_status` (text) — SQL-188; `serial_number`, `model`, `supplier`, `purchased_at`, `installed_at`, `warranty_until` (date), `passport_extra` (jsonb `[{label,value}]`), `notes` (text) — SQL-189
 - `crm_device_label_types`: id, code, name, color, device_types (text[]), by_days, by_sessions, block_after_hours (default 24), sort, is_active — SQL-188
 - `crm_device_labels`: id, device_id, label_type_id, counted_from, due_since, snoozed_until, task_card_id — SQL-188
-- `crm_device_service_log`: device_id, label_type_id, branch_id, kind (done|unblock|manual), comment, sessions_count, done_at, done_by_user_id, done_by_name — SQL-188
-- `crm_device_files`: id, device_id, service_log_id (nullable), path, name, mime, size_bytes, is_deleted, created_at — SQL-189
+- `crm_device_service_log`: `id, branch_id (обязательна), device_id, label_type_id, kind (done|unblock|manual), comment, sessions_count, done_at, done_by_user_id, done_by_name` — SQL-188. ⚠️ **Нет `actor`, `note`, `created_at`** — только `done_by_name`, `comment`, `done_at`.
+- `crm_device_files`: `id, device_id, service_log_id (nullable), path, name, mime, size_bytes, uploaded_by_name, uploaded_at, is_deleted` — SQL-189. ⚠️ **Нет `created_at`** — только `uploaded_at`; сортировка по `uploaded_at`.
 
 ## Ключевые решения
 - **SQL-188 guard** — `checkSql188()` кэширует результат (пробует SELECT из `crm_device_labels`); до выполнения SQL вся функциональность молча пропускается.
 - **SQL-189 guard** — `checkSql189()` аналогично пробует `crm_device_files`; паспортные эндпоинты возвращают 503 до выполнения SQL.
 - **done-report** — multipart эндпоинт; вызывает `closeLabelDone`, затем ищет свежую запись лога и прикрепляет файлы к ней. JSON `done` эндпоинт сохранён для обратной совместимости с расписанием.
+- **Storage bucket**: `device-files` (не `service-files`). Signed URL на 600 сек, проверяется branch + право.
 - **evaluateDevices** — per-branch lock `device_eval_${branchId}` (60 s); после оценки `emitLive({topic:'schedule'})` и `emitLive({topic:'service'})`.
 - **Метка висит на аппарате, а не на карточке записи.** `by_days` — дней с `counted_from`; `by_sessions` — count attended bookings на этом аппарате после `counted_from`.
 - **block_after_hours** — через столько часов после `due_since` аппарат блокируется.
 - **snoozed_until** — 24-часовое разблокирование; нужен обязательный комментарий.
 - **Права:** `service.labels` — метки; `service.passport` — паспорт; admin и head_of_branch обходят оба. Файлы удаляет только admin или head_of_branch (мягкое удаление).
-- **service-files** — Storage bucket; доступ только через signed URL (600 сек), проверяется branch+право перед выдачей.
+- **device-files** — Storage bucket (переименован с `service-files`); доступ только через signed URL (600 сек), проверяется branch+право перед выдачей.
 - Виртуальные аппараты (`is_virtual=true`) не участвуют в метках.
 - Старые записи на заблокированном аппарате не трогать.
 
@@ -55,6 +56,9 @@
 - `ServicePage` — колонка flex, Card-карточки, переключатель секций вверху — работает на 375px.
 
 ## Сделано
+
+### 24.12.2026 · task 202 · Верные колонки service_log и device_files, bucket device-files
+**`src/http/service.ts`**: GET `/devices/:id/log` теперь выбирает реальные колонки (`done_by_name`, `comment`, `done_at`) и добавляет алиасы `actor`/`note`/`created_at` в ответе для клиента. POST лога: `done_by_name, done_by_user_id, comment, done_at, branch_id` — не `actor, note, created_at`. `'service-files'` → `'device-files'` везде. GET `/devices/:id/files`: select `uploaded_at`, order по `uploaded_at`. GET `/devices/:id/sessions`: `crm_clients(full_name)`. GET `/devices/:id`: добавлен `labels: []` в ответ (экран не падал на `.length`).
 
 ### 23.12.2026 · ТЗ 188.1 · Метки обслуживания — исправления и улучшения
 Исправлено 5 блоков:
@@ -77,5 +81,5 @@
 - **24.12.2026, список Сергея (42 пункта).** ТЗ 202 (паспорт, журнал, хранилище; собрано), ТЗ 206 (свои метки у каждого аппарата, серый столбик, сокращения, отчёт о работе). Причины и решения: `docs/plan-2026-12-24-tz.md`.
 - **SQL-188** должен быть выполнен Сергеем перед тестированием ТЗ 188.
 - **SQL-189** должен быть выполнен Сергеем перед тестированием ТЗ 189 (паспорт, журнал, файлы).
-- **Bucket `service-files`** в Supabase Storage создать вручную (публичный или приватный — подойдёт приватный, т.к. доступ через signed URL).
+- **Bucket `device-files`** в Supabase Storage создать вручную (приватный, доступ через signed URL).
 - **ТЗ 190** — следующее по очереди.

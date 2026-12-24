@@ -481,8 +481,8 @@ function buildRouter(): Router {
 
   async function getSoundsPolicy(userId: string): Promise<Record<string, unknown> | null> {
     // Load user's departments
-    const { data: userRow } = await supabase.from('app_users').select('units:app_org_memberships(unit_id)').eq('id', userId).maybeSingle() as { data: { units?: Array<{ unit_id: string }> } | null };
-    const deptIds = (userRow?.units || []).map(u => u.unit_id);
+    const { data: memberships } = await supabase.from('app_org_unit_members').select('unit_id').eq('user_id', userId) as { data: Array<{ unit_id: string }> | null };
+    const deptIds = (memberships || []).map(u => u.unit_id);
     if (!deptIds.length) return null;
 
     const { data: setting } = await supabase.from('crm_settings')
@@ -746,6 +746,12 @@ function buildRouter(): Router {
 
     const blocks: Record<string, unknown> = {};
 
+    // Fetch branch control once if any of the three blocks need it
+    const needsCtrl = wantedBlocks.some(c => ['cash_not_closed','shift_not_accepted','cash_diff'].includes(c));
+    const allowedBranchesOnce = getAllowedBranches(session);
+    const bidsOnce = allowedBranchesOnce === 'all' ? [branchId] : (allowedBranchesOnce as string[]);
+    const ctrlPromise = needsCtrl ? getBranchControl(bidsOnce, tz).catch(() => null) : Promise.resolve(null);
+
     await Promise.all(wantedBlocks.map(async (code) => {
       try {
         if (code === 'my_bookings' && can(session, 'schedule.main')) {
@@ -828,25 +834,23 @@ function buildRouter(): Router {
           };
         }
         else if (code === 'cash_not_closed' && (session.role === 'admin' || can(session, 'kassa.closings') || can(session, 'bp.z_report_approve'))) {
-          const allowedBranches = getAllowedBranches(session);
-          const bids = allowedBranches === 'all' ? [branchId] : (allowedBranches as string[]);
-          const ctrl = await getBranchControl(bids, tz);
-          if (ctrl.no_schedule.length) blocks['_no_schedule'] = ctrl.no_schedule;
-          const showAmounts = session.role === 'admin' || can(session, 'kassa.closings');
-          blocks[code] = { items: ctrl.cash_not_closed, show_amounts: showAmounts };
+          const ctrl = await ctrlPromise;
+          if (ctrl) {
+            if (ctrl.no_schedule.length) blocks['_no_schedule'] = ctrl.no_schedule;
+            const showAmounts = session.role === 'admin' || can(session, 'kassa.closings');
+            blocks[code] = { items: ctrl.cash_not_closed, show_amounts: showAmounts };
+          }
         }
         else if (code === 'shift_not_accepted' && (session.role === 'admin' || can(session, 'bp.shift_accept') || can(session, 'bp.shift_accept_approve'))) {
-          const allowedBranches = getAllowedBranches(session);
-          const bids = allowedBranches === 'all' ? [branchId] : (allowedBranches as string[]);
-          const ctrl = await getBranchControl(bids, tz);
-          blocks[code] = { items: ctrl.shift_not_accepted };
+          const ctrl = await ctrlPromise;
+          if (ctrl) blocks[code] = { items: ctrl.shift_not_accepted };
         }
         else if (code === 'cash_diff' && (session.role === 'admin' || can(session, 'kassa.closings') || can(session, 'bp.z_report_approve'))) {
-          const allowedBranches = getAllowedBranches(session);
-          const bids = allowedBranches === 'all' ? [branchId] : (allowedBranches as string[]);
-          const ctrl = await getBranchControl(bids, tz);
-          const showAmounts = session.role === 'admin' || can(session, 'kassa.closings');
-          blocks[code] = { items: ctrl.cash_diff, show_amounts: showAmounts };
+          const ctrl = await ctrlPromise;
+          if (ctrl) {
+            const showAmounts = session.role === 'admin' || can(session, 'kassa.closings');
+            blocks[code] = { items: ctrl.cash_diff, show_amounts: showAmounts };
+          }
         }
         else if (code === 'next_shift') {
           // Find next non-day-off entry in staff_schedule_days within 14 days
@@ -872,7 +876,12 @@ function buildRouter(): Router {
     }));
 
     const greeting_name = session.display_name.split(' ')[0];
-    const weather = await fetchWeather(branchId);
+    const weather = await Promise.race([
+      fetchWeather(branchId),
+      new Promise<null>(resolve => setTimeout(() => resolve(null), 1000)),
+    ]);
+    // If weather wasn't ready, update cache in background
+    if (weather === null) fetchWeather(branchId).catch(() => {});
     const data = {
       greeting: getGreeting(), greeting_name,
       date: `${tz.getUTCDate()} ${['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'][tz.getUTCMonth()]}`,

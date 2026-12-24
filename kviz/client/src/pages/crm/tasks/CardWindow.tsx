@@ -46,17 +46,17 @@ interface Checklist {
 
 interface ChecklistItem {
   id: string;
-  title: string;
-  is_done: boolean;
+  text: string;
+  done: boolean;
   sort: number;
 }
 
 interface CardEvent {
   id: string;
   kind: string;
-  body: string | null;
+  text: string | null;
   created_at: string;
-  author_name: string;
+  user_name: string;
 }
 
 function formatDate(iso: string) {
@@ -166,14 +166,14 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   }
 
   async function toggleCheckItem(_clId: string, itemId: string, done: boolean) {
-    await apiPatch(`/api/tasks/items/${itemId}`, { is_done: done });
+    await apiPatch(`/api/tasks/items/${itemId}`, { done });
     load();
   }
 
   async function addChecklistItem(clId: string) {
     const text = (newItemTexts[clId] ?? '').trim();
     if (!text) return;
-    await apiPost<{ ok: boolean }>(`/api/tasks/checklists/${clId}/items`, { title: text });
+    await apiPost<{ ok: boolean }>(`/api/tasks/checklists/${clId}/items`, { text });
     setNewItemTexts(p => ({ ...p, [clId]: '' }));
     load();
   }
@@ -206,7 +206,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
     </Modal>
   );
 
-  const doneChk = card.checklists.flatMap(c => c.items).filter(i => i.is_done).length;
+  const doneChk = card.checklists.flatMap(c => c.items).filter(i => i.done).length;
   const totalChk = card.checklists.flatMap(c => c.items).length;
   const comments = card.events.filter(e => e.kind === 'comment');
   const events = card.events.filter(e => e.kind !== 'comment');
@@ -370,17 +370,17 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
             {/* Checklists */}
             {card.checklists.map(cl => (
               <section key={cl.id}>
-                <SectionHead icon={CheckSquare} label={cl.title} extra={cl.items.length > 0 ? `${cl.items.filter(i => i.is_done).length}/${cl.items.length}` : undefined} />
+                <SectionHead icon={CheckSquare} label={cl.title} extra={cl.items.length > 0 ? `${cl.items.filter(i => i.done).length}/${cl.items.length}` : undefined} />
                 {cl.items.length > 0 && (
                   <div style={{ marginBottom: 8, height: 4, borderRadius: 4, background: 'var(--border)', overflow: 'hidden' }}>
-                    <div style={{ width: `${Math.round(cl.items.filter(i => i.is_done).length / cl.items.length * 100)}%`, height: '100%', background: 'var(--primary)', transition: 'width .3s' }} />
+                    <div style={{ width: `${Math.round(cl.items.filter(i => i.done).length / cl.items.length * 100)}%`, height: '100%', background: 'var(--primary)', transition: 'width .3s' }} />
                   </div>
                 )}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                   {cl.items.map(item => (
                     <div key={item.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '4px 0' }}>
-                      <input type="checkbox" checked={item.is_done} onChange={e => toggleCheckItem(cl.id, item.id, e.target.checked)} disabled={!canEdit} style={{ marginTop: 2, flexShrink: 0, accentColor: 'var(--primary)', cursor: canEdit ? 'pointer' : 'default' }} />
-                      <span style={{ fontSize: 13, color: item.is_done ? 'var(--text-3)' : 'var(--text)', textDecoration: item.is_done ? 'line-through' : 'none' }}>{item.title}</span>
+                      <input type="checkbox" checked={item.done} onChange={e => toggleCheckItem(cl.id, item.id, e.target.checked)} disabled={!canEdit} style={{ marginTop: 2, flexShrink: 0, accentColor: 'var(--primary)', cursor: canEdit ? 'pointer' : 'default' }} />
+                      <span style={{ fontSize: 13, color: item.done ? 'var(--text-3)' : 'var(--text)', textDecoration: item.done ? 'line-through' : 'none' }}>{item.text}</span>
                     </div>
                   ))}
                   {canEdit && (
@@ -509,10 +509,10 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
                     </div>
                     <div style={{ flex: 1, background: 'var(--bg)', borderRadius: 8, padding: '7px 10px' }}>
                       <div style={{ fontSize: 11, color: 'var(--text-3)', marginBottom: 3, display: 'flex', justifyContent: 'space-between' }}>
-                        <b style={{ color: 'var(--text-2)' }}>{ev.author_name}</b>
+                        <b style={{ color: 'var(--text-2)' }}>{ev.user_name}</b>
                         <span>{formatDate(ev.created_at)}</span>
                       </div>
-                      <div style={{ fontSize: 12, color: 'var(--text)', whiteSpace: 'pre-wrap' }}>{ev.body}</div>
+                      <div style={{ fontSize: 12, color: 'var(--text)', whiteSpace: 'pre-wrap' }}>{ev.text}</div>
                       <button onClick={() => deleteComment(ev.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)', fontSize: 11, padding: 0, fontFamily: 'inherit', marginTop: 4 }}>удалить</button>
                     </div>
                   </div>

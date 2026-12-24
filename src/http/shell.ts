@@ -450,11 +450,12 @@ html[data-theme="dark"],html[data-theme="dark"] body{color:var(--text)}
   border-radius:8px;font-size:12px;line-height:1.5;white-space:pre;
   pointer-events:none;display:none;z-index:400;min-width:200px;max-width:360px}
 #sf-clock{position:absolute;left:50%;transform:translateX(-50%);font-size:11px;font-weight:500;color:rgba(255,255,255,.65);pointer-events:none}
-#sf-idle-btn{margin-left:auto;height:22px;padding:0 7px;border-radius:5px;border:none;background:none;
+.sf-topbar-btn{height:22px;padding:0 7px;border-radius:5px;border:none;background:none;
   cursor:pointer;font-size:11px;color:rgba(255,255,255,.65);display:flex;align-items:center;gap:4px;
   font-family:inherit;transition:background .15s,color .15s}
-#sf-idle-btn:hover{background:var(--bar-hover);color:var(--on-app)}
-#sf-idle-btn svg{width:12px;height:12px}
+.sf-topbar-btn:hover{background:var(--bar-hover);color:var(--on-app)}
+.sf-topbar-btn svg{width:12px;height:12px}
+#sf-idle-btn{margin-left:auto}
 
 /* Idle screen overlay */
 #idle-screen{position:fixed;inset:0;z-index:10100;display:none;flex-direction:column;
@@ -853,8 +854,8 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
     <span class="sf-dot gray" id="sf-dot" title="">●</span>
     <div id="sf-tooltip" class="sf-tt" role="tooltip" aria-hidden="true"></div>
     <span id="sf-clock"></span>
-    <button id="sf-idle-btn" title="Скрыть экран. Вернуться — любое действие"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></svg>Режим ожидания</button>
-    <button id="sf-agent-room-btn" title="Комната агента" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>Комната агента</button>
+    <button id="sf-idle-btn" class="sf-topbar-btn" title="Скрыть экран. Вернуться — любое действие"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></svg>Режим ожидания</button>
+    <button id="sf-agent-room-btn" class="sf-topbar-btn" title="Комната агента" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>Комната агента</button>
   </div>
 </div>
 

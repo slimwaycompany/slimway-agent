@@ -1159,11 +1159,84 @@
     var calcPos = null;
     try { calcPos = JSON.parse(localStorage.getItem('sw-calc-pos') || 'null'); } catch (e) {}
 
+    function evalCalc(expr) {
+      // safe eval without Function(): tokenize and compute with standard shunting-yard
+      var tokens = [], i = 0, s = expr.replace(/\s/g,'');
+      while (i < s.length) {
+        if (/[\d.]/.test(s[i])) {
+          var n = ''; while (i < s.length && /[\d.]/.test(s[i])) n += s[i++];
+          tokens.push({ t: 'num', v: parseFloat(n) });
+        } else if (['+','-','*','/'].indexOf(s[i]) >= 0) {
+          tokens.push({ t: 'op', v: s[i++] });
+        } else { i++; }
+      }
+      // Simple left-to-right with precedence (*/  before +-)
+      var out = [], ops = [];
+      var prec = { '+': 1, '-': 1, '*': 2, '/': 2 };
+      function applyOp() {
+        var op = ops.pop(), b = out.pop(), a = out.pop();
+        if (op === '+') out.push(a + b);
+        else if (op === '-') out.push(a - b);
+        else if (op === '*') out.push(a * b);
+        else if (op === '/') out.push(a / b);
+      }
+      for (var ti = 0; ti < tokens.length; ti++) {
+        var tok = tokens[ti];
+        if (tok.t === 'num') { out.push(tok.v); }
+        else if (tok.t === 'op') {
+          while (ops.length && prec[ops[ops.length-1]] >= prec[tok.v]) applyOp();
+          ops.push(tok.v);
+        }
+      }
+      while (ops.length) applyOp();
+      return out.length === 1 ? out[0] : NaN;
+    }
+
+    function calcPress(key, display) {
+      if (key === 'C') { calcExpr = ''; display.textContent = '0'; }
+      else if (key === '=') {
+        try {
+          var expr = calcExpr.replace(/÷/g,'/').replace(/×/g,'*').replace(/−/g,'-');
+          var result = evalCalc(expr);
+          display.textContent = isFinite(result) ? (+result.toFixed(10)).toString() : 'Ошибка';
+          calcExpr = isFinite(result) ? result.toString() : '';
+        } catch (e) { display.textContent = 'Ошибка'; calcExpr = ''; }
+      } else if (key === '±') {
+        if (calcExpr) { var neg = evalCalc(calcExpr.replace(/÷/g,'/').replace(/×/g,'*').replace(/−/g,'-')); if (isFinite(neg)) { calcExpr = String(-neg); display.textContent = calcExpr; } }
+      } else if (key === '%') {
+        if (calcExpr) { var pct = evalCalc(calcExpr.replace(/÷/g,'/').replace(/×/g,'*').replace(/−/g,'-')); if (isFinite(pct)) { calcExpr = String(pct / 100); display.textContent = calcExpr; } }
+      } else {
+        calcExpr += key; display.textContent = calcExpr || '0';
+      }
+    }
+
+    function calcKeydown(e, display) {
+      if (!calcWin || calcWin.style.display === 'none') return;
+      var tag = document.activeElement && document.activeElement.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      var k = e.key;
+      if (k === 'Escape') { calcWin.style.display = 'none'; e.preventDefault(); return; }
+      if (k === 'Delete') { calcPress('C', display); e.preventDefault(); return; }
+      if (k === 'Backspace') {
+        if (calcExpr.length > 0) { calcExpr = calcExpr.slice(0,-1); display.textContent = calcExpr || '0'; }
+        e.preventDefault(); return;
+      }
+      if (k === 'Enter' || k === '=') { calcPress('=', display); e.preventDefault(); return; }
+      if (/^[0-9]$/.test(k)) { calcPress(k, display); e.preventDefault(); return; }
+      if (k === '.' || k === ',') { calcPress('.', display); e.preventDefault(); return; }
+      if (k === '+') { calcPress('+', display); e.preventDefault(); return; }
+      if (k === '-') { calcPress('−', display); e.preventDefault(); return; }
+      if (k === '*') { calcPress('×', display); e.preventDefault(); return; }
+      if (k === '/') { calcPress('÷', display); e.preventDefault(); return; }
+      if (k === '%') { calcPress('%', display); e.preventDefault(); return; }
+    }
+
     function buildCalc() {
-      if (calcWin) { calcWin.style.display = calcWin.style.display === 'none' ? 'flex' : 'none'; return; }
+      if (calcWin) { calcWin.style.display = calcWin.style.display === 'none' ? 'flex' : 'none'; calcWin.focus(); return; }
       var win = document.createElement('div');
       win.id = 'calc-win';
-      win.style.cssText = 'position:fixed;bottom:60px;right:68px;width:230px;background:var(--surface);border-radius:14px;box-shadow:0 8px 32px rgba(0,0,0,.3);z-index:9200;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--border);font-family:var(--font,Manrope,sans-serif);cursor:default';
+      win.tabIndex = -1;
+      win.style.cssText = 'position:fixed;bottom:60px;right:68px;width:230px;background:var(--surface);border-radius:14px;box-shadow:0 8px 32px rgba(0,0,0,.3);z-index:9200;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--border);font-family:var(--font,Manrope,sans-serif);cursor:default;outline:none';
       if (calcPos) { win.style.left = calcPos.x + 'px'; win.style.top = calcPos.y + 'px'; win.style.right = 'auto'; win.style.bottom = 'auto'; }
       var hdr = document.createElement('div');
       hdr.style.cssText = 'background:var(--bar);color:var(--on-app);padding:8px 12px;font-weight:700;font-size:13px;cursor:move;user-select:none;display:flex;justify-content:space-between;align-items:center';
@@ -1197,13 +1270,16 @@
           else { b.style.background = 'var(--surface)'; b.style.color = 'var(--text)'; }
           b.onmouseenter = function () { this.style.opacity = '0.8'; }; b.onmouseleave = function () { this.style.opacity = '1'; };
           b.onclick = function () { calcPress(key, display); };
-          if (ci === 3 && rows.indexOf(row) === 4) b.style.gridRow = 'span 2'; // ensure = stretches if needed
+          if (ci === 3 && rows.indexOf(row) === 4) b.style.gridRow = 'span 2';
           grid.appendChild(b);
         });
       });
       win.appendChild(hdr); win.appendChild(display); win.appendChild(grid);
       document.body.appendChild(win);
       calcWin = win;
+      win.focus();
+      // Keyboard
+      document.addEventListener('keydown', function(e) { calcKeydown(e, display); });
       // Drag
       hdr.addEventListener('mousedown', function (e) {
         if (e.target === closeX) return;
@@ -1221,24 +1297,6 @@
       });
     }
 
-    function calcPress(key, display) {
-      if (key === 'C') { calcExpr = ''; display.textContent = '0'; }
-      else if (key === '=') {
-        try {
-          var expr = calcExpr.replace(/÷/g,'/').replace(/×/g,'*').replace(/−/g,'-');
-          var result = Function('"use strict";return(' + expr + ')')();
-          display.textContent = isFinite(result) ? (+result.toFixed(10)).toString() : 'Ошибка';
-          calcExpr = isFinite(result) ? result.toString() : '';
-        } catch (e) { display.textContent = 'Ошибка'; calcExpr = ''; }
-      } else if (key === '±') {
-        if (calcExpr) { calcExpr = '(' + calcExpr + ')*-1'; try { var r2 = Function('"use strict";return(' + calcExpr + ')')(); display.textContent = r2.toString(); calcExpr = r2.toString(); } catch (e2) {} }
-      } else if (key === '%') {
-        if (calcExpr) { calcExpr = '(' + calcExpr + ')/100'; try { var r3 = Function('"use strict";return(' + calcExpr + ')')(); display.textContent = r3.toString(); calcExpr = r3.toString(); } catch (e3) {} }
-      } else {
-        calcExpr += key; display.textContent = calcExpr || '0';
-      }
-    }
-
     calcBtn.addEventListener('click', buildCalc);
   }());
 
@@ -1246,9 +1304,8 @@
   (function () {
     var agentRoomBtn = $('sf-agent-room-btn');
     if (!agentRoomBtn) return;
-    // Show only if agent-room-wrap exists in the agent iframe
-    var agentFrame = document.getElementById('agent-iframe');
-    if (agentFrame) agentRoomBtn.style.display = '';
+    // Show by agent permission
+    if (window.SW_PERMS && window.SW_PERMS['agent.window']) agentRoomBtn.style.display = '';
     var agentRoomOverlay = null;
 
     agentRoomBtn.addEventListener('click', function () {
@@ -2800,7 +2857,7 @@
         closeAll.textContent = 'Закрыть все';
         if (window.ui && window.ui.tip) window.ui.tip(closeAll, 'Закрыть все открытые окна (кроме несохранённых)');
         closeAll.addEventListener('click', function () {
-          var toClose = wins.filter(function (w) { return w.kind !== 'section'; });
+          var toClose = wins.filter(function (w) { return w.id !== activeWinId; });
           if (!toClose.length) return;
           // Check for unsaved
           var unsavedCount = 0;
@@ -2815,7 +2872,7 @@
           }
           if (unsavedCount > 0) {
             if (window.ui && window.ui.confirm) {
-              window.ui.confirm({ title: 'Закрыть все окна?', message: 'Есть окна с несохранёнными данными (' + unsavedCount + '). Закрыть всё равно?' }, function (ok) { if (ok) doCloseAll(); });
+              window.ui.confirm('Есть окна с несохранёнными данными (' + unsavedCount + '). Закрыть всё равно?').then(function (ok) { if (ok) doCloseAll(); });
             } else if (confirm('Есть несохранённые данные. Закрыть всё?')) {
               doCloseAll();
             }
@@ -3300,8 +3357,8 @@
           card.appendChild(lbl);
           var content = document.createElement('div');
           content.style.cssText = 'font-size:13px;color:var(--text)';
-          if (!bdata) {
-            content.textContent = 'Нет данных'; content.style.color = 'var(--text-3)';
+          if (!bdata || bdata.error) {
+            content.textContent = bdata && bdata.error ? 'Не загрузилось' : 'Нет данных'; content.style.color = 'var(--text-3)';
           } else if (code === 'my_bookings') {
             content.innerHTML = '<b style="font-size:20px">' + (bdata.count||0) + '</b> записей<br><span style="color:var(--text-2);font-size:12px">предстоит ' + (bdata.upcoming||0) + '</span>';
           } else if (code === 'my_tasks') {
@@ -3359,13 +3416,32 @@
       window.closeRailPanel && window.closeRailPanel();
     }
 
+    function loadSummary() {
+      if (!sumBody) return;
+      sumBody.innerHTML = '<div style="padding:32px;text-align:center;color:var(--text-2);font-size:14px">Загрузка…</div>';
+      fetch('/kviz/api/summary', { credentials: 'include' })
+        .then(function(r) { return r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)); })
+        .then(function(d) { renderSummary(d); })
+        .catch(function() {
+          if (!sumBody) return;
+          sumBody.innerHTML = '';
+          var errEl = document.createElement('div');
+          errEl.style.cssText = 'padding:32px;text-align:center;color:var(--text-2);font-size:14px;display:flex;flex-direction:column;align-items:center;gap:12px';
+          errEl.innerHTML = '<div>Не загрузилось</div>';
+          var retry = document.createElement('button');
+          retry.className = 'btn-secondary btn-sm';
+          retry.textContent = 'Повторить';
+          if (window.ui && window.ui.tip) window.ui.tip(retry, 'Загрузить сводку ещё раз');
+          retry.onclick = loadSummary;
+          errEl.appendChild(retry);
+          sumBody.appendChild(errEl);
+        });
+    }
+
     window._onRailOpen = window._onRailOpen || {};
     window._onRailOpen['rp-summary'] = function () {
       if (window.ui && window.ui.playSound) window.ui.playSound('summary_open');
-      fetch('/kviz/api/summary', { credentials: 'include' })
-        .then(function(r) { return r.ok ? r.json() : null; })
-        .then(function(d) { if (d) renderSummary(d); })
-        .catch(function() {});
+      loadSummary();
     };
 
     // Auto-open once per day

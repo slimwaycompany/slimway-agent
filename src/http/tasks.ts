@@ -67,10 +67,17 @@ export function mountTasksRoutes(app: Application): void {
     const { name, background, member_ids } = req.body as Record<string, unknown>;
     if (!name) return res.status(400).json({ error: 'name required' });
     const { data, error } = await supabase.from('staff_boards').insert({
-      name: String(name).trim(), background: background ?? null,
+      name: String(name).trim(), background: (background as string) ?? 'green',
       member_ids: (member_ids as string[]) ?? [], created_by: session.id,
     }).select('id').single();
     if (error) return res.status(500).json({ error: error.message });
+    // Create default columns: «Новые» (first) and «Готово» (is_done=true, last)
+    if (data?.id) {
+      await supabase.from('staff_board_columns').insert([
+        { name: 'Новые', color: null, sort: 1000, is_done: false, board_id: data.id },
+        { name: 'Готово', color: null, sort: 2000, is_done: true, board_id: data.id },
+      ]);
+    }
     emitLive({ topic: 'tasks' });
     res.json({ id: data.id });
   });
@@ -107,9 +114,12 @@ export function mountTasksRoutes(app: Application): void {
   app.get('/kviz/api/tasks/columns', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) return res.status(401).json({ error: 'auth' });
-    const { data, error } = await supabase.from('staff_board_columns')
-      .select('id, name, color, sort, is_done, is_collapsed_default, is_archived')
+    const boardId = req.query.board_id ? String(req.query.board_id) : null;
+    let q = supabase.from('staff_board_columns')
+      .select('id, name, color, sort, is_done, is_collapsed_default, is_archived, board_id')
       .order('sort', { ascending: true });
+    if (boardId) q = (q as any).eq('board_id', boardId);
+    const { data, error } = await q;
     if (error) return res.status(500).json({ error: error.message });
     res.json({ columns: (data ?? []).map(c => ({ ...c, title: c.name })) });
   });
@@ -119,11 +129,15 @@ export function mountTasksRoutes(app: Application): void {
     if (!session) return res.status(401).json({ error: 'auth' });
     if (session.role !== 'admin' && !can(session, 'tasks.columns', 'edit'))
       return res.status(403).json({ error: 'forbidden' });
-    const { name, color } = req.body as { name: string; color?: string };
+    const { name, color, board_id } = req.body as { name: string; color?: string; board_id?: string };
     if (!name?.trim()) return res.status(400).json({ error: 'name required' });
-    const { data: maxRow } = await supabase.from('staff_board_columns').select('sort').order('sort', { ascending: false }).limit(1).maybeSingle();
+    let sortQ = supabase.from('staff_board_columns').select('sort').order('sort', { ascending: false }).limit(1);
+    if (board_id) sortQ = (sortQ as any).eq('board_id', board_id);
+    const { data: maxRow } = await sortQ.maybeSingle();
     const sort = ((maxRow?.sort as number | null) ?? 0) + 1000;
-    const { data, error } = await supabase.from('staff_board_columns').insert({ name: name.trim(), color: color ?? null, sort }).select().single();
+    const insertData: Record<string, unknown> = { name: name.trim(), color: color ?? null, sort };
+    if (board_id) insertData.board_id = board_id;
+    const { data, error } = await supabase.from('staff_board_columns').insert(insertData).select().single();
     if (error) return res.status(500).json({ error: error.message });
     emitLive({ topic: 'tasks' });
     res.json({ column: { ...data, title: data.name } });
@@ -404,7 +418,7 @@ export function mountTasksRoutes(app: Application): void {
       : { data: [] };
     const clIds = (checklists ?? []).map(cl => cl.id);
     const { data: items } = clIds.length
-      ? await supabase.from('staff_card_checklist_items').select('id,checklist_id,title,is_done,sort').in('checklist_id', clIds).order('sort')
+      ? await supabase.from('staff_card_checklist_items').select('id,checklist_id,text,done,sort').in('checklist_id', clIds).order('sort')
       : { data: [] };
 
     const templates = (data ?? []).map(t => ({
@@ -442,7 +456,7 @@ export function mountTasksRoutes(app: Application): void {
       sort: 0,
       created_by: session.id,
       branch_id: branchId,
-      source: 'template',
+      source: 'manual',
       is_template: true,
       template_name: (template_name as string | null) ?? null,
     }).select('id').single();
@@ -531,9 +545,9 @@ export function mountTasksRoutes(app: Application): void {
     for (const cl of checklists ?? []) {
       const { data: newCl } = await supabase.from('staff_card_checklists').insert({ card_id: newCard.id, title: cl.title, sort: cl.sort }).select('id').single();
       if (!newCl) continue;
-      const { data: items } = await supabase.from('staff_card_checklist_items').select('title,sort').eq('checklist_id', cl.id).order('sort');
+      const { data: items } = await supabase.from('staff_card_checklist_items').select('text,sort').eq('checklist_id', cl.id).order('sort');
       for (const item of items ?? []) {
-        await supabase.from('staff_card_checklist_items').insert({ checklist_id: newCl.id, title: item.title, is_done: false, sort: item.sort });
+        await supabase.from('staff_card_checklist_items').insert({ checklist_id: newCl.id, text: (item as Record<string, unknown>).text, done: false, sort: item.sort });
       }
     }
 
@@ -571,7 +585,7 @@ export function mountTasksRoutes(app: Application): void {
       assignee_ids: c.assignee_ids as string[] ?? [],
       watcher_ids: [], sort: 0,
       created_by: session.id, branch_id: branchId,
-      source: 'template', is_template: true,
+      source: 'manual', is_template: true,
       template_name: template_name ?? c.title as string,
     }).select('id').single();
     if (tmplErr || !tmpl) return res.status(500).json({ error: 'create failed' });
@@ -580,9 +594,9 @@ export function mountTasksRoutes(app: Application): void {
     for (const cl of checklists ?? []) {
       const { data: newCl } = await supabase.from('staff_card_checklists').insert({ card_id: tmpl.id, title: cl.title, sort: cl.sort }).select('id').single();
       if (!newCl) continue;
-      const { data: items } = await supabase.from('staff_card_checklist_items').select('title,sort').eq('checklist_id', cl.id).order('sort');
+      const { data: items } = await supabase.from('staff_card_checklist_items').select('text,sort').eq('checklist_id', cl.id).order('sort');
       for (const item of items ?? []) {
-        await supabase.from('staff_card_checklist_items').insert({ checklist_id: newCl.id, title: item.title, is_done: false, sort: item.sort });
+        await supabase.from('staff_card_checklist_items').insert({ checklist_id: newCl.id, text: (item as Record<string, unknown>).text, done: false, sort: item.sort });
       }
     }
 
@@ -643,8 +657,8 @@ export function mountTasksRoutes(app: Application): void {
     if (error) return res.status(500).json({ error: error.message });
 
     await supabase.from('staff_card_events').insert({
-      card_id: data.id, kind: 'created', author_id: session.id,
-      author_name: session.display_name ?? session.login, body: null,
+      card_id: data.id, kind: 'created',
+      user_id: session.id, user_name: session.display_name ?? session.login, text: null,
     });
 
     const toNotify = ((assignee_ids as string[]) ?? []).filter(id => id !== session.id);
@@ -689,12 +703,12 @@ export function mountTasksRoutes(app: Application): void {
         ? supabase.from('staff_card_labels').select('id, name, color').in('id', labelIds)
         : Promise.resolve({ data: [] as Array<{ id: string; name: string; color: string }> }),
       supabase.from('staff_card_checklists').select('id,title,sort').eq('card_id', req.params.id).order('sort'),
-      supabase.from('staff_card_events').select('id,kind,body,author_name,created_at').eq('card_id', req.params.id).order('created_at'),
+      supabase.from('staff_card_events').select('id,kind,text,user_name,created_at').eq('card_id', req.params.id).order('created_at'),
     ]);
 
     const clIds = (checklistsRes.data ?? []).map((cl: Record<string, unknown>) => cl.id as string);
     const { data: items } = clIds.length
-      ? await supabase.from('staff_card_checklist_items').select('id,checklist_id,title,is_done,sort').in('checklist_id', clIds).order('sort')
+      ? await supabase.from('staff_card_checklist_items').select('id,checklist_id,text,done,sort').in('checklist_id', clIds).order('sort')
       : { data: [] };
 
     const staffMap: Record<string, string> = {};
@@ -750,8 +764,8 @@ export function mountTasksRoutes(app: Application): void {
           await notify([String(fc.created_by)], { kind: 'task_done', title: 'Задача выполнена', body: String(fc.title ?? ''), link: `#tasks/${req.params.id}` });
         }
         await supabase.from('staff_card_events').insert({
-          card_id: req.params.id, kind: 'done', author_id: session.id,
-          author_name: session.display_name ?? session.login, body: null,
+          card_id: req.params.id, kind: 'done',
+          user_id: session.id, user_name: session.display_name ?? session.login, text: null,
         });
       }
     }
@@ -765,8 +779,8 @@ export function mountTasksRoutes(app: Application): void {
     if (sql165 && safe.is_archived === true && !c.is_archived) {
       safe.archived_at = new Date().toISOString();
       await supabase.from('staff_card_events').insert({
-        card_id: req.params.id, kind: 'archived', author_id: session.id,
-        author_name: session.display_name ?? session.login, body: null,
+        card_id: req.params.id, kind: 'archived',
+        user_id: session.id, user_name: session.display_name ?? session.login, text: null,
       });
     }
 
@@ -802,9 +816,9 @@ export function mountTasksRoutes(app: Application): void {
     if ((before as Record<string, unknown>)?.column_id !== column_id) {
       const { data: col } = await supabase.from('staff_board_columns').select('name').eq('id', column_id).maybeSingle();
       await supabase.from('staff_card_events').insert({
-        card_id: req.params.id, kind: 'moved', author_id: session.id,
-        author_name: session.display_name ?? session.login,
-        body: null, meta: { to_column: (col as Record<string, unknown>)?.name ?? column_id },
+        card_id: req.params.id, kind: 'moved',
+        user_id: session.id, user_name: session.display_name ?? session.login,
+        text: null, data: { to_column: (col as Record<string, unknown>)?.name ?? column_id },
       });
     }
     emitLive({ topic: 'tasks' });
@@ -823,8 +837,8 @@ export function mountTasksRoutes(app: Application): void {
     if (error) return res.status(500).json({ error: error.message });
 
     await supabase.from('staff_card_events').insert({
-      card_id: req.params.id, kind: 'archived', author_id: session.id,
-      author_name: session.display_name ?? session.login, body: null,
+      card_id: req.params.id, kind: 'archived',
+      user_id: session.id, user_name: session.display_name ?? session.login, text: null,
     });
     emitLive({ topic: 'tasks' });
     res.json({ ok: true });
@@ -861,8 +875,8 @@ export function mountTasksRoutes(app: Application): void {
     if (!commentBody?.trim()) return res.status(400).json({ error: 'body required' });
 
     const { data, error } = await supabase.from('staff_card_events').insert({
-      card_id: req.params.id, kind: 'comment', body: commentBody.trim(),
-      author_id: session.id, author_name: session.display_name ?? session.login,
+      card_id: req.params.id, kind: 'comment', text: commentBody.trim(),
+      user_id: session.id, user_name: session.display_name ?? session.login,
     }).select('id,created_at').single();
     if (error) return res.status(500).json({ error: error.message });
 
@@ -886,8 +900,8 @@ export function mountTasksRoutes(app: Application): void {
   app.delete('/kviz/api/tasks/events/:id', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) return res.status(401).json({ error: 'auth' });
-    const { data: ev } = await supabase.from('staff_card_events').select('author_id').eq('id', req.params.id).maybeSingle();
-    const isOwn = (ev as Record<string, unknown>)?.author_id === session.id;
+    const { data: ev } = await supabase.from('staff_card_events').select('user_id').eq('id', req.params.id).maybeSingle();
+    const isOwn = (ev as Record<string, unknown>)?.user_id === session.id;
     if (!isOwn && session.role !== 'admin') return res.status(403).json({ error: 'forbidden' });
     await supabase.from('staff_card_events').delete().eq('id', req.params.id);
     emitLive({ topic: 'tasks' });
@@ -934,12 +948,12 @@ export function mountTasksRoutes(app: Application): void {
   app.post('/kviz/api/tasks/checklists/:id/items', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) return res.status(401).json({ error: 'auth' });
-    const { title } = req.body as { title: string };
-    if (!title?.trim()) return res.status(400).json({ error: 'title required' });
+    const { text: itemText } = req.body as { text: string };
+    if (!itemText?.trim()) return res.status(400).json({ error: 'text required' });
     const { data: maxRow } = await supabase.from('staff_card_checklist_items').select('sort').eq('checklist_id', req.params.id).order('sort', { ascending: false }).limit(1).maybeSingle();
     const sort = ((maxRow?.sort as number | null) ?? 0) + 1000;
     const { data, error } = await supabase.from('staff_card_checklist_items').insert({
-      checklist_id: req.params.id, title: title.trim(), is_done: false, sort,
+      checklist_id: req.params.id, text: itemText.trim(), done: false, sort,
     }).select('id').single();
     if (error) return res.status(500).json({ error: error.message });
     emitLive({ topic: 'tasks' });
@@ -949,10 +963,10 @@ export function mountTasksRoutes(app: Application): void {
   app.patch('/kviz/api/tasks/items/:id', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) return res.status(401).json({ error: 'auth' });
-    const { title, is_done, assignee_id, due_at, sort } = req.body as Record<string, unknown>;
+    const { text: pText, done: pDone, assignee_id, due_at, sort } = req.body as Record<string, unknown>;
     const patch: Record<string, unknown> = {};
-    if (title !== undefined) patch.title = title;
-    if (is_done !== undefined) patch.is_done = is_done;
+    if (pText !== undefined) patch.text = pText;
+    if (pDone !== undefined) patch.done = pDone;
     if (assignee_id !== undefined) patch.assignee_id = assignee_id;
     if (due_at !== undefined) patch.due_at = due_at;
     if (sort !== undefined) patch.sort = sort;

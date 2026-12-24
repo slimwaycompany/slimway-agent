@@ -46,6 +46,9 @@
 ## Сделано
 <!-- новые записи сверху -->
 
+### 24.12.2026 · task 202 · Сводка: загрузка/ошибка, погода не блокирует, getBranchControl один раз
+**`public/shell-app.js`**: `loadSummary()` показывает спиннер во время загрузки; при ошибке показывает «Не загрузилось» и кнопку «Повторить»; каждый блок с `bdata.error` показывает «Не загрузилось» отдельно. **`src/http/kviz.ts`**: погода через `Promise.race([fetchWeather(), timeout(1000)])` — если не успела, сводка отдаётся без неё и `fetchWeather()` продолжает в фоне для обновления кэша. `getBranchControl` вызывается один раз (shared `ctrlPromise`) для всех трёх блоков (`cash_not_closed`, `shift_not_accepted`, `cash_diff`). `getSoundsPolicy` переведён на `app_org_unit_members` (убран ошибочный join `app_org_memberships`).
+
 ### 24.12.2026 · task 196 · watch_alert в «Важном» с кнопкой «Принял»
 
 **`src/http/important.ts`**: новый вид `watch_alert` — добавлен в `ImpKind`, `KIND_DEFAULTS`; блок №10 в `Promise.all` читает `watch_alerts WHERE acked_at IS NULL`; каждая тревога попадает в «Важное» с `item.actions = [{label:'Принял', api:'/kviz/api/watch/ack/:id'}]`; доступно admin или при `shell.important`.

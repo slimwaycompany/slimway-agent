@@ -25,6 +25,9 @@
 
 ## Сделано
 
+### 24.12.2026 · task 202 · Пробные настройки теперь сохраняются; upsert с branch_id
+**`src/http/crm.ts`**: `CLASSES_KEYS` добавлены `'schedule.trial_color'` и `'schedule.trial_enabled'`; `keyMap` маппит их (hex-цвет / bool). `PUT settings/classes` теперь проверяет каждую upsert на `.error` и использует `onConflict: 'branch_id,key'`; GET фильтрует по `branch_id`. Неизвестный ключ → 400.
+
 ### 24.12.2026 · task 195 · Пробные занятия и короткие имена колонок
 
 **`kviz/client/src/pages/crm/SchedulePage.tsx`**: `BookingCard` получил проп `trialColor?: string | null`; `isTrial = kind==='free' && plan_name.includes('проб')`; при `isTrial` — рамка `2px solid trialColor`. Загрузка `schedule.trial_color` и `schedule.trial_enabled` из `GET /kviz/api/crm/settings/classes` через `useCachedApi`. Колонки аппаратов: `type_code.toLowerCase() + ' ' + number` (полное название в `title`).

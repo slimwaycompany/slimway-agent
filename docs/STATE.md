@@ -7,15 +7,15 @@
 | Модуль | Файл | Чат в claude.ai | Статус | Обновлено | Последнее изменение |
 |---|---|---|---|---|---|
 | Лента, уведомления, идеи | `modules/feed.md` | Агент и овчарка | 🟢 | 24.12.2026 | task 186: isHeadOf, canSeePrivate, staffSchedule ACL, docs print_acts, open-profile |
-| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 24.12.2026 | task 186: open-profile postMessage handler, openProfileOverlay(name), --surface fix |
+| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 24.12.2026 | task 202: asyncWrap, грейсфул шутдаун, retry 502, buildInfo путь, sw.js kviz-v2 |
 | Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 24.12.2026 | task 186: isHeadOf (единая функция), canSeePrivate, staffSchedule ACL 92d, print_acts |
 | Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 22.12.2026 | task 179: writeAuditLog, audit log columns actor/details, friendly storage errors |
-| Задачи (канбан) | `modules/tasks.md` | Спроектировать канбан и базу знаний | 🟢 | 24.12.2026 | task 198: StageArrowHeader-колонки, --card-glass карточки, нижняя панель, несколько досок (SQL-198 guard), CardWindow 2 колонки, настройки внутри канбана |
+| Задачи (канбан) | `modules/tasks.md` | Спроектировать канбан и базу знаний | 🟢 | 24.12.2026 | task 202: верные колонки tasks.ts (text/done/user_name/text/data), PATCH move с sort |
 | База знаний и обучение | `modules/kb.md` | Спроектировать канбан и базу знаний | 🟢 | 05.12.2026 | task 132: 5 вкладок, типы статей, картинки/галерея/вложения, 40+ статей (оборудование, скрипты, обучение Хармози, регламенты/СОП/бланки) |
 | Склад | `modules/sklad.md` | Спроектировать модуль Склад | 🟡 | 23.12.2026 | ТЗ 187.1 этап 1: stock-at через resolveBranches, многофилиальность, sklad.money; ждёт SQL-176 |
 | Агент воронки Fitbase | `modules/agent.md` | Агент и овчарка | 🟢 | 24.12.2026 | task 196: вкладка «Агент» удалена; watch_alerts → «Важное» с кнопкой «Принял»; ack/unack эндпоинты |
 | Овчарка (окно уведомлений) | `modules/ovcharka.md` | Агент и овчарка | 🟢 | 19.11.2026 | task 72: sw.js не перехватывает navigate-запросы — FetchEvent network error исправлен |
-| Бизнес-процессы (BP) | `modules/bp.md` | CRM: касса | 🟢 | 24.12.2026 | task 195: StageArrowHeader, CardChip на --card-glass, CtxMenu на карточках |
+| Бизнес-процессы (BP) | `modules/bp.md` | CRM: касса | 🟢 | 24.12.2026 | task 202: убрана CheckinShiftBar с доски Checkin |
 | Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 24.12.2026 | task 196: вкладка «Менеджер» удалена; migrate-checklists; agent-events; права hidden |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 23.12.2026 | task 178: recalcStudioResultForClient пишет branch_id в studio_results (после SQL-178) |
@@ -24,11 +24,11 @@
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
 | CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 22.12.2026 | task 180: apply_to_sold — применить дни/часы абонемента к уже проданным |
 | CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 23.12.2026 | task 194: SaleScreen 3 панели, жёлтая «Оплатить», заявление на возврат из карточки клиента, колонка «Заявление» в отчёте |
-| CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 24.12.2026 | task 195: пробные занятия с рамкой, schedule.trial_color/enabled, короткие имена колонок |
+| CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 24.12.2026 | task 202: trial_color/enabled в CLASSES_KEYS, upsert branch_id onConflict |
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 24.12.2026 | task 195: StageArrowHeader+фильтр-таблетки, LeadDrawer 920px, BoardShared, CtxMenu |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |
 | Агрегатор мессенджеров | `modules/aggregator.md` | Агрегатор мессенджеров | 🟡 | 30.11.2026 | task 118.2: отправка 404 (fix route), channel_id из чата, реалтайм SSE, инкрементальные сообщения, кнопка «Повторить»; ждёт SQL+env |
-| UX/UI (дизайн-система, оболочка, мобильная) | `modules/ui.md` | UX/UI | 🟢 | 24.12.2026 | task 201: Настройки во всех режимах меню, левая панель на всю высоту, выпадашки BP/Склада |
+| UX/UI (дизайн-система, оболочка, мобильная) | `modules/ui.md` | UX/UI | 🟢 | 24.12.2026 | task 202: звуки по отделам, калькулятор с клавиатурой, .sf-topbar-btn, closeAll, ui.confirm |
 | Бизнес-процессы (возвраты) | `modules/bp.md` | CRM: касса | 🟢 | 05.12.2026 | task 131: теперь в bp.md; возвраты — отдельный раздел в BpPage через crm.ts refund-requests |
 | Контроль менеджеров | `modules/control.md` | Контроль | 🟡 | 19.12.2026 | ТЗ 174: computeAttendance единый расчёт опоздания; staffSchedule.ts → canDo вместо role; ждёт SQL-160 |
 | Telegram-бот клиентов | `modules/telegram-bot.md` | Telegram-бот клиентов | 🟡 | 17.11.2026 | task 60: InBody детальный экран — 4 блока (состав/до цели/с прошлого/со старта), навигация ‹/›, ideal_weight |
@@ -36,8 +36,8 @@
 | OCR (лист, QR, штрих-коды, EAN) | `modules/ocr.md` | OCR | ⚪ | 25.11.2026 | модуль заведён; QR InBody уже в zamery.md, требования собираются |
 | SW — ИИ-ассистент (JARVIS) | `modules/sw.md` | SW (ассистент) | ⚪ | 26.11.2026 | модуль заведён: технический анализ концепции, Алиса, архитектура ядра в slimway-agent; вопросы Сергею |
 | Офлайн (работа без сервера) | `modules/offline.md` | Завести модуль «Офлайн» | 🟡 | 23.12.2026 | task 182: service worker + IndexedDB кэш данных (шаги 1-2); шаги 3-6 (очередь действий, Supabase напрямую, конфликты) ждут команды |
-| Важное (попап важных дел) | `modules/vazhnoe.md` | Переписать план ТЗ по новому списку | 🟢 | 24.12.2026 | task 196: watch_alert в «Важном» с кнопкой «Принял» (ack/unack эндпоинты) |
-| Сервис (паспорт аппаратов, ТО) | `modules/service.md` | Разложить список правок 23.12 по ТЗ | 🟡 | 23.12.2026 | ТЗ 188.1: 0 дней = сразу, evaluateAllBranches, верные колонки лога, аккордеон типов меток, sw.js clone fix |
+| Важное (попап важных дел) | `modules/vazhnoe.md` | Переписать план ТЗ по новому списку | 🟢 | 24.12.2026 | task 202: сводка loading/error/retry, погода 1с таймаут, getBranchControl раз, getSoundsPolicy fix |
+| Сервис (паспорт аппаратов, ТО) | `modules/service.md` | Разложить список правок 23.12 по ТЗ | 🟡 | 24.12.2026 | task 202: верные колонки service_log и device_files, bucket device-files, labels[] в паспорте |
 | Чат сотрудников | `modules/team-chat.md` | Разложить список правок 23.12 по ТЗ | 🟡 | 24.12.2026 | task 199.1: имена в списке чатов (is_fired→убрано), проверка ошибок; ждёт SQL-199 |
 
 **План ТЗ 16.12.2026** — 27 пунктов Сергея разложены на ТЗ 154–168 по этапам (права и РКО/ПКО → возврат в кассе → склад/БП → анкета/договор/«Документы» → перенос/отмены/ДР → QR InBody → график смен → защита кассы → оболочка → сводка/звуки → лента → канбан → ведомость → мультифилиальность → печатные формы): `docs/plan-2026-12-16-tz.md`. Переезд с Fitbase — январь 2027. ТЗ по «собирай».

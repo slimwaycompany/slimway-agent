@@ -40,6 +40,17 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 24.12.2026 · task 202 ч.1-2 · Сервер не падает от одной ошибки, retry при 502, buildInfo
+**`src/index.ts`**: `asyncWrap(router)` патчит все `router.get/post/patch/delete/put` — оборачивает async-хендлеры в try/catch → `next(err)`. Вызывается на каждом Router до монтирования. Общий обработчик ошибок Express пишет маршрут/метод/userId/стек в monitor (без тел запросов, телефонов, паролей). `unhandledRejection` → log + продолжение. `uncaughtException` → log + `process.exit(1)` + `ended_clean=false`. SIGTERM: грейсфул шутдаун 10 с (закрывает SSE), `ended_clean=true`. `app.listen('0.0.0.0')`, `keepAliveTimeout=120000`, `headersTimeout=121000`. RSS > 400 МБ → warning раз в час.
+
+**`src/http/shell.ts`**: читает `dist/buildInfo.json` (не `build-info.json`); `?v=<commit>` в URL shell-app.js.
+
+**`public/shell-app.js`**: retry при 502/503/504 — exponential backoff 5→15→30→60 с; баннер «Сервер перезапускается, подключаемся…» пока нет ответа; SparkLine рисует только числа.
+
+**`public/sw.js`**: CACHE = `'kviz-v2'` (сбрасывает старый кэш).
+
+**`kviz/client/src/api.ts`**: при 502/503/504 и non-JSON → `'Сервер перезапускается, повторите через минуту'`; 404 → `'Действие не найдено на сервере'`; общий обработчик показывает тост если страница не поймала ошибку.
+
 ### 24.12.2026 · task 186 · open-profile postMessage в оболочке
 **`public/shell-app.js`**: `openProfileOverlay(url, name)` — второй аргумент `name` используется как заголовок (раньше всегда «Мой профиль»); фон `var(--surface,#fff)` (убран несуществующий `--surface-1`). Добавлен обработчик `open-profile` в postMessage-listener: принимает `{type:'open-profile', id}` из любой вкладки, проверяет uuid-формат, открывает overlay с именем сотрудника.
 

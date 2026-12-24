@@ -6037,26 +6037,34 @@ function SoundsSection() {
 
 // ── SoundsPolicySection ────────────────────────────────────────────────────────
 
+interface DeptRule { lock_enabled: boolean; min_volume: number; locked_events: string[] }
+const EMPTY_RULE: DeptRule = { lock_enabled: false, min_volume: 0, locked_events: [] };
+const LOCKABLE = SOUND_EVENTS.filter(e => e.key !== 'summary_open');
+
 function SoundsPolicySection() {
   const canEdit = usePerm('settings.sounds', 'edit');
-  const [policy, setPolicy] = useState<Record<string, unknown>>({});
+  const [depts, setDepts] = useState<{ id: string; name: string }[]>([]);
+  const [config, setConfig] = useState<Record<string, DeptRule>>({});
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     fetch('/kviz/api/settings/sounds/policy', { credentials: 'include' })
-      .then(r => r.ok ? r.json() : {})
-      .then(d => setPolicy((d as Record<string, unknown>) || {}))
+      .then(r => r.ok ? r.json() : { departments: [], config: {} })
+      .then((d: { departments?: { id: string; name: string }[]; config?: Record<string, DeptRule> }) => {
+        setDepts(d.departments || []);
+        setConfig(d.config || {});
+      })
       .catch(() => {});
   }, []);
 
-  async function save(updated: Record<string, unknown>) {
-    setPolicy(updated);
+  async function saveConfig(updated: Record<string, DeptRule>) {
+    setConfig(updated);
     setBusy(true);
     try {
       const r = await fetch('/kviz/api/settings/sounds/policy', {
         method: 'PUT', credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updated),
+        body: JSON.stringify({ config: updated }),
       });
       if (!r.ok) {
         const data = await r.json().catch(() => ({}));
@@ -6068,11 +6076,17 @@ function SoundsPolicySection() {
     finally { setBusy(false); }
   }
 
-  const lockEnabled = !!policy.lock_enabled;
-  const minVolume = typeof policy.min_volume === 'number' ? policy.min_volume : 0;
-  const lockedEvents: string[] = Array.isArray(policy.locked_events) ? (policy.locked_events as string[]) : [];
+  function patchDept(deptId: string, patch: Partial<DeptRule>) {
+    const cur = config[deptId] || { ...EMPTY_RULE };
+    saveConfig({ ...config, [deptId]: { ...cur, ...patch } });
+  }
 
-  const LOCKABLE = SOUND_EVENTS.filter(e => !['summary_open'].includes(e.key));
+  function applyAll(deptId: string) {
+    const rule = config[deptId] || { ...EMPTY_RULE };
+    const next: Record<string, DeptRule> = {};
+    for (const d of depts) next[d.id] = { ...rule };
+    saveConfig(next);
+  }
 
   if (!canEdit) {
     return (
@@ -6087,45 +6101,60 @@ function SoundsPolicySection() {
     <div style={S.section}>
       <div style={S.subheader}><div style={S.subTitle}>Звуки по отделам</div></div>
       <p style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 20 }}>
-        Настройте ограничения для всех сотрудников. На Разработчика запреты не действуют.
+        Настройте ограничения по отделам. На Разработчика запреты не действуют.
       </p>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 420 }}>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', userSelect: 'none' }}>
-          <input type="checkbox" checked={lockEnabled} disabled={busy}
-            onChange={e => save({ ...policy, lock_enabled: e.target.checked })}
-            style={{ width: 16, height: 16, accentColor: 'var(--primary)', cursor: 'pointer' }} />
-          <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--text)' }}>Включить политику звуков</span>
-        </label>
-        {lockEnabled && (<>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span style={{ fontSize: 13, color: 'var(--text-2)', minWidth: 160 }}>Минимальная громкость</span>
-            <input type="range" min={0} max={100} value={minVolume} disabled={busy}
-              onChange={e => save({ ...policy, min_volume: Number(e.target.value) })}
-              style={{ flex: 1, accentColor: 'var(--primary)' as string }} />
-            <span style={{ fontSize: 12, color: 'var(--text-2)', minWidth: 32 }}>{minVolume}%</span>
-          </div>
-          <div>
-            <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)', marginBottom: 8 }}>Заблокированные события</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {LOCKABLE.map(ev => {
-                const checked = lockedEvents.includes(ev.key);
-                return (
-                  <label key={ev.key} style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', userSelect: 'none' }}>
-                    <input type="checkbox" checked={checked} disabled={busy}
-                      onChange={e => {
-                        const next = e.target.checked
-                          ? [...lockedEvents, ev.key]
-                          : lockedEvents.filter(k => k !== ev.key);
-                        save({ ...policy, locked_events: next });
-                      }}
-                      style={{ width: 15, height: 15, accentColor: 'var(--primary)', cursor: 'pointer' }} />
-                    <span style={{ fontSize: 13, color: 'var(--text)' }}>{ev.label}</span>
-                  </label>
-                );
-              })}
+      {depts.length === 0 && <div style={{ fontSize: 13, color: 'var(--text-3)' }}>Отделы не найдены</div>}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+        {depts.map(dept => {
+          const rule: DeptRule = config[dept.id] || { ...EMPTY_RULE };
+          return (
+            <div key={dept.id} style={{ background: 'var(--surface-2)', borderRadius: 12, padding: '14px 16px', border: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, gap: 8 }}>
+                <span style={{ fontWeight: 700, fontSize: 14, color: 'var(--text)' }}>{dept.name}</span>
+                <Tip id="settings.sounds-policy.apply-all">
+                  <button className="btn-secondary btn-sm" disabled={busy} onClick={() => applyAll(dept.id)}>Применить ко всем</button>
+                </Tip>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', userSelect: 'none' }}>
+                  <input type="checkbox" checked={rule.lock_enabled} disabled={busy}
+                    onChange={e => patchDept(dept.id, { lock_enabled: e.target.checked })}
+                    style={{ width: 15, height: 15, accentColor: 'var(--primary)', cursor: 'pointer' }} />
+                  <span style={{ fontSize: 13, color: 'var(--text)' }}>Включить политику</span>
+                </label>
+                {rule.lock_enabled && (<>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <span style={{ fontSize: 12, color: 'var(--text-2)', minWidth: 140 }}>Мин. громкость</span>
+                    <input type="range" min={0} max={100} value={rule.min_volume} disabled={busy}
+                      onChange={e => setConfig(prev => ({ ...prev, [dept.id]: { ...(prev[dept.id] || EMPTY_RULE), min_volume: Number(e.target.value) } }))}
+                      onMouseUp={e => patchDept(dept.id, { min_volume: Number((e.target as HTMLInputElement).value) })}
+                      onTouchEnd={e => patchDept(dept.id, { min_volume: Number((e.target as HTMLInputElement).value) })}
+                      style={{ flex: 1, accentColor: 'var(--primary)' as string }} />
+                    <span style={{ fontSize: 12, color: 'var(--text-2)', minWidth: 32 }}>{rule.min_volume}%</span>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px' }}>
+                    {LOCKABLE.map(ev => {
+                      const checked = rule.locked_events.includes(ev.key);
+                      return (
+                        <label key={ev.key} style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', userSelect: 'none', fontSize: 12 }}>
+                          <input type="checkbox" checked={checked} disabled={busy}
+                            onChange={e => {
+                              const next = e.target.checked
+                                ? [...rule.locked_events, ev.key]
+                                : rule.locked_events.filter(k => k !== ev.key);
+                              patchDept(dept.id, { locked_events: next });
+                            }}
+                            style={{ width: 13, height: 13, accentColor: 'var(--primary)', cursor: 'pointer' }} />
+                          <span style={{ color: 'var(--text)' }}>{ev.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </>)}
+              </div>
             </div>
-          </div>
-        </>)}
+          );
+        })}
       </div>
     </div>
   );

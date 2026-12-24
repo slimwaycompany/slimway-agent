@@ -11,7 +11,6 @@ import { toast } from '../../../lib/toast';
 import { type BpProcessConfig, type BpStage, type BpTransition, BP_STAGE_LABELS, formatMoney } from './BpConfig';
 import BpCardModal from './BpCardModal';
 import BpCreateModal from './BpCreateModal';
-import CheckinShiftBar from './CheckinShiftBar';
 import { StageArrowHeader, textColorForBg } from '../BoardShared';
 import { CtxMenu } from '../../../components/ui/CtxMenu';
 
@@ -389,7 +388,6 @@ export default function BpBoard({ cfg }: { cfg: BpProcessConfig }) {
         </div>
       )}
 
-      {cfg.key === 'checkin' && <CheckinShiftBar onRefresh={load} />}
 
       {!sqlError && (
         <div style={{ flex: 1, overflowX: 'auto', overflowY: 'hidden', padding: '16px 12px' }}>

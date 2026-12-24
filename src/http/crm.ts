@@ -4039,13 +4039,15 @@ export function buildCrmRouter(): Router {
     'lessons.late_cancel_burns_session','lessons.no_show_burns_session','lessons.trial_minutes',
     'labels.renewal_sessions_left','kassa.prepay_min_first','kassa.installment_block_days',
     'schedule.noshow_popup_enabled','schedule.noshow_popup_minutes',
-    'kassa.close_guard_enabled','schedule.reschedule_reasons'];
+    'kassa.close_guard_enabled','schedule.reschedule_reasons',
+    'schedule.trial_color','schedule.trial_enabled'];
 
   r.get('/kviz/api/crm/settings/classes', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!requirePerm(req, res, 'settings.classes', 'view', session)) return;
+    const branchId = getActiveBranchId(session);
     try {
-      const { data } = await supabase.from('crm_settings').select('key,value').in('key', CLASSES_KEYS);
+      const { data } = await supabase.from('crm_settings').select('key,value').eq('branch_id', branchId).in('key', CLASSES_KEYS);
       const out: Record<string, unknown> = {};
       for (const row of data || []) out[row.key as string] = row.value;
       res.json(out);
@@ -4055,8 +4057,12 @@ export function buildCrmRouter(): Router {
   r.put('/kviz/api/crm/settings/classes', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!requirePerm(req, res, 'settings.classes', 'edit', session)) return;
+    const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
+      for (const k of Object.keys(b)) {
+        if (!CLASSES_KEYS.includes(k)) { res.status(400).json({ error: `Неизвестный ключ: ${k}` }); return; }
+      }
       const ds = b['schedule.day_start'] as string | undefined;
       const de = b['schedule.day_end']   as string | undefined;
       if (ds && !/^\d{2}:\d{2}$/.test(ds)) { res.status(400).json({ error: 'Неверный формат начала дня' }); return; }
@@ -4072,6 +4078,9 @@ export function buildCrmRouter(): Router {
         const v = Number(rsl);
         if (!Number.isInteger(v) || v < 0 || v > 20) { res.status(400).json({ error: 'Порог продления: 0–20' }); return; }
       }
+      const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+      const tc = b['schedule.trial_color'];
+      if (tc !== undefined && tc !== null && !COLOR_RE.test(String(tc))) { res.status(400).json({ error: 'trial_color: неверный цвет (#RRGGBB)' }); return; }
       const keyMap: Record<string, unknown> = {
         'schedule.day_start':             ds !== undefined ? ds : undefined,
         'schedule.day_end':               de !== undefined ? de : undefined,
@@ -4086,10 +4095,13 @@ export function buildCrmRouter(): Router {
         'schedule.noshow_popup_minutes':       b['schedule.noshow_popup_minutes'] !== undefined ? (() => { const v = Number(b['schedule.noshow_popup_minutes']); return (Number.isInteger(v) && v >= 15 && v <= 240) ? v : undefined; })() : undefined,
         'kassa.close_guard_enabled':           b['kassa.close_guard_enabled'] !== undefined ? Boolean(b['kassa.close_guard_enabled']) : undefined,
         'schedule.reschedule_reasons':         b['schedule.reschedule_reasons'] !== undefined ? b['schedule.reschedule_reasons'] : undefined,
+        'schedule.trial_color':                tc !== undefined ? (tc || null) : undefined,
+        'schedule.trial_enabled':              b['schedule.trial_enabled'] !== undefined ? Boolean(b['schedule.trial_enabled']) : undefined,
       };
       for (const [key, value] of Object.entries(keyMap)) {
         if (value === undefined) continue;
-        await supabase.from('crm_settings').upsert({ key, value }, { onConflict: 'key' });
+        const { error } = await supabase.from('crm_settings').upsert({ branch_id: branchId, key, value }, { onConflict: 'branch_id,key' });
+        if (error) { console.error('[crm settings] upsert', key, error.message); res.status(500).json({ error: `Ошибка сохранения ключа ${key}` }); return; }
       }
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }

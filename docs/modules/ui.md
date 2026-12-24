@@ -190,6 +190,15 @@
 
 ## Сделано
 
+### 24.12.2026 · task 202 · Звуки по отделам: новый UI, корректный формат; калькулятор с клавиатурой; топбар-кнопки
+**`kviz/client/src/pages/crm/SettingsPage.tsx`** (`SoundsPolicySection`): переписана — список отделов с правилами на каждый (`lock_enabled`, `min_volume` через range, `locked_events` чекбоксы), кнопка «Применить ко всем»; шлёт `{ config: { dept_id: {...} } }` и загружает `{ departments, config }`.
+
+**`public/shell-app.js`**: `evalCalc(expr)` — shunting-yard без `Function()`; `calcKeydown(e, display)` — захватывает цифры, операторы, Backspace/Delete/Escape/Enter/= для калькулятора; `buildCalc` при открытии берёт фокус (`win.focus()`). `loadSummary()` — спиннер + «Не загрузилось» с «Повторить» при ошибке; блок с ошибкой показывает «Не загрузилось» отдельно. `closeAll` исправлен — закрывает все окна кроме текущего (не только `kind!=='section'`). `window.ui.confirm` теперь вызывается как строка с `.then()`. Комната агента: кнопка `sf-agent-room-btn` показывается по праву `agent.window` без проверки iframe.
+
+**`src/http/shell.ts`**: класс `.sf-topbar-btn` — общие стили для кнопок «Режим ожидания» и «Комната агента»; `#sf-idle-btn` получает только `margin-left:auto`.
+
+**`kviz/client/src/tips/tips.ts`**: добавлен `'settings.sounds-policy.apply-all'`.
+
 ### 24.12.2026 · task 201 · Настройки во всех режимах меню, левая панель на всю высоту
 
 **`src/http/shell.ts`:** `#left-panel` вынесен из `#main-row` в прямой дочерний элемент `#work-area`; добавлен CSS grid `grid-template-areas:"lp topbar" "lp winbar" "lp mainrow"` для `.nav-panel`/`.nav-groups` при `≥1025px` — панель занимает всю высоту рядом с `#top-bar`+`#win-bar`+`#main-row`; `.nav-panel #section-bar,.nav-groups #section-bar{display:flex!important}`; стиль `.lp-sub2` для 3-го уровня групп; `.sb-section-name` для заголовка раздела в верхней полосе режима «Группы».

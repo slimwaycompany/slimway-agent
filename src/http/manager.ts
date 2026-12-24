@@ -995,13 +995,16 @@ export function buildManagerRouter(): Router {
       .eq('is_active', true);
     if (tErr) { res.status(500).json({ error: tErr.message }); return; }
 
-    // Existing dedup keys
+    // Existing dedup by title among templates
     const { data: existing } = await supabase
       .from('staff_cards')
       .select('title')
-      .eq('source', 'manager_checklist')
       .eq('is_template', true);
     const existingTitles = new Set((existing || []).map((c: Record<string, unknown>) => String(c.title)));
+
+    // Need a column_id for the insert (staff_cards.column_id is not null)
+    const { data: firstCol } = await supabase.from('staff_board_columns')
+      .select('id').eq('is_archived', false).order('sort').limit(1).maybeSingle();
 
     let added = 0; let already = 0;
     for (const t of (templates || []) as Record<string, unknown>[]) {
@@ -1012,8 +1015,9 @@ export function buildManagerRouter(): Router {
         : { freq: 'daily' };
       await supabase.from('staff_cards').insert({
         branch_id: FIRST_BRANCH_ID,
+        column_id: (firstCol as Record<string, unknown> | null)?.id ?? null,
         title: t.title,
-        source: 'manager_checklist',
+        source: 'manual',
         is_template: true,
         is_done: false,
         is_archived: false,

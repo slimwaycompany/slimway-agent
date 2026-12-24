@@ -307,7 +307,7 @@ export function buildServiceRouter(): Router {
       if (!device) { res.status(404).json({ error: 'Аппарат не найден' }); return; }
       if (!(await canPassport(session, 'view', device.branch_id))) { res.status(403).json({ error: 'Нет доступа' }); return; }
       const { data: deviceType } = await supabase.from('crm_device_types').select('code,name').eq('code', device.type_code).maybeSingle();
-      res.json({ ...device, type_name: (deviceType as any)?.name ?? device.type_code });
+      res.json({ ...device, type_name: (deviceType as any)?.name ?? device.type_code, labels: [] });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -350,8 +350,8 @@ export function buildServiceRouter(): Router {
       if (!device) { res.status(404).json({ error: 'Аппарат не найден' }); return; }
       if (!(await canPassport(session, 'view', device.branch_id))) { res.status(403).json({ error: 'Нет доступа' }); return; }
       const { data: log } = await (supabase as any).from('crm_device_service_log')
-        .select('id,device_id,label_id,kind,actor,note,sessions_count,created_at')
-        .eq('device_id', req.params.id).order('created_at', { ascending: false }).limit(100);
+        .select('id,device_id,label_type_id,kind,done_by_name,comment,sessions_count,done_at')
+        .eq('device_id', req.params.id).order('done_at', { ascending: false }).limit(100);
       // attach signed file URLs
       const logIds = (log ?? []).map((e: any) => e.id);
       let filesByLog: Record<string, any[]> = {};
@@ -359,12 +359,12 @@ export function buildServiceRouter(): Router {
         const { data: files } = await (supabase as any).from('crm_device_files')
           .select('id,service_log_id,name,mime,path,size_bytes').in('service_log_id', logIds).eq('is_deleted', false);
         for (const f of (files ?? [])) {
-          const { data: su } = await supabase.storage.from('service-files').createSignedUrl(String(f.path), 600);
+          const { data: su } = await supabase.storage.from('device-files').createSignedUrl(String(f.path), 600);
           if (!filesByLog[f.service_log_id]) filesByLog[f.service_log_id] = [];
           filesByLog[f.service_log_id].push({ ...f, url: su?.signedUrl ?? '' });
         }
       }
-      res.json((log ?? []).map((e: any) => ({ ...e, files: filesByLog[e.id] ?? [] })));
+      res.json((log ?? []).map((e: any) => ({ ...e, actor: e.done_by_name, note: e.comment, created_at: e.done_at, files: filesByLog[e.id] ?? [] })));
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -381,7 +381,9 @@ export function buildServiceRouter(): Router {
       const { note } = req.body as { note?: string };
       if (!note?.trim()) { res.status(400).json({ error: 'Комментарий обязателен' }); return; }
       const { data: entry, error } = await (supabase as any).from('crm_device_service_log').insert({
-        device_id: req.params.id, kind: 'manual', actor: session.display_name, note: note.trim(), sessions_count: null,
+        device_id: req.params.id, branch_id: device.branch_id, kind: 'manual',
+        done_by_name: session.display_name, done_by_user_id: session.id,
+        comment: note.trim(), sessions_count: null, done_at: new Date().toISOString(),
       }).select().single();
       if (error) { res.status(400).json({ error: error.message }); return; }
       await writeAuditLog({ entity_type: 'device_log', entity_id: entry.id, action: 'manual_work', actor: session.display_name });
@@ -418,7 +420,7 @@ export function buildServiceRouter(): Router {
           if (!ALLOWED_MIMES.has(file.mimetype)) continue;
           const ext = file.originalname.split('.').pop() ?? 'bin';
           const path = `service/${label.device_id}/${logEntry.id}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
-          const { error: upErr } = await supabase.storage.from('service-files').upload(path, file.buffer, { contentType: file.mimetype });
+          const { error: upErr } = await supabase.storage.from('device-files').upload(path, file.buffer, { contentType: file.mimetype });
           if (!upErr) {
             await (supabase as any).from('crm_device_files').insert({
               device_id: label.device_id, service_log_id: logEntry.id,
@@ -450,13 +452,13 @@ export function buildServiceRouter(): Router {
       const { originalname, mimetype, buffer, size } = req.file;
       const ext = originalname.split('.').pop() ?? 'bin';
       const path = `service/${req.params.id}/passport/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
-      const { error: upErr } = await supabase.storage.from('service-files').upload(path, buffer, { contentType: mimetype });
+      const { error: upErr } = await supabase.storage.from('device-files').upload(path, buffer, { contentType: mimetype });
       if (upErr) { res.status(500).json({ error: 'Ошибка загрузки файла' }); return; }
       const { data: row, error: dbErr } = await (supabase as any).from('crm_device_files').insert({
         device_id: req.params.id, service_log_id: null, path, name: originalname, mime: mimetype, size_bytes: size, is_deleted: false,
       }).select().single();
-      if (dbErr) { await supabase.storage.from('service-files').remove([path]); res.status(400).json({ error: dbErr.message }); return; }
-      const { data: su } = await supabase.storage.from('service-files').createSignedUrl(path, 600);
+      if (dbErr) { await supabase.storage.from('device-files').remove([path]); res.status(400).json({ error: dbErr.message }); return; }
+      const { data: su } = await supabase.storage.from('device-files').createSignedUrl(path, 600);
       await writeAuditLog({ entity_type: 'device_file', entity_id: row.id, action: 'upload', actor: session.display_name });
       res.json({ ...row, url: su?.signedUrl ?? '' });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -473,10 +475,10 @@ export function buildServiceRouter(): Router {
       if (!device) { res.status(404).json({ error: 'Аппарат не найден' }); return; }
       if (!(await canPassport(session, 'view', device.branch_id))) { res.status(403).json({ error: 'Нет доступа' }); return; }
       const { data: files } = await (supabase as any).from('crm_device_files')
-        .select('id,name,mime,path,size_bytes,created_at').eq('device_id', req.params.id).is('service_log_id', null).eq('is_deleted', false).order('created_at');
+        .select('id,name,mime,path,size_bytes,uploaded_at').eq('device_id', req.params.id).is('service_log_id', null).eq('is_deleted', false).order('uploaded_at');
       const result = [];
       for (const f of (files ?? [])) {
-        const { data: su } = await supabase.storage.from('service-files').createSignedUrl(String(f.path), 600);
+        const { data: su } = await supabase.storage.from('device-files').createSignedUrl(String(f.path), 600);
         result.push({ ...f, url: su?.signedUrl ?? '' });
       }
       res.json(result);
@@ -511,7 +513,7 @@ export function buildServiceRouter(): Router {
       if (!device) { res.status(404).json({ error: 'Аппарат не найден' }); return; }
       if (!(await canPassport(session, 'view', device.branch_id))) { res.status(403).json({ error: 'Нет доступа' }); return; }
       const from = req.query.from ? String(req.query.from) : undefined;
-      let q = supabase.from('crm_bookings').select('id,starts_at,client_id,crm_clients(first_name,last_name)', { count: 'exact' } as any)
+      let q = supabase.from('crm_bookings').select('id,starts_at,client_id,crm_clients(full_name)', { count: 'exact' } as any)
         .eq('device_id', req.params.id).eq('status', 'attended').order('starts_at', { ascending: false }).limit(500);
       if (from) q = (q as any).gte('starts_at', from);
       const { data } = await q;

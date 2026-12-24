@@ -321,15 +321,27 @@ export default function TasksPage() {
     }
     if (!srcCol || srcCol === targetColId) return;
 
+    // Optimistic update: move card to end of target column
+    let snapshot: typeof cards | null = null;
     setCards(prev => {
+      snapshot = prev;
       const src = prev[srcCol!]?.filter(c => c.id !== cardId) ?? [];
       const movedCard = prev[srcCol!]?.find(c => c.id === cardId);
       if (!movedCard) return prev;
       return { ...prev, [srcCol!]: src, [targetColId]: [...(prev[targetColId] ?? []), { ...movedCard, column_id: targetColId }] };
     });
 
-    const res = await apiPost<{ ok: boolean }>(`/api/tasks/cards/${cardId}/move`, { column_id: targetColId });
-    if (!res?.ok) { toast.error('Не удалось переместить карточку'); load(); }
+    // Compute sort: after last card in target column
+    const targetCards = cards[targetColId] ?? [];
+    const maxSort = targetCards.reduce((m, c) => Math.max(m, (c as any).sort ?? 0), 0);
+    const sort = maxSort + 65536;
+
+    const res = await apiPatch<{ ok: boolean }>(`/api/tasks/cards/${cardId}/move`, { column_id: targetColId, sort });
+    if (!res?.ok) {
+      toast.error('Не удалось переместить карточку');
+      if (snapshot) setCards(snapshot); // rollback
+      else load();
+    }
   }
 
   function handleDragStart(e: DragStartEvent) {

@@ -16,13 +16,13 @@
 - **Маршрут:** `/kviz/crm/tasks` → `TasksPage` в `App.tsx`.
 
 ## Таблицы
-- `staff_board_columns` — колонки доски (sort double, color, wip_limit, is_archived).
-- `staff_card_labels` — метки (color, sort, is_archived).
-- `staff_cards` — карточки (column_id, title, description, priority, sort double, assignee_ids uuid[], watcher_ids uuid[], label_ids uuid[], due_at date, is_done, is_archived, source, branch_id, lead_id, client_id, created_by).
-- `staff_card_checklists` — чеклисты (card_id, title, sort).
-- `staff_card_checklist_items` — пункты чеклиста (checklist_id, title, is_done, sort double).
-- `staff_card_events` — события и комментарии (card_id, kind, body, author_id, author_name, created_at).
-- **SQL-198 (опционально):** `staff_boards` — доски (id, name, background text, member_ids uuid[], created_by, created_at); `staff_board_columns.board_id` FK → staff_boards. Без SQL работает один синтетический «Основная» board.
+- `staff_boards` — доски: `id, name (1–80 зн.), background (green|blue|purple|orange|red|grey, not null), member_ids uuid[], is_default, is_archived, sort, created_by, created_at` — SQL-198 guard.
+- `staff_board_columns` — колонки доски: `id, name, color, sort, is_done, is_collapsed_default, is_archived, board_id, created_at`.
+- `staff_card_labels` — метки: `color, sort, is_archived`.
+- `staff_cards` — карточки: `id, column_id, title, description, priority (low|medium|high), sort double, assignee_ids uuid[], watcher_ids uuid[], label_ids uuid[], due_at date, is_done, is_archived, source (manual|booking_move|automation|legacy_task|process|feed), branch_id, lead_id, client_id, created_by`. Шаблоны: `is_template = true`, source = `manual`.
+- `staff_card_checklists` — чеклисты: `id, card_id, title, sort`.
+- `staff_card_checklist_items` — пункты чеклиста: `id, checklist_id, text, done, done_at, assignee_id, due_at, sort`. ⚠️ **Нет `title` и `is_done`** — только `text` и `done`.
+- `staff_card_events` — события и комментарии: `id, card_id, kind, user_id, user_name, text, data, created_at`. ⚠️ **Нет `author_id`, `author_name`, `body`, `meta`**. kind: `comment, created, moved, assigned, due, edited, checklist, archived, done, attachment, label`.
 
 ## Ключевые решения
 - **Мобильная версия — сразу в каждой задаче (04.11.2026).**
@@ -75,6 +75,9 @@
 
 ## Сделано
 <!-- новые записи сверху -->
+
+### 24.12.2026 · task 202 · Верные имена колонок в tasks.ts
+**`src/http/tasks.ts`**: исправлены все упоминания несуществующих колонок — `title→text`, `is_done→done`, `author_id→user_id`, `author_name→user_name`, `body→text`, `meta→data` в чек-листах, пунктах, событиях. Перемещение карточки: `POST→PATCH`, передаётся `sort` между соседями; при ошибке карточка возвращается. Новая доска сразу создаёт колонки «Новые» и «Готово» (`is_done=true`). `GET/POST columns` принимают `board_id`. Шаблоны используют `source='manual'`. Все записи проверяют `.error`. **`src/http/manager.ts`**: исправлены `title→text`, `is_done→done` в чек-листах задач менеджера.
 
 ### 24.12.2026 · task 198 · Канбан 2: вид по образцу, несколько досок
 
