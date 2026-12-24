@@ -14,6 +14,7 @@ import { useCachedApi } from '../../lib/useCachedApi';
 import { useLive } from '../../lib/live';
 import { BirthdayBalloons } from '../../components/BirthdayBalloons';
 import { Tip } from '../../components/Tip';
+import { copyDocLink } from '../../components/DocLinkChip';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -1041,7 +1042,11 @@ function BookingDetailModal({
               onClick={onClientPopup}>
               <div style={{ fontSize: 22, fontWeight: 600, color: 'var(--text)', lineHeight: 1.2 }}>{booking.client?.full_name ?? '—'}</div>
             </button>
-            <button style={SS.iconBtn} onClick={onClose}>✕</button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <button onClick={() => void copyDocLink('booking', booking.id).then(() => toast.info('Ссылка скопирована'))}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: 'var(--text-3)', fontFamily: 'inherit', padding: '4px 6px' }}>🔗</button>
+              <button style={SS.iconBtn} onClick={onClose}>✕</button>
+            </div>
           </div>
           {booking.client?.phone && (
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>

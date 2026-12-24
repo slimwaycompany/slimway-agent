@@ -5,6 +5,7 @@ import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
 import { Tip } from '../../components/Tip';
 import Modal from '../../components/ui/Modal';
+import { copyDocLink } from '../../components/DocLinkChip';
 
 type CashDoc = {
   id: string;
@@ -252,6 +253,8 @@ export function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost,
             <span style={{ fontSize: 12, color: STATUS_COLOR[status] }}>{STATUS_LABEL[status]}</span>
           )}
         </div>
+        {docId && <button onClick={() => void copyDocLink(kind, docId).then(() => toast.success('Ссылка скопирована'))}
+          style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: 'var(--text-3)', fontFamily: 'inherit', padding: '4px 8px' }}>🔗</button>}
         <button onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', color: 'var(--text-2)', lineHeight: 1 }}>×</button>
       </div>
 

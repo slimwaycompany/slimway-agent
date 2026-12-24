@@ -8,6 +8,7 @@ import { TipsContext } from './lib/tipsContext';
 import { Toaster } from './components/ui/Toaster';
 import { ConfirmProvider } from './components/ui/ConfirmProvider';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
+const EntityModalRouter = lazy(() => import('./components/EntityModalRouter').then(m => ({ default: m.EntityModalRouter })));
 import './index.css';
 
 // ── Lazy page imports ─────────────────────────────────────────────────────────
@@ -214,6 +215,8 @@ export default function App() {
   const [teamChatPartnerId, setTeamChatPartnerId] = useState<string | null>(null);
   const closeTeamChat = useCallback(() => { setTeamChatOpen(false); setTeamChatPartnerId(null); }, []);
   const [openSaleId, setOpenSaleId] = useState<string | null>(null);
+  const [openEntity, setOpenEntity] = useState<{ kind: string; id: string } | null>(null);
+  const closeEntity = useCallback(() => setOpenEntity(null), []);
 
   // Signal shell that this iframe is ready to receive sw-open messages
   useEffect(() => {
@@ -270,9 +273,14 @@ export default function App() {
         window.parent?.postMessage({ type: 'sw-search-open' }, '*');
       }
     }
+    function onEntityOpen(e: Event) {
+      const { kind, id } = (e as CustomEvent<{ kind: string; id: string }>).detail;
+      setOpenEntity({ kind, id });
+    }
     window.addEventListener('message', onMsg);
     window.addEventListener('keydown', onKey);
-    return () => { window.removeEventListener('message', onMsg); window.removeEventListener('keydown', onKey); };
+    window.addEventListener('app:open-entity', onEntityOpen);
+    return () => { window.removeEventListener('message', onMsg); window.removeEventListener('keydown', onKey); window.removeEventListener('app:open-entity', onEntityOpen); };
   }, [navigate]);
 
   // Scroll-hide top bar: notify parent shell of scroll direction
@@ -337,6 +345,7 @@ export default function App() {
     <Suspense fallback={null}><CheckinModal open={checkinOpen} onClose={closeCheckin} /></Suspense>
     <Suspense fallback={null}><TeamChatWindow open={teamChatOpen} onClose={closeTeamChat} initialPartnerId={teamChatPartnerId} /></Suspense>
     {openSaleId && <Suspense fallback={null}><SaleViewModal id={openSaleId} onClose={() => setOpenSaleId(null)} /></Suspense>}
+    {openEntity && <Suspense fallback={null}><EntityModalRouter kind={openEntity.kind} id={openEntity.id} onClose={closeEntity} onChanged={closeEntity} /></Suspense>}
     </ConfirmProvider>
   );
 }

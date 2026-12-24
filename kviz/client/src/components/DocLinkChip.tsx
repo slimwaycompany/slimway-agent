@@ -8,7 +8,8 @@ type Cache = Map<string, string | null>;
 const resolveCache: Cache = new Map();
 
 function postOpenEntity(kind: string, id: string) {
-  window.parent.postMessage({ type: 'open-entity', kind, id }, '*');
+  // Try in-page modal first; EntityModalRouter falls back to shell postMessage for unknown kinds
+  window.dispatchEvent(new CustomEvent('app:open-entity', { detail: { kind, id } }));
 }
 
 // Render text with any ?open=kind:id links as chips.
