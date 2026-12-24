@@ -1,10 +1,14 @@
 import fs from 'fs';
 import path from 'path';
 import { Router } from 'express';
+import multer from 'multer';
+import mammoth from 'mammoth';
 import { supabase } from '../db/supabase';
 import { getSession, getSessionWithPerms, canDo } from './auth';
 import { getActiveBranchId, FIRST_BRANCH_ID, checkSql176 } from '../core/branch';
 import { fillXlsxTemplate, xlsxToPrintHtml, xlsxToSheetJson, amountInWords, type SheetModel } from '../lib/xlsxTemplate';
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024 } });
 
 const DOCS_DIR   = path.resolve(process.cwd(), 'templates', 'docs');
 const KASSA_DOCS = path.resolve(process.cwd(), 'templates', 'kassa-docs');
@@ -152,6 +156,13 @@ const FORM_FIELDS: Record<string, { key: string; label: string }[]> = {
     { key: 'pay_mode_label', label: 'Вид оплаты' }, { key: 'installments_table', label: 'График рассрочки' },
   ];
 });
+
+/** Merge {{var}} tokens that Word splits across HTML tags (e.g. {{<span>var</span>}}). */
+function fixSplitVars(html: string): string {
+  // Remove tags between {{ and }} that Word injects
+  return html.replace(/\{\{([^}]*?)<[^>]+>([^}]*?)\}\}/g, '{{$1$2}}')
+    .replace(/\{\{([^}]*?)<[^>]+>([^}]*?)\}\}/g, '{{$1$2}}'); // second pass for deeply nested splits
+}
 
 /** Render stored SheetModel to print-ready HTML with variable substitution. */
 function sheetJsonToPrintHtml(sheet: SheetModel, vars: Record<string, string>): string {
@@ -665,8 +676,8 @@ export function buildDocsRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
-  // Import xlsx → SheetModel JSON (sheet forms only, admin)
-  r.post('/kviz/api/docs/templates/:code/import-xlsx', async (req, res) => {
+  // Import xlsx from user upload → SheetModel JSON (sheet forms only, admin)
+  r.post('/kviz/api/docs/templates/:code/import-xlsx', upload.single('file'), async (req, res) => {
     const session = getSession(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     if (session.role !== 'admin') { res.status(403).json({ error: 'Только Разработчик' }); return; }
@@ -674,15 +685,63 @@ export function buildDocsRouter(): Router {
     if (!CODE_META[code] || (KIND_META[code] ?? 'html') !== 'sheet') {
       res.status(400).json({ error: 'Не табличная форма' }); return;
     }
-    const xlsxPath = XLSX_FALLBACK[code];
-    if (!xlsxPath || !fs.existsSync(xlsxPath)) {
-      res.status(404).json({ error: 'Исходный xlsx-файл не найден' }); return;
+    let buffer: Buffer;
+    if (req.file) {
+      const name = req.file.originalname ?? '';
+      if (name.toLowerCase().endsWith('.xls') && !name.toLowerCase().endsWith('.xlsx')) {
+        res.status(400).json({ error: 'Формат .xls не поддерживается. Сохраните файл как .xlsx в Excel.' }); return;
+      }
+      if (!name.toLowerCase().endsWith('.xlsx')) {
+        res.status(400).json({ error: 'Принимаются только файлы .xlsx' }); return;
+      }
+      buffer = req.file.buffer;
+    } else {
+      // Restore from disk fallback (original source)
+      const xlsxPath = XLSX_FALLBACK[code];
+      if (!xlsxPath || !fs.existsSync(xlsxPath)) {
+        res.status(404).json({ error: 'Исходный xlsx-файл не найден' }); return;
+      }
+      buffer = fs.readFileSync(xlsxPath);
     }
     try {
-      const buffer = fs.readFileSync(xlsxPath);
       const model = await xlsxToSheetJson(buffer);
+      if (!model || !model.rows) { res.status(400).json({ error: 'Файл пустой или защищён' }); return; }
       res.json({ ok: true, model });
-    } catch (e) { res.status(500).json({ error: String(e) }); }
+    } catch (e) { res.status(500).json({ error: 'Не удалось прочитать xlsx: ' + String(e) }); }
+  });
+
+  // Import docx → HTML (html forms only, admin)
+  r.post('/kviz/api/docs/templates/:code/import-docx', upload.single('file'), async (req, res) => {
+    const session = getSession(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin') { res.status(403).json({ error: 'Только Разработчик' }); return; }
+    const { code } = req.params;
+    if (!CODE_META[code] || (KIND_META[code] ?? 'html') !== 'html') {
+      res.status(400).json({ error: 'Не текстовая форма' }); return;
+    }
+    if (!req.file) { res.status(400).json({ error: 'Файл не передан' }); return; }
+    const name = req.file.originalname ?? '';
+    if (name.toLowerCase().endsWith('.doc') && !name.toLowerCase().endsWith('.docx')) {
+      res.status(400).json({ error: 'Формат .doc не поддерживается. Сохраните файл как .docx в Word.' }); return;
+    }
+    if (!name.toLowerCase().endsWith('.docx')) {
+      res.status(400).json({ error: 'Принимаются только файлы .docx' }); return;
+    }
+    try {
+      const result = await mammoth.convertToHtml(
+        { buffer: req.file.buffer },
+        { convertImage: mammoth.images.imgElement(img => img.read('base64').then(d => ({ src: `data:${img.contentType};base64,${d}` }))) }
+      );
+      let html = result.value;
+      // Fix split {{var}} tokens that Word may break across XML runs
+      html = fixSplitVars(html);
+      // Sanitize: strip scripts and external links
+      html = html.replace(/<script[\s\S]*?<\/script>/gi, '');
+      html = html.replace(/<link\b[^>]*>/gi, '');
+      // Remove external image srcs (keep data: URIs from mammoth)
+      html = html.replace(/(<img\b[^>]*\ssrc=["'])(?!data:)([^"']*)(["'][^>]*>)/gi, '$1$3');
+      res.json({ ok: true, html });
+    } catch (e) { res.status(500).json({ error: 'Не удалось прочитать docx: ' + String(e) }); }
   });
 
   // Render by ID (anketa/contract — keep legacy; absence_act/explanatory use POST body)

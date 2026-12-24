@@ -22,7 +22,7 @@
 | Отчёты | `modules/reports.md` | Отчёты | 🟡 | 24.12.2026 | ТЗ 187.1 этап 3: Продажи/Возвраты/Предоплаты/Рассрочки/РКО/ПКО/Z-отчёты/ПриёмСмены/ЗРС на ReportShell; ждёт документация 187.1 ч.5 |
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 23.12.2026 | task 190: убран inline display:none с tv-links-desktop, ошибка загрузки ссылок ТВ показывается текстом |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
-| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 24.12.2026 | task 206: безопасное удаление абонемента (409 если был в продаже), upsert plan_branches по PK |
+| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 24.12.2026 | task 211: загрузка своих xlsx и docx в документах, multer+mammoth на сервере |
 | CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 24.12.2026 | task 203: рассрочка на полную сумму — скрыт блок платежей, график, payments:[], кнопка переименована |
 | CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 24.12.2026 | task 202: trial_color/enabled в CLASSES_KEYS, upsert branch_id onConflict |
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 24.12.2026 | task 204: пагинация 1000 строк, batchIn, open_tasks_count |

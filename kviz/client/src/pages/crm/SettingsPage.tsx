@@ -8146,8 +8146,11 @@ function DocumentsSection() {
   const [versions, setVersions]     = useState<DocVersion[] | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [formFields, setFormFields] = useState<{ key: string; label: string }[]>([]);
+  const [unknownVars, setUnknownVars] = useState<string[]>([]);
   const previewIframeRef = useRef<HTMLIFrameElement>(null);
   const previewDebounce = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const xlsxInputRef = useRef<HTMLInputElement>(null);
+  const docxInputRef = useRef<HTMLInputElement>(null);
   const bp = useBreakpoint();
   const isMobile = bp === 'phone';
 
@@ -8187,10 +8190,40 @@ function DocumentsSection() {
     }
     setImporting(true);
     try {
+      // No file = restore from disk fallback
       const r = await fetch(`/kviz/api/docs/templates/${code}/import-xlsx`, { method: 'POST', credentials: 'include' });
       if (!r.ok) { const d = await r.json().catch(() => ({})) as { error?: string }; toast.error(d.error || 'Ошибка импорта'); return; }
       const d = await r.json() as { model: SheetModel };
       setSheetModel(d.model);
+    } finally { setImporting(false); }
+  }
+
+  async function uploadXlsx(file: File) {
+    setImporting(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const r = await fetch(`/kviz/api/docs/templates/${selCode}/import-xlsx`, { method: 'POST', credentials: 'include', body: fd });
+      if (!r.ok) { const d = await r.json().catch(() => ({})) as { error?: string }; toast.error(d.error || 'Ошибка импорта'); return; }
+      const d = await r.json() as { model: SheetModel };
+      setSheetModel(d.model);
+    } finally { setImporting(false); }
+  }
+
+  async function uploadDocx(file: File) {
+    setImporting(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const r = await fetch(`/kviz/api/docs/templates/${selCode}/import-docx`, { method: 'POST', credentials: 'include', body: fd });
+      if (!r.ok) { const d = await r.json().catch(() => ({})) as { error?: string }; toast.error(d.error || 'Ошибка импорта'); return; }
+      const d = await r.json() as { html: string };
+      setHtml(d.html);
+      // Detect unknown vars
+      const knownKeys = new Set(formFields.map(f => f.key));
+      const found = Array.from(d.html.matchAll(/\{\{(\w+)\}\}/g)).map(m => m[1]);
+      const unknown = [...new Set(found.filter(k => !knownKeys.has(k)))];
+      setUnknownVars(unknown);
     } finally { setImporting(false); }
   }
 
@@ -8360,6 +8393,10 @@ function DocumentsSection() {
         <span style={{ fontSize: 12, color: 'var(--text-3)', marginLeft: 'auto' }}>Версия {selTpl?.version ?? '—'}</span>
       </div>
 
+      {/* Hidden file inputs */}
+      <input ref={xlsxInputRef} type="file" accept=".xlsx" style={{ display: 'none' }} onChange={e => { const f = e.target.files?.[0]; if (f) uploadXlsx(f); e.target.value = ''; }} />
+      <input ref={docxInputRef} type="file" accept=".docx" style={{ display: 'none' }} onChange={e => { const f = e.target.files?.[0]; if (f) uploadDocx(f); e.target.value = ''; }} />
+
       <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
         <Tip id="settings.docs.editor">
           <button style={{ padding: '6px 14px', background: 'var(--primary)', color: 'var(--on-primary, #fff)', border: 'none', borderRadius: 8, fontWeight: 600, cursor: 'pointer', fontSize: 13 }} onClick={save} disabled={saving}>{saving ? 'Сохраняю…' : 'Сохранить'}</button>
@@ -8370,11 +8407,32 @@ function DocumentsSection() {
         </Tip>
         <button style={{ padding: '6px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 13 }} onClick={resetToSource}>Сбросить</button>
         {isSheet && (
+          <Tip id="settings.docs.import-xlsx">
+            <button style={{ padding: '6px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 13 }} onClick={() => xlsxInputRef.current?.click()} disabled={importing}>
+              {importing ? 'Импорт…' : 'Загрузить xlsx'}
+            </button>
+          </Tip>
+        )}
+        {isSheet && (
           <button style={{ padding: '6px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 13 }} onClick={() => importFromXlsx(selCode!, true)} disabled={importing}>
-            {importing ? 'Импорт…' : 'Загрузить из xlsx'}
+            Вернуть исходный бланк
           </button>
         )}
+        {!isSheet && (
+          <Tip id="settings.docs.import-docx">
+            <button style={{ padding: '6px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 13 }} onClick={() => docxInputRef.current?.click()} disabled={importing}>
+              {importing ? 'Импорт…' : 'Загрузить Word'}
+            </button>
+          </Tip>
+        )}
       </div>
+
+      {unknownVars.length > 0 && (
+        <div style={{ marginBottom: 12, padding: '8px 12px', background: 'var(--warn-soft, #fef9c3)', border: '1px solid var(--warn, #ca8a04)', borderRadius: 8, fontSize: 12, color: 'var(--warn, #92400e)' }}>
+          Неизвестные переменные в документе: {unknownVars.map(v => <code key={v} style={{ marginRight: 6 }}>{`{{${v}}}`}</code>)}. Эти метки не заменятся при печати.
+          <button onClick={() => setUnknownVars([])} style={{ marginLeft: 8, background: 'none', border: 'none', cursor: 'pointer', fontSize: 11, color: 'inherit', textDecoration: 'underline' }}>Скрыть</button>
+        </div>
+      )}
 
       {showHistory && versions && (
         <div style={{ marginBottom: 16, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: 12, maxWidth: 500 }}>
@@ -8385,7 +8443,7 @@ function DocumentsSection() {
               <div style={{ fontSize: 13 }}>
                 <strong>v{v.version}</strong>{v.created_by ? ` · ${v.created_by}` : ''}{v.created_at ? ` · ${new Date(v.created_at).toLocaleDateString('ru')}` : ''}
               </div>
-              <button onClick={() => restoreVersion(v.version)} style={{ fontSize: 12, padding: '2px 8px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 6, cursor: 'pointer' }}>Вернуть</button>
+              <Tip id="settings.docs.restore-version"><button onClick={() => restoreVersion(v.version)} style={{ fontSize: 12, padding: '2px 8px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 6, cursor: 'pointer' }}>Вернуть</button></Tip>
             </div>
           ))}
           <button onClick={() => setShowHistory(false)} style={{ marginTop: 8, fontSize: 12, padding: '2px 8px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 6, cursor: 'pointer' }}>Закрыть</button>
@@ -8408,7 +8466,7 @@ function DocumentsSection() {
               </Suspense>
             ) : (
               <div style={{ padding: 20, color: 'var(--text-3)' }}>
-                Шаблон не найден. <button style={{ color: 'var(--primary)', background: 'none', border: 'none', cursor: 'pointer' }} onClick={() => importFromXlsx(selCode!, false)}>Загрузить из xlsx</button>
+                Шаблон не найден. <button style={{ color: 'var(--primary)', background: 'none', border: 'none', cursor: 'pointer' }} onClick={() => xlsxInputRef.current?.click()}>Загрузить xlsx</button> или <button style={{ color: 'var(--primary)', background: 'none', border: 'none', cursor: 'pointer' }} onClick={() => importFromXlsx(selCode!, false)}>Вернуть исходный бланк</button>
               </div>
             )
           ) : (

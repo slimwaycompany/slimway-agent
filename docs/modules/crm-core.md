@@ -62,6 +62,12 @@
 
 ## Сделано
 
+### 24.12.2026 · task 211 · загрузка своих xlsx и docx в документах
+- **`src/http/docs.ts`:** `multer` и `mammoth` подключены. `POST /import-xlsx` теперь принимает `multipart/form-data` с полем `file`; без файла — восстанавливает из `XLSX_FALLBACK` (прежнее поведение). Валидация: только `.xlsx`, не `.xls`, до 2 МБ, пустой буфер → 400. `POST /:code/import-docx` — новый маршрут: принимает `.docx` через multer, конвертирует через `mammoth.convertToHtml` с inline data-URI изображениями, зачищает `<script>`/`<link>`/внешние `src`, применяет `fixSplitVars()` для сборки `{{var}}`, которые Word разбивает на XML-runs.
+- **`kviz/client/src/pages/crm/SettingsPage.tsx`** `DocumentsSection`: два скрытых `<input type="file">` с `ref`; кнопка «Загрузить xlsx» (только sheet) → выбор файла → `uploadXlsx()`; кнопка «Вернуть исходный бланк» → прежнее поведение `importFromXlsx(code, withConfirm)`; кнопка «Загрузить Word» (только html) → `uploadDocx()`. После загрузки DOCX — предупреждение об неизвестных переменных (`unknownVars` state). `restoreVersion` обёрнут в `<Tip id="settings.docs.restore-version">`.
+- **`kviz/client/src/tips/tips.ts`:** `settings.docs.import-xlsx`, `settings.docs.import-docx`, `settings.docs.restore-version`.
+- Пакет `mammoth@1.13.1` установлен (нет `@types/mammoth` — не нужен, типы встроены).
+
 ### 24.12.2026 · task 206 · безопасное удаление абонемента, upsert plan_branches
 - **`src/http/crm.ts`:** `DELETE /plans/:id` — перед удалением проверяет `crm_client_plans`, `crm_sale_items`, `crm_bookings`; если хоть одна запись — возвращает 409 с предложением архивировать. Удаляет только `crm_promo_targets`, затем `crm_plans` (cascade). Нет деструктивного delete plan_items до проверки.
 - **`src/http/crm.ts`:** `PATCH /plans/:id` — upsert `crm_plan_branches` по `onConflict: 'plan_id,branch_id'` (колонки `id` нет).
