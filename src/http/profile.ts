@@ -3,7 +3,7 @@ import multer from 'multer';
 import { supabase } from '../db/supabase';
 import { getSessionWithPerms, getSession, canDo, loadOrgTree } from './auth';
 import * as presence from '../core/presence';
-import { buildMyMonth } from './manager';
+
 import { FIRST_BRANCH_ID } from '../core/branch';
 
 const upload    = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5  * 1024 * 1024 } });
@@ -368,13 +368,34 @@ export function buildProfileRouter() {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const targetId = req.params.userId;
+    const canSeeAll = session.role === 'admin' || !!(session.perms?.['tasks.cards']?.see_all);
+    if (!canSeeAll) {
+      const ok = await checkPrivateAccess(session, targetId);
+      if (!ok) { res.status(403).json({ error: 'Нет доступа' }); return; }
+    }
+    const today = new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
     const { data } = await supabase.from('staff_cards')
-      .select('id, title, column_id, due_at, is_done, priority, created_by, assignee_ids')
+      .select('id, title, column_id, due_at, is_done, priority, created_by, assignee_ids, watcher_ids')
       .eq('is_archived', false)
-      .or(`assignee_ids.cs.{"${targetId}"},created_by.eq.${targetId}`)
-      .order('due_at', { ascending: true, nullsFirst: false })
-      .limit(100);
-    res.json(data || []);
+      .or(`assignee_ids.cs.{"${targetId}"},watcher_ids.cs.{"${targetId}"},created_by.eq.${targetId}`)
+      .limit(200);
+    const sorted = ((data || []) as R[]).sort((a, b) => {
+      const aOver = !a.is_done && a.due_at && (a.due_at as string).slice(0, 10) < today;
+      const bOver = !b.is_done && b.due_at && (b.due_at as string).slice(0, 10) < today;
+      if (aOver && !bOver) return -1;
+      if (!aOver && bOver) return 1;
+      if (!a.due_at && !b.due_at) return 0;
+      if (!a.due_at) return 1;
+      if (!b.due_at) return -1;
+      return (a.due_at as string).localeCompare(b.due_at as string);
+    });
+    res.json(sorted.map(t => ({
+      id: t.id, title: t.title, column_id: t.column_id,
+      due_at: t.due_at, is_done: t.is_done, priority: t.priority,
+      is_assignee: ((t.assignee_ids as string[]) || []).includes(targetId),
+      is_creator: t.created_by === targetId,
+      is_watcher: ((t.watcher_ids as string[]) || []).includes(targetId),
+    })));
   });
 
   // GET /kviz/api/profile/:userId/feed
@@ -382,10 +403,16 @@ export function buildProfileRouter() {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const targetId = req.params.userId;
-    const { data } = await supabase.from('staff_feed_posts')
+    const mode = String(req.query.mode || 'posts');
+    let q = supabase.from('staff_feed_posts')
       .select('id, kind, text, files, created_at, author_name, thanks_to')
-      .eq('author_id', targetId).is('deleted_at', null)
-      .order('created_at', { ascending: false }).limit(50);
+      .is('deleted_at', null).order('created_at', { ascending: false }).limit(50);
+    if (mode === 'mentions') {
+      q = q.eq('kind', 'thanks').eq('thanks_to', targetId);
+    } else {
+      q = q.eq('author_id', targetId);
+    }
+    const { data } = await q;
     res.json(data || []);
   });
 
@@ -396,12 +423,66 @@ export function buildProfileRouter() {
     const targetId = req.params.userId;
     const ok = await checkPrivateAccess(session, targetId);
     if (!ok) { res.status(403).json({ error: 'Нет доступа' }); return; }
-    const { data: mapping } = await supabase.from('crm_fitbase_user_map')
-      .select('fitbase_full_name').eq('app_user_id', targetId).maybeSingle();
-    if (!mapping?.fitbase_full_name) { res.json({ no_mapping: true }); return; }
+
     const monthRaw = String(req.query.month || new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 7));
-    const data = await buildMyMonth(mapping.fitbase_full_name as string, targetId, monthRaw, FIRST_BRANCH_ID);
-    res.json(data);
+    const [yr, mo] = monthRaw.split('-').map(Number);
+    const dim   = new Date(yr, mo, 0).getDate();
+    const mFrom = `${monthRaw}-01`;
+    const mTo   = `${monthRaw}-${String(dim).padStart(2, '0')}`;
+    const fromUtc = new Date(`${mFrom}T00:00:00+05:00`).toISOString();
+    const toUtc   = new Date(`${mTo}T23:59:59+05:00`).toISOString();
+
+    const prevMo  = mo === 1 ? 12 : mo - 1;
+    const prevYr  = mo === 1 ? yr - 1 : yr;
+    const prevDim = new Date(prevYr, prevMo, 0).getDate();
+    const pFrom   = `${prevYr}-${String(prevMo).padStart(2, '0')}-01`;
+    const pTo     = `${prevYr}-${String(prevMo).padStart(2, '0')}-${String(prevDim).padStart(2, '0')}`;
+    const pFromUtc = new Date(`${pFrom}T00:00:00+05:00`).toISOString();
+    const pToUtc   = new Date(`${pTo}T23:59:59+05:00`).toISOString();
+
+    const { data: user } = await supabase.from('app_users')
+      .select('display_name, branch_id').eq('id', targetId).maybeSingle();
+    if (!user) { res.json({}); return; }
+    const displayName = (user as R).display_name as string;
+    const branchId    = ((user as R).branch_id as string) || FIRST_BRANCH_ID;
+
+    const baseSales = (f: string, t: string) =>
+      supabase.from('crm_sales').select('id, crm_sale_items(total, item_type)')
+        .eq('branch_id', branchId).eq('status', 'completed').gte('paid_at', f).lte('paid_at', t);
+
+    const [mgr, cash, pMgr, pCash, taskRes] = await Promise.all([
+      baseSales(fromUtc, toUtc).eq('manager', displayName),
+      baseSales(fromUtc, toUtc).eq('cashier', displayName),
+      baseSales(pFromUtc, pToUtc).eq('manager', displayName),
+      baseSales(pFromUtc, pToUtc).eq('cashier', displayName),
+      supabase.from('staff_cards').select('id, is_done')
+        .eq('branch_id', branchId).eq('is_archived', false)
+        .contains('assignee_ids', [targetId])
+        .gte('due_at', `${mFrom}T00:00:00`).lte('due_at', `${mTo}T23:59:59`),
+    ]);
+
+    function dedup(a: R[], b: R[]): R[] {
+      const seen = new Set<string>();
+      const out: R[] = [];
+      for (const s of [...a, ...b]) {
+        if (!seen.has(s.id as string)) { seen.add(s.id as string); out.push(s); }
+      }
+      return out;
+    }
+    function salSum(rows: R[]): number {
+      let n = 0;
+      for (const s of rows) for (const it of ((s.crm_sale_items as R[]) ?? []))
+        if (it.item_type !== 'plan') n += Number(it.total) || 0;
+      return n;
+    }
+
+    const tasks = (taskRes.data || []) as R[];
+    res.json({
+      fact_sales:      salSum(dedup((mgr.data || []) as R[], (cash.data || []) as R[])),
+      prev_fact_sales: salSum(dedup((pMgr.data || []) as R[], (pCash.data || []) as R[])),
+      task_total: tasks.length,
+      task_done:  tasks.filter(t => t.is_done).length,
+    });
   });
 
   // GET /kviz/api/profile/:userId/shifts
@@ -430,17 +511,19 @@ export function buildProfileRouter() {
     if (!ok) { res.status(403).json({ error: 'Нет доступа' }); return; }
     try {
       let q = supabase.from('app_user_documents')
-        .select('id, kind, name, storage_path, created_at, created_by, visible_to_employee')
-        .eq('user_id', targetId).is('deleted_at', null).order('created_at', { ascending: false });
-      if (isSelf && !ok) q = q.eq('visible_to_employee', true);
-      else if (isSelf) q = q.eq('visible_to_employee', true);
+        .select('id, kind, title, file_path, file_name, doc_date, created_at, created_by_name, visible_to_employee')
+        .eq('user_id', targetId).eq('is_deleted', false).order('created_at', { ascending: false });
+      if (isSelf) q = q.eq('visible_to_employee', true);
       const { data, error } = await q;
       if (error?.code === '42P01') { res.json({ sql_pending: true }); return; }
       if (error) { res.status(500).json({ error: error.message }); return; }
       const docs = await Promise.all(((data || []) as R[]).map(async d => ({
-        id: d.id, kind: d.kind, name: d.name, created_at: d.created_at,
-        created_by: d.created_by, visible_to_employee: d.visible_to_employee,
-        url: d.storage_path ? await getDocUrl(d.storage_path as string) : null,
+        id: d.id, kind: d.kind,
+        title: (d.title || d.file_name) as string,
+        file_name: d.file_name, doc_date: d.doc_date,
+        created_at: d.created_at, created_by_name: d.created_by_name,
+        visible_to_employee: d.visible_to_employee,
+        url: d.file_path ? await getDocUrl(d.file_path as string) : null,
       })));
       res.json(docs);
     } catch {
@@ -467,37 +550,41 @@ export function buildProfileRouter() {
     }
     if (!canUpload) { res.status(403).json({ error: 'Нет прав на загрузку документов' }); return; }
     if (!req.file) { res.status(400).json({ error: 'Файл не прикреплён' }); return; }
-    const { kind, visible_to_employee } = req.body;
-    const allowedKinds = ['contract', 'order', 'absence_act', 'explanatory', 'certificate', 'other'];
+    const { kind, visible_to_employee, title: bodyTitle, doc_date } = req.body;
+    const allowedKinds = ['contract', 'id_card', 'statement', 'order', 'absence_act', 'explanatory', 'certificate', 'other'];
     if (!allowedKinds.includes(kind)) { res.status(400).json({ error: 'Недопустимый тип документа' }); return; }
-    const { mimetype, buffer, originalname } = req.file;
+    const { mimetype, buffer, originalname, size } = req.file;
     const allowedMimes = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp',
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'application/msword', 'application/vnd.ms-excel'];
     if (!allowedMimes.includes(mimetype)) { res.status(400).json({ error: 'Недопустимый формат файла (PDF, изображения, DOCX, XLSX)' }); return; }
     const ext = originalname.split('.').pop() || 'bin';
-    const path = `${targetId}/${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`;
-    const { error: upErr } = await supabase.storage.from('staff-docs').upload(path, buffer, { contentType: mimetype, upsert: false });
+    const filePath = `${targetId}/${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`;
+    const { error: upErr } = await supabase.storage.from('staff-docs').upload(filePath, buffer, { contentType: mimetype, upsert: false });
     if (upErr) { res.status(500).json({ error: `Ошибка загрузки: ${upErr.message}` }); return; }
     try {
       const { data: doc, error: dbErr } = await supabase.from('app_user_documents').insert({
-        user_id: targetId, kind, name: originalname, storage_path: path,
-        created_by: session.display_name,
+        user_id: targetId, kind,
+        title: bodyTitle ? String(bodyTitle).trim() || originalname : originalname,
+        file_path: filePath, file_name: originalname, mime: mimetype, size_bytes: size,
+        doc_date: doc_date || null,
+        created_by_id: session.id, created_by_name: session.display_name,
         visible_to_employee: visible_to_employee !== 'false' && visible_to_employee !== false,
+        is_deleted: false,
       }).select('id').single();
       if (dbErr?.code === '42P01') {
-        await supabase.storage.from('staff-docs').remove([path]);
+        await supabase.storage.from('staff-docs').remove([filePath]);
         res.json({ sql_pending: true }); return;
       }
       if (dbErr) { res.status(500).json({ error: dbErr.message }); return; }
       await supabase.from('crm_audit_log').insert({
         entity_type: 'app_user_document', entity_id: doc.id, action: 'upload',
-        actor: session.display_name, details: { kind, name: originalname, target: targetId },
+        actor: session.display_name, details: { kind, file_name: originalname, target: targetId },
       });
       res.json({ ok: true, id: doc.id });
     } catch {
-      await supabase.storage.from('staff-docs').remove([path]);
+      await supabase.storage.from('staff-docs').remove([filePath]);
       res.json({ sql_pending: true });
     }
   });
@@ -510,7 +597,7 @@ export function buildProfileRouter() {
     const ok = await checkPrivateAccess(session, targetId);
     if (!ok) { res.status(403).json({ error: 'Нет доступа' }); return; }
     const { error } = await supabase.from('app_user_documents')
-      .update({ deleted_at: new Date().toISOString() })
+      .update({ is_deleted: true, deleted_by_name: session.display_name, deleted_at: new Date().toISOString() })
       .eq('id', req.params.docId).eq('user_id', targetId);
     if (error?.code === '42P01') { res.json({ ok: true }); return; }
     if (error) { res.status(500).json({ error: error.message }); return; }
@@ -519,6 +606,28 @@ export function buildProfileRouter() {
       actor: session.display_name, details: { target: targetId },
     });
     res.json({ ok: true });
+  });
+
+  // GET /kviz/api/profile/:userId/bp-cards
+  router.get('/kviz/api/profile/:userId/bp-cards', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const targetId = req.params.userId;
+    const ok = session.role === 'admin' || await checkPrivateAccess(session, targetId);
+    if (!ok) { res.status(403).json({ error: 'Нет доступа' }); return; }
+    try {
+      const { data, error } = await supabase.from('bp_cards')
+        .select('id, process, no, card_date, stage, data')
+        .in('process', ['z_report', 'shift_accept', 'expense', 'client_statement'])
+        .or(`author_user_id.eq.${targetId},subject_user_id.eq.${targetId}`)
+        .eq('is_deleted', false)
+        .order('card_date', { ascending: false })
+        .order('created_at', { ascending: false })
+        .limit(100);
+      if (error?.code === '42P01') { res.json([]); return; }
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      res.json(data || []);
+    } catch { res.json([]); }
   });
 
   return router;

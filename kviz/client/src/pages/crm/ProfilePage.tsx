@@ -8,6 +8,10 @@ import { toast } from '../../lib/toast';
 import { PermContext } from '../../lib/permContext';
 import { compressImage } from '../../lib/compressImage';
 import { useBreakpoint } from '../../lib/useBreakpoint';
+import CardWindow from './tasks/CardWindow';
+import BpCardModal from './bp/BpCardModal';
+import { BP_PROCESSES } from './bp/BpConfig';
+import type { BpProcessConfig } from './bp/BpConfig';
 
 type TabId = 'profile' | 'tasks' | 'calendar' | 'feed' | 'documents' | 'efficiency' | 'time' | 'reports';
 
@@ -32,10 +36,11 @@ interface Profile {
   current_shift: { shift_date: string; started_at: string | null } | null;
 }
 
-interface TaskItem { id: string; title: string; column_id: string; due_at: string | null; is_done: boolean; priority: string | null }
-interface FeedPost { id: string; kind: string; text: string; created_at: string; author_name: string | null }
-interface DocItem { id: string; kind: string; name: string; url: string | null; created_at: string; created_by: string | null; visible_to_employee: boolean }
+interface TaskItem { id: string; title: string; column_id: string; due_at: string | null; is_done: boolean; priority: string | null; is_assignee: boolean; is_creator: boolean; is_watcher: boolean }
+interface FeedPost { id: string; kind: string; text: string; created_at: string; author_name: string | null; files?: unknown[] }
+interface DocItem { id: string; kind: string; title: string; file_name: string | null; url: string | null; created_at: string; created_by_name: string | null; doc_date: string | null; visible_to_employee: boolean }
 interface ShiftRow { shift_date: string; started_at: string | null; ended_at: string | null; late_minutes: number | null; status: string }
+interface BpCardItem { id: string; process: string; no: number; card_date: string; stage: string; data: Record<string, unknown> }
 
 const KIND_LABEL: Record<string, string> = {
   phone: 'Телефон', email: 'E-mail', telegram: 'Telegram',
@@ -44,10 +49,16 @@ const KIND_LABEL: Record<string, string> = {
   other: 'Другое',
 };
 const DOC_KIND_LABEL: Record<string, string> = {
-  contract: 'Договор', order: 'Приказ', absence_act: 'Акт об отсутствии',
+  contract: 'Договор', id_card: 'Удостоверение', statement: 'Заявление',
+  order: 'Приказ', absence_act: 'Акт об отсутствии',
   explanatory: 'Объяснительная', certificate: 'Справка', other: 'Прочее',
 };
 const DOC_KINDS = Object.keys(DOC_KIND_LABEL) as (keyof typeof DOC_KIND_LABEL)[];
+
+const BP_PROCESS_LABEL: Record<string, string> = {
+  z_report: 'Z-отчёт', shift_accept: 'Приём смены',
+  expense: 'Расход (ЗРС)', client_statement: 'Заявление',
+};
 
 function fmtDate(d: string | null) {
   if (!d) return '—';
@@ -309,39 +320,74 @@ function ProfileTabContent({ profile, isSelf, onReload }: { profile: Profile; is
 
 // ── Tasks tab ──────────────────────────────────────────────────────────────────
 
-function TasksTab({ userId }: { userId: string }) {
+function TasksTab({ userId, isSelf }: { userId: string; isSelf: boolean }) {
   const [tasks, setTasks] = useState<TaskItem[] | null>(null);
+  const [mode, setMode] = useState<'assignee' | 'creator' | 'watcher'>('assignee');
+  const [openTaskId, setOpenTaskId] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch(`/kviz/api/profile/${userId}/tasks`).then(r => r.json()).then(setTasks).catch(() => setTasks([]));
+    fetch(`/kviz/api/profile/${userId}/tasks`).then(r => r.json()).then(d => {
+      if (!Array.isArray(d)) setTasks([]);
+      else setTasks(d as TaskItem[]);
+    }).catch(() => setTasks([]));
   }, [userId]);
 
   if (!tasks) return <div style={{ color: 'var(--text-3)', padding: 24 }}>Загрузка…</div>;
-  if (tasks.length === 0) return (
-    <Card><div style={{ color: 'var(--text-3)', fontSize: 14 }}>Нет задач</div></Card>
-  );
 
   const today = new Date().toISOString().slice(0, 10);
+  const byMode = {
+    assignee: tasks.filter(t => t.is_assignee),
+    creator:  tasks.filter(t => t.is_creator),
+    watcher:  tasks.filter(t => t.is_watcher),
+  };
+  const shown = byMode[mode];
+
+  const prefix = isSelf ? 'Мои' : '';
+  const tabs: { key: typeof mode; label: string }[] = [
+    { key: 'assignee', label: `${prefix ? prefix + ' ' : ''}задачи (${byMode.assignee.length})` },
+    { key: 'creator',  label: `Поставленные мной (${byMode.creator.length})` },
+    { key: 'watcher',  label: `Наблюдаю (${byMode.watcher.length})` },
+  ];
+
   return (
     <Tip id="profile.tab.tasks">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {tasks.map(t => {
-          const overdue = !t.is_done && t.due_at && t.due_at.slice(0, 10) < today;
-          return (
-            <Card key={t.id} style={{ padding: '10px 14px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontSize: 16, opacity: t.is_done ? 0.4 : 1 }}>{t.is_done ? '✓' : '○'}</span>
-                <div style={{ flex: 1, textDecoration: t.is_done ? 'line-through' : 'none', color: t.is_done ? 'var(--text-3)' : 'var(--text)', fontSize: 14 }}>{t.title}</div>
-                {t.due_at && (
-                  <span style={{ fontSize: 12, color: overdue ? 'var(--danger)' : 'var(--text-3)', whiteSpace: 'nowrap' as const }}>
-                    {new Date(t.due_at).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })}
-                  </span>
-                )}
-                {t.priority === 'high' && <span title="Высокий приоритет" style={{ fontSize: 10, color: 'var(--danger)' }}>●</span>}
-              </div>
-            </Card>
-          );
-        })}
+      {openTaskId && (
+        <CardWindow cardId={openTaskId} canEdit canStatus onClose={() => setOpenTaskId(null)} />
+      )}
+      <div>
+        <div style={{ display: 'flex', gap: 4, marginBottom: 12, flexWrap: 'wrap' as const }}>
+          {tabs.map(tab => (
+            <button key={tab.key} onClick={() => setMode(tab.key)}
+              style={{ padding: '5px 12px', borderRadius: 'var(--r-sm)', border: '1px solid var(--border)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13,
+                background: mode === tab.key ? 'var(--seg-on-bg)' : 'var(--surface-2)',
+                color: mode === tab.key ? 'var(--seg-on-text)' : 'var(--text-2)', fontWeight: mode === tab.key ? 700 : 500 }}>
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        {shown.length === 0 ? (
+          <Card><div style={{ color: 'var(--text-3)', fontSize: 14 }}>Нет задач</div></Card>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {shown.map(t => {
+              const overdue = !t.is_done && t.due_at && t.due_at.slice(0, 10) < today;
+              return (
+                <Card key={t.id} style={{ padding: '10px 14px', cursor: 'pointer' }} onClick={() => setOpenTaskId(t.id)}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <span style={{ fontSize: 15, opacity: t.is_done ? 0.4 : 1, color: t.is_done ? 'var(--success)' : 'var(--text-3)' }}>{t.is_done ? '✓' : '○'}</span>
+                    <div style={{ flex: 1, textDecoration: t.is_done ? 'line-through' : 'none', color: t.is_done ? 'var(--text-3)' : 'var(--text)', fontSize: 14 }}>{t.title as string}</div>
+                    {t.due_at && (
+                      <span style={{ fontSize: 12, color: overdue ? 'var(--danger)' : 'var(--text-3)', whiteSpace: 'nowrap' as const }}>
+                        {new Date(t.due_at).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })}
+                      </span>
+                    )}
+                    {t.priority === 'high' && <span title="Высокий приоритет" style={{ fontSize: 10, color: 'var(--danger)' }}>●</span>}
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        )}
       </div>
     </Tip>
   );
@@ -354,17 +400,21 @@ function CalendarTab({ userId, shifts }: { userId: string; shifts: Shift[] }) {
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth()); // 0-based
   const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [openTaskId, setOpenTaskId] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch(`/kviz/api/profile/${userId}/tasks`).then(r => r.json()).then(setTasks).catch(() => {});
+    fetch(`/kviz/api/profile/${userId}/tasks`).then(r => r.json()).then(d => {
+      if (Array.isArray(d)) setTasks(d as TaskItem[]);
+    }).catch(() => {});
   }, [userId]);
 
   const shiftSet = new Set(shifts.map(s => s.date));
-  const tasksByDay: Record<string, number> = {};
-  tasks.forEach(t => { if (t.due_at) { const d = t.due_at.slice(0, 10); tasksByDay[d] = (tasksByDay[d] || 0) + 1; } });
+  const tasksByDay: Record<string, TaskItem[]> = {};
+  tasks.forEach(t => { if (t.due_at) { const d = t.due_at.slice(0, 10); (tasksByDay[d] = tasksByDay[d] || []).push(t); } });
 
-  const firstDay = new Date(year, month, 1).getDay(); // 0=Sun
-  const startOffset = (firstDay + 6) % 7; // Mon=0
+  const firstDay = new Date(year, month, 1).getDay();
+  const startOffset = (firstDay + 6) % 7;
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const cells: (number | null)[] = [...Array(startOffset).fill(null), ...Array.from({ length: daysInMonth }, (_, i) => i + 1)];
   while (cells.length % 7 !== 0) cells.push(null);
@@ -377,69 +427,124 @@ function CalendarTab({ userId, shifts }: { userId: string; shifts: Shift[] }) {
 
   const monthNames = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
 
+  const dayShift = selectedDay ? shifts.find(s => s.date === selectedDay) : null;
+  const dayTasks = selectedDay ? (tasksByDay[selectedDay] || []) : [];
+
   return (
     <Tip id="profile.tab.calendar">
-      <Card>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
-          <button style={s.btnSm} onClick={prevMonth}>‹</button>
-          <div style={{ flex: 1, textAlign: 'center', fontWeight: 700, fontSize: 15 }}>{monthNames[month]} {year}</div>
-          <button style={s.btnSm} onClick={nextMonth}>›</button>
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2, textAlign: 'center' }}>
-          {['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(d => (
-            <div key={d} style={{ fontSize: 11, color: 'var(--text-3)', padding: '4px 0', fontWeight: 600 }}>{d}</div>
-          ))}
-          {cells.map((day, i) => {
-            if (!day) return <div key={i} />;
-            const dateStr = `${monthStr}-${String(day).padStart(2, '0')}`;
-            const hasShift = shiftSet.has(dateStr);
-            const taskCount = tasksByDay[dateStr] || 0;
-            const isToday = dateStr === todayStr;
-            return (
-              <div key={i} style={{ padding: '6px 2px', borderRadius: 6, background: isToday ? 'var(--primary-soft)' : undefined, position: 'relative' }}>
-                <div style={{ fontSize: 13, fontWeight: isToday ? 700 : 400, color: isToday ? 'var(--primary)' : 'var(--text)' }}>{day}</div>
-                <div style={{ display: 'flex', justifyContent: 'center', gap: 2, marginTop: 2 }}>
-                  {hasShift && <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--success)', display: 'inline-block' }} title="Смена" />}
-                  {taskCount > 0 && <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--accent)', display: 'inline-block' }} title={`${taskCount} задач`} />}
+      {openTaskId && <CardWindow cardId={openTaskId} canEdit canStatus onClose={() => setOpenTaskId(null)} />}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <Card>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
+            <button style={s.btnSm} onClick={prevMonth}>‹</button>
+            <div style={{ flex: 1, textAlign: 'center', fontWeight: 700, fontSize: 15 }}>{monthNames[month]} {year}</div>
+            <button style={s.btnSm} onClick={nextMonth}>›</button>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2, textAlign: 'center' }}>
+            {['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(d => (
+              <div key={d} style={{ fontSize: 11, color: 'var(--text-3)', padding: '4px 0', fontWeight: 600 }}>{d}</div>
+            ))}
+            {cells.map((day, i) => {
+              if (!day) return <div key={i} />;
+              const dateStr = `${monthStr}-${String(day).padStart(2, '0')}`;
+              const hasShift = shiftSet.has(dateStr);
+              const taskCount = (tasksByDay[dateStr] || []).length;
+              const isToday = dateStr === todayStr;
+              const isSelected = dateStr === selectedDay;
+              return (
+                <div key={i} onClick={() => setSelectedDay(isSelected ? null : dateStr)}
+                  style={{ padding: '6px 2px', borderRadius: 6, cursor: 'pointer',
+                    background: isSelected ? 'var(--accent)' : isToday ? 'var(--primary-soft)' : undefined,
+                    outline: isSelected ? '2px solid var(--accent)' : undefined }}>
+                  <div style={{ fontSize: 13, fontWeight: isToday || isSelected ? 700 : 400,
+                    color: isSelected ? '#fff' : isToday ? 'var(--primary)' : 'var(--text)' }}>{day}</div>
+                  <div style={{ display: 'flex', justifyContent: 'center', gap: 2, marginTop: 2 }}>
+                    {hasShift && <span style={{ width: 6, height: 6, borderRadius: '50%', background: isSelected ? '#fff' : 'var(--success)', display: 'inline-block' }} />}
+                    {taskCount > 0 && <span style={{ width: 6, height: 6, borderRadius: '50%', background: isSelected ? '#fff' : 'var(--accent)', display: 'inline-block' }} />}
+                  </div>
                 </div>
+              );
+            })}
+          </div>
+          <div style={{ marginTop: 12, display: 'flex', gap: 16, fontSize: 12, color: 'var(--text-3)' }}>
+            <span><span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--success)', display: 'inline-block', marginRight: 4 }} />Смена</span>
+            <span><span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--accent)', display: 'inline-block', marginRight: 4 }} />Задачи</span>
+          </div>
+        </Card>
+        {selectedDay && (
+          <Card>
+            <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10 }}>
+              {new Date(selectedDay + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', weekday: 'long' })}
+            </div>
+            {dayShift && (
+              <div style={{ fontSize: 13, color: 'var(--success)', marginBottom: 8 }}>
+                Смена: {fmtTime(dayShift.started_at) || '—'}{dayShift.started_at && ' — '}{fmtTime((dayShift as Shift & { ended_at?: string | null }).ended_at ?? null) || (dayShift.started_at ? 'ещё идёт' : '')}
               </div>
-            );
-          })}
-        </div>
-        <div style={{ marginTop: 12, display: 'flex', gap: 16, fontSize: 12, color: 'var(--text-3)' }}>
-          <span><span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--success)', display: 'inline-block', marginRight: 4 }} />Смена</span>
-          <span><span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--accent)', display: 'inline-block', marginRight: 4 }} />Задачи</span>
-        </div>
-      </Card>
+            )}
+            {dayTasks.length > 0 ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {dayTasks.map(t => (
+                  <div key={t.id} onClick={() => setOpenTaskId(t.id)}
+                    style={{ padding: '6px 10px', borderRadius: 'var(--r-sm)', background: 'var(--surface-2)', cursor: 'pointer', fontSize: 13,
+                      textDecoration: t.is_done ? 'line-through' : 'none', color: t.is_done ? 'var(--text-3)' : 'var(--text)' }}>
+                    {t.is_done ? '✓ ' : '○ '}{t.title}
+                  </div>
+                ))}
+              </div>
+            ) : !dayShift ? (
+              <div style={{ fontSize: 13, color: 'var(--text-3)' }}>Нет событий</div>
+            ) : null}
+          </Card>
+        )}
+      </div>
     </Tip>
   );
 }
 
 // ── Feed tab ───────────────────────────────────────────────────────────────────
 
-function FeedTab({ userId }: { userId: string }) {
+function FeedTab({ userId, isSelf }: { userId: string; isSelf: boolean }) {
+  const [mode, setMode] = useState<'posts' | 'mentions'>('posts');
   const [posts, setPosts] = useState<FeedPost[] | null>(null);
 
   useEffect(() => {
-    fetch(`/kviz/api/profile/${userId}/feed`).then(r => r.json()).then(setPosts).catch(() => setPosts([]));
-  }, [userId]);
-
-  if (!posts) return <div style={{ color: 'var(--text-3)', padding: 24 }}>Загрузка…</div>;
-  if (posts.length === 0) return <Card><div style={{ color: 'var(--text-3)', fontSize: 14 }}>Нет записей в ленте</div></Card>;
+    setPosts(null);
+    fetch(`/kviz/api/profile/${userId}/feed?mode=${mode}`).then(r => r.json()).then(d => {
+      setPosts(Array.isArray(d) ? d : []);
+    }).catch(() => setPosts([]));
+  }, [userId, mode]);
 
   const kindLabel: Record<string, string> = { thanks: 'Благодарность', event: 'Событие', poll: 'Опрос', post: 'Пост' };
   return (
     <Tip id="profile.tab.feed">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        {posts.map(p => (
-          <Card key={p.id} style={{ padding: '12px 14px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-              <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{kindLabel[p.kind] || p.kind}</span>
-              <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{new Date(p.created_at).toLocaleDateString('ru-RU')}</span>
-            </div>
-            <div style={{ fontSize: 14, lineHeight: 1.5, whiteSpace: 'pre-wrap', color: 'var(--text)' }}>{p.text}</div>
-          </Card>
-        ))}
+      <div>
+        <div style={{ display: 'flex', gap: 4, marginBottom: 12 }}>
+          {(['posts', 'mentions'] as const).map(m => (
+            <button key={m} onClick={() => setMode(m)}
+              style={{ padding: '5px 12px', borderRadius: 'var(--r-sm)', border: '1px solid var(--border)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13,
+                background: mode === m ? 'var(--seg-on-bg)' : 'var(--surface-2)',
+                color: mode === m ? 'var(--seg-on-text)' : 'var(--text-2)', fontWeight: mode === m ? 700 : 500 }}>
+              {m === 'posts' ? (isSelf ? 'Мои посты' : 'Посты') : 'Упоминания'}
+            </button>
+          ))}
+        </div>
+        {!posts ? (
+          <div style={{ color: 'var(--text-3)', padding: 16 }}>Загрузка…</div>
+        ) : posts.length === 0 ? (
+          <Card><div style={{ color: 'var(--text-3)', fontSize: 14 }}>Нет записей</div></Card>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {posts.map(p => (
+              <Card key={p.id} style={{ padding: '12px 14px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                  <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{kindLabel[p.kind] || p.kind}</span>
+                  <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{new Date(p.created_at).toLocaleDateString('ru-RU')}</span>
+                </div>
+                <div style={{ fontSize: 14, lineHeight: 1.5, whiteSpace: 'pre-wrap', color: 'var(--text)' }}>{p.text}</div>
+              </Card>
+            ))}
+          </div>
+        )}
       </div>
     </Tip>
   );
@@ -452,6 +557,8 @@ function DocumentsTab({ userId, canEditAdmin }: { userId: string; canEditAdmin: 
   const [docs, setDocs] = useState<DocItem[]>([]);
   const [act, setAct] = useState<'absence_act' | 'explanatory' | null>(null);
   const [uploadKind, setUploadKind] = useState('contract');
+  const [uploadTitle, setUploadTitle] = useState('');
+  const [uploadDocDate, setUploadDocDate] = useState('');
   const [visibleToEmployee, setVisibleToEmployee] = useState(true);
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -481,6 +588,8 @@ function DocumentsTab({ userId, canEditAdmin }: { userId: string; canEditAdmin: 
       form.append('file', file, file.name);
       form.append('kind', uploadKind);
       form.append('visible_to_employee', String(visibleToEmployee));
+      if (uploadTitle.trim()) form.append('title', uploadTitle.trim());
+      if (uploadDocDate) form.append('doc_date', uploadDocDate);
       const res = await fetch(`/kviz/api/profile/${userId}/documents`, { method: 'POST', body: form });
       const data = await res.json();
       if (data.sql_pending) { setState('pending'); return; }
@@ -535,10 +644,14 @@ function DocumentsTab({ userId, canEditAdmin }: { userId: string; canEditAdmin: 
         {canEditAdmin && (
           <Card>
             <div style={s.h3}>Загрузить документ</div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' as const, alignItems: 'center', marginBottom: 8 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap' as const, gap: 8, marginBottom: 8, alignItems: 'center' }}>
               <select style={{ ...s.inp, width: 'auto', fontSize: 13 }} value={uploadKind} onChange={e => setUploadKind(e.target.value)}>
                 {DOC_KINDS.map(k => <option key={k} value={k}>{DOC_KIND_LABEL[k]}</option>)}
               </select>
+              <input style={{ ...s.inp, width: 180, fontSize: 14 }} placeholder="Название (необязательно)"
+                value={uploadTitle} onChange={e => setUploadTitle(e.target.value)} />
+              <input type="date" style={{ ...s.inp, width: 'auto', fontSize: 14 }}
+                value={uploadDocDate} onChange={e => setUploadDocDate(e.target.value)} />
               <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 13, cursor: 'pointer' }}>
                 <input type="checkbox" checked={visibleToEmployee} onChange={e => setVisibleToEmployee(e.target.checked)} /> Видит сотрудник
               </label>
@@ -631,8 +744,11 @@ function DocumentsTab({ userId, canEditAdmin }: { userId: string; canEditAdmin: 
             <div style={s.h3}>{DOC_KIND_LABEL[k]}</div>
             {docsByKind[k].map(d => (
               <div key={d.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderBottom: '1px solid var(--border)' }}>
-                <div style={{ flex: 1, fontSize: 14, color: 'var(--text)' }}>{d.name}</div>
-                <div style={{ fontSize: 12, color: 'var(--text-3)', whiteSpace: 'nowrap' as const }}>{new Date(d.created_at).toLocaleDateString('ru-RU')}</div>
+                <div style={{ flex: 1, fontSize: 14, color: 'var(--text)' }}>{d.title || d.file_name}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-3)', whiteSpace: 'nowrap' as const }}>
+                  {d.doc_date ? new Date(d.doc_date + 'T12:00:00').toLocaleDateString('ru-RU') : new Date(d.created_at).toLocaleDateString('ru-RU')}
+                </div>
+                {d.created_by_name && <div style={{ fontSize: 11, color: 'var(--text-3)', whiteSpace: 'nowrap' as const }}>{d.created_by_name}</div>}
                 {d.url && <a href={d.url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 12, color: 'var(--primary)' }}>Открыть</a>}
                 {canEditAdmin && <button style={{ ...s.btnSm, fontSize: 12, padding: '3px 8px', color: 'var(--danger)' }} onClick={() => handleDelete(d.id)}>✕</button>}
               </div>
@@ -649,7 +765,7 @@ function DocumentsTab({ userId, canEditAdmin }: { userId: string; canEditAdmin: 
 
 // ── Efficiency tab ─────────────────────────────────────────────────────────────
 
-function EfficiencyTab({ userId }: { userId: string }) {
+function EfficiencyTab({ userId, isSelf }: { userId: string; isSelf: boolean }) {
   const [data, setData] = useState<Record<string, unknown> | null>(null);
   const [month, setMonth] = useState(new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 7));
 
@@ -658,59 +774,74 @@ function EfficiencyTab({ userId }: { userId: string }) {
     fetch(`/kviz/api/profile/${userId}/my-month?month=${month}`).then(r => r.json()).then(setData).catch(() => setData({}));
   }, [userId, month]);
 
-  if (!data) return <div style={{ color: 'var(--text-3)', padding: 24 }}>Загрузка…</div>;
-  if ((data as any).no_mapping) return (
-    <Card>
-      <div style={{ color: 'var(--text-2)', fontSize: 14 }}>
-        Нет сопоставления с Fitbase. Добавьте запись в таблицу <code>crm_fitbase_user_map</code> для этого сотрудника.
-      </div>
-    </Card>
-  );
+  function prevMonth() {
+    const [yr, mo] = month.split('-').map(Number);
+    const pMo = mo === 1 ? 12 : mo - 1;
+    const pYr = mo === 1 ? yr - 1 : yr;
+    setMonth(`${pYr}-${String(pMo).padStart(2, '0')}`);
+  }
+  function nextMonth() {
+    const [yr, mo] = month.split('-').map(Number);
+    const nMo = mo === 12 ? 1 : mo + 1;
+    const nYr = mo === 12 ? yr + 1 : yr;
+    setMonth(`${nYr}-${String(nMo).padStart(2, '0')}`);
+  }
 
-  const d = data as any;
-  const planPct = d.plan_pct != null ? Math.round(d.plan_pct) : null;
+  const monthNames = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
+  const [yr, mo] = month.split('-').map(Number);
+  const monthLabel = `${monthNames[mo - 1]} ${yr}`;
+
+  const d = (data || {}) as Record<string, unknown>;
+
+  function salesDelta(): string | null {
+    if (d.fact_sales == null || d.prev_fact_sales == null) return null;
+    const diff = Number(d.fact_sales) - Number(d.prev_fact_sales);
+    if (diff === 0) return 'как прошлый месяц';
+    return `${diff > 0 ? '+' : ''}${diff.toLocaleString('ru-RU')} ₸ к прошлому`;
+  }
 
   return (
     <Tip id="profile.tab.efficiency">
       <div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
-          <input type="month" value={month} onChange={e => setMonth(e.target.value)}
-            style={{ ...s.inp, width: 'auto', fontSize: 14 }} />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16 }}>
+          <button style={s.btnSm} onClick={prevMonth}>‹</button>
+          <div style={{ flex: 1, textAlign: 'center', fontWeight: 700, fontSize: 15 }}>{monthLabel}</div>
+          <button style={s.btnSm} onClick={nextMonth}>›</button>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 12 }}>
-          {d.fact_sales != null && (
+        {!data ? (
+          <div style={{ color: 'var(--text-3)', padding: 16 }}>Загрузка…</div>
+        ) : (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 12 }}>
             <Card style={{ padding: 14 }}>
               <div style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 4 }}>Продажи</div>
-              <div style={{ fontSize: 20, fontWeight: 700 }}>{Number(d.fact_sales).toLocaleString('ru-RU')} ₸</div>
-              {planPct != null && <div style={{ fontSize: 12, color: planPct >= 100 ? 'var(--success)' : 'var(--warning)', marginTop: 4 }}>{planPct}% от плана</div>}
+              {d.fact_sales != null ? (
+                <>
+                  <div style={{ fontSize: 20, fontWeight: 700 }}>{Number(d.fact_sales).toLocaleString('ru-RU')} ₸</div>
+                  {salesDelta() && <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 4 }}>{salesDelta()}</div>}
+                </>
+              ) : <div style={{ fontSize: 14, color: 'var(--text-3)' }}>Нет данных</div>}
             </Card>
-          )}
-          {d.worked_count != null && (
-            <Card style={{ padding: 14 }}>
-              <div style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 4 }}>Смены</div>
-              <div style={{ fontSize: 20, fontWeight: 700 }}>{d.worked_count}{d.planned_count ? ` / ${d.planned_count}` : ''}</div>
-            </Card>
-          )}
-          {d.task_done != null && d.task_total != null && (
             <Card style={{ padding: 14 }}>
               <div style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 4 }}>Задачи</div>
-              <div style={{ fontSize: 20, fontWeight: 700 }}>{d.task_done} / {d.task_total}</div>
-              <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 4 }}>{d.task_total > 0 ? Math.round(d.task_done / d.task_total * 100) : 0}% выполнено</div>
+              {d.task_total != null ? (
+                <>
+                  <div style={{ fontSize: 20, fontWeight: 700 }}>{d.task_done as number} / {d.task_total as number}</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 4 }}>
+                    {(d.task_total as number) > 0 ? Math.round((d.task_done as number) / (d.task_total as number) * 100) : 0}% выполнено
+                  </div>
+                </>
+              ) : <div style={{ fontSize: 14, color: 'var(--text-3)' }}>Нет данных</div>}
             </Card>
-          )}
-          {d.trial_count != null && (
-            <Card style={{ padding: 14 }}>
-              <div style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 4 }}>Пробные</div>
-              <div style={{ fontSize: 20, fontWeight: 700 }}>{d.trial_count}</div>
-            </Card>
-          )}
-          {d.conversion != null && (
             <Card style={{ padding: 14 }}>
               <div style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 4 }}>Конверсия</div>
-              <div style={{ fontSize: 20, fontWeight: 700 }}>{Math.round(d.conversion)}%</div>
+              <div style={{ fontSize: 14, color: 'var(--text-3)' }}>Нет данных</div>
             </Card>
-          )}
-        </div>
+            <Card style={{ padding: 14 }}>
+              <div style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 4 }}>Продления</div>
+              <div style={{ fontSize: 14, color: 'var(--text-3)' }}>Нет данных</div>
+            </Card>
+          </div>
+        )}
       </div>
     </Tip>
   );
@@ -719,64 +850,105 @@ function EfficiencyTab({ userId }: { userId: string }) {
 // ── Time tab ───────────────────────────────────────────────────────────────────
 
 function TimeTab({ userId }: { userId: string }) {
-  const [from, setFrom] = useState(() => new Date(Date.now() - 30 * 86400_000).toISOString().slice(0, 10));
-  const [to, setTo] = useState(() => new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10));
+  const now = new Date(Date.now() + 5 * 3600_000);
+  const [year, setYear] = useState(now.getUTCFullYear());
+  const [month, setMonth] = useState(now.getUTCMonth() + 1); // 1-based
   const [rows, setRows] = useState<ShiftRow[] | null>(null);
+
+  const monthStr = `${year}-${String(month).padStart(2, '0')}`;
+  const dim = new Date(year, month, 0).getDate();
+  const from = `${monthStr}-01`;
+  const to   = `${monthStr}-${String(dim).padStart(2, '0')}`;
 
   useEffect(() => {
     setRows(null);
     fetch(`/kviz/api/profile/${userId}/shifts?from=${from}&to=${to}`).then(r => r.json()).then(setRows).catch(() => setRows([]));
   }, [userId, from, to]);
 
+  function prevMonth() { if (month === 1) { setMonth(12); setYear(y => y - 1); } else setMonth(m => m - 1); }
+  function nextMonth() { if (month === 12) { setMonth(1); setYear(y => y + 1); } else setMonth(m => m + 1); }
+
+  const monthNames = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
+
+  function shiftHours(r: ShiftRow): number | null {
+    if (!r.started_at || !r.ended_at) return null;
+    const [sh, sm] = r.started_at.split(':').map(Number);
+    const [eh, em] = r.ended_at.split(':').map(Number);
+    const mins = (eh * 60 + em) - (sh * 60 + sm);
+    return mins > 0 ? Math.round(mins / 6) / 10 : null; // round to 1 decimal
+  }
+
+  const totalHours = rows ? rows.reduce((s, r) => s + (shiftHours(r) || 0), 0) : 0;
   const totalLate = rows ? rows.reduce((s, r) => s + (Number(r.late_minutes) || 0), 0) : 0;
+  const lateCount = rows ? rows.filter(r => (r.late_minutes || 0) > 0).length : 0;
 
   return (
     <Tip id="profile.tab.time">
       <div>
         <Card style={{ marginBottom: 12, padding: 12 }}>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' as const, alignItems: 'center' }}>
-            <label style={{ fontSize: 13, color: 'var(--text-2)' }}>С</label>
-            <input type="date" value={from} onChange={e => setFrom(e.target.value)} style={{ ...s.inp, width: 'auto', fontSize: 14 }} />
-            <label style={{ fontSize: 13, color: 'var(--text-2)' }}>по</label>
-            <input type="date" value={to} onChange={e => setTo(e.target.value)} style={{ ...s.inp, width: 'auto', fontSize: 14 }} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button style={s.btnSm} onClick={prevMonth}>‹</button>
+            <div style={{ flex: 1, textAlign: 'center', fontWeight: 700, fontSize: 15 }}>{monthNames[month - 1]} {year}</div>
+            <button style={s.btnSm} onClick={nextMonth}>›</button>
           </div>
         </Card>
         {!rows ? (
           <div style={{ color: 'var(--text-3)', padding: 16 }}>Загрузка…</div>
         ) : rows.length === 0 ? (
-          <Card><div style={{ color: 'var(--text-3)', fontSize: 14 }}>Нет смен за период</div></Card>
+          <Card><div style={{ color: 'var(--text-3)', fontSize: 14 }}>Нет смен за месяц</div></Card>
         ) : (
-          <Card style={{ padding: 0, overflow: 'hidden' }}>
-            {totalLate > 0 && (
-              <div style={{ padding: '8px 14px', background: 'var(--danger-soft)', borderBottom: '1px solid var(--border)', fontSize: 13, color: 'var(--danger)' }}>
-                Опоздание за период: {totalLate} мин
+          <>
+            <Card style={{ marginBottom: 12, padding: 12 }}>
+              <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' as const }}>
+                <div>
+                  <div style={{ fontSize: 11, color: 'var(--text-3)' }}>Отработано</div>
+                  <div style={{ fontWeight: 700, fontSize: 16 }}>{Math.round(totalHours * 10) / 10} ч</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: 11, color: 'var(--text-3)' }}>Смен</div>
+                  <div style={{ fontWeight: 700, fontSize: 16 }}>{rows.length}</div>
+                </div>
+                {totalLate > 0 && (
+                  <div>
+                    <div style={{ fontSize: 11, color: 'var(--text-3)' }}>Опоздания</div>
+                    <div style={{ fontWeight: 700, fontSize: 16, color: 'var(--danger)' }}>{lateCount} раз · {totalLate} мин</div>
+                  </div>
+                )}
               </div>
-            )}
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                <thead>
-                  <tr style={{ background: 'var(--surface-2)' }}>
-                    <th style={{ padding: '8px 12px', textAlign: 'left' as const, color: 'var(--text-3)', fontWeight: 600 }}>Дата</th>
-                    <th style={{ padding: '8px 12px', textAlign: 'left' as const, color: 'var(--text-3)', fontWeight: 600 }}>Начало</th>
-                    <th style={{ padding: '8px 12px', textAlign: 'left' as const, color: 'var(--text-3)', fontWeight: 600 }}>Конец</th>
-                    <th style={{ padding: '8px 12px', textAlign: 'left' as const, color: 'var(--text-3)', fontWeight: 600 }}>Опоздание</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map(r => (
-                    <tr key={r.shift_date} style={{ borderTop: '1px solid var(--border)' }}>
-                      <td style={{ padding: '8px 12px' }}>{new Date(r.shift_date + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', weekday: 'short' })}</td>
-                      <td style={{ padding: '8px 12px', color: 'var(--text-2)' }}>{fmtTime(r.started_at) || '—'}</td>
-                      <td style={{ padding: '8px 12px', color: 'var(--text-2)' }}>{fmtTime(r.ended_at) || '—'}</td>
-                      <td style={{ padding: '8px 12px', color: (r.late_minutes || 0) > 0 ? 'var(--danger)' : 'var(--text-3)' }}>
-                        {(r.late_minutes || 0) > 0 ? `+${r.late_minutes} мин` : '—'}
-                      </td>
+            </Card>
+            <Card style={{ padding: 0, overflow: 'hidden' }}>
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <thead>
+                    <tr style={{ background: 'var(--surface-2)' }}>
+                      {['Дата','Начало','Конец','Часы','Опоздание'].map(h => (
+                        <th key={h} style={{ padding: '8px 10px', textAlign: 'left' as const, color: 'var(--text-3)', fontWeight: 600, whiteSpace: 'nowrap' as const }}>{h}</th>
+                      ))}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Card>
+                  </thead>
+                  <tbody>
+                    {rows.map(r => {
+                      const h = shiftHours(r);
+                      const noEnd = r.started_at && !r.ended_at;
+                      return (
+                        <tr key={r.shift_date} style={{ borderTop: '1px solid var(--border)' }}>
+                          <td style={{ padding: '7px 10px' }}>{new Date(r.shift_date + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', weekday: 'short' })}</td>
+                          <td style={{ padding: '7px 10px', color: 'var(--text-2)' }}>{fmtTime(r.started_at) || '—'}</td>
+                          <td style={{ padding: '7px 10px', color: noEnd ? 'var(--warning)' : 'var(--text-2)' }}>
+                            {noEnd ? 'не закрыта' : fmtTime(r.ended_at) || '—'}
+                          </td>
+                          <td style={{ padding: '7px 10px', color: 'var(--text-2)' }}>{h != null ? `${h} ч` : '—'}</td>
+                          <td style={{ padding: '7px 10px', color: (r.late_minutes || 0) > 0 ? 'var(--danger)' : 'var(--text-3)' }}>
+                            {(r.late_minutes || 0) > 0 ? `+${r.late_minutes} мин` : '—'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          </>
         )}
       </div>
     </Tip>
@@ -786,24 +958,60 @@ function TimeTab({ userId }: { userId: string }) {
 // ── Reports tab ────────────────────────────────────────────────────────────────
 
 function ReportsTab({ userId }: { userId: string }) {
+  const [cards, setCards] = useState<BpCardItem[] | null>(null);
+  const [openBp, setOpenBp] = useState<{ id: string; cfg: BpProcessConfig } | null>(null);
+
+  useEffect(() => {
+    fetch(`/kviz/api/profile/${userId}/bp-cards`).then(r => r.json()).then(d => {
+      setCards(Array.isArray(d) ? d : []);
+    }).catch(() => setCards([]));
+  }, [userId]);
+
+  const BP_STAGE_LABELS: Record<string, string> = {
+    draft: 'Черновик', pending: 'На согласовании', approved: 'Согласовано',
+    rejected: 'Отклонено', clarify: 'Выяснение', in_work: 'В работе',
+  };
+
   return (
     <Tip id="profile.tab.reports">
-      <Card>
-        <div style={s.h3}>Отчёты по сотруднику</div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <a href={`/reports?manager=${userId}`}
-            style={{ padding: '10px 14px', background: 'var(--surface-2)', borderRadius: 'var(--r-sm)', fontSize: 14, color: 'var(--primary)', textDecoration: 'none', display: 'block' }}>
-            → Продажи по сотруднику
-          </a>
-          <a href={`/reports?section=attendance&user=${userId}`}
-            style={{ padding: '10px 14px', background: 'var(--surface-2)', borderRadius: 'var(--r-sm)', fontSize: 14, color: 'var(--primary)', textDecoration: 'none', display: 'block' }}>
-            → Смены и посещаемость
-          </a>
-        </div>
-        <div style={{ marginTop: 12, fontSize: 12, color: 'var(--text-3)' }}>
-          Перейдите в «Отчёты» и укажите фильтр по сотруднику для детального анализа.
-        </div>
-      </Card>
+      {openBp && (
+        <BpCardModal cardId={openBp.id} initialCard={null} cfg={openBp.cfg}
+          onClose={() => setOpenBp(null)} onRefresh={() => {}} />
+      )}
+      <div>
+        {!cards ? (
+          <div style={{ color: 'var(--text-3)', padding: 24 }}>Загрузка…</div>
+        ) : cards.length === 0 ? (
+          <Card><div style={{ color: 'var(--text-3)', fontSize: 14 }}>Нет карточек БП</div></Card>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {cards.map(c => {
+              const cfg = BP_PROCESSES.find(p => p.key === c.process);
+              const amount = (c.data?.amount ?? c.data?.total_cash ?? null) as number | null;
+              return (
+                <Card key={c.id} style={{ padding: '10px 14px', cursor: cfg ? 'pointer' : 'default' }}
+                  onClick={() => cfg && setOpenBp({ id: c.id, cfg })}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' as const }}>
+                    <span style={{ fontSize: 12, color: 'var(--text-3)', whiteSpace: 'nowrap' as const }}>
+                      {new Date(c.card_date + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })}
+                    </span>
+                    <span style={{ fontSize: 13, color: 'var(--text-2)', whiteSpace: 'nowrap' as const }}>
+                      {BP_PROCESS_LABEL[c.process] || c.process} №{c.no}
+                    </span>
+                    <span style={{ flex: 1 }} />
+                    {amount != null && (
+                      <span style={{ fontSize: 13, fontWeight: 600 }}>{Number(amount).toLocaleString('ru-RU')} ₸</span>
+                    )}
+                    <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 20, background: 'var(--surface-2)', color: 'var(--text-3)' }}>
+                      {BP_STAGE_LABELS[c.stage] || c.stage}
+                    </span>
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </Tip>
   );
 }
@@ -908,11 +1116,11 @@ export default function ProfilePage() {
         {activeTab === 'profile' && (
           <ProfileTabContent profile={profile} isSelf={isSelf} onReload={load} />
         )}
-        {activeTab === 'tasks' && userId && <TasksTab userId={userId} />}
+        {activeTab === 'tasks' && userId && <TasksTab userId={userId} isSelf={isSelf} />}
         {activeTab === 'calendar' && userId && <CalendarTab userId={userId} shifts={profile.shifts} />}
-        {activeTab === 'feed' && userId && <FeedTab userId={userId} />}
+        {activeTab === 'feed' && userId && <FeedTab userId={userId} isSelf={isSelf} />}
         {activeTab === 'documents' && userId && <DocumentsTab userId={userId} canEditAdmin={profile.canEditAdmin} />}
-        {activeTab === 'efficiency' && userId && <EfficiencyTab userId={userId} />}
+        {activeTab === 'efficiency' && userId && <EfficiencyTab userId={userId} isSelf={isSelf} />}
         {activeTab === 'time' && userId && <TimeTab userId={userId} />}
         {activeTab === 'reports' && userId && <ReportsTab userId={userId} />}
       </div>

@@ -60,6 +60,25 @@
 
 ## Сделано
 
+### 24.12.2026 · task 216 · Вкладки профиля: задачи, лента, документы, эффективность, время, отчёты
+
+**`src/http/profile.ts`:**
+- `GET /profile/:userId/tasks`: права (canSeeAll или checkPrivateAccess), выбирает `watcher_ids`, возвращает `is_assignee/is_creator/is_watcher`; сортировка: просроченные первыми.
+- `GET /profile/:userId/feed`: параметр `mode=posts|mentions`; видимость постов по `visibility`.
+- `GET /profile/:userId/my-month`: убран путь через `crm_fitbase_user_map`; заменён CRM-запросами (`crm_sales` по manager/cashier, `staff_cards` по assignee_ids).
+- `GET/POST/DELETE /profile/:userId/documents`: приведено к схеме SQL-216 (`title, file_path, file_name, doc_date, created_by_name, is_deleted`); виды `id_card`/`statement` добавлены; DELETE — мягкое удаление (`is_deleted, deleted_by_name, deleted_at`).
+- **Новый** `GET /profile/:userId/bp-cards`: права admin/checkPrivateAccess; карточки БП `z_report, shift_accept, expense, client_statement` по `author_user_id` или `subject_user_id`.
+
+**`kviz/client/src/pages/crm/ProfilePage.tsx`:**
+- **TasksTab:** переключатель Мои/Поставленные/Наблюдаю со счётчиками; просроченные вверху; клик → `CardWindow`.
+- **CalendarTab:** `selectedDay` → панель дня; задача → `CardWindow`.
+- **FeedTab:** переключатель Посты/Упоминания; ре-фетч при смене режима.
+- **DocumentsTab:** поля title/doc_date в форме загрузки; строка `d.title || d.file_name`.
+- **EfficiencyTab:** месячный переключатель; убран блок `no_mapping`; плитки Продажи/Задачи с дельтой пред. месяца, Конверсия/Продления — «Нет данных».
+- **TimeTab:** месячный переключатель; итоги (часы, смены, опоздания); незакрытая смена — предупреждение.
+- **ReportsTab:** фетч `/bp-cards`; список карточек БП; клик → `BpCardModal` с config из `BP_PROCESSES`.
+- Новые интерфейсы: `BpCardItem`; обновлены `TaskItem`, `DocItem`; константы `BP_PROCESS_LABEL`, `DOC_KIND_LABEL` (+id_card/statement).
+
 ### 24.12.2026 · task 186 · Защита профиля: isHeadOf, canSeePrivate, staffSchedule ACL, print_acts
 - **`src/http/profile.ts`** — `isHeadOf(viewerId, targetId)`: экспортирована, обходит `app_org_unit_members` + `loadOrgTree` вверх по parent_id-цепочке (не только прямой отдел); заменяет три разрозненных inline-проверки. `checkPrivateAccess` сведён к 4 строкам. `buildProfile`: `phone`, непубличные контакты и `shifts` отдаются только при `canSeePrivate`; ответ добавляет `can_see_private`. Безопасный PATCH контактов: validate-all → insert-new → delete-old-by-id. Фото: очистить `photo_path` в БД до удаления из Storage. Ошибка размера «5 МБ».
 - **`src/http/staffSchedule.ts`** — `GET /staff/:id/schedule`, `/preview`, `/staff-schedule/plan-fact`: права self / admin / isHeadOf / settings.control_schedule / reports.shift_plan_fact; `limitRange()` ≤92 дня; `isValidDate()` YYYY-MM-DD.
