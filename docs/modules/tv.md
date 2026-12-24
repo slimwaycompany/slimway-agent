@@ -27,7 +27,7 @@
 - `studio_settings` — ключ-значение (миссия студии)
 - `tv_settings` — одна строка (id=1): `main_label_cm`, `main_label_kg`, `main_label_fat`, `intro_text` (вступительный текст, max 120 симв.), `screen_layout` (jsonb), `rotate_sec` (SQL-178, default 10, 5–60), `network_label` (SQL-178, текст подписи «Вся сеть SlimWay»)
 - `tv_results` — карточки «До/После» (библиотека): `id`, `title`, `before_path`, `after_path`, `position`
-- `tv_slides` — слайды карусели: `id`, `position` (NOT NULL, unique), `kind` (result1|result2|promo|usp|**free**), `result_a` (uuid FK tv_results, nullable), `result_b` (uuid FK tv_results, nullable), `image_path` (nullable), `duration_sec` (default 8), `enabled` (default true), `layout` (jsonb, только для free), `slide_text` (text, до 300 симв., для promo/usp), `created_at`
+- `tv_slides` — слайды карусели: `id`, `position` (NOT NULL, unique), `kind` (result1|result2|promo|usp|**free**), `result_a` (uuid FK tv_results, nullable), `result_b` (uuid FK tv_results, nullable), `image_path` (nullable), `duration_sec` (default 8), `enabled` (default true), `layout` (jsonb, только для free), `slide_text` (text, до 300 симв., для promo/usp), `created_at`, `branch_ids` (uuid[], **SQL-213**, default '{}'; пусто = все филиалы)
 - `tv_settings.slide_templates` — jsonb `{ result1: SlideTemplate, result2: SlideTemplate, image: SlideTemplate }` (task 52); NULL → генерируется `defaultSlideTemplatesServer()`
 
 ## env
@@ -83,6 +83,15 @@ JSON-схема **v2**: `{ v: 2, elements: ScreenEl[] }` хранится в `tv
 (нет отдельных задач; ResultsPage оптимизирована под большой экран ТВ)
 
 ## Сделано
+
+### 24.12.2026 · task 213 · ТВ: слайды и результаты по филиалам
+- **`src/core/branch.ts`**: `checkSql213()` — ленивая проба `tv_slides.branch_ids` (аналог `checkSql178()`). Результат кэшируется.
+- **`src/http/tv.ts`**: `GET /api/tv/data` — параллельный вызов `checkSql213()`; слайды фильтруются по `branch_ids`: если массив непуст — показываются только совпадающие с `branchId` ТВ-ключа; если пуст (или SQL ещё не выполнен) — слайд виден везде. `POST /kviz/api/tv/slides` и `PATCH …/:id` принимают `branch_ids uuid[]` (UUID-валидация через `UUID_RE`).
+- **`kviz/client/src/pages/ResultsPage.tsx`**: удалён `same`-чек в rotation useEffect — вращение branch↔network теперь идёт всегда, независимо от равенства счётчиков.
+- **`kviz/client/src/pages/crm/SettingsPage.tsx`** (`TvSection`): `TvSlideRaw.branch_ids?: string[]`; `AddSlideModal` принимает `branches` (список `tvLinks`), показывает чекбоксы при >1 филиале; `addSlide` передаёт `branch_ids` в тело запроса; фильтр-чипы над списком слайдов (показывать всё / по филиалу); аннотация и инлайн-редактор `branch_ids` на строке слайда; `branchEditSlide` state.
+- **`src/http/measure.ts`**: `calcAllResults` выбирает `branch_id` из `body_measurements`, передаёт в `studio_results`; `POST /bulk-results` убирает `branch_id` если `checkSql178()` ещё false; `POST /clients/:id/results` использует `getSessionWithPerms`+`getActiveBranchId()`, пишет `branch_id` в строку при SQL-178.
+- **`kviz/client/src/tips/tips.ts`**: подсказка `tv.slide.branches`.
+- Ждёт: **SQL-213** (`ALTER TABLE tv_slides ADD COLUMN IF NOT EXISTS branch_ids uuid[] DEFAULT '{}';`). До SQL все слайды видны везде, как сейчас.
 
 ### 23.12.2026 · task 190 · Показ ошибки загрузки ссылок ТВ; убран inline display:none
 
@@ -245,7 +254,7 @@ JSON-схема **v2**: `{ v: 2, elements: ScreenEl[] }` хранится в `tv
 - Barlow Condensed не поддерживает кириллицу — шрифт работает только для латинского текста.
 
 ## Следующее
-- **24.12.2026, список Сергея (42 пункта).** ТЗ 211 (слайды и результаты по филиалам). Причины и решения: `docs/plan-2026-12-24-tz.md`.
+- **24.12.2026, список Сергея (42 пункта).** ТЗ 213 выполнено (ждёт SQL-213). Причины и решения: `docs/plan-2026-12-24-tz.md`.
 - **23.12.2026 — список Сергея (50 пунктов), записано, ТЗ не собирать до «собирай».** План, причины, вопросы: `docs/plan-2026-12-23-tz.md`.
   - ТЗ 190: п.46 таблица ссылок скрыта на компьютере: inline `display:none` у `.tv-links-desktop` (SettingsPage:5062). Выполнен ли SQL-178, проверяем.
   - **На будущее (без ТЗ), п.46:** слайды филиала (до 20) и отдельные слайды сети, сетевые подмешиваются к филиальным, порядок видит и меняет только Сергей.

@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import { randomUUID, randomBytes, timingSafeEqual } from 'crypto';
 import { supabase } from '../db/supabase';
 import { getSession } from './auth';
-import { FIRST_BRANCH_ID, checkSql178 } from '../core/branch';
+import { FIRST_BRANCH_ID, checkSql178, checkSql213 } from '../core/branch';
 
 const BUCKET = 'tv-media';
 const sseClients = new Set<Response>();
@@ -571,7 +571,7 @@ export function buildTvRouter(): Router {
     const branchId = await resolveTvBranch(String(req.query.key || ''));
     if (!branchId) { res.status(404).end(); return; }
     try {
-      const sql178 = await checkSql178();
+      const [sql178, sql213] = await Promise.all([checkSql178(), checkSql213()]);
       const [settingsRes, ctrs, slidesRes, missionRes, branchRes] = await Promise.all([
         supabase.from('tv_settings').select('screen_layout,main_label_cm,main_label_kg,main_label_fat,slide_templates,rotate_sec,network_label').eq('id', 1).maybeSingle(),
         getCounters(sql178),
@@ -604,7 +604,14 @@ export function buildTvRouter(): Router {
         screenLayout = raw; // already v2
       }
 
-      const slides = (slidesRes.data ?? []) as Record<string, unknown>[];
+      const allSlides = (slidesRes.data ?? []) as Record<string, unknown>[];
+      const slides = sql213
+        ? allSlides.filter(s => {
+            const bids = s.branch_ids as string[] | null | undefined;
+            return !bids?.length || bids.includes(branchId);
+          })
+        : allSlides;
+
       const resultIds = [...new Set(
         slides.flatMap(s => [s.result_a, s.result_b].filter(Boolean) as string[])
       )];
@@ -921,6 +928,10 @@ export function buildTvRouter(): Router {
     const { count } = await supabase.from('tv_slides').select('*', { count: 'exact', head: true });
     if ((count ?? 0) >= 20) { res.status(400).json({ error: 'Можно добавить не больше 20 слайдов' }); return; }
 
+    const branchIds = Array.isArray(b.branch_ids)
+      ? (b.branch_ids as unknown[]).filter(id => typeof id === 'string' && UUID_RE.test(id as string)) as string[]
+      : [];
+
     if (kind === 'free') {
       const layout = b.layout ?? { v: 2, frame: true, elements: [] };
       if (b.layout) {
@@ -933,6 +944,7 @@ export function buildTvRouter(): Router {
       const { data, error } = await supabase.from('tv_slides').insert({
         kind: 'free', position, duration_sec: dur, enabled: b.enabled !== false,
         result_a: null, result_b: null, image_path: null, layout,
+        ...(branchIds.length ? { branch_ids: branchIds } : {}),
       }).select().single();
       if (error) { console.error('tv free slide insert:', error); res.status(500).json({ error: 'Ошибка создания слайда' }); return; }
       tvNotify();
@@ -975,6 +987,7 @@ export function buildTvRouter(): Router {
       result_b: kind === 'result2' ? result_b : null,
       image_path,
       slide_text,
+      ...(branchIds.length ? { branch_ids: branchIds } : {}),
     }).select().single();
     if (error) { console.error('tv slide insert:', error); res.status(500).json({ error: 'Ошибка создания слайда' }); return; }
     tvNotify();
@@ -1028,6 +1041,8 @@ export function buildTvRouter(): Router {
     if ('result_a'     in b) upd.result_a     = b.result_a || null;
     if ('result_b'     in b) upd.result_b     = b.result_b || null;
     if ('slide_text'   in b) upd.slide_text   = typeof b.slide_text === 'string' ? b.slide_text.slice(0, 300) || null : null;
+    if ('branch_ids'   in b && Array.isArray(b.branch_ids))
+      upd.branch_ids = (b.branch_ids as unknown[]).filter(id => typeof id === 'string' && UUID_RE.test(id as string));
 
     // Position swap: exchange with the slide currently at the target position
     if ('position' in b) {

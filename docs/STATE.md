@@ -20,7 +20,7 @@
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 23.12.2026 | task 178: recalcStudioResultForClient пишет branch_id в studio_results (после SQL-178) |
 | Отчёты | `modules/reports.md` | Отчёты | 🟡 | 24.12.2026 | ТЗ 187.1 этап 3: Продажи/Возвраты/Предоплаты/Рассрочки/РКО/ПКО/Z-отчёты/ПриёмСмены/ЗРС на ReportShell; ждёт документация 187.1 ч.5 |
-| ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 23.12.2026 | task 190: убран inline display:none с tv-links-desktop, ошибка загрузки ссылок ТВ показывается текстом |
+| ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 24.12.2026 | task 213: branch_ids на слайдах (SQL-213), вращение всегда, branch_id в studio_results из сессии/bulk |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
 | CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 24.12.2026 | task 211: загрузка своих xlsx и docx в документах, multer+mammoth на сервере |
 | CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 24.12.2026 | task 203: рассрочка на полную сумму — скрыт блок платежей, график, payments:[], кнопка переименована |

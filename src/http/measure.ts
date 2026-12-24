@@ -597,7 +597,7 @@ export function buildMeasureRouter(): Router {
 
   r.post('/kviz/api/measure/clients/:id/results', async (req, res) => {
     try {
-      const session = getSession(req);
+      const session = await getSessionWithPerms(req);
       if (!session?.display_name) { res.status(401).json({ error: 'Нет сессии' }); return; }
       const [{ data: ms, error: msError }, { data: clientRow }] = await Promise.all([
         supabase.from('body_measurements').select('measure_no,total_cm,measured_at')
@@ -626,9 +626,13 @@ export function buildMeasureRouter(): Router {
       if (cmLost <= 0 && kgLost <= 0 && (fatKgLost == null || fatKgLost <= 0)) {
         res.status(400).json({ error: 'Потерь со старта пока нет' }); return;
       }
+      const sql178 = await checkSql178();
+      const branchId = getActiveBranchId(session);
       const row = { client_id: req.params.id,
         from_measure_no: firstM?.measure_no ?? null, to_measure_no: lastM?.measure_no ?? null,
-        cm_lost: cmLost, kg_lost: kgLost, fat_kg_lost: fatKgLost, sent_by: session.display_name, sent_at: new Date().toISOString() };
+        cm_lost: cmLost, kg_lost: kgLost, fat_kg_lost: fatKgLost, sent_by: session.display_name, sent_at: new Date().toISOString(),
+        ...(sql178 ? { branch_id: branchId } : {}),
+      };
       const { data, error } = await supabase.from('studio_results').upsert(row, { onConflict: 'client_id' }).select('*').single();
       if (error) { console.error('studio_results upsert error:', error); res.status(500).json({ error: 'Не удалось сохранить результаты студии, попробуйте ещё раз' }); return; }
       tvNotify();
@@ -863,9 +867,9 @@ export function buildClientsSyncRoute(): Router {
     const clients = (allClients ?? []) as Array<{ id: string; phone_digits: string | null }>;
     if (!clients.length) return { rows: [], skipped: 0 };
 
-    // All measurements grouped by client_id
+    // All measurements grouped by client_id — include branch_id for studio_results
     const { data: allMs } = await supabase.from('body_measurements')
-      .select('client_id,measure_no,measured_at,total_cm,weight').order('measure_no', { ascending: true });
+      .select('client_id,measure_no,measured_at,total_cm,weight,branch_id').order('measure_no', { ascending: true });
     const msMap = new Map<string, Array<Record<string,unknown>>>();
     for (const m of (allMs ?? [])) {
       const cid = m.client_id as string;
@@ -884,7 +888,7 @@ export function buildClientsSyncRoute(): Router {
       ibMap.get(d)!.push(t);
     }
 
-    const rows: Array<{ client_id: string; from_measure_no: number | null; to_measure_no: number | null; cm_lost: number; kg_lost: number; fat_kg_lost: number | null; sent_by: string; sent_at: string }> = [];
+    const rows: Array<{ client_id: string; from_measure_no: number | null; to_measure_no: number | null; cm_lost: number; kg_lost: number; fat_kg_lost: number | null; sent_by: string; sent_at: string; branch_id: string }> = [];
     let skipped = 0;
     const now = new Date().toISOString();
 
@@ -913,7 +917,8 @@ export function buildClientsSyncRoute(): Router {
       if (cm_lost <= 0 && kg_lost <= 0 && (fat_kg_lost == null || fat_kg_lost <= 0)) { skipped++; continue; }
       const from_measure_no = ms.length ? Number(ms[0].measure_no) : null;
       const to_measure_no   = ms.length ? Number(ms[ms.length - 1].measure_no) : null;
-      rows.push({ client_id: id, from_measure_no, to_measure_no, cm_lost, kg_lost, fat_kg_lost: fat_kg_lost ?? null, sent_by: sentBy, sent_at: now });
+      const branch_id = (ms.length ? ms[ms.length - 1].branch_id as string | null : null) ?? FIRST_BRANCH_ID;
+      rows.push({ client_id: id, from_measure_no, to_measure_no, cm_lost, kg_lost, fat_kg_lost: fat_kg_lost ?? null, sent_by: sentBy, sent_at: now, branch_id });
     }
     return { rows, skipped };
   }
@@ -974,10 +979,12 @@ export function buildClientsSyncRoute(): Router {
 
       if (!toUpsert.length) { res.json({ added: 0, updated: 0 }); return; }
 
+      const sql178 = await checkSql178();
+      const toWrite = sql178 ? toUpsert : toUpsert.map(({ branch_id: _bid, ...rest }) => rest);
       const newIds = new Set(toUpsert.filter(r => !existMap.has(r.client_id)).map(r => r.client_id));
       let added = 0, updated = 0;
-      for (let i = 0; i < toUpsert.length; i += 100) {
-        const { error } = await supabase.from('studio_results').upsert(toUpsert.slice(i, i + 100), { onConflict: 'client_id' });
+      for (let i = 0; i < toWrite.length; i += 100) {
+        const { error } = await supabase.from('studio_results').upsert(toWrite.slice(i, i + 100), { onConflict: 'client_id' });
         if (error) { console.error('bulk-results upsert error:', error); res.status(500).json({ error: 'Не удалось сохранить результаты студии, попробуйте ещё раз' }); return; }
       }
       for (const r of toUpsert) { if (newIds.has(r.client_id)) added++; else updated++; }

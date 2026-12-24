@@ -5253,13 +5253,15 @@ interface TvSlideRaw {
   duration_sec: number; enabled: boolean;
   layout?: FreeLayout;
   slide_text?: string | null;
+  branch_ids?: string[];
 }
 
 const KIND_LABELS: Record<string, string> = { result1: '1 результат', result2: '2 результата', promo: 'Акция', usp: 'USP', free: 'Свободный блок' };
 
-function AddSlideModal({ results, onAdd, onClose }: {
+function AddSlideModal({ results, branches, onAdd, onClose }: {
   results: TvResult[];
-  onAdd: (d: { kind: string; result_a: string | null; result_b: string | null; file: File | null; duration_sec: number; slide_text: string | null }) => Promise<void>;
+  branches: { id: string; name: string }[];
+  onAdd: (d: { kind: string; result_a: string | null; result_b: string | null; file: File | null; duration_sec: number; slide_text: string | null; branch_ids: string[] }) => Promise<void>;
   onClose: () => void;
 }) {
   const [kind, setKind] = useState<'result1' | 'result2' | 'promo' | 'usp' | 'free'>('result1');
@@ -5268,13 +5270,14 @@ function AddSlideModal({ results, onAdd, onClose }: {
   const [file, setFile] = useState<File | null>(null);
   const [slideText, setSlideText] = useState('');
   const [duration, setDuration] = useState(8);
+  const [selectedBranches, setSelectedBranches] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
   const INP: React.CSSProperties = { width: '100%', padding: '7px 10px', border: '1.5px solid var(--input-border)', borderRadius: 7, fontSize: 14, fontFamily: 'inherit', boxSizing: 'border-box' as const };
 
   async function submit() {
     setSaving(true); setErr('');
-    try { await onAdd({ kind, result_a: resultA || null, result_b: resultB || null, file, duration_sec: duration, slide_text: (kind === 'promo' || kind === 'usp') ? (slideText || null) : null }); }
+    try { await onAdd({ kind, result_a: resultA || null, result_b: resultB || null, file, duration_sec: duration, slide_text: (kind === 'promo' || kind === 'usp') ? (slideText || null) : null, branch_ids: selectedBranches }); }
     catch (e: unknown) { setErr(e instanceof Error ? e.message : String(e)); setSaving(false); }
   }
 
@@ -5332,6 +5335,22 @@ function AddSlideModal({ results, onAdd, onClose }: {
           onChange={e => setDuration(+e.target.value)}
           style={{ width: 100, padding: '7px 10px', border: '1.5px solid var(--input-border)', borderRadius: 7, fontSize: 14, fontFamily: 'inherit' }} />
       </div>
+      {branches.length > 1 && (
+        <div style={{ marginBottom: 12 }}>
+          <label style={S.label}><Tip id="tv.slide.branches">Показывать только в (пусто — везде)</Tip></label>
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+            {branches.map(b => (
+              <label key={b.id} style={{ display: 'flex', gap: 5, alignItems: 'center', fontSize: 13, cursor: 'pointer' }}>
+                <input type="checkbox"
+                  checked={selectedBranches.includes(b.id)}
+                  onChange={e => setSelectedBranches(prev => e.target.checked ? [...prev, b.id] : prev.filter(x => x !== b.id))}
+                />
+                {b.name}
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
       <div style={S.mBtns}>
         <button style={S.cancelBtn} onClick={onClose}>Отмена</button>
         <button style={S.saveBtn} onClick={submit} disabled={saving}>{saving ? 'Добавляем…' : 'Добавить'}</button>
@@ -5366,6 +5385,8 @@ function TvSection() {
   const [rotateSec, setRotateSec] = useState(10);
   const [networkLabel, setNetworkLabel] = useState('Вся сеть SlimWay');
   const [tvSettingsSaving, setTvSettingsSaving] = useState(false);
+  const [branchFilter, setBranchFilter] = useState<string | null>(null);
+  const [branchEditSlide, setBranchEditSlide] = useState<string | null>(null);
 
   useEffect(() => {
     api('GET', '/kviz/api/tv/screen').then(r => { if (r.ok) { setScreenLayout(r.data.layout); setScreenMission(r.data.mission ?? ''); } });
@@ -5426,12 +5447,13 @@ function TvSection() {
     setConfirmDelSlide(null);
   }
 
-  async function addSlide(d: { kind: string; result_a: string | null; result_b: string | null; file: File | null; duration_sec: number; slide_text: string | null }) {
+  async function addSlide(d: { kind: string; result_a: string | null; result_b: string | null; file: File | null; duration_sec: number; slide_text: string | null; branch_ids: string[] }) {
     const payload: Record<string, unknown> = { kind: d.kind, duration_sec: d.duration_sec };
     if (d.result_a) payload.result_a = d.result_a;
     if (d.result_b) payload.result_b = d.result_b;
     if (d.file) payload.content_base64 = await compressForUpload(d.file);
     if (d.slide_text) payload.slide_text = d.slide_text;
+    if (d.branch_ids.length) payload.branch_ids = d.branch_ids;
     const r = await api('POST', '/kviz/api/tv/slides', payload);
     if (!r.ok) throw new Error(r.data?.error || 'Ошибка добавления слайда');
     await refreshSlides();
@@ -5562,10 +5584,23 @@ function TvSection() {
           <div style={{ fontWeight: 700, fontSize: 14 }}>Слайды ({slides.length}/20)</div>
           {slides.length < 20 && <button style={S.addBtn} onClick={() => setAddSlideOpen(true)}>+ Добавить слайд</button>}
         </div>
+        {tvLinks.length > 1 && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10, alignItems: 'center' }}>
+            <span style={{ fontSize: 12, color: 'var(--text-2)' }}>Фильтр:</span>
+            {[{ id: null, name: 'Все' }, ...tvLinks].map(b => (
+              <button key={b.id ?? '_all'} onClick={() => setBranchFilter(b.id)}
+                style={{ padding: '3px 10px', borderRadius: 20, border: '1px solid var(--border)', cursor: 'pointer', fontSize: 12, fontFamily: 'inherit',
+                  background: branchFilter === b.id ? 'var(--accent)' : 'var(--surface-3)',
+                  color: branchFilter === b.id ? '#fff' : 'var(--text)' }}>
+                {b.name}
+              </button>
+            ))}
+          </div>
+        )}
         {slides.length === 0 && <div style={{ color: 'var(--text-3)', fontSize: 13 }}>Нет слайдов. Добавьте первый.</div>}
-        {slides.map((sl, idx) => {
-          const isFirst = idx === 0;
-          const isLast  = idx === slides.length - 1;
+        {(branchFilter ? slides.filter(sl => !sl.branch_ids?.length || sl.branch_ids.includes(branchFilter)) : slides).map((sl) => {
+          const isFirst = sl.position === 1;
+          const isLast  = sl.position === slides.length;
           const name = sl.kind === 'result1'
             ? (resMap[sl.result_a ?? ''] || '—')
             : sl.kind === 'result2'
@@ -5615,6 +5650,38 @@ function TvSection() {
                     onChange={e => setSlides(prev => prev.map(s => s.id === sl.id ? { ...s, slide_text: e.target.value } : s))}
                     onBlur={e => patchSlide(sl.id, { slide_text: e.target.value || null })}
                   />
+                </div>
+              )}
+              {(tvLinks.length > 1 || (sl.branch_ids?.length ?? 0) > 0) && (
+                <div style={{ marginTop: 6, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 11, color: 'var(--text-2)', flexShrink: 0 }}>Студии:</span>
+                  {branchEditSlide === sl.id ? (
+                    <>
+                      {tvLinks.map(b => (
+                        <label key={b.id} style={{ display: 'flex', gap: 4, alignItems: 'center', fontSize: 12, cursor: 'pointer' }}>
+                          <input type="checkbox"
+                            checked={(sl.branch_ids ?? []).includes(b.id)}
+                            onChange={e => {
+                              const newIds = e.target.checked
+                                ? [...(sl.branch_ids ?? []), b.id]
+                                : (sl.branch_ids ?? []).filter(x => x !== b.id);
+                              setSlides(prev => prev.map(s => s.id === sl.id ? { ...s, branch_ids: newIds } : s));
+                              patchSlide(sl.id, { branch_ids: newIds });
+                            }}
+                          />
+                          {String(b.name)}
+                        </label>
+                      ))}
+                      <button style={{ ...S.iconBtn, fontSize: 11, padding: '2px 8px' }} onClick={() => setBranchEditSlide(null)}>✓</button>
+                    </>
+                  ) : (
+                    <>
+                      <span style={{ fontSize: 11, background: 'var(--surface-3)', color: 'var(--text-2)', padding: '1px 7px', borderRadius: 4, whiteSpace: 'nowrap' }}>
+                        {!sl.branch_ids?.length ? 'Все студии' : sl.branch_ids.map(id => tvLinks.find(b => b.id === id)?.name ?? '?').join(', ')}
+                      </span>
+                      <button style={{ ...S.iconBtn, fontSize: 11, padding: '2px 6px' }} onClick={() => setBranchEditSlide(sl.id)}>✏</button>
+                    </>
+                  )}
                 </div>
               )}
               {slideErr[sl.id] && <div style={{ color: 'var(--danger)', fontSize: 12, marginTop: 6 }}>{slideErr[sl.id]}</div>}
@@ -5702,7 +5769,7 @@ function TvSection() {
         <BulkResultsSection />
       </div>
 
-      {addSlideOpen && <AddSlideModal results={results} onAdd={addSlide} onClose={() => setAddSlideOpen(false)} />}
+      {addSlideOpen && <AddSlideModal results={results} branches={tvLinks} onAdd={addSlide} onClose={() => setAddSlideOpen(false)} />}
       {confirmDelSlide && <ConfirmModal message="Удалить слайд?" onConfirm={() => deleteSlide(confirmDelSlide)} onClose={() => setConfirmDelSlide(null)} />}
       {confirmDelResult && <ConfirmModal message="Удалить карточку? Убедитесь, что она не используется в слайдах." onConfirm={() => deleteResult(confirmDelResult)} onClose={() => setConfirmDelResult(null)} />}
       {slideEditorState && (

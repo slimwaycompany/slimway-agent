@@ -157,10 +157,6 @@ export default function ResultsPage() {
   // Rotation timer — independent of SSE, restarts only when rotate_sec changes
   useEffect(() => {
     if (!data) return;
-    const branch = data.counters_branch ?? data.counters;
-    const network = data.counters_network ?? data.counters;
-    const same = branch.cm_lost === network.cm_lost && branch.kg_lost === network.kg_lost && branch.fat_kg_lost === network.fat_kg_lost;
-    if (same) { setShowBranch(true); return; }
     const sec = Math.max(5, Math.min(60, data.rotate_sec ?? 10));
     const id = setInterval(() => setShowBranch(prev => !prev), sec * 1000);
     return () => clearInterval(id);
