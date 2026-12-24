@@ -2,6 +2,28 @@ import { supabase } from '../db/supabase';
 import { notify } from '../lib/notify';
 import { FIRST_BRANCH_ID } from './branch';
 
+type SessionLike = { id: string; role: string; perms?: Record<string, { level?: string; see_all?: boolean }> };
+
+/** True if the user can see the card (is participant, board member, or has see_all perm). */
+export function canSeeCard(session: SessionLike, card: { created_by?: string | null; assignee_ids?: string[]; watcher_ids?: string[] }, boardMemberIds?: string[]): boolean {
+  if (session.role === 'admin') return true;
+  if (session.perms?.['tasks.cards']?.see_all) return true;
+  if (card.created_by === session.id) return true;
+  if ((card.assignee_ids ?? []).includes(session.id)) return true;
+  if ((card.watcher_ids ?? []).includes(session.id)) return true;
+  if (boardMemberIds?.includes(session.id)) return true;
+  return false;
+}
+
+/** True if the user can edit the card (is creator or assignee). */
+export function canEditCard(session: SessionLike, card: { created_by?: string | null; assignee_ids?: string[] }): boolean {
+  if (session.role === 'admin') return true;
+  if (session.perms?.['tasks.cards']?.level === 'edit') return true;
+  if (card.created_by === session.id) return true;
+  if ((card.assignee_ids ?? []).includes(session.id)) return true;
+  return false;
+}
+
 export interface CreateCardOpts {
   title: string;
   board_id?: string;
