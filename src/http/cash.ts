@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { supabase } from '../db/supabase';
 import { getSession, requireAdmin, getSessionWithPerms, canDo, can } from './auth';
 import { getActiveBranchId as _getActiveBranchId } from '../core/branch';
+import { resolveBranches, parseReportSettings } from '../core/reportFilter';
 import { runFitbaseOps } from '../jobs/fitbaseOps';
 import { getStaffMap } from './fin';
 import { acquireLock, releaseLock } from '../core/lock';
@@ -171,8 +172,13 @@ export function buildCashRouter(): Router {
     const to   = String(req.query.to   || yekToday());
     const fromUtc = `${from}T00:00:00+05:00`;
     const toUtc   = `${to}T23:59:59+05:00`;
-    // Branch filter: admin sees all; others see their active branch
-    const branchId = session.role !== 'admin' ? _getActiveBranchId(session) : null;
+    const settings = parseReportSettings(req.query.s as string | undefined, 'sales');
+    if ('error' in settings) { res.status(settings.status).json({ error: settings.error }); return; }
+    const resolved = await resolveBranches(session, 'sales', settings);
+    if (resolved.branches === null) { res.status(resolved.status).json({ error: resolved.error }); return; }
+    if (Array.isArray(resolved.branches) && resolved.branches.length === 0) {
+      res.json({ from, to, ops: [], totals: { cash_sale: 0, card_sale: 0, cash_refund: 0, card_refund: 0 }, by_manager: [], by_cashier: [], truncated: false }); return;
+    }
     try {
       // Load payment methods for kind lookup (cash/cashless)
       const { data: pmRows } = await supabase.from('crm_payment_methods').select('id, name, kind');
@@ -189,7 +195,7 @@ export function buildCashRouter(): Router {
         .gte('paid_at', fromUtc).lte('paid_at', toUtc)
         .in('status', ['completed', 'refunded', 'partially_refunded'])
         .order('paid_at', { ascending: true });
-      if (branchId) salesQ = salesQ.eq('branch_id', branchId);
+      if (Array.isArray(resolved.branches)) salesQ = salesQ.in('branch_id', resolved.branches);
 
       let salesData: unknown[] = [];
       let truncated = false;
@@ -208,7 +214,7 @@ export function buildCashRouter(): Router {
       let refundsQ = supabase.from('crm_refunds')
         .select('id, sale_id, amount, branch_id, created_at, crm_sales!inner(cashier, manager), crm_refund_payments(payment_method_id, amount)')
         .gte('created_at', fromUtc).lte('created_at', toUtc);
-      if (branchId) refundsQ = refundsQ.eq('branch_id', branchId);
+      if (Array.isArray(resolved.branches)) refundsQ = refundsQ.in('branch_id', resolved.branches);
       const { data: refundsData, error: refErr } = await refundsQ;
       if (refErr) throw new Error(refErr.message);
 

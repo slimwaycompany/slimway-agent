@@ -228,3 +228,210 @@ export async function fetchStock(settings: ReportSettingsValue): Promise<ReportD
   // Store raw response for custom renderData; rows array is unused by ReportTable
   return { rows: [], raw: resp };
 }
+
+// ── Sales ──────────────────────────────────────────────────────────────────────
+
+interface SalesResp {
+  ops: Array<{ id: string; pay_ts: string; amount: number; is_refund: boolean; cashier: string; manager: string; client: string; sale_id?: string | null; pay_mode?: string | null }>;
+  truncated?: boolean;
+}
+
+export async function fetchSales(settings: ReportSettingsValue): Promise<ReportData> {
+  const p = periodFrom(settings);
+  if (!p) throw new Error('Укажите период');
+  const qs = new URLSearchParams({ from: p.from, to: p.to, s: settingsToParam(settings) });
+  const data = await getJson(`/kviz/api/reports/sales?${qs}`) as SalesResp;
+  const rows: ReportRow[] = (data.ops ?? []).map((op, i) => ({
+    _key: `op:${i}`, _kind: 'data', _level: 0, _parents: [],
+    _entityId: op.sale_id ?? op.id,
+    _entityKind: op.is_refund ? 'refund' : 'sale',
+    cells: {
+      number: '',
+      ts: op.pay_ts,
+      client: op.client ?? '',
+      cashier: op.cashier ?? '',
+      total: op.is_refund ? -op.amount : op.amount,
+      paid: op.is_refund ? -op.amount : op.amount,
+      debt: 0,
+      status: op.is_refund ? 'Возврат' : 'Продажа',
+    },
+  }));
+  const gt = rows.reduce((s, r) => s + Number(r.cells.total), 0);
+  rows.push({ _key: '_gt', _kind: 'grand-total', _level: 0, _parents: [], cells: { number: '', ts: '', client: '', cashier: '', total: gt, paid: gt, debt: 0, status: '' } });
+  return { rows, truncated: data.truncated };
+}
+
+// ── Refunds ────────────────────────────────────────────────────────────────────
+
+interface RefundReq {
+  id: string; created_at: string; calc_amount: number; proposed_amount?: number;
+  status: string; reason: string; pay_kind: string; created_by_name: string;
+  crm_clients?: { full_name: string } | null;
+  crm_sales?: { number: string; created_at: string } | null;
+}
+
+export async function fetchRefunds(settings: ReportSettingsValue): Promise<ReportData> {
+  const p = periodFrom(settings);
+  if (!p) throw new Error('Укажите період');
+  const qs = new URLSearchParams({ s: settingsToParam(settings) });
+  const data = await getJson(`/kviz/api/crm/refund-requests?${qs}`) as RefundReq[];
+  if (!Array.isArray(data)) throw new Error('Неверный формат ответа');
+  const PAY_KIND: Record<string, string> = { cash: 'Наличные', cashless: 'Безнал', accountant: 'Бухгалтер' };
+  const STATUS: Record<string, string> = { new: 'Новая', approved: 'Одобрено', done: 'Выдано', rejected: 'Отказ', cancelled: 'Отменена' };
+  const rows: ReportRow[] = data.map((r, i) => ({
+    _key: `r:${i}`, _kind: 'data', _level: 0, _parents: [],
+    _entityId: r.id, _entityKind: 'bp_card',
+    cells: {
+      ts: r.created_at,
+      client: r.crm_clients?.full_name ?? '',
+      sale_no: r.crm_sales?.number ?? '',
+      paid: r.crm_sales ? 0 : 0,
+      proposed: r.proposed_amount ?? 0,
+      returned: r.calc_amount ?? 0,
+      payment: PAY_KIND[r.pay_kind] ?? r.pay_kind,
+      reason: r.reason ?? '',
+      author: r.created_by_name ?? '',
+      status: STATUS[r.status] ?? r.status,
+    },
+  }));
+  rows.push({ _key: '_gt', _kind: 'grand-total', _level: 0, _parents: [], cells: { ts: '', client: '', sale_no: '', paid: 0, proposed: rows.reduce((s, r) => s + Number(r.cells.proposed), 0), returned: rows.filter(r => r._kind === 'data').reduce((s, r) => s + Number(r.cells.returned), 0), payment: '', reason: '', author: '', status: '' } });
+  return { rows };
+}
+
+// ── Prepayments ────────────────────────────────────────────────────────────────
+
+interface SaleDebt {
+  id: string; created_at: string; total: number; paid_amount: number; debt_amount: number;
+  cashier: string; pay_mode: string | null;
+  crm_clients?: { full_name: string } | null;
+  crm_sale_payments?: Array<{ payment_method_id: number; amount: number; kind: string }>;
+}
+
+export async function fetchPrepayments(settings: ReportSettingsValue): Promise<ReportData> {
+  const p = periodFrom(settings);
+  if (!p) throw new Error('Укажите период');
+  const qs = new URLSearchParams({ from: p.from, to: p.to, s: settingsToParam(settings) });
+  const data = await getJson(`/kviz/api/crm/sales/with-debt?${qs}`) as SaleDebt[];
+  if (!Array.isArray(data)) throw new Error('Неверный формат ответа');
+  const rows: ReportRow[] = data.map((s, i) => ({
+    _key: `s:${i}`, _kind: 'data', _level: 0, _parents: [],
+    _entityId: s.id, _entityKind: 'sale',
+    cells: {
+      ts: s.created_at,
+      client: s.crm_clients?.full_name ?? '',
+      product: '',
+      total: s.total,
+      paid: s.paid_amount,
+      debt: s.debt_amount,
+      blocked: s.pay_mode === 'blocked' ? 'Да' : '',
+    },
+  }));
+  const gt = rows.reduce((a, r) => ({ total: a.total + Number(r.cells.total), paid: a.paid + Number(r.cells.paid), debt: a.debt + Number(r.cells.debt) }), { total: 0, paid: 0, debt: 0 });
+  rows.push({ _key: '_gt', _kind: 'grand-total', _level: 0, _parents: [], cells: { ts: '', client: '', product: '', ...gt, blocked: '' } });
+  return { rows };
+}
+
+// ── Installments ───────────────────────────────────────────────────────────────
+
+interface Installment {
+  id: string; due_date: string; total_amount: number; paid_amount: number; left_amount: number;
+  status: string; next_payment_at?: string | null; overdue_days?: number | null;
+  crm_sales?: { number: string; cashier: string; crm_clients?: { full_name: string } | null } | null;
+}
+
+export async function fetchInstallments(settings: ReportSettingsValue): Promise<ReportData> {
+  const p = periodFrom(settings);
+  if (!p) throw new Error('Укажите период');
+  const qs = new URLSearchParams({ from: p.from, to: p.to, s: settingsToParam(settings) });
+  const data = await getJson(`/kviz/api/crm/installments?${qs}`) as Installment[];
+  if (!Array.isArray(data)) throw new Error('Неверный формат ответа');
+  const rows: ReportRow[] = data.map((r, i) => ({
+    _key: `r:${i}`, _kind: 'data', _level: 0, _parents: [],
+    _entityId: r.id, _entityKind: 'sale',
+    cells: {
+      ts: r.due_date,
+      client: r.crm_sales?.crm_clients?.full_name ?? '',
+      product: '',
+      total: r.total_amount,
+      paid: r.paid_amount,
+      left: r.left_amount,
+      next_at: r.next_payment_at ?? null,
+      overdue: r.overdue_days ?? 0,
+      blocked: r.status === 'blocked' ? 'Да' : '',
+    },
+  }));
+  const gt = rows.reduce((a, r) => ({ total: a.total + Number(r.cells.total), paid: a.paid + Number(r.cells.paid), left: a.left + Number(r.cells.left) }), { total: 0, paid: 0, left: 0 });
+  rows.push({ _key: '_gt', _kind: 'grand-total', _level: 0, _parents: [], cells: { ts: '', client: '', product: '', ...gt, next_at: null, overdue: 0, blocked: '' } });
+  return { rows };
+}
+
+// ── RKO / PKO ──────────────────────────────────────────────────────────────────
+
+interface CashDoc { id: string; kind: string; number: string; created_at: string; amount: number; person_name: string; basis: string; status: string; posted_by: string | null; created_by: string | null }
+interface CashDocsResp { docs: CashDoc[]; total_posted: number }
+
+async function fetchCashDocs(kind: 'rko' | 'pko', settings: ReportSettingsValue): Promise<ReportData> {
+  const p = periodFrom(settings);
+  if (!p) throw new Error('Укажите период');
+  const qs = new URLSearchParams({ kind, from: p.from, to: p.to, s: settingsToParam(settings) });
+  const data = await getJson(`/kviz/api/finance/cash-docs?${qs}`) as CashDocsResp;
+  const docs = data.docs ?? [];
+  const STATUS: Record<string, string> = { draft: 'Черновик', posted: 'Проведён', deleted: 'Удалён' };
+  const rows: ReportRow[] = docs.map((d, i) => ({
+    _key: `d:${i}`, _kind: 'data', _level: 0, _parents: [],
+    _entityId: d.id, _entityKind: kind,
+    cells: {
+      ts: d.created_at,
+      number: d.number,
+      basis: d.basis ?? '',
+      amount: d.amount,
+      status: STATUS[d.status] ?? d.status,
+      author: d.created_by ?? d.posted_by ?? '',
+    },
+  }));
+  const gt = docs.reduce((s, d) => s + Number(d.amount), 0);
+  rows.push({ _key: '_gt', _kind: 'grand-total', _level: 0, _parents: [], cells: { ts: '', number: '', basis: '', amount: gt, status: '', author: '' } });
+  return { rows };
+}
+
+export function fetchRko(settings: ReportSettingsValue) { return fetchCashDocs('rko', settings); }
+export function fetchPko(settings: ReportSettingsValue) { return fetchCashDocs('pko', settings); }
+
+// ── BP reports (Z-report, Shift Accept, ЗРС) ──────────────────────────────────
+
+interface BpCard {
+  id: string; no: number | null; card_date: string; subject_name: string | null; author_name: string | null;
+  stage: string; amount: number | null; has_discrepancy: boolean | null;
+  data?: Record<string, unknown> | null;
+}
+interface BpResp { rows: BpCard[]; truncated: boolean }
+
+export function fetchBpReport(proc: 'z_report' | 'shift_accept' | 'expense') {
+  return async (settings: ReportSettingsValue): Promise<ReportData> => {
+    const p = periodFrom(settings);
+    if (!p) throw new Error('Укажите период');
+    const qs = new URLSearchParams({ s: settingsToParam(settings) });
+    const resp = await getJson(`/kviz/api/bp/reports/${proc}?${qs}`) as BpResp | BpCard[];
+    const cards: BpCard[] = Array.isArray(resp) ? resp : (resp.rows ?? []);
+    const truncated = Array.isArray(resp) ? false : resp.truncated;
+    const BP_STAGE: Record<string, string> = { new: 'Новая', review: 'На рассмотрении', approved: 'Одобрено', done: 'Выдано', success: 'Выполнено', rejected: 'Отказ', cancelled: 'Отменена' };
+    const PAY_KIND: Record<string, string> = { cash: 'Наличные', cashless: 'Безнал', accountant: 'Бухгалтер' };
+    const rows: ReportRow[] = cards.map((c, i) => ({
+      _key: `c:${i}`, _kind: 'data', _level: 0, _parents: [],
+      _entityId: c.id, _entityKind: 'bp_card',
+      cells: {
+        ts: c.card_date,
+        no: c.no != null ? String(c.no) : '',
+        subject: c.subject_name ?? '',
+        stage: BP_STAGE[c.stage] ?? c.stage,
+        amount: c.amount ?? 0,
+        discrepancy: c.has_discrepancy ? 'Да' : '',
+        expense_item: String(c.data?.expense_item_name ?? ''),
+        pay_kind: PAY_KIND[String(c.data?.pay_kind ?? '')] ?? '',
+      },
+    }));
+    const gt = rows.reduce((s, r) => s + Number(r.cells.amount), 0);
+    rows.push({ _key: '_gt', _kind: 'grand-total', _level: 0, _parents: [], cells: { ts: '', no: '', subject: '', stage: '', amount: gt, discrepancy: '', expense_item: '', pay_kind: '' } });
+    return { rows, truncated };
+  };
+}

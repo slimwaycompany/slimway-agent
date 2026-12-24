@@ -22,6 +22,7 @@ import { invalidateReportSourceCache } from '../lib/reportData';
 import { amountInWords } from '../lib/xlsxTemplate';
 import { renderDoc } from './docs';
 import { getActiveBranchId, FIRST_BRANCH_ID, checkSql176 } from '../core/branch';
+import { resolveBranches, parseReportSettings } from '../core/reportFilter';
 import { checkSql188, triggerEvaluate, evaluateDevices } from '../core/deviceService';
 import { idempotent } from '../core/idempotency';
 import { setMainPlan, refreshMainPlan, refreshAllMainPlans } from '../core/mainPlan';
@@ -3001,21 +3002,29 @@ export function buildCrmRouter(): Router {
   r.get('/kviz/api/crm/installments', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!requirePerm(req, res, 'reports.installments', 'view', session)) return;
-    const branchId = getActiveBranchId(session);
     try {
-      const { from, to, status, client_id, limit = '500', offset: off = '0' } = req.query as Record<string, string>;
-      let q = supabase.from('crm_installments')
-        .select('*,crm_sales!inner(branch_id,number,cashier,client_id,crm_clients(full_name,phone))')
-        .eq('crm_sales.branch_id', branchId)
-        .order('due_date', { ascending: true })
-        .range(Number(off), Number(off) + Number(limit) - 1);
-      if (from)      q = q.gte('due_date', from) as typeof q;
-      if (to)        q = q.lte('due_date', to) as typeof q;
-      if (status)    q = q.eq('status', status) as typeof q;
-      if (client_id) q = (q as any).eq('crm_sales.client_id', client_id);
-      const { data, error } = await q;
-      if (error) { res.status(500).json({ error: 'Ошибка загрузки' }); return; }
-      res.json(data ?? []);
+      const settings = parseReportSettings(req.query.s as string | undefined, 'installments');
+      if ('error' in settings) { res.status(settings.status).json({ error: settings.error }); return; }
+      const resolved = await resolveBranches(session, 'installments', settings);
+      if (resolved.branches === null) { res.status(resolved.status).json({ error: resolved.error }); return; }
+      if (Array.isArray(resolved.branches) && resolved.branches.length === 0) { res.json([]); return; }
+      const { from, to, status, client_id } = req.query as Record<string, string>;
+      const p = settings.period ?? {};
+      const dateFrom = from || p.from;
+      const dateTo   = to   || p.to;
+      const data = await fetchAll((off, lim) => {
+        let q = supabase.from('crm_installments')
+          .select('*,crm_sales!inner(branch_id,number,cashier,client_id,crm_clients(full_name,phone))')
+          .order('due_date', { ascending: true })
+          .range(off, off + lim - 1);
+        if (resolved.branches !== 'all') q = (q as any).in('crm_sales.branch_id', resolved.branches);
+        if (dateFrom) q = q.gte('due_date', dateFrom) as typeof q;
+        if (dateTo)   q = q.lte('due_date', dateTo) as typeof q;
+        if (status)   q = q.eq('status', status) as typeof q;
+        if (client_id) q = (q as any).eq('crm_sales.client_id', client_id);
+        return q;
+      });
+      res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -3024,21 +3033,29 @@ export function buildCrmRouter(): Router {
   r.get('/kviz/api/crm/sales/with-debt', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!requirePerm(req, res, 'reports.prepayments', 'view', session)) return;
-    const branchId = getActiveBranchId(session);
     try {
-      const { from, to, client_id, limit = '500', offset: off = '0' } = req.query as Record<string, string>;
-      let q = supabase.from('crm_sales')
-        .select('id,number,total,paid_amount,debt_amount,pay_mode,cashier,manager,created_at,client_id,crm_clients(full_name,phone),crm_sale_payments(payment_method_id,amount,kind,paid_at)')
-        .eq('branch_id', branchId)
-        .gt('debt_amount', 0)
-        .order('created_at', { ascending: false })
-        .range(Number(off), Number(off) + Number(limit) - 1);
-      if (from)      q = q.gte('created_at', from) as typeof q;
-      if (to)        q = q.lte('created_at', to + 'T23:59:59') as typeof q;
-      if (client_id) q = q.eq('client_id', client_id) as typeof q;
-      const { data, error } = await q;
-      if (error) { res.status(500).json({ error: 'Ошибка загрузки' }); return; }
-      res.json(data ?? []);
+      const settings = parseReportSettings(req.query.s as string | undefined, 'prepayments');
+      if ('error' in settings) { res.status(settings.status).json({ error: settings.error }); return; }
+      const resolved = await resolveBranches(session, 'prepayments', settings);
+      if (resolved.branches === null) { res.status(resolved.status).json({ error: resolved.error }); return; }
+      if (Array.isArray(resolved.branches) && resolved.branches.length === 0) { res.json([]); return; }
+      const { from, to, client_id } = req.query as Record<string, string>;
+      const p = settings.period ?? {};
+      const dateFrom = from || p.from;
+      const dateTo   = to   || p.to;
+      const data = await fetchAll((off, lim) => {
+        let q = supabase.from('crm_sales')
+          .select('id,branch_id,number,total,paid_amount,debt_amount,pay_mode,cashier,manager,created_at,client_id,crm_clients(full_name,phone),crm_sale_payments(payment_method_id,amount,kind,paid_at)')
+          .gt('debt_amount', 0)
+          .order('created_at', { ascending: false })
+          .range(off, off + lim - 1);
+        if (resolved.branches !== 'all') q = q.in('branch_id', resolved.branches as string[]) as typeof q;
+        if (dateFrom) q = q.gte('created_at', dateFrom) as typeof q;
+        if (dateTo)   q = q.lte('created_at', dateTo + 'T23:59:59') as typeof q;
+        if (client_id) q = q.eq('client_id', client_id) as typeof q;
+        return q;
+      });
+      res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -6844,50 +6861,66 @@ export function buildCrmRouter(): Router {
   // GET /kviz/api/crm/refund-requests — list
   r.get('/kviz/api/crm/refund-requests', async (req, res) => {
     const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Не авторизован' }); return; }
     const hasBp     = can(session, 'bp.refunds', 'view');
     const hasReport = can(session, 'reports.refunds', 'view');
-    if (!hasBp && !hasReport) {
-      if (!session) { res.status(401).json({ error: 'Не авторизован' }); return; }
-      res.status(403).json({ error: 'Нет доступа' }); return;
-    }
-    const branchId = getActiveBranchId(session);
+    if (!hasBp && !hasReport) { res.status(403).json({ error: 'Нет доступа' }); return; }
     try {
       const { status, limit = '50', offset: off = '0', from, to,
               client_id, created_by, decided_by, pay_kind, q: textQ, staff,
               amount_min, amount_max, fee, stale_days } = req.query as Record<string, string>;
-      let q = supabase.from('crm_refund_requests')
-        .select('*,crm_clients(full_name,phone),crm_sales(number,created_at),crm_sale_items(name)')
-        .eq('branch_id', branchId).order('created_at', { ascending: false })
-        .range(Number(off), Number(off) + Number(limit) - 1);
-      if (status) {
-        const statuses = status.split(',').map(s => s.trim()).filter(Boolean);
-        if (statuses.length === 1) q = q.eq('status', statuses[0]) as typeof q;
-        else if (statuses.length > 1) q = (q as any).in('status', statuses);
+
+      function applyFilters(q: any) {
+        if (status) {
+          const statuses = status.split(',').map((s: string) => s.trim()).filter(Boolean);
+          if (statuses.length === 1) q = q.eq('status', statuses[0]);
+          else if (statuses.length > 1) q = q.in('status', statuses);
+        }
+        if (from)        q = q.gte('created_at', from);
+        if (to)          q = q.lte('created_at', to + 'T23:59:59');
+        if (client_id)   q = q.eq('client_id', client_id);
+        if (created_by)  q = q.eq('created_by', created_by);
+        if (decided_by)  q = q.eq('decided_by', decided_by);
+        if (pay_kind)    q = q.eq('pay_kind', pay_kind);
+        if (staff)       q = q.or(`created_by_name.ilike.%${staff}%,decided_by_name.ilike.%${staff}%,done_by_name.ilike.%${staff}%`);
+        if (textQ)       q = q.or(`reason.ilike.%${textQ}%,crm_clients.full_name.ilike.%${textQ}%`);
+        if (amount_min)  q = q.gte('calc_amount', Number(amount_min));
+        if (amount_max)  q = q.lte('calc_amount', Number(amount_max));
+        if (fee === 'true') q = q.eq('fee_on', true);
+        if (stale_days)  q = q.eq('status', 'new').lte('created_at', new Date(Date.now() - Number(stale_days) * 86400_000).toISOString());
+        return q;
       }
-      if (from)        q = q.gte('created_at', from) as typeof q;
-      if (to)          q = q.lte('created_at', to + 'T23:59:59') as typeof q;
-      if (client_id)   q = q.eq('client_id', client_id) as typeof q;
-      if (created_by)  q = q.eq('created_by', created_by) as typeof q;
-      if (decided_by)  q = q.eq('decided_by', decided_by) as typeof q;
-      if (pay_kind)    q = q.eq('pay_kind', pay_kind) as typeof q;
-      if (staff) {
-        // filter by any staff name (created_by_name, decided_by_name, done_by_name)
-        q = (q as any).or(`created_by_name.ilike.%${staff}%,decided_by_name.ilike.%${staff}%,done_by_name.ilike.%${staff}%`);
+
+      if (req.query.s) {
+        // Report mode: use resolveBranches, return all rows
+        const settings = parseReportSettings(req.query.s as string, 'refunds');
+        if ('error' in settings) { res.status(settings.status).json({ error: settings.error }); return; }
+        const resolved = await resolveBranches(session, 'refunds', settings);
+        if (resolved.branches === null) { res.status(resolved.status).json({ error: resolved.error }); return; }
+        if (Array.isArray(resolved.branches) && resolved.branches.length === 0) { res.json([]); return; }
+        const p = settings.period ?? {};
+        const data = await fetchAll((off2, lim) => {
+          let q = supabase.from('crm_refund_requests')
+            .select('*,crm_clients(full_name,phone),crm_sales(number,created_at),crm_sale_items(name)')
+            .order('created_at', { ascending: false }).range(off2, off2 + lim - 1);
+          if (resolved.branches !== 'all') q = q.in('branch_id', resolved.branches as string[]) as typeof q;
+          if (p.from) q = q.gte('created_at', p.from) as typeof q;
+          if (p.to)   q = q.lte('created_at', p.to + 'T23:59:59') as typeof q;
+          return applyFilters(q);
+        });
+        res.json(data);
+      } else {
+        // BP section mode: single branch, limit/offset
+        const branchId = getActiveBranchId(session);
+        let q = supabase.from('crm_refund_requests')
+          .select('*,crm_clients(full_name,phone),crm_sales(number,created_at),crm_sale_items(name)')
+          .eq('branch_id', branchId).order('created_at', { ascending: false })
+          .range(Number(off), Number(off) + Number(limit) - 1);
+        q = applyFilters(q);
+        const { data, error } = await q;
+        if (error) { res.status(500).json({ error: 'Ошибка загрузки заявок' }); return; }
+        res.json(data ?? []);
       }
-      if (textQ) {
-        // search in reason or client name
-        q = (q as any).or(`reason.ilike.%${textQ}%,crm_clients.full_name.ilike.%${textQ}%`);
-      }
-      if (amount_min)  q = q.gte('calc_amount', Number(amount_min)) as typeof q;
-      if (amount_max)  q = q.lte('calc_amount', Number(amount_max)) as typeof q;
-      if (fee === 'true') q = q.eq('fee_on', true) as typeof q;
-      if (stale_days) {
-        const cutoff = new Date(Date.now() - Number(stale_days) * 86400_000).toISOString();
-        q = q.eq('status', 'new').lte('created_at', cutoff) as typeof q;
-      }
-      const { data, error } = await q;
-      if (error) { res.status(500).json({ error: 'Ошибка загрузки заявок' }); return; }
-      res.json(data ?? []);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

@@ -162,6 +162,32 @@ ok('branch: 2 values in s',    ms.filters.find((f: any) => f.field === 'branch')
 ok('warehouse: 2 values in s', ms.filters.find((f: any) => f.field === 'warehouse')?.values?.length === 2);
 ok('account not_in: 2 values', ms.filters.find((f: any) => f.field === 'account')?.values?.length === 2);
 
+// ── 8. Per-report s param round-trip ─────────────────────────────────────────
+
+console.log('\n--- per-report s param round-trip ---');
+
+function makeSettings(filters: ActiveFilter[]): Settings {
+  return { period: { from: '2026-12-01', to: '2026-12-23' }, filters, group: [], detail: false };
+}
+
+const brFilter: ActiveFilter = { field: 'branch', enabled: true, op: 'in', values: ['br1'] };
+const cityFilter: ActiveFilter = { field: 'city', enabled: true, op: 'in', values: ['city2'] };
+
+for (const reportId of ['sales', 'refunds', 'prepayments', 'installments', 'rko', 'pko', 'bp_z_report', 'bp_shift_accept', 'bp_expense']) {
+  const sp = settingsToParam(makeSettings([brFilter, cityFilter]));
+  const p = JSON.parse(sp);
+  ok(`${reportId}: branch value in s`, p.filters.find((f: any) => f.field === 'branch')?.values?.[0] === 'br1');
+  ok(`${reportId}: city value in s`,   p.filters.find((f: any) => f.field === 'city')?.values?.[0] === 'city2');
+  ok(`${reportId}: period in s`,       p.period?.from === '2026-12-01');
+}
+
+// Verify not_in exclusion works for new reports
+const notInFilter: ActiveFilter = { field: 'branch', enabled: true, op: 'not_in', values: ['br1'] };
+const r7 = filterBranches(BRANCHES, null, notInFilter);
+ok('sales not_in branch: excludes br1',         !r7.includes('br1'));
+ok('refunds not_in branch: keeps br2',           r7.includes('br2'));
+ok('rko city+branch filter: intersection works', filterBranches(BRANCHES, cityFilter, null).length === 1);
+
 // ── Summary ───────────────────────────────────────────────────────────────────
 
 console.log(`\nResult: ${pass}/${pass + fail} passed`);

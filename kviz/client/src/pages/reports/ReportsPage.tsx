@@ -16,7 +16,7 @@ import { CONFIG_BY_ID } from './shell/reportConfigs';
 import { ReportSettingsValue, defaultSettings } from './shell/ReportSettings';
 import { ReportData } from './shell/ReportTable';
 import { VariantsPanel } from './shell/VariantsPanel';
-import { fetchBranchCompare, fetchCashStatement, fetchCashFlow, fetchSkladMoves, fetchStock, settingsToParam, StockRaw, StockRawRow, StockRawWh } from './shell/reportFetchers';
+import { fetchBranchCompare, fetchCashStatement, fetchCashFlow, fetchSkladMoves, fetchStock, fetchSales, fetchRefunds, fetchPrepayments, fetchInstallments, fetchRko, fetchPko, fetchBpReport, settingsToParam, StockRaw, StockRawRow, StockRawWh } from './shell/reportFetchers';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -338,7 +338,7 @@ export default function ReportsPage() {
       {section === 'inbody'         && <InBodySection />}
       {section === 'fact-day'       && isAdmin && <FactDaySection onOpenDailyMetrics={month => { try { sessionStorage.setItem('daily-metrics-month', month); } catch {} openSection('daily-metrics'); }} />}
       {section === 'day-rhythm'     && isAdmin && <DayRhythmSection />}
-      {section === 'sales'          && <SalesSection />}
+      {section === 'sales'          && <SalesShellSection />}
       {section === 'renewals'       && isAdmin && <RenewalsSection />}
       {section === 'occupancy'      && isAdmin && <OccupancySection />}
       {section === 'studio'         && <StudioSection isAdmin={isAdmin} />}
@@ -351,19 +351,19 @@ export default function ReportsPage() {
       {section === 'trial-peak'      && isAdmin && <TrialPeakSection />}
       {section === 'dietitian'       && <DietitianSection />}
       {section === 'dietitian_work'  && <DietitianWorkSection />}
-      {section === 'refunds'         && <RefundsSection />}
-      {section === 'prepayments'     && <PrepaymentsSection />}
-      {section === 'installments'    && <InstallmentsSection />}
+      {section === 'refunds'         && <RefundsShellSection />}
+      {section === 'prepayments'     && <PrepaymentsShellSection />}
+      {section === 'installments'    && <InstallmentsShellSection />}
       {section === 'bp-checkin'          && <BpReportSection process="checkin" />}
-      {section === 'bp-z-report'         && <BpReportSection process="z_report" />}
-      {section === 'bp-shift-accept'     && <BpReportSection process="shift_accept" />}
-      {section === 'bp-expense'          && <BpReportSection process="expense" />}
+      {section === 'bp-z-report'         && <BpZReportShellSection />}
+      {section === 'bp-shift-accept'     && <BpShiftAcceptShellSection />}
+      {section === 'bp-expense'          && <BpExpenseShellSection />}
       {section === 'bp-client-statement' && <BpReportSection process="client_statement" />}
       {section === 'stock'               && <StockShellSection />}
       {section === 'sklad_moves'         && <SkladMovesShellSection />}
       {section === 'shift-plan-fact'     && <ShiftPlanFactSection />}
-      {section === 'rko'                 && <div style={{ ...s.section, padding: 0, overflow: 'hidden' }}><CashDocsJournal kind="rko" /></div>}
-      {section === 'pko'                 && <div style={{ ...s.section, padding: 0, overflow: 'hidden' }}><CashDocsJournal kind="pko" /></div>}
+      {section === 'rko'                 && <RkoShellSection />}
+      {section === 'pko'                 && <PkoShellSection />}
       {section === 'branch-compare'      && <BranchCompareShellSection />}
       {section === 'cash-statement'      && <CashStatementShellSection />}
       {section === 'cash-flow'           && <CashFlowShellSection />}
@@ -6578,4 +6578,40 @@ function CashStatementShellSection() {
 
 function SkladMovesShellSection() {
   return <ReportShellSection configId="sklad_moves" fetcher={fetchSkladMoves} />;
+}
+
+function SalesShellSection() {
+  return <ReportShellSection configId="sales" fetcher={fetchSales} />;
+}
+
+function RefundsShellSection() {
+  return <ReportShellSection configId="refunds" fetcher={fetchRefunds} />;
+}
+
+function PrepaymentsShellSection() {
+  return <ReportShellSection configId="prepayments" fetcher={fetchPrepayments} />;
+}
+
+function InstallmentsShellSection() {
+  return <ReportShellSection configId="installments" fetcher={fetchInstallments} />;
+}
+
+function RkoShellSection() {
+  return <ReportShellSection configId="rko" fetcher={fetchRko} />;
+}
+
+function PkoShellSection() {
+  return <ReportShellSection configId="pko" fetcher={fetchPko} />;
+}
+
+function BpZReportShellSection() {
+  return <ReportShellSection configId="bp_z_report" fetcher={fetchBpReport('z_report')} />;
+}
+
+function BpShiftAcceptShellSection() {
+  return <ReportShellSection configId="bp_shift_accept" fetcher={fetchBpReport('shift_accept')} />;
+}
+
+function BpExpenseShellSection() {
+  return <ReportShellSection configId="bp_expense" fetcher={fetchBpReport('expense')} />;
 }

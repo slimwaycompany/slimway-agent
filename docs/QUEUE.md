@@ -34,7 +34,7 @@
 | 189 | service | Вкладка Сервис, паспорт аппарата, отчёты о работах с фото | `docs/tasks/189-service-tab-passport.md` | 🟡 частично — код готов; ждёт SQL-189 и bucket service-files (Сергей) |
 | 188.1 | service, crm-schedule, infra | Метки: 0 дней = сразу, evaluateAllBranches, верные колонки лога, аккордеон типов, sw.js clone fix | `docs/tasks/188-1-device-labels-fix.md` | ✅ готово (см. Журнал) |
 | 188 | service, crm-schedule, logins, vazhnoe | Метки обслуживания: ядро, API, блокировка, расписание, Важное, настройки | `docs/tasks/188-device-labels.md` | 🟡 частично — код готов; ждёт SQL-188 (Сергей) |
-| 187.1 | reports, sklad | Доделка 187: отбор доходит до сервера, Остатки на ReportShell | `docs/tasks/187-1-reports-filters-stock.md` | 🟡 частично — этап 1 (e72c976+) готов; этапы 2-3 ждут |
+| 187.1 | reports, sklad | Доделка 187: отбор доходит до сервера, Остатки на ReportShell | `docs/tasks/187-1-reports-filters-stock.md` | 🟡 частично — этапы 1-3 (e72c976+, bf19091+) готовы; ч.5 документация |
 | 187 | reports, crm-kassa, sklad, logins | Отчёты: окно настроек как в 1С, город/филиал/касса/склад/условия, варианты, печать, верные цифры ведомости и продаж | `docs/tasks/187-reports-settings-window.md` | 🟡 частично (commit 3 сделан — печать, Excel, мобиль, подсказки; части 1-2 вошли в 187.1) |
 | 186 | feed, infra, logins, vazhnoe, crm-schedule | Лента по макету: левая колонка, студия сегодня, фильтры, важное, фото авторов, открытие карточек; защита данных профиля | `docs/tasks/186-feed.md` | ✅ готово (4477a07) |
 | 178 | tv, zamery | ТВ: своя ссылка ТВ у каждого филиала, чередование студия/сеть каждые rotate_sec сек, branch_id в studio_results | `docs/tasks/178-tv-branch-network-rotation.md` | ✅ готово (см. Журнал) — ждёт SQL-178 |

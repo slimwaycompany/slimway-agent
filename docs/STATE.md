@@ -19,7 +19,7 @@
 | Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 24.12.2026 | task 196: вкладка «Менеджер» удалена; migrate-checklists; agent-events; права hidden |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 23.12.2026 | task 178: recalcStudioResultForClient пишет branch_id в studio_results (после SQL-178) |
-| Отчёты | `modules/reports.md` | Отчёты | 🟡 | 24.12.2026 | task 196: раздел «Автоматика» (лента agent_events, admin); этапы 2-3 ведомости ждут |
+| Отчёты | `modules/reports.md` | Отчёты | 🟡 | 24.12.2026 | ТЗ 187.1 этап 3: Продажи/Возвраты/Предоплаты/Рассрочки/РКО/ПКО/Z-отчёты/ПриёмСмены/ЗРС на ReportShell; ждёт документация 187.1 ч.5 |
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 23.12.2026 | task 190: убран inline display:none с tv-links-desktop, ошибка загрузки ссылок ТВ показывается текстом |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
 | CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 22.12.2026 | task 180: apply_to_sold — применить дни/часы абонемента к уже проданным |

@@ -8,6 +8,7 @@ import { notify } from '../lib/notify';
 import { BP_PROCESS_MAP, BP_STAGE_EDITABLE, DENOMINATIONS, type BpProcess, type BpStage, bpFileName } from '../core/bpProcesses';
 import { LEGACY_TO_V3 } from '../core/permissions';
 import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
+import { resolveBranches, parseReportSettings } from '../core/reportFilter';
 import { idempotent } from '../core/idempotency';
 import { renderDoc } from './docs';
 
@@ -1171,20 +1172,31 @@ export function buildBpRouter(): Router {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const proc = req.params.process as BpProcess;
-    const reportPerm = `reports.bp_${proc}`;
+    const reportKey = `bp_${proc}`;
+    const reportPerm = `reports.${reportKey}`;
     if (!can(session, reportPerm, 'view') && session.role !== 'admin') {
       res.status(403).json({ error: 'Нет прав' }); return;
     }
-    const branchId = getActiveBranchId(session);
     try {
+      const settings = parseReportSettings(req.query.s as string | undefined, reportKey);
+      if ('error' in settings) { res.status(settings.status).json({ error: settings.error }); return; }
+      const resolved = await resolveBranches(session, reportKey, settings);
+      if (resolved.branches === null) { res.status(resolved.status).json({ error: resolved.error }); return; }
+      if (Array.isArray(resolved.branches) && resolved.branches.length === 0) { res.json({ rows: [], truncated: false }); return; }
+
       const selectFields = proc === 'checkin'
         ? '*,bp_card_events(kind,from_stage,to_stage,text,user_name,created_at),staff_shifts(started_at,ended_at,status,sheet_synced_end,replacing,comment,role,position_id,late_minutes,left_early_minutes)'
         : '*,bp_card_events(kind,from_stage,to_stage,text,user_name,created_at)';
+      const p = settings.period ?? {};
       let q = supabase.from('bp_cards').select(selectFields)
-        .eq('process', proc).eq('branch_id', branchId)
+        .eq('process', proc)
         .order('card_date', { ascending: false }).order('created_at', { ascending: false });
-      if (req.query.from)         q = q.gte('card_date', String(req.query.from));
-      if (req.query.to)           q = q.lte('card_date', String(req.query.to));
+      if (resolved.branches !== 'all') q = q.in('branch_id', resolved.branches as string[]) as typeof q;
+      else { const branchId = getActiveBranchId(session); q = q.eq('branch_id', branchId); }
+      const dateFrom = String(req.query.from || p.from || '');
+      const dateTo   = String(req.query.to   || p.to   || '');
+      if (dateFrom) q = q.gte('card_date', dateFrom);
+      if (dateTo)   q = q.lte('card_date', dateTo);
       if (req.query.subject)      q = q.ilike('subject_name', `%${req.query.subject}%`);
       if (req.query.stage)        q = q.eq('stage', String(req.query.stage));
       if (req.query.discrepancy === 'true') q = q.eq('has_discrepancy', true);

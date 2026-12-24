@@ -6,6 +6,7 @@ import { cashInShift } from './crm';
 import { amountInWords } from '../lib/xlsxTemplate';
 import { renderDoc } from './docs';
 import { getActiveBranchId } from '../core/branch';
+import { resolveBranches, parseReportSettings } from '../core/reportFilter';
 import { idempotent } from '../core/idempotency';
 
 type Row = Record<string, unknown>;
@@ -144,36 +145,40 @@ export function buildFinanceRouter(): Router {
   r.get('/kviz/api/finance/cash-docs', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    const branchId = getActiveBranchId(session);
     const kind = String(req.query.kind ?? '');
     const permKey = kind === 'rko' ? 'finance.rko' : kind === 'pko' ? 'finance.pko' : 'finance.rko';
     if (!allow(session, permKey, 'view', permKey, 'view')) {
       res.status(403).json({ error: 'Нет прав' }); return;
     }
     try {
+      const reportKey = kind === 'pko' ? 'pko' : 'rko';
+      const settings = parseReportSettings(req.query.s as string | undefined, reportKey);
+      if ('error' in settings) { res.status(settings.status).json({ error: settings.error }); return; }
+      const resolved = await resolveBranches(session, reportKey, settings);
+      if (resolved.branches === null) { res.status(resolved.status).json({ error: resolved.error }); return; }
+      if (Array.isArray(resolved.branches) && resolved.branches.length === 0) { res.json({ docs: [], total_posted: 0 }); return; }
+
       const now = new Date(Date.now() + 5*3600_000);
       const monthStart = `${now.getUTCFullYear()}-${String(now.getUTCMonth()+1).padStart(2,'0')}-01`;
-      const today      = `${now.getUTCFullYear()}-${String(now.getUTCMonth()+1).padStart(2,'0')}-${String(now.getUTCDate()).padStart(2,'0')}`;
-      const from   = (req.query.from as string) || monthStart;
-      const to     = (req.query.to   as string) || today;
+      const todayStr   = `${now.getUTCFullYear()}-${String(now.getUTCMonth()+1).padStart(2,'0')}-${String(now.getUTCDate()).padStart(2,'0')}`;
+      const p = settings.period ?? {};
+      const from   = (req.query.from as string) || p.from || monthStart;
+      const to     = (req.query.to   as string) || p.to   || todayStr;
       const status = req.query.status as string | undefined;
       const q      = req.query.q as string | undefined;
 
       let query = supabase.from('finance_cash_docs')
-        .select('id,kind,number,created_at,amount,person_name,basis,status,posted_by,posted_at,created_by,created_by_id,expense_card_id')
-        .eq('branch_id', branchId)
+        .select('id,kind,number,created_at,amount,person_name,basis,status,posted_by,posted_at,created_by,created_by_id,expense_card_id,branch_id')
         .gte('created_at', from + 'T00:00:00+05:00')
         .lte('created_at', to   + 'T23:59:59+05:00')
         .order('created_at', { ascending: false });
 
-      // Scope filter: v3 → accessFilter; legacy → own-scope fallback
+      // Branch scope from resolveBranches
+      if (Array.isArray(resolved.branches)) query = query.in('branch_id', resolved.branches);
+      // Owner scope (preserved from original logic)
       if (isV3User(session)) {
         const f = accessFilter(session, permKey, 'view');
-        if (!('all' in f)) {
-          if (f.branchIds.length === 0) { res.json({ docs: [], total_posted: 0 }); return; }
-          query = query.in('branch_id', f.branchIds);
-          if (f.ownerIds) query = query.in('created_by_id', f.ownerIds);
-        }
+        if (!('all' in f) && f.ownerIds) query = query.in('created_by_id', f.ownerIds);
       } else if (scopeOfAction(session, permKey, 'view') === 'own') {
         query = query.eq('created_by_id', session.id);
       }
@@ -186,15 +191,21 @@ export function buildFinanceRouter(): Router {
         else query = query.or(`person_name.ilike.%${q}%,basis.ilike.%${q}%`);
       }
 
-      const { data, error } = await query;
-      if (error) {
-        { const tce = tableCheck(error); if (tce) { res.status(503).json({ error: tce }); return; } }
-        res.status(500).json({ error: error.message }); return;
+      // Paginate to avoid default 1000-row cap
+      const allRows: Row[] = [];
+      const PG = 1000;
+      for (let pg = 0; ; pg++) {
+        const { data, error } = await (query as any).range(pg * PG, (pg + 1) * PG - 1);
+        if (error) {
+          { const tce = tableCheck(error); if (tce) { res.status(503).json({ error: tce }); return; } }
+          res.status(500).json({ error: error.message }); return;
+        }
+        allRows.push(...((data ?? []) as Row[]));
+        if (!data || data.length < PG) break;
       }
-      const rows = (data as Row[]) ?? [];
-      const posted = rows.filter(d => d.status === 'posted');
+      const posted = allRows.filter(d => d.status === 'posted');
       const total  = posted.reduce((s, d) => s + Number(d.amount ?? 0), 0);
-      res.json({ docs: rows.map(d => ({ ...d, number: fmtNo(Number(d.number ?? 0)) })), total_posted: total });
+      res.json({ docs: allRows.map(d => ({ ...d, number: fmtNo(Number(d.number ?? 0)) })), total_posted: total });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

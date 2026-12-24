@@ -37,6 +37,24 @@
 
 ## Сделано (верхние записи)
 
+### 24.12.2026 · ТЗ 187.1 этап 3 · Остальные отчёты на ReportShell
+
+**`src/http/crm.ts`**: `/crm/installments` и `/crm/sales/with-debt` — `s` param + `resolveBranches` + `fetchAll` без лимита. `/crm/refund-requests` — двойной режим: с `s` → resolveBranches + fetchAll; без `s` → старый BP-режим (лимит+offset). Import `resolveBranches, parseReportSettings`.
+
+**`src/http/cash.ts`**: `/reports/sales` — `resolveBranches('sales', settings)` вместо `branchId`. Оба запроса (sales + refunds) фильтруют через `resolved.branches`. Import добавлен.
+
+**`src/http/finance.ts`**: `/finance/cash-docs` — `resolveBranches` для branch-scope; `accessFilter().ownerIds` для owner-scope (сохранено). Пагинация 1000-row pages без cap. Import добавлен.
+
+**`src/http/bp.ts`**: `/bp/reports/:process` — `resolveBranches('bp_'+proc)`, `parseReportSettings`; `s.period` → `dateFrom/dateTo`. Import добавлен.
+
+**`reportConfigs.ts`**: добавлены конфиги `bp_z_report`, `bp_shift_accept`, `bp_expense`.
+
+**`reportFetchers.ts`**: добавлены `fetchSales`, `fetchRefunds`, `fetchPrepayments`, `fetchInstallments`, `fetchRko`, `fetchPko`, `fetchBpReport(proc)`.
+
+**`ReportsPage.tsx`**: секции sales/refunds/prepayments/installments/rko/pko/bp-z-report/bp-shift-accept/bp-expense заменены на Shell-варианты. `SalesSection`, `RefundsSection`, `PrepaymentsSection`, `InstallmentsSection` (старые) остались в коде (не удалены — содержат доп. функциональность, которую можно перенести позже). `BpReportSection` сохранён для `bp-checkin` и `bp-client-statement`.
+
+**`scripts/check-report-filters.ts`**: 52/52 тестов (добавлены round-trip тесты для 9 новых отчётов).
+
 ### 24.12.2026 · task 196 · Раздел «Автоматика» в Отчётах
 
 **`kviz/client/src/pages/reports/ReportsPage.tsx`**: тип `Section` расширен `'automations'`; новая колонка «Система» в `REPORT_COLUMNS` с записью `{id:'automations', label:'Автоматика', desc:'...', permKey:undefined}` (видна только admin). Новый компонент `AutomationsSection` — выбор периода, загружает `GET /kviz/api/manager/agent-events?from=&to=`, таблица событий агента (job, тип, клиент, действие, dry).
