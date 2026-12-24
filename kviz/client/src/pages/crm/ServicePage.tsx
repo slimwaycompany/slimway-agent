@@ -57,6 +57,35 @@ interface LogEntry {
   files: { id: string; name: string; url: string; mime: string }[];
 }
 
+interface LabelSetting {
+  label_type_id: string;
+  type_name: string;
+  type_color: string;
+  is_enabled: boolean;
+  by_days: number | null;
+  by_sessions: number | null;
+  block_after_hours: number | null;
+  default_by_days: number | null;
+  default_by_sessions: number | null;
+  default_block_hours: number | null;
+}
+
+interface ReportRow {
+  id: string;
+  done_at: string;
+  done_by_name: string;
+  kind: string;
+  comment: string | null;
+  sessions_count: number | null;
+  device_name: string;
+  device_id: string;
+  label_name: string | null;
+  label_color: string | null;
+  task_card_id?: string;
+  due_since?: string;
+  hours_from_burning: number | null;
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 const KIND_LABEL: Record<string, string> = { done: 'Выполнено', unblock: 'Снято на сутки', manual: 'Работа' };
@@ -218,6 +247,80 @@ function AddWorkModal({ deviceId, onDone, onClose }: { deviceId: string; onDone:
         </div>
       </div>
     </Modal>
+  );
+}
+
+// ── Label Settings Block (per-device overrides) ───────────────────────────────
+
+function LabelSettingsBlock({ deviceId, canEdit }: { deviceId: string; canEdit: boolean }) {
+  const [settings, setSettings] = useState<LabelSetting[]>([]);
+  const [sql208, setSql208] = useState(false);
+  const [saving, setSaving] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const d = await apiGet<{ settings: LabelSetting[]; sql208: boolean }>(`/kviz/api/service/devices/${deviceId}/label-settings`);
+      setSettings(d.settings ?? []);
+      setSql208(d.sql208 ?? false);
+    } catch { /* before SQL-188 */ }
+  }, [deviceId]);
+  useEffect(() => { load(); }, [load]);
+
+  async function save(s: LabelSetting, field: keyof LabelSetting, value: unknown) {
+    setSaving(s.label_type_id);
+    try {
+      await fetch(`/kviz/api/service/devices/${deviceId}/label-settings`, {
+        method: 'PUT', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...s, [field]: value }),
+      });
+      await load();
+    } catch { toast.error('Ошибка сохранения'); }
+    setSaving(null);
+  }
+
+  if (!settings.length) return null;
+
+  return (
+    <div>
+      <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 8, color: 'var(--text-2)' }}>Настройки меток</div>
+      {!sql208 && <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 8 }}>Индивидуальные настройки доступны после SQL-208</div>}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {settings.map(s => (
+          <div key={s.label_type_id} style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--surface-2)', border: '1px solid var(--border)', opacity: saving === s.label_type_id ? 0.6 : 1 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: sql208 && s.is_enabled ? 8 : 0 }}>
+              <span style={{ width: 10, height: 10, borderRadius: '50%', background: s.type_color, flexShrink: 0 }} />
+              <span style={{ flex: 1, fontSize: 13, fontWeight: 600 }}>{s.type_name}</span>
+              {sql208 && canEdit && (
+                <Tip id="service.label.settings">
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={s.is_enabled} onChange={e => save(s, 'is_enabled', e.target.checked)} />
+                    Включена
+                  </label>
+                </Tip>
+              )}
+            </div>
+            {sql208 && s.is_enabled && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 6 }}>
+                {[
+                  { key: 'by_days' as const, label: 'Дней', def: s.default_by_days },
+                  { key: 'by_sessions' as const, label: 'Сеансов', def: s.default_by_sessions },
+                  { key: 'block_after_hours' as const, label: 'Часов до блока', def: s.default_block_hours },
+                ].map(({ key, label, def }) => (
+                  <label key={key} style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 11 }}>
+                    <span style={{ color: 'var(--text-2)' }}>{label}</span>
+                    <input type="number" min={0} disabled={!canEdit}
+                      value={s[key] ?? ''} placeholder={def != null ? String(def) : '—'}
+                      onChange={e => save(s, key, e.target.value === '' ? null : Number(e.target.value))}
+                      style={{ padding: '4px 6px', borderRadius: 6, border: '1.5px solid var(--border)', fontSize: 12, background: 'var(--input-bg)', color: 'var(--text)', width: '100%', boxSizing: 'border-box' }} />
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -470,6 +573,9 @@ function PassportModal({ deviceId, canEdit, onClose }: { deviceId: string; canEd
           )}
         </div>
 
+        {/* Per-device label settings */}
+        <LabelSettingsBlock deviceId={deviceId} canEdit={canEdit} />
+
         {/* Service log */}
         <div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
@@ -516,15 +622,161 @@ function PassportModal({ deviceId, canEdit, onClose }: { deviceId: string; canEd
   );
 }
 
+// ── Report Tab ────────────────────────────────────────────────────────────────
+
+function ReportTab({ devices }: { devices: Device[] }) {
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [deviceId, setDeviceId] = useState('');
+  const [rows, setRows] = useState<ReportRow[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  async function load() {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (from) params.set('from', from);
+      if (to) params.set('to', to);
+      if (deviceId) params.set('device_id', deviceId);
+      const data = await apiGet<ReportRow[]>(`/kviz/api/service/report?${params}`);
+      setRows(Array.isArray(data) ? data : []);
+    } catch (e: any) { toast.error(e?.message || 'Ошибка'); }
+    setLoading(false);
+  }
+
+  useEffect(() => { load(); }, []); // eslint-disable-line
+
+  function downloadXlsx() {
+    const params = new URLSearchParams({ format: 'xlsx' });
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+    if (deviceId) params.set('device_id', deviceId);
+    window.location.href = `/kviz/api/service/report?${params}`;
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {/* Filters */}
+      <Card>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'flex-end', padding: '4px 0' }}>
+          <Tip id="service.report">
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+              <span style={{ color: 'var(--text-2)', fontSize: 11 }}>С</span>
+              <input type="date" value={from} onChange={e => setFrom(e.target.value)}
+                style={{ padding: '6px 8px', borderRadius: 8, border: '1.5px solid var(--border)', fontSize: 13, background: 'var(--input-bg)', color: 'var(--text)' }} />
+            </label>
+          </Tip>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+            <span style={{ color: 'var(--text-2)', fontSize: 11 }}>По</span>
+            <input type="date" value={to} onChange={e => setTo(e.target.value)}
+              style={{ padding: '6px 8px', borderRadius: 8, border: '1.5px solid var(--border)', fontSize: 13, background: 'var(--input-bg)', color: 'var(--text)' }} />
+          </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+            <span style={{ color: 'var(--text-2)', fontSize: 11 }}>Аппарат</span>
+            <select value={deviceId} onChange={e => setDeviceId(e.target.value)}
+              style={{ padding: '6px 8px', borderRadius: 8, border: '1.5px solid var(--border)', fontSize: 13, background: 'var(--input-bg)', color: 'var(--text)' }}>
+              <option value="">Все</option>
+              {devices.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+          </label>
+          <button className="btn-primary" onClick={load} disabled={loading} style={{ alignSelf: 'flex-end' }}>
+            {loading ? '…' : 'Показать'}
+          </button>
+          <button className="btn-secondary" onClick={downloadXlsx} style={{ alignSelf: 'flex-end' }}>xlsx</button>
+        </div>
+      </Card>
+      {/* Table */}
+      {rows.length === 0 && !loading && (
+        <Card><div style={{ padding: 20, textAlign: 'center', color: 'var(--text-2)', fontSize: 14 }}>Нет данных за период</div></Card>
+      )}
+      {rows.map(r => (
+        <Card key={r.id}>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
+            <div style={{ minWidth: 100, fontSize: 12, color: 'var(--text-2)' }}>{fmtDateTime(r.done_at)}</div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 }}>
+                <span style={{ fontWeight: 600, fontSize: 13 }}>{r.device_name}</span>
+                {r.label_color && <span style={{ width: 8, height: 8, borderRadius: '50%', background: r.label_color, flexShrink: 0 }} />}
+                {r.label_name && <span style={{ fontSize: 12 }}>{r.label_name}</span>}
+                <span style={{ fontSize: 11, color: 'var(--text-2)', marginLeft: 4 }}>{KIND_LABEL[r.kind] ?? r.kind}</span>
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-2)' }}>
+                {r.done_by_name}
+                {r.hours_from_burning != null && <span style={{ marginLeft: 8 }}>{r.hours_from_burning} ч. от загорания</span>}
+                {r.sessions_count != null && r.sessions_count > 0 && <span style={{ marginLeft: 8 }}>{r.sessions_count} сеансов</span>}
+              </div>
+              {r.comment && <div style={{ fontSize: 12, marginTop: 2, whiteSpace: 'pre-wrap' }}>{r.comment}</div>}
+            </div>
+          </div>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+// ── Log Tab ────────────────────────────────────────────────────────────────────
+
+function LogTab({ devices }: { devices: Device[] }) {
+  const [from, setFrom] = useState(() => {
+    const d = new Date(); d.setDate(d.getDate() - 30);
+    return d.toISOString().slice(0, 10);
+  });
+  const [rows, setRows] = useState<ReportRow[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await apiGet<ReportRow[]>(`/kviz/api/service/report?from=${from}`);
+      setRows(Array.isArray(data) ? data : []);
+    } catch { /* ignore */ }
+    setLoading(false);
+  }, [from]);
+  useEffect(() => { load(); }, [load]);
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <label style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
+          <span style={{ color: 'var(--text-2)' }}>С</span>
+          <input type="date" value={from} onChange={e => setFrom(e.target.value)}
+            style={{ padding: '5px 8px', borderRadius: 8, border: '1.5px solid var(--border)', fontSize: 13, background: 'var(--input-bg)', color: 'var(--text)' }} />
+        </label>
+        {loading && <span style={{ fontSize: 13, color: 'var(--text-2)' }}>Загрузка…</span>}
+      </div>
+      {rows.length === 0 && !loading && (
+        <Card><div style={{ padding: 16, textAlign: 'center', color: 'var(--text-2)', fontSize: 14 }}>Журнал пуст</div></Card>
+      )}
+      {rows.map(r => (
+        <Card key={r.id}>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <div style={{ minWidth: 90, fontSize: 12, color: 'var(--text-2)', flexShrink: 0 }}>{fmtDateTime(r.done_at)}</div>
+            <div style={{ flex: 1 }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 2, alignItems: 'center' }}>
+                <span style={{ fontWeight: 600, fontSize: 13 }}>{r.device_name}</span>
+                {r.label_color && <span style={{ width: 8, height: 8, borderRadius: '50%', background: r.label_color }} />}
+                {r.label_name && <span style={{ fontSize: 12 }}>{r.label_name}</span>}
+                <span style={{ fontSize: 11, color: 'var(--text-2)', background: 'var(--surface-2)', borderRadius: 5, padding: '1px 6px' }}>{KIND_LABEL[r.kind] ?? r.kind}</span>
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-2)' }}>{r.done_by_name}{r.sessions_count != null && r.sessions_count > 0 ? ` · ${r.sessions_count} сеансов` : ''}</div>
+              {r.comment && <div style={{ fontSize: 12, marginTop: 2 }}>{r.comment}</div>}
+            </div>
+          </div>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
 // ── Main Page ─────────────────────────────────────────────────────────────────
 
-type Section = 'burning' | 'devices';
+type Section = 'devices' | 'report' | 'log';
 
 export default function ServicePage() {
   const [devices, setDevices] = useState<Device[]>([]);
   const [loading, setLoading] = useState(true);
   const [sql189, setSql189] = useState<boolean | null>(null);
-  const [section, setSection] = useState<Section>('burning');
+  const [section, setSection] = useState<Section>('devices');
   const [passportDeviceId, setPassportDeviceId] = useState<string | null>(null);
   const [doneLabelId, setDoneLabelId] = useState<string | null>(null);
   const [unblockLabelId, setUnblockLabelId] = useState<string | null>(null);
@@ -552,9 +804,6 @@ export default function ServicePage() {
   useEffect(() => { load(); }, [load]);
   useLive(['service'], load);
 
-  const burning = devices.filter(d => d.labels.some(l => labelIsBurning(l)));
-  const blocked = devices.filter(d => d.blocked_at);
-
   if (loading) return <PageFrame tone="open"><div style={{ padding: 32, textAlign: 'center', color: 'var(--text-2)' }}>Загрузка…</div></PageFrame>;
 
   if (sql189 === false) {
@@ -568,17 +817,26 @@ export default function ServicePage() {
     );
   }
 
+  // Sort devices: blocked first, then burning, then rest
+  const sortedDevices = [...devices].sort((a, b) => {
+    const aBlocked = !!a.blocked_at ? 2 : 0;
+    const aBurning = a.labels.some(l => labelIsBurning(l)) ? 1 : 0;
+    const bBlocked = !!b.blocked_at ? 2 : 0;
+    const bBurning = b.labels.some(l => labelIsBurning(l)) ? 1 : 0;
+    return (bBlocked + bBurning) - (aBlocked + aBurning);
+  });
+
   return (
     <PageFrame tone="open">
       {doneLabelId && <DoneModal labelId={doneLabelId} onDone={() => { setDoneLabelId(null); load(); }} onClose={() => setDoneLabelId(null)} />}
       {unblockLabelId && <UnblockModal labelId={unblockLabelId} onDone={() => { setUnblockLabelId(null); load(); }} onClose={() => setUnblockLabelId(null)} />}
       {passportDeviceId && <PassportModal deviceId={passportDeviceId} canEdit={canEdit || canLabels} onClose={() => setPassportDeviceId(null)} />}
 
-      {/* Header with section pills */}
+      {/* Header */}
       <div style={{ padding: '14px 16px 0', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <h1 style={{ fontWeight: 800, fontSize: 25, margin: 0, color: 'var(--on-app,var(--text))' }}>Сервис</h1>
         <div style={{ display: 'inline-flex', background: 'var(--surface-muted)', border: '1px solid var(--border)', borderRadius: 11, padding: 3, gap: 2 }}>
-          {([['burning', `Горит (${burning.length})`], ['devices', `Аппараты (${devices.length})`]] as [Section, string][]).map(([s, label]) => (
+          {([['devices', 'Аппараты'], ['report', 'Отчёт'], ['log', 'Журнал']] as [Section, string][]).map(([s, label]) => (
             <button key={s} onClick={() => setSection(s)}
               style={{ background: section === s ? 'var(--seg-on-bg)' : 'transparent', color: section === s ? 'var(--seg-on-text)' : 'var(--text-2)', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontWeight: section === s ? 700 : 600, fontSize: 13, height: 32, padding: '0 14px', borderRadius: 9, whiteSpace: 'nowrap' as const }}>
               {label}
@@ -589,87 +847,62 @@ export default function ServicePage() {
 
       <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
 
-        {section === 'burning' && (
-          <>
-            {burning.length === 0 ? (
-              <Card>
-                <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-2)', fontSize: 14 }}>
-                  Всё в порядке — нет аппаратов, требующих обслуживания
-                </div>
-              </Card>
-            ) : (
-              burning.map(d => (
-                <Card key={d.id}>
-                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-                        <span style={{ fontWeight: 600, fontSize: 15 }}>{d.name}</span>
-                        {d.blocked_at && <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--red)', background: 'var(--red-10)', borderRadius: 6, padding: '2px 7px' }}>Заблокирован</span>}
-                      </div>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        {d.labels.filter(l => labelIsBurning(l)).map(l => {
-                          const isBlocking = labelIsBlocking(l);
-                          return (
-                            <div key={l.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-                              <span style={{ width: 8, height: 8, borderRadius: '50%', background: l.color, flexShrink: 0 }} />
-                              <span style={{ flex: 1 }}>{l.type_name}
-                                {l.days_total != null && <span style={{ color: 'var(--text-2)', marginLeft: 4 }}>{l.days_elapsed}/{l.days_total} дн.</span>}
-                                {isBlocking && <span style={{ color: 'var(--red)', marginLeft: 6, fontWeight: 600 }}>→ блокировка</span>}
-                              </span>
-                              {(canEdit || canLabels) && (
-                                <div style={{ display: 'flex', gap: 5 }}>
-                                  <Tip id="service.label.done">
-                                    <button className="btn-secondary btn-sm" onClick={() => setDoneLabelId(l.id)} style={{ fontSize: 12 }}>Выполнено</button>
-                                  </Tip>
-                                  {isBlocking && (
-                                    <Tip id="service.label.unblock">
-                                      <button className="btn-secondary btn-sm" onClick={() => setUnblockLabelId(l.id)} style={{ fontSize: 12 }}>↑ Сутки</button>
-                                    </Tip>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                    <button className="btn-secondary btn-sm" onClick={() => setPassportDeviceId(d.id)} style={{ flexShrink: 0 }}>Паспорт</button>
-                  </div>
-                </Card>
-              ))
-            )}
-          </>
-        )}
-
         {section === 'devices' && (
           <>
-            {devices.length === 0 ? (
-              <Card>
-                <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-2)', fontSize: 14 }}>Нет аппаратов</div>
-              </Card>
+            {sortedDevices.length === 0 ? (
+              <Card><div style={{ padding: 24, textAlign: 'center', color: 'var(--text-2)', fontSize: 14 }}>Нет аппаратов</div></Card>
             ) : (
-              devices.map(d => {
+              sortedDevices.map(d => {
                 const anyBurning = d.labels.some(l => labelIsBurning(l));
+                const burningLabels = d.labels.filter(l => labelIsBurning(l));
                 return (
                   <Card key={d.id}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: burningLabels.length ? 6 : 0, flexWrap: 'wrap' }}>
                           <span style={{ fontWeight: 600, fontSize: 15 }}>{d.name}</span>
-                          {d.blocked_at && <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--red)', background: 'var(--red-10)', borderRadius: 6, padding: '2px 7px' }}>Блок</span>}
+                          {d.blocked_at && <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--red)', background: 'var(--red-10)', borderRadius: 6, padding: '2px 7px' }}>Заблокирован</span>}
                           {anyBurning && !d.blocked_at && <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--warn)', background: 'var(--warn-10)', borderRadius: 6, padding: '2px 7px' }}>ТО</span>}
-                          <div style={{ display: 'flex', gap: 4 }}>
+                          <span style={{ fontSize: 12, color: 'var(--text-2)' }}>{d.status === 'working' ? 'Работает' : d.status === 'repair' ? 'Ремонт' : d.status === 'broken' ? 'Сломан' : d.status}</span>
+                        </div>
+                        {burningLabels.length > 0 && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            {burningLabels.map(l => {
+                              const isBlocking = labelIsBlocking(l);
+                              return (
+                                <div key={l.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                                  <span style={{ width: 8, height: 8, borderRadius: '50%', background: l.color, flexShrink: 0 }} />
+                                  <span style={{ flex: 1 }}>{l.type_name}
+                                    {l.days_total != null && <span style={{ color: 'var(--text-2)', marginLeft: 4 }}>{l.days_elapsed}/{l.days_total} дн.</span>}
+                                    {isBlocking && <span style={{ color: 'var(--red)', marginLeft: 6, fontWeight: 600 }}>→ блокировка</span>}
+                                  </span>
+                                  {(canEdit || canLabels) && (
+                                    <div style={{ display: 'flex', gap: 5 }}>
+                                      <Tip id="service.label.done">
+                                        <button className="btn-secondary btn-sm" onClick={() => setDoneLabelId(l.id)} style={{ fontSize: 12 }}>Выполнено</button>
+                                      </Tip>
+                                      {isBlocking && (
+                                        <Tip id="service.label.unblock">
+                                          <button className="btn-secondary btn-sm" onClick={() => setUnblockLabelId(l.id)} style={{ fontSize: 12 }}>↑ Сутки</button>
+                                        </Tip>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                        {!anyBurning && d.labels.length > 0 && (
+                          <div style={{ display: 'flex', gap: 4, marginTop: 4 }}>
                             {d.labels.map(l => (
                               <span key={l.id} title={l.type_name} style={{ width: 8, height: 8, borderRadius: '50%', background: l.color, display: 'inline-block' }} />
                             ))}
                           </div>
-                        </div>
-                        <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>
-                          {d.status === 'working' ? 'Работает' : d.status === 'repair' ? 'Ремонт' : d.status === 'broken' ? 'Сломан' : d.status}
-                        </div>
+                        )}
                       </div>
                       <Tip id="service.passport.print">
-                        <button className="btn-secondary btn-sm" onClick={() => setPassportDeviceId(d.id)}>Паспорт</button>
+                        <button className="btn-secondary btn-sm" onClick={() => setPassportDeviceId(d.id)} style={{ flexShrink: 0 }}>Паспорт</button>
                       </Tip>
                     </div>
                   </Card>
@@ -678,6 +911,10 @@ export default function ServicePage() {
             )}
           </>
         )}
+
+        {section === 'report' && <ReportTab devices={devices} />}
+        {section === 'log' && <LogTab devices={devices} />}
+
       </div>
     </PageFrame>
   );

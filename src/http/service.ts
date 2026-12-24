@@ -3,7 +3,8 @@ import multer from 'multer';
 import { supabase } from '../db/supabase';
 import { getSessionWithPerms, can } from './auth';
 import { getActiveBranchId } from '../core/branch';
-import { checkSql188, checkSql189, evaluateDevices, closeLabelDone, snoozeLabelUnblock, EvalStats } from '../core/deviceService';
+import ExcelJS from 'exceljs';
+import { checkSql188, checkSql189, checkSql208, evaluateDevices, closeLabelDone, snoozeLabelUnblock, EvalStats } from '../core/deviceService';
 import { writeAuditLog } from '../core/audit';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -411,7 +412,7 @@ export function buildServiceRouter(): Router {
 
       // get the just-created log entry
       const { data: logEntry } = await (supabase as any).from('crm_device_service_log')
-        .select('id').eq('device_id', label.device_id).eq('kind', 'done').order('created_at', { ascending: false }).limit(1).single();
+        .select('id').eq('device_id', label.device_id).eq('kind', 'done').order('done_at', { ascending: false }).limit(1).single();
 
       // upload files if sql-189 is ready and files provided
       const files = req.files as Express.Multer.File[] | undefined;
@@ -518,6 +519,167 @@ export function buildServiceRouter(): Router {
       if (from) q = (q as any).gte('starts_at', from);
       const { data } = await q;
       res.json(data ?? []);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── GET /kviz/api/service/devices/:id/label-settings ─────────────────────────
+  // Returns all applicable label types for the device, with per-device overrides
+
+  r.get('/kviz/api/service/devices/:id/label-settings', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!(await checkSql188())) { res.status(503).json({ error: 'Выполните SQL-188' }); return; }
+    try {
+      const { data: device } = await (supabase as any).from('crm_devices')
+        .select('id,branch_id,type_code').eq('id', req.params.id).single();
+      if (!device) { res.status(404).json({ error: 'Аппарат не найден' }); return; }
+      if (!(await canPassport(session, 'view', device.branch_id))) { res.status(403).json({ error: 'Нет доступа' }); return; }
+
+      const { data: types } = await (supabase as any).from('crm_device_label_types')
+        .select('id,name,color,device_types,by_days,by_sessions,block_after_hours').eq('is_active', true);
+      const applicable = (types ?? []).filter((t: any) => !t.device_types?.length || t.device_types.includes(device.type_code));
+
+      let overrideMap = new Map<string, any>();
+      if (await checkSql208()) {
+        const { data: overrides } = await (supabase as any).from('crm_device_label_settings')
+          .select('label_type_id,is_enabled,by_days,by_sessions,block_after_hours')
+          .eq('device_id', req.params.id);
+        for (const o of overrides ?? []) overrideMap.set(o.label_type_id, o);
+      }
+
+      const result = applicable.map((t: any) => {
+        const ov = overrideMap.get(t.id);
+        return {
+          label_type_id: t.id, type_name: t.name, type_color: t.color,
+          is_enabled: ov ? ov.is_enabled !== false : true,
+          by_days: ov?.by_days ?? null,
+          by_sessions: ov?.by_sessions ?? null,
+          block_after_hours: ov?.block_after_hours ?? null,
+          default_by_days: t.by_days, default_by_sessions: t.by_sessions, default_block_hours: t.block_after_hours,
+        };
+      });
+      res.json({ settings: result, sql208: await checkSql208() });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── PUT /kviz/api/service/devices/:id/label-settings ─────────────────────────
+  // Upsert per-device label settings; body: { label_type_id, is_enabled, by_days?, by_sessions?, block_after_hours? }
+
+  r.put('/kviz/api/service/devices/:id/label-settings', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!(await checkSql208())) { res.status(503).json({ error: 'Выполните SQL-208' }); return; }
+    try {
+      const { data: device } = await (supabase as any).from('crm_devices')
+        .select('id,branch_id').eq('id', req.params.id).single();
+      if (!device) { res.status(404).json({ error: 'Аппарат не найден' }); return; }
+      if (!(await canPassport(session, 'edit', device.branch_id))) { res.status(403).json({ error: 'Нет доступа' }); return; }
+
+      const b = req.body as Record<string, unknown>;
+      if (!b.label_type_id) { res.status(400).json({ error: 'label_type_id обязателен' }); return; }
+
+      const row: Record<string, unknown> = {
+        device_id: req.params.id, label_type_id: b.label_type_id,
+        is_enabled: b.is_enabled !== false,
+        by_days: b.by_days != null ? Number(b.by_days) : null,
+        by_sessions: b.by_sessions != null ? Number(b.by_sessions) : null,
+        block_after_hours: b.block_after_hours != null ? Number(b.block_after_hours) : null,
+      };
+      const { error } = await (supabase as any).from('crm_device_label_settings')
+        .upsert(row, { onConflict: 'device_id,label_type_id' });
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      await writeAuditLog({ entity_type: 'device_label_settings', entity_id: req.params.id, action: 'upsert', actor: session.display_name, details: { label_type_id: b.label_type_id } });
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── GET /kviz/api/service/report — service work report ───────────────────────
+  // Query: from, to, device_id, label_type_id, done_by_user_id, format (json|xlsx)
+
+  r.get('/kviz/api/service/report', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!(await checkSql188())) { res.status(503).json({ error: 'Выполните SQL-188' }); return; }
+    try {
+      const branchId = getActiveBranchId(session);
+      if (!(await canLabels(session, 'view', branchId))) { res.status(403).json({ error: 'Нет доступа' }); return; }
+
+      const { from, to, device_id, label_type_id, done_by_user_id, format } = req.query as Record<string, string>;
+
+      let q = (supabase as any).from('crm_device_service_log')
+        .select(`id,done_at,done_by_name,kind,comment,sessions_count,
+          crm_devices!inner(id,number,type_code,crm_device_types(name,short_name)),
+          crm_device_label_types(name,color)`)
+        .eq('branch_id', branchId)
+        .order('done_at', { ascending: false })
+        .limit(1000);
+
+      if (from) q = q.gte('done_at', from);
+      if (to)   q = q.lte('done_at', to + 'T23:59:59');
+      if (device_id) q = q.eq('device_id', device_id);
+      if (label_type_id) q = q.eq('label_type_id', label_type_id);
+      if (done_by_user_id) q = q.eq('done_by_user_id', done_by_user_id);
+
+      // Add due_since, task_card_id if SQL-208 is done
+      const sql208 = await checkSql208();
+      if (sql208) q = q.select(`id,done_at,done_by_name,kind,comment,sessions_count,due_since,task_card_id,
+        crm_devices!inner(id,number,type_code,crm_device_types(name,short_name)),
+        crm_device_label_types(name,color)`);
+
+      const { data: rows, error } = await q;
+      if (error) { res.status(500).json({ error: error.message }); return; }
+
+      const mapped = (rows ?? []).map((r: any) => {
+        const dev = r.crm_devices;
+        const dt = dev?.crm_device_types;
+        const lt = r.crm_device_label_types;
+        const deviceName = `${dt?.short_name || dt?.name || dev?.type_code || ''} ${dev?.number || ''}`.trim();
+        let hoursFromBurning: number | null = null;
+        if (sql208 && r.due_since && r.done_at) {
+          hoursFromBurning = Math.round((new Date(r.done_at).getTime() - new Date(r.due_since).getTime()) / 36000) / 100;
+        }
+        return {
+          id: r.id, done_at: r.done_at, done_by_name: r.done_by_name, kind: r.kind,
+          comment: r.comment, sessions_count: r.sessions_count,
+          device_name: deviceName, device_id: dev?.id,
+          label_name: lt?.name ?? null, label_color: lt?.color ?? null,
+          task_card_id: sql208 ? r.task_card_id : undefined,
+          due_since: sql208 ? r.due_since : undefined,
+          hours_from_burning: hoursFromBurning,
+        };
+      });
+
+      if (format === 'xlsx') {
+        const wb = new ExcelJS.Workbook();
+        const ws = wb.addWorksheet('Отчёт сервиса');
+        ws.columns = [
+          { header: 'Дата', key: 'done_at', width: 20 },
+          { header: 'Аппарат', key: 'device_name', width: 20 },
+          { header: 'Метка', key: 'label_name', width: 24 },
+          { header: 'Вид', key: 'kind', width: 10 },
+          { header: 'Кто', key: 'done_by_name', width: 20 },
+          { header: 'Часов от загорания', key: 'hours_from_burning', width: 20 },
+          { header: 'Сеансов', key: 'sessions_count', width: 10 },
+          { header: 'Комментарий', key: 'comment', width: 40 },
+        ];
+        const KIND_RU: Record<string, string> = { done: 'Выполнено', unblock: 'Снято на сутки', manual: 'Вручную' };
+        for (const row of mapped) {
+          ws.addRow({
+            done_at: row.done_at ? new Date(row.done_at).toLocaleString('ru-RU', { timeZone: 'Asia/Yekaterinburg' }) : '',
+            device_name: row.device_name, label_name: row.label_name ?? '',
+            kind: KIND_RU[row.kind] ?? row.kind, done_by_name: row.done_by_name ?? '',
+            hours_from_burning: row.hours_from_burning ?? '',
+            sessions_count: row.sessions_count ?? '', comment: row.comment ?? '',
+          });
+        }
+        const buf = await wb.xlsx.writeBuffer();
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.setHeader('Content-Disposition', 'attachment; filename="service-report.xlsx"');
+        res.send(buf);
+        return;
+      }
+
+      res.json(mapped);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

@@ -23,6 +23,16 @@ export async function checkSql189(): Promise<boolean> {
 }
 export function resetSql189Cache(): void { _sql189 = null; }
 
+// Guard — false until SQL-208 creates crm_device_label_settings (also adds task_card_id/due_since to log)
+let _sql208: boolean | null = null;
+export async function checkSql208(): Promise<boolean> {
+  if (_sql208 !== null) return _sql208;
+  const { error } = await (supabase as any).from('crm_device_label_settings').select('device_id').limit(1);
+  _sql208 = !error;
+  return _sql208;
+}
+export function resetSql208Cache(): void { _sql208 = null; }
+
 export interface EvalStats { ran: boolean; burning: number; blocked: number; tasks_created: number }
 const _ZERO: EvalStats = { ran: false, burning: 0, blocked: 0, tasks_created: 0 };
 
@@ -71,6 +81,15 @@ async function _doEvaluate(branchId: string): Promise<{ burning: number; blocked
     (existing ?? []).map((l: any) => [`${l.device_id}:${l.label_type_id}`, l])
   );
 
+  // Per-device settings override (SQL-208)
+  const devLabelSettingsMap = new Map<string, any>();
+  if (await checkSql208()) {
+    const { data: devSettings } = await (supabase as any).from('crm_device_label_settings')
+      .select('device_id,label_type_id,is_enabled,by_days,by_sessions,block_after_hours')
+      .in('device_id', deviceIds);
+    for (const s of devSettings ?? []) devLabelSettingsMap.set(`${s.device_id}:${s.label_type_id}`, s);
+  }
+
   const headUserId = await getBranchHeadUserId(branchId);
   const now = new Date().toISOString();
   let burning = 0, blocked = 0, tasks_created = 0;
@@ -85,6 +104,14 @@ async function _doEvaluate(branchId: string): Promise<{ burning: number; blocked
 
     for (const lt of matchTypes) {
       const mapKey = `${device.id}:${lt.id}`;
+      const devSetting = devLabelSettingsMap.get(mapKey);
+      if (devSetting && devSetting.is_enabled === false) continue; // disabled for this device
+      const effectiveLt = devSetting ? {
+        ...lt,
+        by_days: devSetting.by_days ?? lt.by_days,
+        by_sessions: devSetting.by_sessions ?? lt.by_sessions,
+        block_after_hours: devSetting.block_after_hours ?? lt.block_after_hours,
+      } : lt;
       let label = labelMap.get(mapKey);
 
       if (!label) {
@@ -96,10 +123,10 @@ async function _doEvaluate(branchId: string): Promise<{ burning: number; blocked
         labelMap.set(mapKey, label);
       }
 
-      const fires = await checkFires(device.id, lt, label);
+      const fires = await checkFires(device.id, effectiveLt, label);
 
       if (fires && !label.due_since) {
-        const taskId = await maybeCreateTask(device, lt, label, headUserId, branchId, now);
+        const taskId = await maybeCreateTask(device, effectiveLt, label, headUserId, branchId, now);
         if (taskId) tasks_created++;
         const upd: Record<string, unknown> = { due_since: now };
         if (taskId) upd.task_card_id = taskId;
@@ -112,7 +139,7 @@ async function _doEvaluate(branchId: string): Promise<{ burning: number; blocked
 
       if (label.due_since) {
         burning++;
-        const blockHours = lt.block_after_hours != null ? Number(lt.block_after_hours) : 24;
+        const blockHours = effectiveLt.block_after_hours != null ? Number(effectiveLt.block_after_hours) : 24;
         const blockAt = new Date(new Date(label.due_since).getTime() + blockHours * 3600000);
         const snoozed = label.snoozed_until && new Date(label.snoozed_until) > new Date();
         if (new Date() >= blockAt && !snoozed) anyBlocking = true;
@@ -189,14 +216,17 @@ async function clearAllBlocks(devices: any[]): Promise<void> {
   }
 }
 
-/** Mark label as done: reset counter, complete task, write log. */
-export async function closeLabelDone(labelId: string, userId: string, actorName: string, comment?: string): Promise<void> {
+/** Mark label as done: reset counter, complete task, write log.
+ *  skipTaskClose=true when called from task completion to avoid circular update. */
+export async function closeLabelDone(
+  labelId: string, userId: string, actorName: string,
+  comment?: string, skipTaskClose = false,
+): Promise<void> {
   const now = new Date().toISOString();
   const { data: label } = await (supabase as any).from('crm_device_labels')
-    .select('device_id,task_card_id,label_type_id,counted_from').eq('id', labelId).single();
+    .select('device_id,task_card_id,label_type_id,counted_from,due_since').eq('id', labelId).single();
   if (!label) return;
 
-  // Get branch_id from device
   const { data: dev } = await (supabase as any).from('crm_devices').select('branch_id').eq('id', label.device_id).single();
   const branchId = dev?.branch_id ?? null;
 
@@ -212,23 +242,38 @@ export async function closeLabelDone(labelId: string, userId: string, actorName:
     counted_from: now, due_since: null, snoozed_until: null, task_card_id: null,
   }).eq('id', labelId);
 
-  if (label.task_card_id) {
+  if (!skipTaskClose && label.task_card_id) {
     await supabase.from('staff_cards').update({ is_done: true, done_at: now } as any).eq('id', label.task_card_id);
   }
 
-  const { error: logErr } = await (supabase as any).from('crm_device_service_log').insert({
+  const logRow: Record<string, unknown> = {
     device_id: label.device_id, label_type_id: label.label_type_id, branch_id: branchId,
     kind: 'done', comment: comment ?? null, sessions_count: sessCount,
     done_at: now, done_by_user_id: userId, done_by_name: actorName,
-  });
+  };
+  if (await checkSql208()) {
+    logRow.task_card_id = label.task_card_id ?? null;
+    logRow.due_since = label.due_since ?? null;
+  }
+  const { error: logErr } = await (supabase as any).from('crm_device_service_log').insert(logRow);
   if (logErr) console.error('[deviceService] closeLabelDone log:', logErr.message);
+}
+
+/** Close label linked to a task card (called when task is marked done). */
+export async function closeDeviceLabelByTaskCard(cardId: string, userId: string, actorName: string): Promise<void> {
+  if (!(await checkSql208())) return;
+  if (!(await checkSql188())) return;
+  const { data: label } = await (supabase as any).from('crm_device_labels')
+    .select('id').eq('task_card_id', cardId).maybeSingle();
+  if (!label) return;
+  await closeLabelDone(label.id, userId, actorName, 'Закрыто из задачи', true);
 }
 
 /** Snooze label block for 24 hours without closing. */
 export async function snoozeLabelUnblock(labelId: string, userId: string, actorName: string, comment: string): Promise<void> {
   const until = new Date(Date.now() + 24 * 3600000).toISOString();
   const { data: label } = await (supabase as any).from('crm_device_labels')
-    .select('device_id,label_type_id').eq('id', labelId).single();
+    .select('device_id,label_type_id,task_card_id,due_since').eq('id', labelId).single();
   if (!label) return;
 
   const { data: dev } = await (supabase as any).from('crm_devices').select('branch_id').eq('id', label.device_id).single();
@@ -236,10 +281,15 @@ export async function snoozeLabelUnblock(labelId: string, userId: string, actorN
 
   await (supabase as any).from('crm_device_labels').update({ snoozed_until: until }).eq('id', labelId);
 
-  const { error: logErr } = await (supabase as any).from('crm_device_service_log').insert({
+  const logRow: Record<string, unknown> = {
     device_id: label.device_id, label_type_id: label.label_type_id, branch_id: branchId,
     kind: 'unblock', comment, sessions_count: null,
     done_at: new Date().toISOString(), done_by_user_id: userId, done_by_name: actorName,
-  });
+  };
+  if (await checkSql208()) {
+    logRow.task_card_id = label.task_card_id ?? null;
+    logRow.due_since = label.due_since ?? null;
+  }
+  const { error: logErr } = await (supabase as any).from('crm_device_service_log').insert(logRow);
   if (logErr) console.error('[deviceService] snoozeLabelUnblock log:', logErr.message);
 }

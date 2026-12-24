@@ -21,7 +21,7 @@ interface AdSource { id: string; name: string; requires_referrer: boolean; is_ac
 interface DeviceInfo { id: string; number: string; status: string; session_minutes: number | null; blocked_at?: string | null; labels?: Array<{id: string; color: string; name: string}> }
 interface VirtualDevice { id: string; number: string }
 interface DayBlock {
-  type_code: string; name: string; grid_step_minutes: number;
+  type_code: string; name: string; short_name?: string | null; grid_step_minutes: number;
   devices: DeviceInfo[];
   virtual_devices?: VirtualDevice[];
 }
@@ -2064,24 +2064,28 @@ export default function SchedulePage() {
                     ].map((dev, _devIdx) => {
                       const isVirt = dev.isVirtual;
                       const isRepair = !isVirt && dev.status !== 'working';
+                      const isBlocked = !isVirt && !!dev.blocked_at;
                       const devBookings = bkgs.filter(b => b.device_id === dev.id);
                       const colBg = isVirt
-                        ? 'repeating-linear-gradient(45deg, var(--surface) 0px, var(--surface) 6px, var(--surface-muted,#f1f5f9) 6px, var(--surface-muted,#f1f5f9) 12px)'
-                        : isRepair ? 'var(--surface-muted,#f1f5f9)' : 'var(--surface)';
+                        ? 'repeating-linear-gradient(45deg, var(--surface) 0px, var(--surface) 6px, var(--surface-muted) 6px, var(--surface-muted) 12px)'
+                        : isBlocked
+                          ? 'repeating-linear-gradient(45deg, var(--surface-3) 0px, var(--surface-3) 6px, var(--surface-2) 6px, var(--surface-2) 12px)'
+                          : isRepair ? 'var(--surface-muted)' : 'var(--surface)';
                       const cellBorder = isVirt ? '1px dashed var(--border)' : '1px solid var(--border)';
+                      const colNeedsWidth = devBookings.length > 0 || isBlocked;
 
                       return (
                         <div key={dev.id} style={{
                           flex: isDynamic
-                            ? (devBookings.length ? '1 1 0' : '0 0 44px')
+                            ? (colNeedsWidth ? '1 1 0' : '0 0 44px')
                             : isWide ? `0 0 ${devW}px` : `1 1 ${devW}px`,
-                          minWidth: isDynamic ? (devBookings.length ? devW : 44) : undefined, position: 'relative',
+                          minWidth: isDynamic ? (colNeedsWidth ? devW : 44) : undefined, position: 'relative',
                         }}>
                           {/* Column header */}
                           <div style={{
                             ...SS.cellHdr,
-                            background: (isRepair || isVirt) ? 'var(--surface-muted,#f1f5f9)' : 'var(--surface-2,#f8fafc)',
-                            color: isRepair ? 'var(--text-3)' : 'var(--text)',
+                            background: isBlocked ? 'var(--surface-3)' : (isRepair || isVirt) ? 'var(--surface-muted)' : 'var(--surface-2)',
+                            color: (isRepair || isBlocked) ? 'var(--text-3)' : 'var(--text)',
                             borderRight: cellBorder,
                             borderBottom: '1px solid var(--border)',
                             flexDirection: 'column', gap: 1,
@@ -2090,9 +2094,9 @@ export default function SchedulePage() {
                               ? (isDynamic && !devBookings.length)
                                 ? <span style={{ fontWeight: 700, fontSize: 9 }}>{dev.number}</span>
                                 : <><span style={{ fontWeight: 700 }}>Доп. {dev.number}</span><span style={{ fontSize: 9, fontWeight: 400, color: 'var(--text-3)' }}>сверх</span></>
-                              : (isDynamic && !devBookings.length)
+                              : (isDynamic && !colNeedsWidth)
                                 ? <span style={{ fontWeight: 700, fontSize: 9 }} title={`${block.name} ${dev.number}`}>{dev.number}</span>
-                                : <><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }} title={`${block.name} ${dev.number}`}>{block.type_code.toLowerCase()} {dev.number}</span>
+                                : <><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }} title={`${block.name} ${dev.number}`}>{block.short_name || block.type_code.toLowerCase()} {dev.number}</span>
                                     {isRepair && !dev.blocked_at && <span style={{ fontSize: 9, fontWeight: 400 }}>Ремонт</span>}
                                     {dev.blocked_at && <Tip id="schedule.device.lock"><span style={{ fontSize: 9, fontWeight: 600, color: 'var(--error,#e53e3e)', cursor: 'pointer' }} onClick={e => { e.stopPropagation(); if (canServiceView) setDeviceLabelModal(dev.id); }}>🔒 ТО</span></Tip>}</>
                             }

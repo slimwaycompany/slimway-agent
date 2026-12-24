@@ -4,6 +4,14 @@
 
 ## Сделано
 
+### 24.12.2026 · task 208 · Серый столбик, short_name в колонках
+
+**`kviz/client/src/pages/crm/SchedulePage.tsx`**: `DayBlock` получил поле `short_name`; заблокированный аппарат держит нормальную ширину в dynamic mode (`colNeedsWidth = devBookings.length > 0 || isBlocked`); фон колонки заблокированного — штриховка `repeating-linear-gradient(45deg, --surface-3 … --surface-2)`; заголовок колонки: `block.short_name || block.type_code`; убраны все fallback-значения `--surface-muted,#f1f5f9`.
+
+**`src/http/crm.ts`**: device-types PATCH принимает `short_name` (до 12 символов, null если пустая строка); `schedule/day` выбирает `short_name` из `crm_device_types` и включает в блоки расписания.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`**: интерфейс `DeviceType` получил `short_name`; форма редактирования типа аппарата — поле «Сокращение» с `Tip id="service.device.short_name"`.
+
 ### 24.12.2026 · task 207 · Пробные записи вынесены в раздел «Метки»
 
 Блок «Пробные записи» (`schedule.trial_color`, `schedule.trial_enabled`) удалён из `ClassesSection` и перенесён в `TrialSettingsBlock` в разделе `Настройки → Заявки → Метки`. Блок имеет собственную кнопку «Сохранить», вызывает `PUT /kviz/api/crm/settings/classes` с теми же двумя ключами.

@@ -76,6 +76,10 @@
 ## Сделано
 <!-- новые записи сверху -->
 
+### 24.12.2026 · task 208 · Двунаправленное закрытие метки и задачи
+
+**`src/http/tasks.ts`**: после установки `is_done=true` вызывает `closeDeviceLabelByTaskCard(cardId, userId, actorName)` из `src/core/deviceService.ts` — закрывает метку обслуживания, связанную с этой карточкой (через `crm_device_labels.task_card_id`). Вызов `fire-and-forget` (`.catch(()=>{})`), не блокирует ответ. Работает только если SQL-208 выполнен (guard внутри `closeDeviceLabelByTaskCard`).
+
 ### 24.12.2026 · task 205 · Канбан задач и окно задачи по макету, колонки на доске
 
 **`src/http/tasks.ts`**: `GET /cards/:id` теперь возвращает `board_id` (из колонки через `select('name, board_id')`). Позволяет CardWindow загружать колонки того же борда для пикера «Переместить».

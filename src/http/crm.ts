@@ -866,6 +866,11 @@ export function buildCrmRouter(): Router {
       const upd: Record<string, unknown> = {};
       if (b.name !== undefined) upd.name = b.name;
       if (b.sort !== undefined) upd.sort = n0(b.sort);
+      if (b.short_name !== undefined) {
+        const sn = String(b.short_name).trim();
+        if (sn.length > 12) { res.status(400).json({ error: 'Сокращение не более 12 символов' }); return; }
+        upd.short_name = sn || null;
+      }
       if (b.grid_step_minutes !== undefined) {
         const v = n0(b.grid_step_minutes);
         if (v < 10 || v > 180) { res.status(400).json({ error: 'Шаг сетки: 10–180 мин' }); return; }
@@ -4451,7 +4456,7 @@ export function buildCrmRouter(): Router {
 
       const [settingsRows, deviceTypesRaw, devicesRaw, dayHoursRes, exRes, branchRes] = await Promise.all([
         supabase.from('crm_settings').select('key,value').in('key', ['schedule.day_start','schedule.day_end']),
-        supabase.from('crm_device_types').select('code,name,sort,grid_step_minutes').order('sort'),
+        supabase.from('crm_device_types').select('code,name,short_name,sort,grid_step_minutes').order('sort'),
         supabase.from('crm_devices').select('id,type_code,number,status,session_minutes,is_virtual,blocked_at').eq('branch_id', branchId).not('status', 'eq', 'disabled').order('number'),
         supabase.rpc('crm_day_hours', { p_date: dateStr }),
         supabase.from('crm_branch_hours_exceptions').select('is_open,note').eq('branch_id', branchId).eq('day', dateStr).maybeSingle(),
@@ -4512,7 +4517,7 @@ export function buildCrmRouter(): Router {
       const blocks = (deviceTypesRaw.data || [])
         .filter(dt => realByType[dt.code]?.length)
         .map(dt => ({
-          type_code: dt.code, name: dt.name,
+          type_code: dt.code, name: dt.name, short_name: (dt as any).short_name ?? null,
           grid_step_minutes: dt.grid_step_minutes ?? 40,
           devices: (realByType[dt.code] || []).map(d => ({ ...d, labels: labelsByDevice.get(d.id) ?? [] })),
           virtual_devices: (virtByType[dt.code] || []),

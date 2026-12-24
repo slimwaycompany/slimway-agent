@@ -5,6 +5,7 @@ import { emitLive } from '../core/liveBus';
 import { notify } from '../lib/notify';
 import { almatyNow } from '../core/almatyNow';
 import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
+import { closeDeviceLabelByTaskCard } from '../core/deviceService';
 
 // Lazy check: returns true once SQL-165.1 columns exist in staff_cards
 let _sql165: boolean | null = null;
@@ -770,6 +771,8 @@ export function mountTasksRoutes(app: Application): void {
           card_id: req.params.id, kind: 'done',
           user_id: session.id, user_name: session.display_name ?? session.login, text: null,
         });
+        // Close linked service label if any (bidirectional, SQL-208 guard)
+        closeDeviceLabelByTaskCard(req.params.id, session.id, session.display_name).catch(() => {});
       }
     }
 

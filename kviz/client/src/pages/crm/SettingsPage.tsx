@@ -39,7 +39,7 @@ import {
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
-interface DeviceType { code: string; name: string; sort: number; grid_step_minutes?: number }
+interface DeviceType { code: string; name: string; short_name?: string | null; sort: number; grid_step_minutes?: number }
 interface Device { id: string; branch_id: string; type_code: string; number: string; default_phase: string | null; session_minutes: number | null; status: string; notes: string | null }
 interface PlanBranch { branch_id: string; is_active: boolean; price: number | null }
 interface Plan { id: string; kind: string; name: string; description: string | null; price: number; is_promo: boolean; is_free_booking: boolean; validity_days: number | null; extra_days: number | null; freeze_days: number | null; guest_visits: number | null; auto_activate_days: number | null; max_deferred_start_days: number | null; is_active: boolean; is_system: boolean; sort: number; items?: PlanItem[]; allowed_weekdays?: number[] | null; time_from?: string | null; time_to?: string | null; branch_price?: number | null; branch_active?: boolean; branches?: PlanBranch[] }
@@ -138,7 +138,7 @@ function DevicesSection() {
   async function saveType(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault(); setErr(''); setLoading(true);
     const fd = new FormData(e.currentTarget);
-    const body = { code: fd.get('code'), name: fd.get('name'), sort: Number(fd.get('sort') || 0) };
+    const body = { code: fd.get('code'), name: fd.get('name'), short_name: fd.get('short_name') || null, sort: Number(fd.get('sort') || 0) };
     const { ok, data } = await api(editType === 'new' ? 'POST' : 'PATCH',
       editType === 'new' ? '/kviz/api/crm/device-types' : `/kviz/api/crm/device-types/${(editType as DeviceType).code}`, body);
     setLoading(false);
@@ -243,6 +243,11 @@ function DevicesSection() {
             <Field label="Название">
               <input style={S.inp} name="name" required defaultValue={editType === 'new' ? '' : (editType as DeviceType).name} />
             </Field>
+            <Tip id="service.device.short_name">
+              <Field label="Сокращение (до 12 символов)">
+                <input style={S.inp} name="short_name" maxLength={12} defaultValue={editType === 'new' ? '' : ((editType as DeviceType).short_name ?? '')} placeholder="напр. ваку" />
+              </Field>
+            </Tip>
             <Field label="Порядок">
               <input style={S.inp} name="sort" type="number" defaultValue={editType === 'new' ? 0 : (editType as DeviceType).sort} />
             </Field>

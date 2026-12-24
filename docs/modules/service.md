@@ -4,6 +4,24 @@
 
 ## Сделано
 
+### 24.12.2026 · task 208 · Метки по аппаратам, серый столбик, сокращения, отчёт сервиса
+
+**`src/core/deviceService.ts`**: добавлен `checkSql208()` (guard на `crm_device_label_settings`); `_doEvaluate` загружает per-device настройки и применяет `is_enabled`/override-поля через `effectiveLt`; `closeLabelDone` сохраняет `task_card_id` и `due_since` в лог (после SQL-208), принимает `skipTaskClose`; добавлен `closeDeviceLabelByTaskCard()` — закрывает метку при завершении задачи. `snoozeLabelUnblock` также сохраняет `task_card_id`/`due_since`.
+
+**`src/http/service.ts`**: исправлен баг в `done-report` (`created_at` → `done_at` в `.order()`); добавлены `GET/PUT /kviz/api/service/devices/:id/label-settings` (per-device настройки меток, guard SQL-208); добавлен `GET /kviz/api/service/report` с фильтрами `from/to/device_id/label_type_id/done_by_user_id` и `format=xlsx` (ExcelJS). Импортирован `checkSql208`.
+
+**`src/http/tasks.ts`**: после `is_done=true` вызывает `closeDeviceLabelByTaskCard()` — закрывает связанную метку (bidirectional, SQL-208 guard).
+
+**`src/http/crm.ts`**: device-types PATCH принимает `short_name` (до 12 символов); `schedule/day` выбирает `short_name` из `crm_device_types` и включает в блок расписания.
+
+**`kviz/client/src/pages/crm/SchedulePage.tsx`**: добавлено `short_name` в `DayBlock`; заблокированный аппарат держит нормальную ширину в dynamic mode (`colNeedsWidth`); штриховка через `--surface-3`/`--surface-2` токены; заголовок колонки: `block.short_name || block.type_code`; убраны fallback-значения `--surface-muted,#f1f5f9`.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`**: `DeviceType.short_name`; форма редактирования типа аппарата — поле «Сокращение» с `Tip`.
+
+**`kviz/client/src/pages/crm/ServicePage.tsx`**: 3 вкладки `Аппараты/Отчёт/Журнал`; блок `LabelSettingsBlock` в PassportModal (настройки меток по аппарату, guard SQL-208); компоненты `ReportTab` (фильтры + xlsx) и `LogTab` (хронолог. журнал); `Section` тип обновлён; аппараты отсортированы: заблокированные → горящие → остальные.
+
+**`kviz/client/src/tips/tips.ts`**: добавлены `service.label.settings`, `service.device.short_name`, `service.report`.
+
 ### 24.12.2026 · task 207 · Раздел «Метки» объединяет DeviceLabelTypesSection
 
 `DeviceLabelTypesSection` теперь отображается и через раздел «Метки» (`Настройки → Заявки → Метки`) в составе `LabelsAllSection`. Раздел `device-labels` убран из группы «Студия» в `NAV_GROUPS_DEF`, но старые прямые ссылки (`?s=device-labels`) всё ещё открывают `LabelsAllSection`.
@@ -12,7 +30,7 @@
 Паспорт каждого аппарата, метки обслуживания, отчёты о работах и блокировка записи, если ТО просрочено. Для управляющего филиала и Сергея.
 
 ## Где код
-- **`src/core/deviceService.ts`** — ядро: `checkSql188`, `checkSql189` (guards, кэш флагов), `evaluateDevices(branchId)`, `triggerEvaluate` (throttle 10 мин), `closeLabelDone`, `snoozeLabelUnblock`
+- **`src/core/deviceService.ts`** — ядро: `checkSql188`, `checkSql189`, `checkSql208` (guards, кэш флагов), `evaluateDevices(branchId)`, `triggerEvaluate` (throttle 10 мин), `closeLabelDone` (skipTaskClose flag), `snoozeLabelUnblock`, `closeDeviceLabelByTaskCard`
 - **`src/http/service.ts`** — `buildServiceRouter()`:
   - GET `/kviz/api/service/devices` — список аппаратов с метками
   - POST `labels/:id/done` — JSON-only (из расписания)
@@ -21,10 +39,12 @@
   - POST `labels/:id/manual` — ручная дата (admin)
   - GET/PATCH `/kviz/api/service/devices/:id` — паспорт аппарата (SQL-189 guard)
   - GET/POST `/kviz/api/service/devices/:id/log` — журнал обслуживания
+  - GET/PUT `/kviz/api/service/devices/:id/label-settings` — per-device настройки меток (SQL-208 guard)
   - POST/GET `/kviz/api/service/devices/:id/files` — файлы паспорта
   - DELETE `/kviz/api/service/files/:id` — мягкое удаление файла
   - GET `/kviz/api/service/devices/:id/sessions` — сессии по аппарату
   - GET/POST/PATCH `/kviz/api/service/label-types` — типы меток (admin)
+  - GET `/kviz/api/service/report` — отчёт о работах (фильтры: from/to/device_id/label_type_id/done_by_user_id/format=xlsx)
 - **`src/core/permissions.ts`** — блок `service`: `service.labels` (view/edit/status), `service.passport` (view/edit); TAB_BLOCK включает `service`; пресеты: branch_manager (labels+passport view+edit), hall_admin (labels+passport view), company_manager (passport view)
 - **`src/http/kviz.ts`** — `/kviz/api/badges` возвращает `service_alert` (count blocked devices)
 - **`src/http/shell.ts`** — вкладка Сервис (tab-btn, pane, choice-btn, иконка шестерёнки), `hasService` проверка
@@ -40,7 +60,8 @@
 - `crm_devices`: `blocked_at` (timestamp), `blocked_prev_status` (text) — SQL-188; `serial_number`, `model`, `supplier`, `purchased_at`, `installed_at`, `warranty_until` (date), `passport_extra` (jsonb `[{label,value}]`), `notes` (text) — SQL-189
 - `crm_device_label_types`: id, code, name, color, device_types (text[]), by_days, by_sessions, block_after_hours (default 24), sort, is_active — SQL-188
 - `crm_device_labels`: id, device_id, label_type_id, counted_from, due_since, snoozed_until, task_card_id — SQL-188
-- `crm_device_service_log`: `id, branch_id (обязательна), device_id, label_type_id, kind (done|unblock|manual), comment, sessions_count, done_at, done_by_user_id, done_by_name` — SQL-188. ⚠️ **Нет `actor`, `note`, `created_at`** — только `done_by_name`, `comment`, `done_at`.
+- `crm_device_service_log`: `id, branch_id, device_id, label_type_id, kind (done|unblock|manual), comment, sessions_count, done_at, done_by_user_id, done_by_name` — SQL-188. `task_card_id, due_since` — SQL-208. ⚠️ **Нет `actor`, `note`, `created_at`** — только `done_by_name`, `comment`, `done_at`.
+- `crm_device_label_settings`: `device_id, label_type_id` (PK), `is_enabled, by_days, by_sessions, block_after_hours` — SQL-208. Пустое поле берётся из типа метки.
 - `crm_device_files`: `id, device_id, service_log_id (nullable), path, name, mime, size_bytes, uploaded_by_name, uploaded_at, is_deleted` — SQL-189. ⚠️ **Нет `created_at`** — только `uploaded_at`; сортировка по `uploaded_at`.
 
 ## Ключевые решения
@@ -84,8 +105,6 @@
 - нет
 
 ## Следующее
-- **24.12.2026, список Сергея (42 пункта).** ТЗ 202 (паспорт, журнал, хранилище; собрано), ТЗ 208 (свои метки у каждого аппарата, серый столбик, сокращения, отчёт о работе). Причины и решения: `docs/plan-2026-12-24-tz.md`.
-- **SQL-188** должен быть выполнен Сергеем перед тестированием ТЗ 188.
-- **SQL-189** должен быть выполнен Сергеем перед тестированием ТЗ 189 (паспорт, журнал, файлы).
+- **SQL-208** должен быть выполнен Сергеем: таблица `crm_device_label_settings`, колонка `crm_device_types.short_name`, колонки `crm_device_service_log.task_card_id` и `crm_device_service_log.due_since`. До SQL-208 код работает по-старому.
+- **SQL-188** и **SQL-189** должны быть выполнены ранее.
 - **Bucket `device-files`** в Supabase Storage создать вручную (приватный, доступ через signed URL).
-- **ТЗ 190** — следующее по очереди.
