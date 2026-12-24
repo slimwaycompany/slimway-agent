@@ -10,6 +10,7 @@ import Modal from '../../components/ui/Modal';
 import { transferDocHtml } from '../../lib/print/transferDocHtml';
 import { writeoffActHtml } from '../../lib/print/writeoffActHtml';
 import { receiptDocHtml } from '../../lib/print/receiptDocHtml';
+import { copyDocLink } from '../../components/DocLinkChip';
 import { repriceActHtml } from '../../lib/print/repriceActHtml';
 
 type Warehouse = { id: string; code: string; kind: string; name: string; sort: number; label: string };
@@ -690,7 +691,17 @@ export function SkladDocModal({ docId, onClose, onChanged }: { docId: string; on
       <div style={{ background: 'var(--surface)', borderRadius: 16, width: 860, maxWidth: '95vw', maxHeight: '90vh', overflow: 'auto', display: 'flex', flexDirection: 'column' }} onClick={e => e.stopPropagation()}>
         {!kind
           ? <div style={{ padding: 32, color: 'var(--text-2)', textAlign: 'center' }}>Загрузка…</div>
-          : <DocForm docId={docId} kind={kind} warehouses={warehouses} allWarehouses={allWarehouses} canPost={canPost} canDelete={canDelete} onClose={() => { onChanged(); onClose(); }} />
+          : (
+            <>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '8px 12px 0' }}>
+                <button onClick={() => void copyDocLink('sklad_doc', docId).then(() => toast.success('Ссылка скопирована'))}
+                  style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: 'var(--text-3)', fontFamily: 'inherit' }}>
+                  🔗 Копировать ссылку
+                </button>
+              </div>
+              <DocForm docId={docId} kind={kind} warehouses={warehouses} allWarehouses={allWarehouses} canPost={canPost} canDelete={canDelete} onClose={() => { onChanged(); onClose(); }} />
+            </>
+          )
         }
       </div>
     </div>

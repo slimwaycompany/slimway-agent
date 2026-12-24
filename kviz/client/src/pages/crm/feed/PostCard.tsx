@@ -4,6 +4,7 @@ import { toast } from '../../../lib/toast';
 import { showConfirm } from '../../../lib/confirm';
 import { Tip } from '../../../components/Tip';
 import { Avatar } from '../../../components/ui/Avatar';
+import { DocLinkText } from '../../../components/DocLinkChip';
 
 const EMOJIS = ['👍', '❤️', '🎉', '😂', '🔥'] as const;
 
@@ -137,7 +138,7 @@ function CommentSection({ postId, canEdit, myName }: { postId: string; canEdit: 
           <div style={{ flex: 1, fontSize: 13, color: 'var(--text)' }}>
             <span style={{ fontWeight: 600, color: 'var(--primary)' }}>{c.user_name}</span>
             {' '}<span style={{ color: 'var(--text-2)', fontSize: 11 }}>{fmtDate(c.created_at)}</span>
-            <div style={{ marginTop: 2, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{c.text}</div>
+            <div style={{ marginTop: 2, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}><DocLinkText text={c.text ?? ''} /></div>
           </div>
           {(c.user_name === myName || role === 'admin') && (
             <button onClick={() => del(c.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-2)', fontSize: 16, padding: '0 4px', flexShrink: 0 }} title="Удалить">×</button>
@@ -353,7 +354,7 @@ export function PostCard({ post, canEdit, isMod, myName, myId, onReact, onRead, 
           <div style={{ position: 'absolute', top: 10, right: 10, width: 28, height: 28, borderRadius: '50%', background: 'var(--success)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 900, fontSize: 15 }}>i</div>
           {post.text && (
             <div style={{ fontSize: 14, color: 'var(--text)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.6, paddingRight: 36, fontWeight: 700 }}>
-              {post.text}
+              <DocLinkText text={post.text} />
             </div>
           )}
           {/* Read confirmation */}
@@ -381,7 +382,7 @@ export function PostCard({ post, canEdit, isMod, myName, myId, onReact, onRead, 
       {/* Text (non-important) */}
       {!post.is_important && post.text && (
         <div style={{ fontSize: 14, color: 'var(--text)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', marginBottom: 10, lineHeight: 1.6 }}>
-          {post.text}
+          <DocLinkText text={post.text} />
         </div>
       )}
 

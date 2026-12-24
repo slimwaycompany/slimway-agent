@@ -3,6 +3,7 @@ import { PermContext } from '../../lib/permContext';
 import { getCurrentUser } from '../../lib/currentUser';
 import { showConfirm } from '../../lib/confirm';
 import { Tip } from '../../components/Tip';
+import { DocLinkText } from '../../components/DocLinkChip';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -245,7 +246,7 @@ function MessageBubble({ msg, isMine, chatId, myRole, showName, onReply, onEdit,
             : <>
                 {msg.kind === 'text' && (
                   <div style={{ fontSize: 14, lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: isMine ? '#fff' : 'var(--text)' }}>
-                    {msg.body}
+                    <DocLinkText text={msg.body ?? ''} />
                   </div>
                 )}
                 {(msg.kind === 'image' || msg.kind === 'file' || msg.kind === 'voice') && msg.file_path && (

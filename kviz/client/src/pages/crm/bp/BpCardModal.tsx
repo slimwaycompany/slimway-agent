@@ -10,6 +10,7 @@ import { compressImage } from '../../../lib/compressImage';
 import FileThumbs, { type FileEntry } from '../../../components/FileThumbs';
 import CashDocsJournal from '../../finance/CashDocsJournal';
 import CashCounter from '../../../components/CashCounter';
+import { DocLinkText, copyDocLink } from '../../../components/DocLinkChip';
 
 interface BpRights {
   can_view: boolean; can_edit_fields: boolean;
@@ -39,7 +40,7 @@ function EventRow({ evt }: { evt: Evt }) {
         <span style={{ fontWeight: 600, color: 'var(--text)' }}>{labels[kind] ?? kind}</span>
         {kind === 'moved' && <span style={{ color: 'var(--text-2)' }}> {BP_STAGE_LABELS[String(evt.from_stage) as BpStage]} → {BP_STAGE_LABELS[String(evt.to_stage) as BpStage]}</span>}
         {evt.text && kind !== 'comment' && <span style={{ color: 'var(--text-2)' }}> — {String(evt.text)}</span>}
-        {kind === 'comment' && <div style={{ marginTop: 2, color: 'var(--text)', whiteSpace: 'pre-wrap' }}>{String(evt.text)}</div>}
+        {kind === 'comment' && <div style={{ marginTop: 2, color: 'var(--text)', whiteSpace: 'pre-wrap' }}><DocLinkText text={String(evt.text ?? '')} /></div>}
       </div>
     </div>
   );
@@ -230,6 +231,10 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
               </div>
             )}
           </div>
+          <button onClick={() => void copyDocLink('bp', cardId).then(() => toast.success('Ссылка скопирована'))}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: 'var(--text-3)', fontFamily: 'inherit', padding: '4px 8px' }}>
+            🔗 Ссылка
+          </button>
           <button onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', color: 'var(--text-2)', lineHeight: 1, padding: 4 }}>×</button>
         </div>
 

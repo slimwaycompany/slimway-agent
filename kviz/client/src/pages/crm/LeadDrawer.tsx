@@ -6,6 +6,7 @@ import { toast } from '../../lib/toast';
 import StagePopup, { type PopupStage } from './StagePopup';
 import ClientPickerModal from './ClientPickerModal';
 import { Tip } from '../../components/Tip';
+import { DocLinkText, copyDocLink } from '../../components/DocLinkChip';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -666,7 +667,7 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onUpdate
                         <span style={{ color: 'var(--text-3)', fontSize: 11 }}>{fmtDateTime(a.created_at)}</span>
                       </div>
                       {a.author && <div style={{ color: 'var(--text-2)', fontSize: 11 }}>{a.author}</div>}
-                      {a.text && <div style={{ color: 'var(--text)', marginTop: 2, wordBreak: 'break-word' }}>{a.text}</div>}
+                      {a.text && <div style={{ color: 'var(--text)', marginTop: 2, wordBreak: 'break-word' }}><DocLinkText text={a.text} /></div>}
                     </div>
                   ))}
                   {activity.length === 0 && <div style={{ color: 'var(--text-3)', fontSize: 12 }}>История пуста</div>}
@@ -711,6 +712,10 @@ export default function LeadDrawer({ leadId, funnels, onClose, onSaved, onUpdate
                   💬 Чат
                 </button>
               )}
+              <button onClick={() => void copyDocLink('lead', lead.id).then(() => toast.success('Ссылка скопирована'))}
+                style={{ padding: '7px 14px', background: 'none', border: '1.5px solid var(--border)', color: 'var(--text-2)', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
+                🔗 Ссылка
+              </button>
               {toastMsg && <div style={{ width: '100%', background: 'var(--warning-soft)', color: 'var(--warning)', borderRadius: 7, padding: '6px 10px', fontSize: 12, fontWeight: 500 }}>{toastMsg}</div>}
             </div>
           </>

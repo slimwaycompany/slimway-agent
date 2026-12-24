@@ -17,6 +17,7 @@ import { Tip } from '../../components/Tip';
 import { PageToolbar } from '../../components/ui/PageToolbar';
 import { Card } from '../../components/ui/Card';
 import { PageFrame } from '../../components/ui/PageFrame';
+import { copyDocLink } from '../../components/DocLinkChip';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -1051,6 +1052,10 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
                       <button className="cp-btn" style={{ fontSize: 12 }}
                         onClick={() => navigator.clipboard.writeText(fmtPhone(client.phone!)).then(() => toast.info('Телефон скопирован'))}>
                         ⎘ Копировать
+                      </button>
+                      <button className="cp-btn" style={{ fontSize: 12 }}
+                        onClick={() => void copyDocLink('client', client.id).then(() => toast.success('Ссылка скопирована'))}>
+                        🔗 Ссылка
                       </button>
                       <button className="cp-btn" style={{ fontSize: 12 }}
                         onClick={() => window.parent.postMessage({ type: 'open-chats', path: `/kviz/crm/chats?phone=${client.phone}` }, '*')}>
