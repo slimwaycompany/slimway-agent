@@ -18,7 +18,7 @@
 |---|--------|--------|----|--------|
 | 201 | ui, bp, sklad, zamery | Хотфикс: Настройки во всех режимах меню, списки БП и Склада, левая панель на всю высоту | `docs/tasks/201-hotfix-settings-nav-modes.md` | ✅ готово |
 | 202 | infra, tasks, service, crm-schedule, vazhnoe, bp, ui | Хотфикс: 502, задачи, паспорт аппарата, звуки, сводка, мелкие поломки (после 201) | `docs/tasks/202-hotfix-502-errors.md` | ✅ готово (def5d29 + pending) |
-| 203 | crm-core, crm-kassa, crm-schedule | Абонементы: сохранение, рассрочка на всю сумму, метки (после 202) | `docs/tasks/203-plans-installment-labels.md` | ✅ готово |
+| 203 | crm-core, crm-kassa, crm-schedule | Абонементы: сохранение, рассрочка на всю сумму, метки (после 202) | `docs/tasks/203-plans-installment-labels.md` | ✅ готово (8c029e4) |
 | 204 | ui, crm-leads, bp, crm-schedule, feed, zamery | Визуал по макету: светлая тема, поломки тёмной, воронка и БП, предел 1000, профиль, лента, проверка цветов (после 203) | `docs/tasks/204-visual-light-theme-mockup.md` | ⏳ ждёт |
 | 205 | tasks, ui, service | Канбан задач и окно задачи по макету, колонки на доске (после 204) | `docs/tasks/205-tasks-board-mockup.md` | ⏳ ждёт |
 | 199.1 | team-chat | Чат сотрудников: имена в списке, проверка ошибок при создании чата | `docs/tasks/199-1-team-chat-fix.md` | ✅ готово |
