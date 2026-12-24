@@ -75,7 +75,7 @@ async function getPayroll(month: string, branchId: string = FIRST_BRANCH_ID): Pr
   return { data: await computePayroll(month), closed: false };
 }
 
-async function buildMyMonth(fitbaseName: string, appUserId: string, month: string, branchId: string = FIRST_BRANCH_ID) {
+export async function buildMyMonth(fitbaseName: string, appUserId: string, month: string, branchId: string = FIRST_BRANCH_ID) {
   const [yr, mo] = month.split('-').map(Number);
   const dim = new Date(yr, mo, 0).getDate();
   const mFrom = `${month}-01`;

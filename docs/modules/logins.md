@@ -60,6 +60,32 @@
 
 ## Сделано
 
+### 24.12.2026 · task 197 · «Мой профиль»: 8 вкладок, документы, эффективность
+
+**`src/http/manager.ts`:** `buildMyMonth` стала `export`.
+
+**`src/http/profile.ts`:** `docUpload` multer 10 МБ; `getDocUrl` (bucket `staff-docs`, 50-мин кэш); `SessionT` alias; `checkPrivateAccess(session, targetId)` — isSelf / isAdmin / canDo('staff.profile_admin','view') / isHeadOf. `buildProfile` расширен: 8-й элемент Promise.all — смена сегодня; дополнительные запросы supervisor + subordinates; новые поля в ответе: `canViewPrivate`, `supervisor`, `subordinates`, `current_shift`. Новые эндпоинты в `buildProfileRouter`: `GET /profile/:id/tasks`, `GET /profile/:id/feed`, `GET /profile/:id/my-month` (guard: fitbase mapping + checkPrivateAccess), `GET /profile/:id/shifts` (checkPrivateAccess + from/to query params), `GET/POST/DELETE /profile/:id/documents` (SQL-197 guard кодом 42P01; bucket staff-docs приватный; POST — canUpload = admin/head/profile_admin; DELETE — soft delete via deleted_at).
+
+**`kviz/client/src/pages/crm/ProfilePage.tsx`:** полный рерайт. Структура: PageFrame + max-width 1100px + вкладки (overflow→«Ещё» ≤640px) + контент вкладки. Вкладки: Профиль (всегда), Задачи, Календарь, Лента, Документы/Эффективность/Время/Отчёты — только при `profile.canViewPrivate`. ProfileTab: левая колонка 260px (фото 240px/120px мобайл, блок смены, благодарности), правая колонка (Контактная информация с inline-редактором, Дополнительно с supervisor/subordinates). Остальные 7 вкладок: отдельные компоненты-функции. CalendarTab: месячная сетка, зелёная точка=смена, синяя=задача. DocumentsTab: SQL-197 guard, список по видам, загрузка файлов, ActsPrintSection (Акт об отсутствии + Объяснительная). EfficiencyTab: my-month stats. TimeTab: shifts с period picker. ReportsTab: ссылки на отчёты. Токены: `--surface`, `--surface-2`, `--text`, `--text-2`, `--text-3`, `--success`, `--danger`, `--primary`, `--card-glass` — hex-цветов нет.
+
+**`kviz/client/src/tips/tips.ts`:** 11 новых ключей `profile.tab.*` и `profile.doc.*`.
+
+**Нужен SQL-197 (Сергей):**
+```sql
+create table app_user_documents (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references app_users(id),
+  kind text not null check (kind in ('contract','order','absence_act','explanatory','certificate','other')),
+  name text not null,
+  storage_path text,
+  created_at timestamptz default now(),
+  created_by text,
+  visible_to_employee bool default true,
+  deleted_at timestamptz
+);
+```
+Bucket `staff-docs` в Supabase Storage — приватный (без публичного доступа). До SQL DocumentsTab пишет «Выполните SQL-197».
+
 ### 23.12.2026 · task 193 · Карточка сотрудника из правой панели
 Клик по кружку-аватару в правой панели (`.rail-av`) открывает `openStaffCard(person)` в `public/shell-app.js` вместо `openRailPanel('rp-people')`. Карточка: фото/инициалы, имя, должность·филиал, статус «На смене», кнопка «Профиль» (открывает `openProfileOverlay`) и «Написать» (неактивна, title=«Скоро»).
 

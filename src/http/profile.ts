@@ -3,8 +3,11 @@ import multer from 'multer';
 import { supabase } from '../db/supabase';
 import { getSessionWithPerms, getSession, canDo } from './auth';
 import * as presence from '../core/presence';
+import { buildMyMonth } from './manager';
+import { FIRST_BRANCH_ID } from '../core/branch';
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
+const upload    = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5  * 1024 * 1024 } });
+const docUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
 // 50-min signed URL cache for staff avatars
 const urlCache = new Map<string, { url: string; expires: number }>();
@@ -17,7 +20,32 @@ export async function getPhotoUrl(path: string): Promise<string> {
   return url;
 }
 
+// 50-min signed URL cache for private staff documents
+const docUrlCache = new Map<string, { url: string; expires: number }>();
+async function getDocUrl(path: string): Promise<string> {
+  const c = docUrlCache.get(path);
+  if (c && c.expires > Date.now()) return c.url;
+  const { data } = await supabase.storage.from('staff-docs').createSignedUrl(path, 3600);
+  const url = data?.signedUrl ?? '';
+  if (url) docUrlCache.set(path, { url, expires: Date.now() + 50 * 60 * 1000 });
+  return url;
+}
+
 type R = Record<string, unknown>;
+type SessionT = NonNullable<Awaited<ReturnType<typeof getSessionWithPerms>>>;
+
+async function checkPrivateAccess(session: SessionT, targetId: string): Promise<boolean> {
+  if (session.id === targetId) return true;
+  if (session.role === 'admin') return true;
+  if (canDo(session, 'staff.profile_admin', 'view')) return true;
+  const { data: targetUnits } = await supabase.from('app_org_unit_members').select('unit_id').eq('user_id', targetId);
+  const unitIds = ((targetUnits || []) as R[]).map(r => r.unit_id as string);
+  if (unitIds.length > 0) {
+    const { data: headRows } = await supabase.from('app_org_units').select('id').eq('head_user_id', session.id).in('id', unitIds);
+    if (headRows && headRows.length > 0) return true;
+  }
+  return false;
+}
 
 async function buildProfile(viewerId: string, viewerRole: string, viewerUnitIds: string[], canAdmin: boolean, targetId: string, isSelf: boolean) {
   const { data: u } = await supabase.from('app_users')
@@ -25,7 +53,9 @@ async function buildProfile(viewerId: string, viewerRole: string, viewerUnitIds:
     .eq('id', targetId).maybeSingle();
   if (!u) return null;
 
-  const [posRes, cityRes, branchRes, unitMembersRes, lastSeenRes, shiftsRes, thanksRes] = await Promise.all([
+  const todayUTC5 = new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
+
+  const [posRes, cityRes, branchRes, unitMembersRes, lastSeenRes, shiftsRes, thanksRes, todayShiftRes] = await Promise.all([
     u.position_id ? supabase.from('app_positions').select('name').eq('id', u.position_id as string).maybeSingle() : Promise.resolve({ data: null }),
     u.city_id ? supabase.from('crm_cities').select('name').eq('id', u.city_id as string).maybeSingle() : Promise.resolve({ data: null }),
     u.branch_id ? supabase.from('crm_branches').select('name').eq('id', u.branch_id as string).maybeSingle() : Promise.resolve({ data: null }),
@@ -36,6 +66,7 @@ async function buildProfile(viewerId: string, viewerRole: string, viewerUnitIds:
       .gte('shift_date', new Date(Date.now() - 30 * 86400_000).toISOString().slice(0, 10))
       .order('shift_date', { ascending: false }).limit(30),
     supabase.from('staff_feed_posts').select('id, text, created_at, author_name').eq('kind', 'thanks').eq('thanks_to', targetId).order('created_at', { ascending: false }).limit(20),
+    supabase.from('staff_shifts').select('shift_date, started_at').eq('user_id', targetId).eq('shift_date', todayUTC5).maybeSingle(),
   ]);
 
   const units = ((unitMembersRes.data || []) as R[]).map(r => ({
@@ -44,13 +75,17 @@ async function buildProfile(viewerId: string, viewerRole: string, viewerUnitIds:
     path: ((r.app_org_units as R)?.path as string) ?? '',
   }));
 
-  // Check if viewer can see private contacts
+  // Check if viewer can see private data
   let canSeePrivate = isSelf || viewerRole === 'admin';
   if (!canSeePrivate && units.length > 0) {
-    const unitIds = units.map(u => u.id);
+    const unitIds = units.map(u2 => u2.id);
     const { data: headRows } = await supabase.from('app_org_units')
       .select('id').eq('head_user_id', viewerId).in('id', unitIds);
     if (headRows && headRows.length > 0) canSeePrivate = true;
+  }
+  if (!canSeePrivate) {
+    // also check explicit permission
+    // (session object not available here — this check is done at the route level via checkPrivateAccess)
   }
 
   const { data: allContacts } = await supabase.from('app_user_contacts')
@@ -76,13 +111,49 @@ async function buildProfile(viewerId: string, viewerRole: string, viewerUnitIds:
   // Check canEditAdmin for this target
   let canEditAdmin = canAdmin;
   if (!canEditAdmin) {
-    const targetUnitIds = units.map(u => u.id);
+    const targetUnitIds = units.map(u2 => u2.id);
     if (targetUnitIds.length > 0) {
       const { data: headRows } = await supabase.from('app_org_units')
         .select('id').eq('head_user_id', viewerId).in('id', targetUnitIds);
       if (headRows && headRows.length > 0) canEditAdmin = true;
     }
   }
+
+  // Supervisor: head of target's first unit (not self)
+  let supervisor: { id: string; display_name: string; photo_url: string | null } | null = null;
+  if (units.length > 0) {
+    const { data: headRow } = await supabase.from('app_org_units')
+      .select('head_user_id').in('id', units.map(u2 => u2.id))
+      .not('head_user_id', 'is', null).neq('head_user_id', targetId).limit(1).maybeSingle();
+    if (headRow?.head_user_id) {
+      const { data: su } = await supabase.from('app_users')
+        .select('id, display_name, photo_path').eq('id', headRow.head_user_id as string).maybeSingle();
+      if (su) supervisor = {
+        id: su.id as string, display_name: su.display_name as string,
+        photo_url: su.photo_path ? await getPhotoUrl(su.photo_path as string) : null,
+      };
+    }
+  }
+
+  // Subordinates: users in units where target is head
+  let subordinates: { id: string; display_name: string; photo_url: string | null }[] = [];
+  const { data: headedUnits } = await supabase.from('app_org_units').select('id').eq('head_user_id', targetId);
+  if (headedUnits && headedUnits.length > 0) {
+    const hIds = (headedUnits as R[]).map(r => r.id as string);
+    const { data: subMembers } = await supabase.from('app_org_unit_members')
+      .select('user_id').in('unit_id', hIds).neq('user_id', targetId);
+    if (subMembers && subMembers.length > 0) {
+      const sIds = [...new Set((subMembers as R[]).map(r => r.user_id as string))];
+      const { data: subUsers } = await supabase.from('app_users')
+        .select('id, display_name, photo_path').in('id', sIds).limit(10);
+      subordinates = await Promise.all(((subUsers || []) as R[]).map(async su => ({
+        id: su.id as string, display_name: su.display_name as string,
+        photo_url: su.photo_path ? await getPhotoUrl(su.photo_path as string) : null,
+      })));
+    }
+  }
+
+  const todayShift = (todayShiftRes as { data: R | null }).data;
 
   return {
     id: targetId,
@@ -112,6 +183,13 @@ async function buildProfile(viewerId: string, viewerRole: string, viewerUnitIds:
     thanks_count: (thanksRes.data || []).length,
     canEditSelf: isSelf,
     canEditAdmin,
+    canViewPrivate: canSeePrivate,
+    supervisor,
+    subordinates,
+    current_shift: todayShift ? {
+      shift_date: todayShift.shift_date as string,
+      started_at: todayShift.started_at as string | null,
+    } : null,
   };
 }
 
@@ -155,7 +233,6 @@ export function buildProfileRouter() {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     const { about, preferences, birth_date, contacts, position_id, city_id, branch_id, hired_on } = req.body;
-    // Reject admin-only fields
     if (position_id !== undefined || city_id !== undefined || branch_id !== undefined || hired_on !== undefined) {
       res.status(403).json({ error: 'Должность, город, филиал и дата начала работы изменяются только администратором' }); return;
     }
@@ -253,7 +330,6 @@ export function buildProfileRouter() {
       await supabase.storage.from('staff-feed').remove([oldPath]);
       urlCache.delete(oldPath);
     }
-    // Invalidate shell photo cache when user changes own photo
     shellPhotoCache.delete(session.id);
     const url = await getPhotoUrl(path);
     await supabase.from('crm_audit_log').insert({
@@ -277,6 +353,166 @@ export function buildProfileRouter() {
     await supabase.from('crm_audit_log').insert({
       entity_type: 'app_user_profile', entity_id: session.id, action: 'photo_delete',
       actor: session.display_name, details: {},
+    });
+    res.json({ ok: true });
+  });
+
+  // ── Profile tabs API ────────────────────────────────────────────────────────
+
+  // GET /kviz/api/profile/:userId/tasks
+  router.get('/kviz/api/profile/:userId/tasks', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const targetId = req.params.userId;
+    const { data } = await supabase.from('staff_cards')
+      .select('id, title, column_id, due_at, is_done, priority, created_by, assignee_ids')
+      .eq('is_archived', false)
+      .or(`assignee_ids.cs.{"${targetId}"},created_by.eq.${targetId}`)
+      .order('due_at', { ascending: true, nullsFirst: false })
+      .limit(100);
+    res.json(data || []);
+  });
+
+  // GET /kviz/api/profile/:userId/feed
+  router.get('/kviz/api/profile/:userId/feed', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const targetId = req.params.userId;
+    const { data } = await supabase.from('staff_feed_posts')
+      .select('id, kind, text, files, created_at, author_name, thanks_to')
+      .eq('author_id', targetId).is('deleted_at', null)
+      .order('created_at', { ascending: false }).limit(50);
+    res.json(data || []);
+  });
+
+  // GET /kviz/api/profile/:userId/my-month
+  router.get('/kviz/api/profile/:userId/my-month', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const targetId = req.params.userId;
+    const ok = await checkPrivateAccess(session, targetId);
+    if (!ok) { res.status(403).json({ error: 'Нет доступа' }); return; }
+    const { data: mapping } = await supabase.from('crm_fitbase_user_map')
+      .select('fitbase_full_name').eq('app_user_id', targetId).maybeSingle();
+    if (!mapping?.fitbase_full_name) { res.json({ no_mapping: true }); return; }
+    const monthRaw = String(req.query.month || new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 7));
+    const data = await buildMyMonth(mapping.fitbase_full_name as string, targetId, monthRaw, FIRST_BRANCH_ID);
+    res.json(data);
+  });
+
+  // GET /kviz/api/profile/:userId/shifts
+  router.get('/kviz/api/profile/:userId/shifts', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const targetId = req.params.userId;
+    const ok = await checkPrivateAccess(session, targetId);
+    if (!ok) { res.status(403).json({ error: 'Нет доступа' }); return; }
+    const from = String(req.query.from || new Date(Date.now() - 30 * 86400_000).toISOString().slice(0, 10));
+    const to   = String(req.query.to   || new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10));
+    const { data } = await supabase.from('staff_shifts')
+      .select('shift_date, started_at, ended_at, late_minutes, status')
+      .eq('user_id', targetId).gte('shift_date', from).lte('shift_date', to)
+      .order('shift_date', { ascending: false });
+    res.json(data || []);
+  });
+
+  // GET /kviz/api/profile/:userId/documents
+  router.get('/kviz/api/profile/:userId/documents', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const targetId = req.params.userId;
+    const ok = await checkPrivateAccess(session, targetId);
+    const isSelf = session.id === targetId;
+    if (!ok) { res.status(403).json({ error: 'Нет доступа' }); return; }
+    try {
+      let q = supabase.from('app_user_documents')
+        .select('id, kind, name, storage_path, created_at, created_by, visible_to_employee')
+        .eq('user_id', targetId).is('deleted_at', null).order('created_at', { ascending: false });
+      if (isSelf && !ok) q = q.eq('visible_to_employee', true);
+      else if (isSelf) q = q.eq('visible_to_employee', true);
+      const { data, error } = await q;
+      if (error?.code === '42P01') { res.json({ sql_pending: true }); return; }
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      const docs = await Promise.all(((data || []) as R[]).map(async d => ({
+        id: d.id, kind: d.kind, name: d.name, created_at: d.created_at,
+        created_by: d.created_by, visible_to_employee: d.visible_to_employee,
+        url: d.storage_path ? await getDocUrl(d.storage_path as string) : null,
+      })));
+      res.json(docs);
+    } catch {
+      res.json({ sql_pending: true });
+    }
+  });
+
+  // POST /kviz/api/profile/:userId/documents
+  router.post('/kviz/api/profile/:userId/documents', docUpload.single('file'), async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const targetId = req.params.userId;
+    const canEdit = session.role === 'admin' || canDo(session, 'staff.profile_admin', 'edit') || await checkPrivateAccess(session, targetId);
+    // only admin/head/profile_admin can upload
+    const isPrivileged = session.role === 'admin' || canDo(session, 'staff.profile_admin', 'edit');
+    let canUpload = isPrivileged;
+    if (!canUpload) {
+      const { data: targetUnits } = await supabase.from('app_org_unit_members').select('unit_id').eq('user_id', targetId);
+      const unitIds = ((targetUnits || []) as R[]).map(r => r.unit_id as string);
+      if (unitIds.length > 0) {
+        const { data: headRows } = await supabase.from('app_org_units').select('id').eq('head_user_id', session.id).in('id', unitIds);
+        if (headRows && headRows.length > 0) canUpload = true;
+      }
+    }
+    if (!canUpload) { res.status(403).json({ error: 'Нет прав на загрузку документов' }); return; }
+    if (!req.file) { res.status(400).json({ error: 'Файл не прикреплён' }); return; }
+    const { kind, visible_to_employee } = req.body;
+    const allowedKinds = ['contract', 'order', 'absence_act', 'explanatory', 'certificate', 'other'];
+    if (!allowedKinds.includes(kind)) { res.status(400).json({ error: 'Недопустимый тип документа' }); return; }
+    const { mimetype, buffer, originalname } = req.file;
+    const allowedMimes = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'application/msword', 'application/vnd.ms-excel'];
+    if (!allowedMimes.includes(mimetype)) { res.status(400).json({ error: 'Недопустимый формат файла (PDF, изображения, DOCX, XLSX)' }); return; }
+    const ext = originalname.split('.').pop() || 'bin';
+    const path = `${targetId}/${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`;
+    const { error: upErr } = await supabase.storage.from('staff-docs').upload(path, buffer, { contentType: mimetype, upsert: false });
+    if (upErr) { res.status(500).json({ error: `Ошибка загрузки: ${upErr.message}` }); return; }
+    try {
+      const { data: doc, error: dbErr } = await supabase.from('app_user_documents').insert({
+        user_id: targetId, kind, name: originalname, storage_path: path,
+        created_by: session.display_name,
+        visible_to_employee: visible_to_employee !== 'false' && visible_to_employee !== false,
+      }).select('id').single();
+      if (dbErr?.code === '42P01') {
+        await supabase.storage.from('staff-docs').remove([path]);
+        res.json({ sql_pending: true }); return;
+      }
+      if (dbErr) { res.status(500).json({ error: dbErr.message }); return; }
+      await supabase.from('crm_audit_log').insert({
+        entity_type: 'app_user_document', entity_id: doc.id, action: 'upload',
+        actor: session.display_name, details: { kind, name: originalname, target: targetId },
+      });
+      res.json({ ok: true, id: doc.id });
+    } catch {
+      await supabase.storage.from('staff-docs').remove([path]);
+      res.json({ sql_pending: true });
+    }
+  });
+
+  // DELETE /kviz/api/profile/:userId/documents/:docId
+  router.delete('/kviz/api/profile/:userId/documents/:docId', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const targetId = req.params.userId;
+    const ok = await checkPrivateAccess(session, targetId);
+    if (!ok) { res.status(403).json({ error: 'Нет доступа' }); return; }
+    const { error } = await supabase.from('app_user_documents')
+      .update({ deleted_at: new Date().toISOString() })
+      .eq('id', req.params.docId).eq('user_id', targetId);
+    if (error?.code === '42P01') { res.json({ ok: true }); return; }
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    await supabase.from('crm_audit_log').insert({
+      entity_type: 'app_user_document', entity_id: req.params.docId, action: 'delete',
+      actor: session.display_name, details: { target: targetId },
     });
     res.json({ ok: true });
   });
