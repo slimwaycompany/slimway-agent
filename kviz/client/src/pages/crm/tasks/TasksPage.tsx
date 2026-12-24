@@ -661,7 +661,7 @@ export default function TasksPage() {
   const canArchive   = useCan('tasks.archive', 'view');
   const canTemplates = useCan('tasks.templates', 'view');
 
-  const [mode, setMode]   = useState<Mode>('assigned');
+  const [mode, setMode]   = useState<Mode>('all');
   const [bottomView, setBottomView] = useState<BottomView>('board');
 
   const [archiveOpen, setArchiveOpen]     = useState(false);
@@ -669,6 +669,7 @@ export default function TasksPage() {
   const [settingsOpen, setSettingsOpen]   = useState(false);
   const [boardsOpen, setBoardsOpen]       = useState(false);
   const [currentBoard, setCurrentBoard]   = useState<Board | null>(null);
+  const [boardsList, setBoardsList]       = useState<Board[]>([]);
 
   const [columns, setColumns] = useState<Column[]>([]);
   const [cards, setCards]     = useState<Record<string, Card[]>>({});
@@ -711,9 +712,7 @@ export default function TasksPage() {
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
-  const effectiveMode: Mode = bottomView === 'my'
-    ? 'assigned'
-    : (canSeeAllVal ? mode : (mode === 'all' ? 'assigned' : mode));
+  const effectiveMode: Mode = bottomView === 'my' ? 'assigned' : mode;
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -748,6 +747,25 @@ export default function TasksPage() {
 
   useEffect(() => { load(); }, [load]);
   useLive(['tasks'], load);
+
+  // Load boards list; restore last board from localStorage
+  useEffect(() => {
+    apiGet<{ boards: Board[] }>('/api/tasks/boards').then(res => {
+      if (!res?.boards?.length) return;
+      setBoardsList(res.boards);
+      setCurrentBoard(prev => {
+        if (prev) return prev; // already selected (e.g. from live reload)
+        const saved = localStorage.getItem('tasks_last_board_id');
+        return res.boards.find(b => b.id === saved) ?? res.boards[0];
+      });
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function selectBoard(board: Board | null) {
+    setCurrentBoard(board);
+    if (board) localStorage.setItem('tasks_last_board_id', board.id);
+    else localStorage.removeItem('tasks_last_board_id');
+  }
 
   useEffect(() => {
     if (addColId && addInputRef.current) addInputRef.current.focus();
@@ -911,7 +929,7 @@ export default function TasksPage() {
     </div>
   );
 
-  const modesAvailable: Mode[] = canSeeAllVal ? ['assigned', 'created', 'watching', 'all'] : ['assigned', 'created', 'watching'];
+  const modesAvailable: Mode[] = ['assigned', 'created', 'watching', 'all'];
 
   const modePills = bottomView === 'board' ? modesAvailable.map(m => ({
     id: m, label: MODE_LABELS[m],
@@ -950,7 +968,7 @@ export default function TasksPage() {
 
         {/* Toolbar */}
         <PageToolbar
-          title={currentBoard ? currentBoard.name : 'Задачи'}
+          title="Задачи"
           action={{
             label: '+ Задача',
             onClick: addFirstCard,
@@ -962,6 +980,30 @@ export default function TasksPage() {
           }}
           pills={[...modePills, ...overduePill]}
         />
+
+        {/* Board tabs */}
+        {boardsList.length > 1 && bottomView === 'board' && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '2px 12px 4px', overflowX: 'auto', flexShrink: 0, borderBottom: '1px solid var(--border)' }}>
+            {boardsList.map(b => (
+              <button
+                key={b.id}
+                onClick={() => selectBoard(b)}
+                style={{
+                  padding: '4px 12px', borderRadius: 20, border: 'none', cursor: 'pointer', whiteSpace: 'nowrap', fontSize: 13,
+                  background: currentBoard?.id === b.id ? 'var(--primary)' : 'transparent',
+                  color: currentBoard?.id === b.id ? '#fff' : 'var(--text-2)',
+                  fontFamily: 'inherit',
+                }}
+              >{b.name}</button>
+            ))}
+            <Tip id="tasks.board.add">
+              <button
+                onClick={() => setBoardsOpen(true)}
+                style={{ padding: '4px 10px', borderRadius: 20, border: '1.5px dashed var(--border)', cursor: 'pointer', background: 'transparent', color: 'var(--text-3)', fontSize: 13, whiteSpace: 'nowrap', fontFamily: 'inherit' }}
+              >+ Доска</button>
+            </Tip>
+          </div>
+        )}
 
         {/* Search */}
         {bottomView === 'board' && (
@@ -1117,8 +1159,12 @@ export default function TasksPage() {
         {boardsOpen && (
           <BoardsModal
             currentBoardId={currentBoard?.id}
-            onClose={() => setBoardsOpen(false)}
-            onSelect={board => { setCurrentBoard(board); setBoardsOpen(false); }}
+            onClose={() => {
+              setBoardsOpen(false);
+              // Refresh boards list after modal closes (board may have been created/deleted)
+              apiGet<{ boards: Board[] }>('/api/tasks/boards').then(res => { if (res?.boards) setBoardsList(res.boards); });
+            }}
+            onSelect={board => { selectBoard(board); setBoardsOpen(false); }}
           />
         )}
       </div>
