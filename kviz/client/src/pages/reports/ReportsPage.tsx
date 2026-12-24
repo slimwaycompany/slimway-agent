@@ -12,6 +12,7 @@ import OccupancySection from './OccupancySection';
 import { BP_PROCESS_MAP, BP_STAGE_LABELS, type BpProcess, type BpStage } from '../crm/bp/BpConfig';
 import { parseLookinBodyCSV } from '../../utils/parseLookinBodyCSV';
 import { closingDocHtml } from '../../lib/closingDocHtml';
+import { matchClient } from '../../lib/matchClient';
 import { ReportShell } from './shell/ReportShell';
 import { CONFIG_BY_ID } from './shell/reportConfigs';
 import { ReportSettingsValue, defaultSettings } from './shell/ReportSettings';
@@ -1156,11 +1157,7 @@ function MeasuresSection() {
     return [...map.values()].sort((a, b) => b.lastDate.localeCompare(a.lastDate));
   }, [rows]);
 
-  const filtered = clients.filter(c => {
-    if (!clientQ) return true;
-    const q = clientQ.toLowerCase();
-    return c.name.toLowerCase().includes(q) || (c.phone || '').includes(q);
-  });
+  const filtered = clients.filter(c => matchClient(c.name, c.phone ?? null, clientQ));
 
   return (
     <div style={s.section}>
@@ -1340,10 +1337,7 @@ function InBodySection() {
 
   useEffect(() => { load(); }, [load]);
 
-  const filtered = rows.filter(r => {
-    if (!q) return true;
-    return r.name.toLowerCase().includes(q.toLowerCase()) || (r.phone || '').includes(q);
-  });
+  const filtered = rows.filter(r => matchClient(r.name, r.phone ?? null, q));
 
   function fmtDelta(v: number | null, inverted = false) {
     if (v == null) return '—';
@@ -6522,21 +6516,30 @@ function CashDocModal({ kind, docId, onClose, onChanged }: { kind: 'rko' | 'pko'
 }
 
 interface SaleDetail {
-  id: string; number: string; created_at: string; cashier_name: string | null;
-  branch_id: string; status: string; total_amount: number; paid_amount: number;
+  id: string; number: string; created_at: string; cashier: string | null; manager: string | null;
+  branch_id: string; status: string; total: number; paid_amount: number; debt_amount: number;
+  pay_mode: string | null;
   crm_clients: { full_name: string; phone: string } | null;
-  crm_sale_items: Array<Record<string, unknown>>;
-  crm_sale_payments: Array<{ amount: number; crm_payment_methods: { kind: string; name: string } | null }>;
+  crm_sale_items: Array<{ id: string; item_type: string; name: string; qty: number; unit_price: number; total: number }>;
+  payments: Array<{ payment_method_id: number; amount: number; kind: string; paid_at: string | null; method_name: string | null; method_kind: string | null }>;
 }
 
 function SaleViewModal({ id, onClose }: { id: string; onClose: () => void }) {
   const [sale, setSale] = useState<SaleDetail | null>(null);
   const [err, setErr] = useState('');
+  const printRef = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
     fetch(`/kviz/api/reports/sale/${id}`, { credentials: 'include' })
-      .then(r => r.json()).then(d => { if (d?.error) setErr(d.error); else setSale(d); })
+      .then(r => r.json()).then(d => { if (d?.error) setErr(d.error); else setSale(d as SaleDetail); })
       .catch(() => setErr('Ошибка загрузки'));
   }, [id]);
+
+  function printReceipt() {
+    const iframe = printRef.current;
+    if (!iframe) return;
+    iframe.src = `/kviz/api/docs/render/receipt?sale_id=${id}`;
+    iframe.onload = () => { try { iframe.contentWindow?.print(); } catch {} };
+  }
   const fmtDt = (iso: string) => { const d = new Date(new Date(iso).getTime() + 5 * 3600_000); return `${String(d.getUTCDate()).padStart(2,'0')}.${String(d.getUTCMonth()+1).padStart(2,'0')}.${d.getUTCFullYear()}`; };
   const fmtM = (n: number) => Number(n).toLocaleString('ru') + ' ₸';
   return (
@@ -6551,35 +6554,55 @@ function SaleViewModal({ id, onClose }: { id: string; onClose: () => void }) {
         {sale && (<>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px 16px', fontSize: 13 }}>
             <div><span style={{ color: 'var(--text-2)' }}>Дата</span><div>{fmtDt(sale.created_at)}</div></div>
-            <div><span style={{ color: 'var(--text-2)' }}>Кассир</span><div>{sale.cashier_name ?? '—'}</div></div>
+            <div><span style={{ color: 'var(--text-2)' }}>Кассир</span><div>{sale.cashier ?? '—'}</div></div>
             <div><span style={{ color: 'var(--text-2)' }}>Клиент</span><div>{sale.crm_clients?.full_name ?? '—'}</div></div>
             <div><span style={{ color: 'var(--text-2)' }}>Телефон</span><div>{sale.crm_clients?.phone ?? '—'}</div></div>
-            <div><span style={{ color: 'var(--text-2)' }}>Сумма</span><div style={{ fontWeight: 700 }}>{fmtM(sale.total_amount)}</div></div>
+            <div><span style={{ color: 'var(--text-2)' }}>Сумма</span><div style={{ fontWeight: 700 }}>{fmtM(sale.total)}</div></div>
             <div><span style={{ color: 'var(--text-2)' }}>Оплачено</span><div>{fmtM(sale.paid_amount)}</div></div>
+            {sale.debt_amount > 0 && <div><span style={{ color: 'var(--text-2)' }}>Долг</span><div style={{ color: 'var(--danger)' }}>{fmtM(sale.debt_amount)}</div></div>}
+            {sale.manager && <div><span style={{ color: 'var(--text-2)' }}>Продавец</span><div>{sale.manager}</div></div>}
           </div>
           {sale.crm_sale_items?.length > 0 && (<div>
             <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 6 }}>ПОЗИЦИИ</div>
             {sale.crm_sale_items.map((item, i) => (
               <div key={i} style={{ fontSize: 13, padding: '4px 0', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between' }}>
-                <span>{String(item.name ?? '')}</span>
-                <span style={{ color: 'var(--text-2)' }}>{item.qty != null ? `${item.qty} × ` : ''}{item.price != null ? fmtM(Number(item.price)) : ''}</span>
+                <span>{item.name}</span>
+                <span style={{ color: 'var(--text-2)' }}>{item.qty} × {fmtM(item.unit_price)}</span>
               </div>
             ))}
           </div>)}
-          {sale.crm_sale_payments?.length > 0 && (<div>
+          {sale.payments?.length > 0 && (<div>
             <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 6 }}>ОПЛАТЫ</div>
-            {sale.crm_sale_payments.map((p, i) => (
+            {sale.payments.map((p, i) => (
               <div key={i} style={{ fontSize: 13, display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}>
-                <span>{p.crm_payment_methods?.name ?? p.crm_payment_methods?.kind ?? '—'}</span>
+                <span>{p.method_name ?? p.method_kind ?? '—'}</span>
                 <span style={{ fontWeight: 600 }}>{fmtM(p.amount)}</span>
               </div>
             ))}
           </div>)}
+          {/* Action buttons */}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', paddingTop: 4, borderTop: '1px solid var(--border)' }}>
+            <button onClick={printReceipt} style={saleActionBtn}>Чек</button>
+            <button
+              onClick={() => {
+                const url = `${window.location.origin}/kviz?open=sale:${sale.id}`;
+                void navigator.clipboard.writeText(url).then(() => toast.success('Ссылка скопирована'));
+              }}
+              style={saleActionBtn}
+            >Копировать ссылку</button>
+          </div>
         </>)}
+        <iframe ref={printRef} style={{ display: 'none' }} title="receipt-print" />
       </div>
     </div>
   );
 }
+
+const saleActionBtn: React.CSSProperties = {
+  padding: '6px 14px', fontSize: 13, borderRadius: 'var(--r-sm)',
+  background: 'var(--surface-2)', border: '1px solid var(--border)',
+  cursor: 'pointer', fontFamily: 'inherit', color: 'var(--text)',
+};
 
 function RefundDocByIdModal({ id, onClose }: { id: string; onClose: () => void }) {
   const [rq, setRq] = useState<RefundRq | null>(null);

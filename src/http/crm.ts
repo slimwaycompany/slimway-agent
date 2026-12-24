@@ -10,6 +10,7 @@ import { startBookingsImport, runBookingsImport, getBookingsImportJob, resetBook
 import { batchAutoLabelsForDay, batchAutoLabelsToday, loadAutoLabelDefs, invalidateDefsCache, maybeRefreshLabelCache, refreshLabelCacheForClient, refreshLabelCacheFull } from '../core/clientAutoLabels';
 import type { ClientExtraData } from '../core/clientAutoLabels';
 import { runAutomation } from '../core/automation/engine';
+import { buildOrParts } from '../lib/phoneSearch';
 import { calcStageBySessionNo, stageRuleDesc } from '../core/planStage';
 import type { StageConfig } from '../core/planStage';
 import { emitLive } from '../core/liveBus';
@@ -4815,12 +4816,10 @@ export function buildCrmRouter(): Router {
     try {
       const search = String(req.query.search || '').trim();
       if (search.length < 2) { res.json([]); return; }
-      const digits = search.replace(/\D/g, '');
-      let q = supabase.from('crm_clients').select('id,full_name,phone').eq('branch_id', branchId).eq('is_deleted', false);
-      q = digits.length >= 4
-        ? q.or(`full_name.ilike.%${search}%,phone.ilike.%${digits}%`)
-        : q.ilike('full_name', `%${search}%`);
-      const { data: clients } = await q.limit(20);
+      const parts = buildOrParts(search, 'full_name', 'phone');
+      const { data: clients } = await supabase.from('crm_clients')
+        .select('id,full_name,phone').eq('branch_id', branchId).eq('is_deleted', false)
+        .or(parts.join(',')).limit(20);
       if (!clients?.length) { res.json([]); return; }
       const clientIds = clients.map((c: Record<string,unknown>) => c.id as string);
       const { data: bookings } = await supabase.from('crm_bookings')

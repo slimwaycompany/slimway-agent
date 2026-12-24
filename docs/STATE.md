@@ -19,7 +19,7 @@
 | Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 24.12.2026 | task 196: вкладка «Менеджер» удалена; migrate-checklists; agent-events; права hidden |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 23.12.2026 | task 178: recalcStudioResultForClient пишет branch_id в studio_results (после SQL-178) |
-| Отчёты | `modules/reports.md` | Отчёты | 🟡 | 24.12.2026 | task 214: клик по строке открывает документ в оверлее; ждёт документация 187.1 ч.5 |
+| Отчёты | `modules/reports.md` | Отчёты | 🟡 | 25.12.2026 | task 218: принцип 1С (выделение+фильтры), окно продажи починено, чек, поиск телефона |
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 24.12.2026 | task 213: branch_ids на слайдах (SQL-213), вращение всегда, branch_id в studio_results из сессии/bulk |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
 | CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 24.12.2026 | task 219: RPC crm_clients_list, кэш меток, AbortController, IndexedDB-кэш списка |

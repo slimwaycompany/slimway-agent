@@ -593,14 +593,32 @@ export function buildFinanceRouter(): Router {
     }
     try {
       const { data, error } = await supabase.from('crm_sales')
-        .select('id,number,created_at,cashier_name,branch_id,status,total_amount,paid_amount,crm_clients(full_name,phone),crm_sale_items(*),crm_sale_payments(*,crm_payment_methods(kind,name))')
+        .select('id,number,created_at,cashier,manager,branch_id,status,total,paid_amount,debt_amount,pay_mode,crm_clients(full_name,phone),crm_sale_items(id,item_type,name,qty,unit_price,total),crm_sale_payments(payment_method_id,amount,kind,paid_at)')
         .eq('id', req.params.id).single();
-      if (error || !data) { res.status(404).json({ error: 'Продажа не найдена' }); return; }
+      if (error) {
+        if (error.code === 'PGRST116') { res.status(404).json({ error: 'Продажа не найдена' }); return; }
+        console.error('[reports/sale]', error.message);
+        res.status(500).json({ error: 'Ошибка базы данных' }); return;
+      }
+      if (!data) { res.status(404).json({ error: 'Продажа не найдена' }); return; }
       if (!scopeCoversDoc(session, 'reports.sales', 'view', data as Row)) {
         res.status(403).json({ error: 'Нет доступа к этой записи' }); return;
       }
-      res.json(data);
-    } catch (e) { res.status(500).json({ error: String(e) }); }
+      const { data: pmRows } = await supabase.from('crm_payment_methods').select('id,name,kind');
+      const pmMap = new Map((pmRows ?? []).map((p: Row) => [p.id as number, { name: p.name as string, kind: p.kind as string }]));
+      const payments = ((data as Row).crm_sale_payments as Row[] ?? []).map((p: Row) => ({
+        payment_method_id: p.payment_method_id,
+        amount: p.amount,
+        kind: p.kind,
+        paid_at: p.paid_at,
+        method_name: pmMap.get(p.payment_method_id as number)?.name ?? null,
+        method_kind: pmMap.get(p.payment_method_id as number)?.kind ?? null,
+      }));
+      res.json({ ...data, payments });
+    } catch (e) {
+      console.error('[reports/sale]', e);
+      res.status(500).json({ error: 'Ошибка сервера' });
+    }
   });
 
   return r;

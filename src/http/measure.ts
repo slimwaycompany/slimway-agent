@@ -6,6 +6,7 @@ import { tvNotify } from './tv';
 import { addClientNote, paginateGet, rawGet, FITBASE_PAGE_SIZE } from './fitbase';
 import { fetchAll } from './metrics';
 import { FIRST_BRANCH_ID, getActiveBranchId, checkSql176, checkSql178 } from '../core/branch';
+import { buildOrParts } from '../lib/phoneSearch';
 
 const CIRC_FIELDS = ['neck','chest','arm_l','arm_r','waist','belly','glutes','thigh_l','thigh_r','shin_l','shin_r'] as const;
 
@@ -431,25 +432,33 @@ export function buildMeasureRouter(): Router {
     const q = String(req.query.q || '').trim();
     if (q.length < 2) { res.json([]); return; }
     try {
-      const digits = q.replace(/\D/g, '');
+      // Build safe .or() clauses — raw q may contain PostgREST metacharacters
+      const bcParts  = buildOrParts(q, 'name', 'phone_digits');
+      const crmParts = buildOrParts(q, 'full_name', 'phone');
 
-      const phoneFilter = digits.length >= 4 ? `,phone_digits.ilike.%${digits}%` : '';
-      const crmPhoneFilter = digits.length >= 4 ? `,phone.ilike.%${digits}%` : '';
       const [bcRes, fcRes, crmRes] = await Promise.all([
         supabase.from('body_clients')
           .select('id, name, phone, phone_digits, fitbase_client_id, crm_client_id, created_at')
-          .or(`name.ilike.%${q}%${phoneFilter}`)
-          .limit(10),
+          .or(bcParts.join(','))
+          .order('name').limit(50),
         supabase.from('fitbase_clients_cache')
           .select('fitbase_client_id, name, phone, phone_digits')
-          .or(`name.ilike.%${q}%${phoneFilter}`)
-          .limit(10),
+          .or(bcParts.join(','))
+          .order('name').limit(50),
         supabase.from('crm_clients')
           .select('id, full_name, phone, fitbase_client_id')
-          .or(`full_name.ilike.%${q}%${crmPhoneFilter}`)
+          .or(crmParts.join(','))
           .eq('is_deleted', false)
-          .limit(10),
+          .order('full_name').limit(50),
       ]);
+
+      // Log but don't fail on individual source errors
+      if (bcRes.error) console.warn('[measure/clients bc]', bcRes.error.message);
+      if (fcRes.error) console.warn('[measure/clients fc]', fcRes.error.message);
+      if (crmRes.error) console.warn('[measure/clients crm]', crmRes.error.message);
+      if (bcRes.error && fcRes.error && crmRes.error) {
+        res.status(500).json({ error: 'Ошибка поиска клиентов' }); return;
+      }
 
       const bc = (bcRes.data || []) as Meas[];
       const fc = (fcRes.data || []) as Meas[];

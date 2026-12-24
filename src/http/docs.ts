@@ -4,7 +4,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import mammoth from 'mammoth';
 import { supabase } from '../db/supabase';
-import { getSession, getSessionWithPerms, canDo } from './auth';
+import { getSession, getSessionWithPerms, canDo, allow } from './auth';
 import { getActiveBranchId, FIRST_BRANCH_ID, checkSql176 } from '../core/branch';
 import { fillXlsxTemplate, xlsxToPrintHtml, xlsxToSheetJson, amountInWords, type SheetModel } from '../lib/xlsxTemplate';
 
@@ -744,6 +744,23 @@ export function buildDocsRouter(): Router {
     } catch (e) { res.status(500).json({ error: 'Не удалось прочитать docx: ' + String(e) }); }
   });
 
+  // Render receipt — must be before /:code or Express catches it as code="receipt"
+  r.get('/kviz/api/docs/render/receipt', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).send('Unauthorized'); return; }
+    if (!allow(session, 'reports.sales', 'view', 'reports.sales', 'view') && !allow(session, 'crm.kassa', 'view', 'crm.kassa', 'view')) {
+      res.status(403).send('Нет прав'); return;
+    }
+    const saleId = req.query.sale_id ? String(req.query.sale_id) : '';
+    if (!saleId) { res.status(400).send('sale_id required'); return; }
+    try {
+      const html = await buildReceiptHtml(saleId);
+      if (!html) { res.status(404).send('Продажа не найдена'); return; }
+      res.set('Content-Type', 'text/html; charset=utf-8');
+      res.send(html);
+    } catch (e) { res.status(500).send(String(e)); }
+  });
+
   // Render by ID (anketa/contract — keep legacy; absence_act/explanatory use POST body)
   r.get('/kviz/api/docs/render/:code', async (req, res) => {
     const session = await getSessionWithPerms(req);
@@ -757,20 +774,6 @@ export function buildDocsRouter(): Router {
       const vars = await buildVars(clientId, saleId, branchId);
       res.set('Content-Type', 'text/html; charset=utf-8');
       res.send(await renderDoc(code, vars));
-    } catch (e) { res.status(500).send(String(e)); }
-  });
-
-  // Render receipt
-  r.get('/kviz/api/docs/render/receipt', async (req, res) => {
-    const session = getSession(req);
-    if (!session) { res.status(401).send('Unauthorized'); return; }
-    const saleId = req.query.sale_id ? String(req.query.sale_id) : '';
-    if (!saleId) { res.status(400).send('sale_id required'); return; }
-    try {
-      const html = await buildReceiptHtml(saleId);
-      if (!html) { res.status(404).send('Продажа не найдена'); return; }
-      res.set('Content-Type', 'text/html; charset=utf-8');
-      res.send(html);
     } catch (e) { res.status(500).send(String(e)); }
   });
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef, Fragment } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { ColDef } from './reportConfigs';
 
 export type ReportRowKind = 'group' | 'data' | 'grand-total';
@@ -17,6 +17,8 @@ export interface ReportRow {
   /** Entity kind: sale | refund | rko | pko | sklad_doc (data rows) */
   _entityKind?: string;
   cells: Record<string, number | string | null>;
+  /** Raw values for filtering (optional; falls back to cells if absent) */
+  values?: Record<string, number | string | null>;
 }
 
 export interface ReportData {
@@ -25,6 +27,12 @@ export interface ReportData {
   truncated?: boolean;
   /** Arbitrary raw response for custom renderers (e.g. stock pivot) */
   raw?: unknown;
+}
+
+interface ColFilter {
+  col: ColDef;
+  value: string;
+  mode: 'eq' | 'not_in';
 }
 
 interface Props {
@@ -61,7 +69,14 @@ function fmtCell(val: unknown, type: ColDef['type']): string {
   return String(val);
 }
 
-const ROW_H = 36; // estimated row height for virtual scroll
+/** For date/time columns: filter by day only (DD.MM.YYYY), not full timestamp */
+function filterVal(val: unknown, type: ColDef['type']): string {
+  const s = fmtCell(val, type);
+  if ((type === 'time' || type === 'date') && s.length >= 10) return s.slice(0, 10);
+  return s;
+}
+
+const ROW_H = 36;
 
 function useMobile() {
   const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 640px)').matches);
@@ -80,21 +95,59 @@ export function ReportTable({ columns, data, onEntityClick, faded }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
 
+  // 1C-style selection
+  const [selRow, setSelRow] = useState<string | null>(null);
+  const [selCell, setSelCell] = useState<string | null>(null);
+
+  // Column filters
+  const [filters, setFilters] = useState<ColFilter[]>([]);
+
+  // Hint banner: "Двойной клик открывает документ"
+  const [hintDismissed, setHintDismissed] = useState(() => {
+    try { return !!localStorage.getItem('rpt_dblclick_hint'); } catch { return false; }
+  });
+
+  // Right-click context menu
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; rowKey: string; cellKey: string } | null>(null);
+
   useEffect(() => {
     setCollapsed(new Set());
     setScrollTop(0);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   }, [data]);
 
+  // Keep selection when data refreshes after entity modal onChanged
+  useEffect(() => {
+    if (selRow && !data.rows.some(r => r._key === selRow)) {
+      setSelRow(null); setSelCell(null);
+    }
+  }, [data, selRow]);
+
   const visible = useMemo(
     () => data.rows.filter(r => r._parents.every(p => !collapsed.has(p))),
     [data.rows, collapsed],
   );
 
-  const total = visible.length;
+  // Apply column filters to data rows; group/total rows always visible
+  const filteredVisible = useMemo(() => {
+    if (filters.length === 0) return visible;
+    return visible.filter(row => {
+      if (row._kind !== 'data') return true;
+      return filters.every(f => {
+        const v = filterVal((row.values ?? row.cells)[f.col.key], f.col.type);
+        return f.mode === 'eq' ? v === f.value : v !== f.value;
+      });
+    });
+  }, [visible, filters]);
+
+  const dataRowKeys = useMemo(
+    () => filteredVisible.filter(r => r._kind === 'data').map(r => r._key),
+    [filteredVisible],
+  );
+
+  const total    = filteredVisible.length;
   const isVirtual = total > 500;
-  // shortcut: clientHeight from ref; accurate enough — updates on next scroll event
-  const viewH = scrollRef.current?.clientHeight ?? 500;
+  const viewH    = scrollRef.current?.clientHeight ?? 500;
   const firstVis = isVirtual ? Math.max(0, Math.floor(scrollTop / ROW_H) - 20) : 0;
   const lastVis  = isVirtual ? Math.min(total - 1, firstVis + Math.ceil(viewH / ROW_H) + 40) : total - 1;
   const topPad   = firstVis * ROW_H;
@@ -117,7 +170,59 @@ export function ReportTable({ columns, data, onEntityClick, faded }: Props) {
   const expandAll = useCallback(() => setCollapsed(new Set()), []);
 
   const hasGroups = data.rows.some(r => r._kind === 'group');
-  const slice     = visible.slice(firstVis, lastVis + 1);
+  const slice     = filteredVisible.slice(firstVis, lastVis + 1);
+
+  // ── Selection & filter helpers ────────────────────────────────────────────
+
+  const selRowData = selRow ? filteredVisible.find(r => r._key === selRow) : null;
+  const selColDef  = selCell ? columns.find(c => c.key === selCell) : null;
+  const selCellVal = selRowData && selColDef
+    ? filterVal((selRowData.values ?? selRowData.cells)[selCell!], selColDef.type)
+    : null;
+
+  const addFilter = useCallback((col: ColDef, value: string, mode: 'eq' | 'not_in') => {
+    setFilters(prev => {
+      const without = prev.filter(f => !(f.col.key === col.key && f.mode === mode));
+      return [...without, { col, value, mode }];
+    });
+  }, []);
+
+  const removeFilter = useCallback((idx: number) => {
+    setFilters(prev => prev.filter((_, i) => i !== idx));
+  }, []);
+
+  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') { setSelRow(null); setSelCell(null); setCtxMenu(null); return; }
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const idx  = selRow ? dataRowKeys.indexOf(selRow) : -1;
+      const next = e.key === 'ArrowUp'
+        ? Math.max(0, idx < 0 ? dataRowKeys.length - 1 : idx - 1)
+        : Math.min(dataRowKeys.length - 1, idx + 1);
+      const nextKey = dataRowKeys[next];
+      if (nextKey != null) { setSelRow(nextKey); setSelCell(null); }
+      return;
+    }
+    if (e.key === 'Enter' && selRow) {
+      const row = data.rows.find(r => r._key === selRow);
+      if (row?._entityId && row?._entityKind && onEntityClick) onEntityClick(row._entityKind, row._entityId);
+    }
+  }, [selRow, dataRowKeys, data.rows, onEntityClick]);
+
+  const handleSelectCell = useCallback((rowKey: string, cellKey: string) => {
+    setSelRow(rowKey); setSelCell(cellKey); setCtxMenu(null);
+  }, []);
+
+  const handleContextMenu = useCallback((e: React.MouseEvent, rowKey: string, cellKey: string) => {
+    e.preventDefault();
+    setSelRow(rowKey); setSelCell(cellKey);
+    setCtxMenu({ x: e.clientX, y: e.clientY, rowKey, cellKey });
+  }, []);
+
+  const dismissHint = () => {
+    setHintDismissed(true);
+    try { localStorage.setItem('rpt_dblclick_hint', '1'); } catch {}
+  };
 
   // ── Mobile card view ──────────────────────────────────────────────────────
   if (isMobile) {
@@ -133,7 +238,18 @@ export function ReportTable({ columns, data, onEntityClick, faded }: Props) {
             {data.truncated && <span style={{ fontSize: 12, color: 'var(--warning)' }}>Слишком много строк — сузьте период</span>}
           </div>
         )}
-        {visible.map(row => (
+        {filters.length > 0 && (
+          <div style={{ padding: '4px 12px 8px', display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {filters.map((f, i) => (
+              <span key={i} style={chipStyle}>
+                {f.mode === 'not_in' ? 'Кроме: ' : ''}{f.col.label}: {f.value || '(не заполнено)'}
+                <button onClick={() => removeFilter(i)} style={chipX}>×</button>
+              </span>
+            ))}
+            <button onClick={() => setFilters([])} style={tbBtn}>Сбросить всё</button>
+          </div>
+        )}
+        {filteredVisible.map(row => (
           <MobileRow
             key={row._key}
             row={row}
@@ -142,21 +258,63 @@ export function ReportTable({ columns, data, onEntityClick, faded }: Props) {
             isCollapsed={row._kind === 'group' && !!row._groupId && collapsed.has(row._groupId)}
             onToggle={row._kind === 'group' && row._groupId ? () => toggleGroup(row._groupId!) : undefined}
             onEntityClick={onEntityClick}
+            isSelected={row._key === selRow}
+            onSelect={handleSelectCell}
           />
         ))}
       </div>
     );
   }
 
+  // ── Desktop table view ────────────────────────────────────────────────────
+
+  const ctxMenuRow = ctxMenu ? filteredVisible.find(r => r._key === ctxMenu.rowKey) : null;
+  const ctxMenuCol = ctxMenu ? columns.find(c => c.key === ctxMenu.cellKey) : null;
+  const ctxMenuVal = ctxMenuRow && ctxMenuCol
+    ? filterVal((ctxMenuRow.values ?? ctxMenuRow.cells)[ctxMenu.cellKey], ctxMenuCol.type)
+    : null;
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+    <div
+      style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, outline: 'none' }}
+      tabIndex={0}
+      onKeyDown={handleKeyDown}
+      onClick={ctxMenu ? () => setCtxMenu(null) : undefined}
+    >
       <style>{`
         .rpt-row-data:hover td { background: var(--row-hover) !important; }
         .rpt-row-clickable { cursor: pointer !important; }
+        .rpt-row-selected td { background: color-mix(in srgb, var(--primary) 10%, var(--surface)) !important; }
+        .rpt-cell-selected { box-shadow: inset 0 0 0 2px var(--primary) !important; }
+        .rpt-row-clickable td { user-select: none; }
       `}</style>
 
-      {/* Toolbar */}
-      {(hasGroups || data.truncated) && (
+      {/* Hint banner — shown first time there are clickable rows */}
+      {!hintDismissed && onEntityClick && (
+        <div style={{ padding: '5px 14px', background: 'var(--surface-2)', borderBottom: '1px solid var(--border)', fontSize: 12, color: 'var(--text-2)', display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+          Двойной клик открывает документ
+          <button onClick={dismissHint} style={{ marginLeft: 'auto', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)', fontSize: 16, lineHeight: 1, padding: '0 4px' }}>×</button>
+        </div>
+      )}
+
+      {/* Active filter chips */}
+      {filters.length > 0 && (
+        <div style={{ padding: '5px 12px', display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
+          {filters.map((f, i) => (
+            <span key={i} style={chipStyle}>
+              {f.mode === 'not_in' ? 'Кроме: ' : ''}{f.col.label}: {f.value || '(не заполнено)'}
+              <button onClick={() => removeFilter(i)} style={chipX}>×</button>
+            </span>
+          ))}
+          {data.truncated && (
+            <span style={{ fontSize: 11, color: 'var(--warning)', marginLeft: 4 }}>Показаны не все строки, сузьте период</span>
+          )}
+          <button onClick={() => setFilters([])} style={{ ...tbBtn, marginLeft: 4 }}>Сбросить всё</button>
+        </div>
+      )}
+
+      {/* Toolbar: groups + Отобрать/Кроме */}
+      {(hasGroups || data.truncated || onEntityClick) && (
         <div style={{ display: 'flex', gap: 8, padding: '6px 12px', borderBottom: '1px solid var(--border)', alignItems: 'center', flexWrap: 'wrap', flexShrink: 0 }}>
           {hasGroups && (
             <>
@@ -164,10 +322,24 @@ export function ReportTable({ columns, data, onEntityClick, faded }: Props) {
               <button onClick={expandAll}   style={tbBtn}>Развернуть всё</button>
             </>
           )}
-          {data.truncated && (
-            <span style={{ marginLeft: hasGroups ? 'auto' : 0, fontSize: 12, color: 'var(--warning)' }}>
-              Слишком много строк — сузьте период
-            </span>
+          {data.truncated && !filters.length && (
+            <span style={{ fontSize: 12, color: 'var(--warning)' }}>Слишком много строк — сузьте период</span>
+          )}
+          {onEntityClick && (
+            <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+              <button
+                disabled={selCellVal == null}
+                onClick={() => selColDef && selCellVal != null && addFilter(selColDef, selCellVal, 'eq')}
+                style={{ ...tbBtn, opacity: selCellVal != null ? 1 : 0.4 }}
+                title="Показать только строки с этим значением"
+              >▼ Отобрать</button>
+              <button
+                disabled={selCellVal == null}
+                onClick={() => selColDef && selCellVal != null && addFilter(selColDef, selCellVal, 'not_in')}
+                style={{ ...tbBtn, opacity: selCellVal != null ? 1 : 0.4 }}
+                title="Скрыть строки с этим значением"
+              >✕ Кроме</button>
+            </div>
           )}
         </div>
       )}
@@ -212,6 +384,10 @@ export function ReportTable({ columns, data, onEntityClick, faded }: Props) {
                 isCollapsed={row._kind === 'group' && !!row._groupId && collapsed.has(row._groupId)}
                 onToggle={row._kind === 'group' && row._groupId ? () => toggleGroup(row._groupId!) : undefined}
                 onEntityClick={onEntityClick}
+                isSelected={row._key === selRow}
+                selCell={row._key === selRow ? selCell : null}
+                onSelectCell={handleSelectCell}
+                onContextMenu={handleContextMenu}
               />
             ))}
             {botPad > 0 && (
@@ -222,9 +398,36 @@ export function ReportTable({ columns, data, onEntityClick, faded }: Props) {
           </tbody>
         </table>
       </div>
+
+      {/* Right-click context menu */}
+      {ctxMenu && (
+        <>
+          <div style={{ position: 'fixed', inset: 0, zIndex: 999 }} onClick={() => setCtxMenu(null)} />
+          <div
+            style={{
+              position: 'fixed', top: ctxMenu.y, left: ctxMenu.x,
+              background: 'var(--surface)', border: '1px solid var(--border)',
+              borderRadius: 8, padding: '4px 0', zIndex: 1000,
+              boxShadow: '0 4px 16px rgba(0,0,0,.18)', minWidth: 140,
+            }}
+            onClick={e => e.stopPropagation()}
+          >
+            <button
+              onClick={() => { ctxMenuCol && ctxMenuVal != null && addFilter(ctxMenuCol, ctxMenuVal, 'eq'); setCtxMenu(null); }}
+              style={ctxItemStyle}
+            >▼ Отобрать</button>
+            <button
+              onClick={() => { ctxMenuCol && ctxMenuVal != null && addFilter(ctxMenuCol, ctxMenuVal, 'not_in'); setCtxMenu(null); }}
+              style={ctxItemStyle}
+            >✕ Кроме</button>
+          </div>
+        </>
+      )}
     </div>
   );
 }
+
+// ── Shared styles ─────────────────────────────────────────────────────────────
 
 const tbBtn: React.CSSProperties = {
   fontSize: 12, padding: '3px 10px',
@@ -232,7 +435,26 @@ const tbBtn: React.CSSProperties = {
   borderRadius: 'var(--r-sm)', cursor: 'pointer', color: 'var(--text-2)',
 };
 
-// ── ReportTableRow ────────────────────────────────────────────────────────────
+const chipStyle: React.CSSProperties = {
+  display: 'inline-flex', alignItems: 'center', gap: 4,
+  fontSize: 12, padding: '2px 8px', borderRadius: 20,
+  background: 'color-mix(in srgb, var(--primary) 12%, var(--surface-2))',
+  color: 'var(--primary)', border: '1px solid color-mix(in srgb, var(--primary) 25%, transparent)',
+};
+
+const chipX: React.CSSProperties = {
+  background: 'none', border: 'none', cursor: 'pointer',
+  color: 'var(--primary)', fontSize: 14, lineHeight: 1, padding: 0,
+};
+
+const ctxItemStyle: React.CSSProperties = {
+  display: 'block', width: '100%', textAlign: 'left',
+  padding: '7px 14px', background: 'none', border: 'none',
+  cursor: 'pointer', fontSize: 13, color: 'var(--text)',
+  fontFamily: 'inherit',
+};
+
+// ── ReportTableRow (desktop) ──────────────────────────────────────────────────
 
 interface RowProps {
   row: ReportRow;
@@ -240,9 +462,87 @@ interface RowProps {
   isCollapsed: boolean;
   onToggle?: () => void;
   onEntityClick?: (kind: string, id: string) => void;
+  isSelected: boolean;
+  selCell: string | null;
+  onSelectCell?: (rowKey: string, cellKey: string) => void;
+  onContextMenu?: (e: React.MouseEvent, rowKey: string, cellKey: string) => void;
 }
 
-// ── MobileRow ──────────────────────────────────────────────────────────────
+function ReportTableRow({ row, columns, isCollapsed, onToggle, onEntityClick, isSelected, selCell, onSelectCell, onContextMenu }: RowProps) {
+  const isGroup  = row._kind === 'group';
+  const isTotal  = row._kind === 'grand-total';
+  const isData   = row._kind === 'data';
+  const isClickable = isData && !!row._entityId && !!onEntityClick;
+  const indent   = row._level * 16;
+  const rowBg    = isGroup || isTotal ? 'var(--surface-2)' : 'var(--surface)';
+  const fw       = isGroup || isTotal ? 600 : 400;
+
+  const tdBase: React.CSSProperties = {
+    padding: '7px 10px',
+    borderBottom: '1px solid var(--border)',
+    whiteSpace: 'nowrap',
+    fontWeight: fw,
+  };
+
+  const cls = [
+    isData ? 'rpt-row-data' : '',
+    isClickable ? 'rpt-row-clickable' : '',
+    isSelected ? 'rpt-row-selected' : '',
+  ].filter(Boolean).join(' ') || undefined;
+
+  return (
+    <tr
+      className={cls}
+      onDoubleClick={isClickable ? () => onEntityClick!(row._entityKind!, row._entityId!) : undefined}
+      onMouseDown={isData ? e => { if (e.detail > 1) e.preventDefault(); } : undefined}
+    >
+      {columns.map((col, ci) => {
+        const isFirst = ci === 0;
+        const val     = row.cells[col.key];
+        const cell    = fmtCell(val, col.type);
+        const align   = col.align ?? (col.type === 'money' || col.type === 'number' ? 'right' : 'left');
+        const isSel   = isData && isSelected && selCell === col.key;
+
+        return (
+          <td
+            key={col.key}
+            onClick={isData && onSelectCell ? () => onSelectCell(row._key, col.key) : undefined}
+            onContextMenu={isData && onContextMenu ? e => onContextMenu(e, row._key, col.key) : undefined}
+            className={isSel ? 'rpt-cell-selected' : undefined}
+            style={{
+              ...tdBase,
+              textAlign: align,
+              background: (isFirst || isGroup || isTotal) ? rowBg : undefined,
+              position: isFirst ? 'sticky' : undefined,
+              left: isFirst ? 0 : undefined,
+              zIndex: isFirst ? 1 : undefined,
+            }}
+          >
+            {isFirst ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+                {indent > 0 && <span style={{ display: 'inline-block', width: indent, flexShrink: 0 }} />}
+                {isGroup && onToggle && (
+                  <button
+                    onClick={e => { e.stopPropagation(); onToggle(); }}
+                    style={{
+                      flexShrink: 0, width: 16, height: 16, fontSize: 11, lineHeight: '14px',
+                      background: 'none', border: '1px solid var(--border)', borderRadius: 3,
+                      cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      color: 'var(--text-2)', padding: 0,
+                    }}
+                  >{isCollapsed ? '+' : '−'}</button>
+                )}
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', flex: 1 }}>{cell}</span>
+              </div>
+            ) : cell}
+          </td>
+        );
+      })}
+    </tr>
+  );
+}
+
+// ── MobileRow ─────────────────────────────────────────────────────────────────
 
 interface MobileRowProps {
   row: ReportRow;
@@ -251,16 +551,41 @@ interface MobileRowProps {
   isCollapsed: boolean;
   onToggle?: () => void;
   onEntityClick?: (kind: string, id: string) => void;
+  isSelected: boolean;
+  onSelect?: (rowKey: string, cellKey: string) => void;
 }
 
-function MobileRow({ row, columns, sumCols, isCollapsed, onToggle, onEntityClick }: MobileRowProps) {
-  const isGroup  = row._kind === 'group';
-  const isTotal  = row._kind === 'grand-total';
-  const isData   = row._kind === 'data';
-  const nameCol  = columns[0];
-  const name     = fmtCell(row.cells[nameCol.key], nameCol.type);
-  const indent   = row._level * 12;
+function MobileRow({ row, columns, sumCols, isCollapsed, onToggle, onEntityClick, isSelected, onSelect }: MobileRowProps) {
+  const isGroup     = row._kind === 'group';
+  const isTotal     = row._kind === 'grand-total';
+  const isData      = row._kind === 'data';
+  const nameCol     = columns[0];
+  const name        = fmtCell(row.cells[nameCol.key], nameCol.type);
+  const indent      = row._level * 12;
   const isClickable = isData && !!row._entityId && !!onEntityClick;
+  const longRef     = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleTouchStart = useCallback(() => {
+    if (!isClickable) return;
+    longRef.current = setTimeout(() => {
+      longRef.current = null;
+      if (onSelect) onSelect(row._key, nameCol.key);
+    }, 500);
+  }, [isClickable, row._key, nameCol.key, onSelect]);
+
+  const handleTouchEnd = useCallback(() => {
+    if (longRef.current) {
+      clearTimeout(longRef.current);
+      longRef.current = null;
+      if (onEntityClick && row._entityId && row._entityKind) onEntityClick(row._entityKind, row._entityId);
+    }
+  }, [onEntityClick, row._entityId, row._entityKind]);
+
+  const handleTouchMove = useCallback(() => {
+    if (longRef.current) { clearTimeout(longRef.current); longRef.current = null; }
+  }, []);
+
+  const selBg = isSelected ? 'color-mix(in srgb, var(--primary) 10%, var(--surface))' : undefined;
 
   if (isGroup) {
     return (
@@ -298,9 +623,15 @@ function MobileRow({ row, columns, sumCols, isCollapsed, onToggle, onEntityClick
   // Data row
   return (
     <div
-      onClick={isClickable ? () => onEntityClick!(row._entityKind!, row._entityId!) : undefined}
-      style={{ padding: `8px 16px 8px ${indent + 24}px`, borderBottom: '1px solid var(--border)',
-        cursor: isClickable ? 'pointer' : undefined, background: 'var(--surface)' }}
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+      onTouchMove={handleTouchMove}
+      style={{
+        padding: `8px 16px 8px ${indent + 24}px`,
+        borderBottom: '1px solid var(--border)',
+        cursor: isClickable ? 'pointer' : undefined,
+        background: selBg ?? 'var(--surface)',
+      }}
     >
       <div style={{ fontWeight: 500, fontSize: 13, marginBottom: 4 }}>{name}</div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 16px' }}>
@@ -315,71 +646,5 @@ function MobileRow({ row, columns, sumCols, isCollapsed, onToggle, onEntityClick
         })}
       </div>
     </div>
-  );
-}
-
-// ── ReportTableRow ────────────────────────────────────────────────────────────
-
-function ReportTableRow({ row, columns, isCollapsed, onToggle, onEntityClick }: RowProps) {
-  const isGroup  = row._kind === 'group';
-  const isTotal  = row._kind === 'grand-total';
-  const isData   = row._kind === 'data';
-  const isClickable = isData && !!row._entityId && !!onEntityClick;
-  const indent   = row._level * 16;
-  const rowBg    = isGroup || isTotal ? 'var(--surface-2)' : 'var(--surface)';
-  const fw       = isGroup || isTotal ? 600 : 400;
-
-  const tdBase: React.CSSProperties = {
-    padding: '7px 10px',
-    borderBottom: '1px solid var(--border)',
-    whiteSpace: 'nowrap',
-    fontWeight: fw,
-  };
-
-  const cls = isData
-    ? (isClickable ? 'rpt-row-data rpt-row-clickable' : 'rpt-row-data')
-    : undefined;
-
-  return (
-    <tr
-      className={cls}
-      onClick={isClickable ? () => onEntityClick!(row._entityKind!, row._entityId!) : undefined}
-    >
-      {columns.map((col, ci) => {
-        const isFirst = ci === 0;
-        const val     = row.cells[col.key];
-        const cell    = fmtCell(val, col.type);
-        const align   = col.align ?? (col.type === 'money' || col.type === 'number' ? 'right' : 'left');
-
-        return (
-          <td key={col.key} style={{
-            ...tdBase,
-            textAlign: align,
-            background: (isFirst || isGroup || isTotal) ? rowBg : undefined,
-            position: isFirst ? 'sticky' : undefined,
-            left: isFirst ? 0 : undefined,
-            zIndex: isFirst ? 1 : undefined,
-          }}>
-            {isFirst ? (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
-                {indent > 0 && <span style={{ display: 'inline-block', width: indent, flexShrink: 0 }} />}
-                {isGroup && onToggle && (
-                  <button
-                    onClick={e => { e.stopPropagation(); onToggle(); }}
-                    style={{
-                      flexShrink: 0, width: 16, height: 16, fontSize: 11, lineHeight: '14px',
-                      background: 'none', border: '1px solid var(--border)', borderRadius: 3,
-                      cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      color: 'var(--text-2)', padding: 0,
-                    }}
-                  >{isCollapsed ? '+' : '−'}</button>
-                )}
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', flex: 1 }}>{cell}</span>
-              </div>
-            ) : cell}
-          </td>
-        );
-      })}
-    </tr>
   );
 }
