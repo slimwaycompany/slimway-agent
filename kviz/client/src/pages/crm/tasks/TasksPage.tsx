@@ -223,6 +223,7 @@ interface BoardColumnProps {
   onAddSave: (keepOpen: boolean) => void;
   onAddChange: (val: string) => void;
   onAddClose: () => void;
+  onDetailCreate: (colId: string, title: string) => void;
   onCardArchive?: (cardId: string) => void;
   onEditStart: (colId: string, name: string) => void;
   onEditChange: (name: string) => void;
@@ -234,7 +235,7 @@ interface BoardColumnProps {
 function BoardColumn(p: BoardColumnProps) {
   const { col, colIndex, cards: colCards, staffMap, canDrag, canEdit, canCreate, isOver,
     addColId, addTitle, addSaving, addInputRef, editColId, editColName,
-    onCardClick, onAddCard, onAddSave, onAddChange, onAddClose,
+    onCardClick, onAddCard, onAddSave, onAddChange, onAddClose, onDetailCreate,
     onCardArchive, onEditStart, onEditChange, onEditSave, onEditCancel, onColArchive } = p;
 
   const isLocked = colIndex === 0 || col.is_done;
@@ -322,6 +323,12 @@ function BoardColumn(p: BoardColumnProps) {
                 style={{ padding: '5px 12px', background: 'var(--act)', color: 'var(--on-act)', border: 'none', borderRadius: 7, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', opacity: addSaving || !addTitle.trim() ? 0.5 : 1 }}>
                 {addSaving ? '…' : 'Добавить'}
               </button>
+              <Tip id="tasks.add_card_detail">
+                <button onClick={() => { onAddClose(); onDetailCreate(col.id, addTitle); }}
+                  style={{ padding: '5px 10px', background: 'none', border: '1px solid var(--primary)', borderRadius: 7, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit', color: 'var(--primary)', fontWeight: 600 }}>
+                  Подробно
+                </button>
+              </Tip>
               <button onClick={onAddClose}
                 style={{ padding: '5px 10px', background: 'none', border: '1px solid var(--border)', borderRadius: 7, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit', color: 'var(--text-2)' }}>
                 ✕
@@ -340,6 +347,207 @@ function BoardColumn(p: BoardColumnProps) {
             </button>
           </Tip>
         )}
+      </div>
+    </div>
+  );
+}
+
+interface StaffMemberSimple { id: string; display_name: string | null; login: string; }
+
+function CreateTaskModal({ columns, labels, staff, initialTitle, initialColId, onCreated, onClose }: {
+  columns: Column[];
+  labels: Label[];
+  staff: StaffMemberSimple[];
+  initialTitle?: string;
+  initialColId?: string;
+  onCreated: () => void;
+  onClose: () => void;
+}) {
+  const sortedCols = [...columns].sort((a, b) => a.sort - b.sort);
+  const firstColId = sortedCols[0]?.id ?? '';
+
+  const [title, setTitle] = useState(initialTitle ?? '');
+  const [important, setImportant] = useState(false);
+  const [desc, setDesc] = useState('');
+  const [colId, setColId] = useState(initialColId ?? firstColId);
+  const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
+  const [watcherIds, setWatcherIds] = useState<string[]>([]);
+  const [labelIds, setLabelIds] = useState<string[]>([]);
+  const [dueDate, setDueDate] = useState('');
+  const [dueTime, setDueTime] = useState('');
+  const [remindBefore, setRemindBefore] = useState<number | null>(null);
+  const [checkResult, setCheckResult] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [createMore, setCreateMore] = useState(false);
+  const titleRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => { titleRef.current?.focus(); }, []);
+  useEffect(() => { if (!initialColId && firstColId) setColId(firstColId); }, [firstColId, initialColId]);
+
+  const isDirty = title.trim() || desc || dueDate || assigneeIds.length > 0;
+
+  async function handleClose() {
+    if (isDirty && !(await showConfirm('Данные будут потеряны. Закрыть?'))) return;
+    onClose();
+  }
+
+  async function submit(keepOpen: boolean) {
+    if (!title.trim()) return;
+    setSaving(true);
+    const dueAt = dueDate ? (dueTime ? `${dueDate}T${dueTime}:00+05:00` : `${dueDate}T23:59:00+05:00`) : null;
+    try {
+      const res = await apiPost<{ id: string }>('/api/tasks/cards', {
+        column_id: colId || undefined,
+        title: title.trim(),
+        description: desc || null,
+        assignee_ids: assigneeIds.length > 0 ? assigneeIds : undefined,
+        watcher_ids: watcherIds,
+        label_ids: labelIds,
+        due_at: dueAt,
+        remind_before_min: remindBefore,
+        priority: important ? 'high' : 'low',
+        check_result: checkResult || undefined,
+      });
+      if (res?.id) {
+        onCreated();
+        if (keepOpen) {
+          setTitle(''); setDesc(''); setDueDate(''); setDueTime('');
+          setAssigneeIds([]); setWatcherIds([]); setLabelIds([]);
+          setImportant(false); setCheckResult(false); setRemindBefore(null);
+          setColId(initialColId ?? firstColId);
+          titleRef.current?.focus();
+        } else {
+          onClose();
+        }
+      } else { toast.error('Не удалось создать задачу'); }
+    } catch (e) { toast.error((e as Error).message || 'Ошибка'); }
+    finally { setSaving(false); }
+  }
+
+  const toggleAssignee = (id: string) => setAssigneeIds(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
+  const toggleLabel = (id: string) => setLabelIds(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
+
+  const REMIND_OPTIONS = [
+    { value: null, label: 'Не напоминать' },
+    { value: 0, label: 'В срок' },
+    { value: 60, label: 'За 1 час' },
+    { value: 180, label: 'За 3 часа' },
+    { value: 1440, label: 'За 1 день' },
+  ];
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'var(--overlay)', zIndex: 999, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+      onClick={e => { if (e.target === e.currentTarget) handleClose(); }}>
+      <div
+        onKeyDown={e => { if (e.key === 'Escape') handleClose(); if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); if (!saving && title.trim()) submit(createMore); } }}
+        style={{ width: 'min(900px, 96vw)', height: 'min(760px, 92dvh)', background: 'var(--surface)', borderRadius: 20, boxShadow: 'var(--shadow-modal)', display: 'flex', flexDirection: 'column', overflow: 'hidden', zIndex: 1000 }}
+      >
+        {/* Title row */}
+        <div style={{ padding: '20px 24px 12px', borderBottom: '1px solid var(--line)', flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+            <input ref={titleRef} value={title} onChange={e => setTitle(e.target.value)}
+              placeholder="Что сделать…"
+              style={{ flex: 1, fontSize: 20, fontWeight: 700, border: 'none', outline: 'none', background: 'transparent', color: 'var(--text)', fontFamily: 'inherit' }} />
+            <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer', fontSize: 13, color: important ? 'var(--danger,#ef4444)' : 'var(--text-3)', fontWeight: important ? 700 : 400, whiteSpace: 'nowrap' }}>
+              <input type="checkbox" checked={important} onChange={e => setImportant(e.target.checked)} style={{ cursor: 'pointer' }} />
+              Важная
+            </label>
+          </div>
+          <textarea value={desc} onChange={e => setDesc(e.target.value)} placeholder="Описание…"
+            style={{ width: '100%', height: 60, resize: 'vertical', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 10px', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 13, fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box' }} />
+        </div>
+
+        {/* Body */}
+        <div style={{ flex: 1, overflowY: 'auto', padding: '12px 24px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {/* Column */}
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
+            <span style={{ color: 'var(--text-3)', width: 120, flexShrink: 0 }}>Колонка</span>
+            <select value={colId} onChange={e => setColId(e.target.value)}
+              style={{ flex: 1, padding: '5px 8px', borderRadius: 7, border: '1px solid var(--border)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 13, fontFamily: 'inherit' }}>
+              {sortedCols.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
+            </select>
+          </div>
+
+          {/* Assignees */}
+          <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13 }}>
+            <span style={{ color: 'var(--text-3)', width: 120, flexShrink: 0, paddingTop: 4 }}>Исполнители</span>
+            <div style={{ flex: 1, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+              {staff.map(s => {
+                const name = s.display_name ?? s.login;
+                const on = assigneeIds.includes(s.id);
+                return (
+                  <button key={s.id} onClick={() => toggleAssignee(s.id)}
+                    style={{ padding: '3px 10px', borderRadius: 20, border: `1.5px solid ${on ? 'var(--primary)' : 'var(--border)'}`, background: on ? 'color-mix(in srgb,var(--primary) 12%,var(--surface))' : 'transparent', color: on ? 'var(--primary)' : 'var(--text-2)', fontSize: 12, fontWeight: on ? 700 : 400, cursor: 'pointer', fontFamily: 'inherit' }}>
+                    {name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Due date + time */}
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
+            <span style={{ color: 'var(--text-3)', width: 120, flexShrink: 0 }}>Срок</span>
+            <input type="date" value={dueDate} onChange={e => setDueDate(e.target.value)}
+              style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid var(--border)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 13, fontFamily: 'inherit' }} />
+            <input type="time" value={dueTime} onChange={e => setDueTime(e.target.value)}
+              style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid var(--border)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 13, fontFamily: 'inherit', width: 100 }} />
+          </div>
+
+          {/* Remind before */}
+          {dueDate && (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
+              <span style={{ color: 'var(--text-3)', width: 120, flexShrink: 0 }}>Напомнить</span>
+              <select value={remindBefore ?? ''} onChange={e => setRemindBefore(e.target.value === '' ? null : Number(e.target.value))}
+                style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid var(--border)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 13, fontFamily: 'inherit' }}>
+                {REMIND_OPTIONS.map(o => <option key={String(o.value)} value={o.value ?? ''}>{o.label}</option>)}
+              </select>
+            </div>
+          )}
+
+          {/* Labels */}
+          {labels.length > 0 && (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13 }}>
+              <span style={{ color: 'var(--text-3)', width: 120, flexShrink: 0, paddingTop: 4 }}>Метки</span>
+              <div style={{ flex: 1, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                {labels.map(l => {
+                  const on = labelIds.includes(l.id);
+                  return (
+                    <button key={l.id} onClick={() => toggleLabel(l.id)}
+                      style={{ padding: '3px 10px', borderRadius: 20, border: `1.5px solid ${on ? l.color : 'var(--border)'}`, background: on ? l.color : 'transparent', color: on ? '#fff' : 'var(--text-2)', fontSize: 12, fontWeight: on ? 700 : 400, cursor: 'pointer', fontFamily: 'inherit' }}>
+                      {l.title}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Check result */}
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
+            <span style={{ color: 'var(--text-3)', width: 120, flexShrink: 0 }} />
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', color: 'var(--text-2)' }}>
+              <input type="checkbox" checked={checkResult} onChange={e => setCheckResult(e.target.checked)} />
+              Проверить результат
+            </label>
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div style={{ padding: '12px 24px', borderTop: '1px solid var(--line)', display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0, flexWrap: 'wrap' }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer', fontSize: 13, color: 'var(--text-2)', marginRight: 'auto' }}>
+            <input type="checkbox" checked={createMore} onChange={e => setCreateMore(e.target.checked)} />
+            Создать ещё
+          </label>
+          <button onClick={() => submit(createMore)} disabled={saving || !title.trim()}
+            style={{ padding: '8px 20px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 10, fontSize: 14, fontWeight: 700, cursor: saving || !title.trim() ? 'not-allowed' : 'pointer', fontFamily: 'inherit', opacity: saving || !title.trim() ? 0.6 : 1 }}>
+            {saving ? '…' : createMore ? 'Поставить и создать ещё' : 'Поставить задачу'}
+            {!saving && <span style={{ fontSize: 11, fontWeight: 400, marginLeft: 6, opacity: 0.7 }}>Ctrl+Enter</span>}
+          </button>
+          <button onClick={handleClose} style={{ padding: '8px 16px', background: 'none', border: '1px solid var(--border)', borderRadius: 10, fontSize: 14, cursor: 'pointer', fontFamily: 'inherit', color: 'var(--text-2)' }}>
+            Отмена
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -465,6 +673,9 @@ export default function TasksPage() {
   const [cards, setCards]     = useState<Record<string, Card[]>>({});
   const [labels, setLabels]   = useState<Label[]>([]);
   const [staffMap, setStaffMap] = useState<Record<string, string>>({});
+  const [staffList, setStaffList] = useState<StaffMemberSimple[]>([]);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createInitTitle, setCreateInitTitle] = useState('');
   const [overdueCount, setOverdueCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -525,6 +736,7 @@ export default function TasksPage() {
         const map: Record<string, string> = {};
         for (const s of staffRes.staff) map[s.id] = s.display_name ?? s.login;
         setStaffMap(map);
+        setStaffList(staffRes.staff);
       }
     } catch (e) {
       setLoadError((e as Error).message || 'Не удалось загрузить задачи');
@@ -698,9 +910,8 @@ export default function TasksPage() {
   const boardBg = currentBoard?.background ? `linear-gradient(135deg, ${bgToColor(currentBoard.background)}22 0%, transparent 60%)` : undefined;
 
   const addFirstCard = () => {
-    const sortedCols = [...columns].sort((a, b) => a.sort - b.sort);
-    const firstCol = sortedCols[0];
-    if (firstCol) { setAddColId(firstCol.id); setAddTitle(''); }
+    setCreateInitTitle('');
+    setCreateOpen(true);
   };
 
   const sortedColumns = [...columns].sort((a, b) => a.sort - b.sort);
@@ -783,6 +994,7 @@ export default function TasksPage() {
                         onAddSave={saveNewCard}
                         onAddChange={v => setAddTitle(v)}
                         onAddClose={() => setAddColId(null)}
+                        onDetailCreate={(colId, title) => { setAddColId(null); setCreateInitTitle(title); setCreateOpen(true); }}
                         onCardArchive={canEdit ? archiveCardById : undefined}
                         onEditStart={(colId, name) => { setEditColId(colId); setEditColName(name); }}
                         onEditChange={n => setEditColName(n)}
@@ -874,6 +1086,14 @@ export default function TasksPage() {
           <TaskTemplates onClose={() => setTemplatesOpen(false)} onCreated={id => { setTemplatesOpen(false); setOpenCard({ id } as Card); }} />
         )}
         {settingsOpen && <TasksBoardSettingsPanel onClose={() => setSettingsOpen(false)} />}
+        {createOpen && (
+          <CreateTaskModal
+            columns={columns} labels={labels} staff={staffList}
+            initialTitle={createInitTitle}
+            onCreated={() => load()}
+            onClose={() => setCreateOpen(false)}
+          />
+        )}
         {boardsOpen && (
           <BoardsModal
             currentBoardId={currentBoard?.id}
