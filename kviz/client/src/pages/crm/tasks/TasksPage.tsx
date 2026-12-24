@@ -630,8 +630,8 @@ function MyTasksPanel({ staffMap, onCardClick }: { staffMap: Record<string, stri
 
 function MyTaskRow({ card, staffMap, onClick }: { card: MyCard; staffMap: Record<string, string>; onClick: () => void }) {
   const creatorName = card.created_by_name ?? staffMap[card.created_by] ?? '';
-  const dueDate = card.due_at ? new Date(card.due_at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : null;
-  const isOverdue = card.due_at && !card.is_done && new Date(card.due_at).getTime() < Date.now();
+  const dueDate = card.due_at ? new Date(card.due_at).toLocaleDateString('ru-RU', { timeZone: 'Asia/Yekaterinburg', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : null;
+  const isOverdue = card.due_at && !card.is_done && new Date(card.due_at).getTime() < yekNow();
   return (
     <div onClick={onClick} style={{ display: 'flex', alignItems: 'flex-start', gap: 10, padding: '8px 10px', borderRadius: 10, cursor: 'pointer', border: '1px solid var(--line)', background: 'var(--surface)', marginBottom: 4, opacity: card.is_done ? 0.6 : 1 }}
       onMouseEnter={e => (e.currentTarget.style.borderColor = 'var(--primary)')}

@@ -764,13 +764,13 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
                   picker={pickerType === 'due' ? (
                     <div style={{ ...pickerPanel, padding: 10, minWidth: 220 }}>
                       <input type="date" autoFocus defaultValue={card.due_at ? card.due_at.slice(0, 10) : ''}
-                        onChange={e => { void patch({ due_at: e.target.value || null }); setPickerType(null); }}
+                        onChange={e => { void patch({ due_at: e.target.value ? `${e.target.value}T23:59:00+05:00` : null }); setPickerType(null); }}
                         style={{ width: '100%', padding: '6px 10px', borderRadius: 8, border: '1.5px solid var(--primary)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 13, fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box' }} />
                       {card.due_at && <button onClick={() => { void patch({ due_at: null }); setPickerType(null); }} style={{ marginTop: 6, ...btnSecondary, width: '100%', fontSize: 12, padding: '5px 0' }}>Убрать срок</button>}
                     </div>
                   ) : null}
                 >
-                  {card.due_at ? <span>{new Date(card.due_at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' })}</span> : <span style={{ color: 'var(--text-3)' }}>—</span>}
+                  {card.due_at ? <span>{new Date(card.due_at).toLocaleDateString('ru-RU', { timeZone: 'Asia/Yekaterinburg', day: '2-digit', month: '2-digit', year: 'numeric' })}</span> : <span style={{ color: 'var(--text-3)' }}>—</span>}
                 </PropRow>
 
                 {/* Приоритет */}
