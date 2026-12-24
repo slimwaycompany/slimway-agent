@@ -93,7 +93,25 @@
 
 **`kviz/client/src/pages/crm/tasks/CardWindow.tsx`**: при смене срока отправляется `T23:59:00+05:00`; отображение через `Asia/Yekaterinburg`.
 
-**Не сделано:** Part 6 (файлы в комментариях, copyDocLink для всех документов, DocLinkText везде, EntityModalRouter), Part 7 (свайп колонок, long-press, fullscreen модалки), тесты (Part 8).
+**Не сделано:** файлы в комментариях (ч.6), copyDocLink для замера (ч.6), тесты (ч.8).
+
+### 25.12.2026 · tasks a9b6dfd..68d93ec · task 217.1 ч.6–7 · EntityModalRouter, copyDocLink везде, мобильная доска
+
+**`kviz/client/src/components/EntityModalRouter.tsx`** (новый) — выделен из ReportsPage: `RefundDocModal`, `CashDocModal`, `RefundDocByIdModal`, `EntityModalRouter`. `EntityModalRouter` обрабатывает `rko/pko/sklad_doc/refund/sale` инлайн; неизвестные виды → `window.parent.postMessage` и `onClose()`.
+
+**`kviz/client/src/components/DocLinkChip.tsx`** — `postOpenEntity` теперь диспатчит `CustomEvent('app:open-entity')` на `window` вместо `postMessage` родителю → чипы открывают модалку прямо внутри вкладки.
+
+**`kviz/client/src/App.tsx`** — слушает `app:open-entity`, рендерит `EntityModalRouter` через `<Suspense>` (ленивый импорт).
+
+**`kviz/client/src/pages/reports/ReportsPage.tsx`** — удалены локальные `RefundDocModal`, `CashDocModal`, `RefundDocByIdModal`, `EntityModalRouter` (~120 строк), импортируются из `EntityModalRouter.tsx`.
+
+**copyDocLink добавлен:** `CashDocsJournal.tsx` (кнопка 🔗 у РКО/ПКО), `SchedulePage.tsx` (BookingDetailModal), `SkladPage.tsx` (SkladDocModal), `BpCardModal.tsx`, `LeadDrawer.tsx`, `ClientsPage.tsx`.
+
+**DocLinkText добавлен:** `BpCardModal.tsx` (комментарии), `LeadDrawer.tsx` (активность), `PostCard.tsx` (тело/комментарии), `TeamChatWindow.tsx` (сообщения).
+
+**`kviz/client/src/pages/crm/tasks/TasksPage.tsx`** — `TouchSensor` с `delay:300, tolerance:5` (long-press drag); колонки `flex:'1 1 260px'`; на мобильном обёртка колонки `width: calc(100vw - 32px)`; `CreateTaskModal` полноэкранный при ≤640px; `BottomPanel` скрывает подписи кнопок при ≤400px.
+
+**`kviz/client/src/pages/crm/tasks/CardWindow.tsx`** — полноэкранный (`position:fixed; inset:0`) при `window.innerWidth ≤ 640`.
 
 ### 25.12.2026 · task 217.0 · хотфикс: доска задач не открывается, убрана подпись меток
 
