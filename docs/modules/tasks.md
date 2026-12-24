@@ -81,6 +81,20 @@
 ## Сделано
 <!-- новые записи сверху -->
 
+### 25.12.2026 · tasks 223ebdc..10fa48b · task 217.1 · права, режим «Все», вкладки досок, UTC+5
+
+**`src/core/tasks.ts`**: добавлены `canSeeCard()` и `canEditCard()` (SessionLike, card, boardMemberIds). `countMyActiveTasks(userId, branchId)` — единственная функция для бейджа (незавершённые, не шаблон, исполнитель).
+
+**`src/http/tasks.ts`**: добавлен `getCardForAccess(cardId, branchId)` — загружает карточку + member_ids её доски для проверки прав. Права применены на всех маршрутах: watch, events, checklists, items, files. Для `/checklists/:id` и `/items/:id` — поиск card_id через промежуточные таблицы. Файлы GET — `canSeeCard`; POST/DELETE — `canEditCard`. `GET /tasks/boards` — показывает автору, участникам, основную всем. `GET /tasks/board` — 403 на чужую не-основную доску.
+
+**`src/http/kviz.ts`**: бейдж `tasks` через `countMyActiveTasks`.
+
+**`kviz/client/src/pages/crm/tasks/TasksPage.tsx`**: режим `'all'` по умолчанию для всех (убран маппинг `all→assigned` для non-supervisor). Вкладки досок под тулбаром с кнопкой «+ Доска»; последняя доска сохраняется в `localStorage`. Список досок загружается при монтировании и обновляется после закрытия `BoardsModal`.
+
+**`kviz/client/src/pages/crm/tasks/CardWindow.tsx`**: при смене срока отправляется `T23:59:00+05:00`; отображение через `Asia/Yekaterinburg`.
+
+**Не сделано:** Part 6 (файлы в комментариях, copyDocLink для всех документов, DocLinkText везде, EntityModalRouter), Part 7 (свайп колонок, long-press, fullscreen модалки), тесты (Part 8).
+
 ### 25.12.2026 · task 217.0 · хотфикс: доска задач не открывается, убрана подпись меток
 
 **`src/http/tasks.ts`** — `GET /tasks/board`: убрано `.eq('board_id', boardId)` у `staff_cards` (такой колонки нет). Вместо этого: `colIds` из `colsRes.data`, фильтр `.in('column_id', colIds)`. Нет колонок → ранний возврат `{columns:[], cards:{}, counts:{0}}`. `crm_clients.select('id,name')` → `select('id,full_name')` и `c.name` → `c.full_name` при наполнении `clientNames`.
