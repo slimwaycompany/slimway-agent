@@ -6,26 +6,51 @@
 Внутренний мессенджер сотрудников. С чатами клиентов (`chats.md`, `aggregator.md`) не смешивать.
 
 ## Где код
-- Пока нет. Место: последняя кнопка правой панели `#rail` (`public/shell-app.js`).
+- **Сервер:** `src/http/teamChat.ts` — все API-маршруты `/kviz/api/team-chat/*`, экспортирует `mountTeamChatRoutes(app)` и `getTeamChatInfo(userId)`.
+- **Оболочка:** `public/shell-app.js` — переменная `teamChatUnreadCount`, обработка в `pollBadges()`/`updateBadges()`, кнопка `rail-btn-team-chat`, пункт в `DRAWER_EXTRAS`.
+- **React:** `kviz/client/src/pages/crm/TeamChatWindow.tsx` — полнооконный оверлей, открывается через `sw-chat-open` postMessage.
+- **App.tsx:** lazy-import `TeamChatWindow`, обработчик `sw-chat-open` → `setTeamChatOpen(true)`.
+- **Права:** `src/core/permissions.ts` — блок `team_chat` с `team_chat.main/create/edit`; все 24 пресета получают `v('team_chat.main')`.
+- **Badges:** `src/http/kviz.ts` — `/kviz/api/badges` возвращает `team_chat_unread` и `team_chat_available`.
 
 ## Таблицы
-- Пока нет, нужен SQL и закрытое хранилище файлов (вместе с ТЗ 199).
+- `team_chats` — чаты (kind: dm/group/channel/notes)
+- `team_chat_members` — участники (role: owner/admin/member, is_pinned, last_read_at)
+- `team_messages` — сообщения (kind: text/image/file/voice/system; soft-delete)
+- Bucket: `team-chat` (Supabase Storage, закрытый) — файлы через подписанные URL (600с)
+
+**SQL-199 выполняет Сергей вручную.** Без него кнопка скрыта (`team_chat_available: false` в `/kviz/api/badges`).
 
 ## Ключевые решения
-- **Мобильная версия — сразу в каждой задаче (04.11.2026).** Любой экран сразу верстается под телефон (≤640), планшет и компьютер. Проверка `npm run check:mobile`, скриншоты 375 и 1440 в отчёте.
-- Окно 95% экрана, слева до 30% список чатов, справа чат (Сергей, 23.12.2026).
-- Функции как в Телеграм: личные, группы, каналы, вложения, фото, голосовые, заметки, закреп, статусы; видео и боты потом (23.12.2026).
+- Кнопка чата последняя в `#rail`; скрыта пока SQL-199 не выполнен.
+- Окно — 95%vw × 95%vh, `position:fixed` внутри React-iframe (не оболочки). Слева: `clamp(280px, 30%, 360px)` список; справа: переписка.
+- Мобильный (≤640): список и переписка — отдельные экраны (mobileView state), переключение кнопкой «←».
+- SSE: оболочка слушает SSE `/kviz/api/live` и пересылает `{type:'live', topic:'team-chat'}` во все iframe; TeamChatWindow ловит `window.addEventListener('message', ...)`.
+- DM — один на пару; Notes — один на пользователя; при дубликате сервер возвращает `{existing: true}`.
+- Мягкое удаление: `is_deleted: true, body: null` (текст сохраняется в DB, отображается «Сообщение удалено»).
+- Файлы: `multer` memoryStorage + Supabase bucket `team-chat`; опасные MIME заблокированы; скачивание через подписанные URL.
+- Голосовые: `MediaRecorder` в браузере (до 3 мин), аудио `audio/webm`, прослушать перед отправкой.
+- Права v3: `team_chat.main` (view = пользоваться), `team_chat.create` (edit = группы), `team_chat.edit` (edit = каналы).
 
 ## Мобильная версия
-- На телефоне список и чат отдельными экранами.
+- На телефоне (≤640): список и переписка отдельными экранами (`mobileView: 'list'|'chat'`).
+- Инпут `font-size:16px` предотвращает автозум iOS.
 
 ## Сделано
-- пока ничего, модуль запланирован
+### 24.12.2026 · (коммит) · task 199: чат сотрудников, этап 1
+- **Права:** блок `team_chat` в `permissions.ts`; всем 24 пресетам добавлен `v('team_chat.main')`.
+- **Сервер (`teamChat.ts`):** 10 эндпоинтов — чаты (CRUD), участники (добавить/удалить/передать), сообщения (список/отправить/редактировать/удалить/закрепить), прочитать, печатать, загрузить файл, URL файла. Эндпоинт `/users` — список активных сотрудников. Guard `checkSql199()`.
+- **Badges (`kviz.ts`):** `team_chat_unread` + `team_chat_available`; импорт переименован `getTeamChatInfo`.
+- **Оболочка (`shell-app.js`):** `teamChatUnreadCount`, обновление в `pollBadges`/`updateBadges`; кнопка `rail-btn-team-chat`; пункт `drawer-chat-extra`; тема `team-chat` в SSE-обработчике.
+- **React (`TeamChatWindow.tsx`):** оверлей 95%vw×95%vh; список чатов (поиск, закреп, непрочитанные, иконки по виду); окно переписки с пагинацией; отправка текста; редактирование/удаление/закрепление сообщений; ответ с цитатой; медиа (фото/файл/аудио) через `SignedMedia`; лайтбокс; голосовое через `MediaRecorder`; модал создания чата; панель участников; SSE live-обновление; индикатор «печатает…»; мобильный вид.
+- **Tips:** 7 подсказок в `tips.ts`: create, dm, group, channel, notes, pin-chat, voice.
 
 ## Открытые баги
-- нет
+- Нет
 
 ## Следующее
-- **23.12.2026 — список Сергея (50 пунктов), записано, ТЗ не собирать до «собирай».** План, причины, вопросы: `docs/plan-2026-12-23-tz.md`.
-  - ТЗ 199, этапы (первый подтверждён 23.12): 1) личные, группы, каналы, фото, файлы, голосовые, ответ, закреп, заметки, статусы, прочитано, поиск; 2) видео; 3) боты.
-  - Открыто: подтвердить первый этап; удаление своего сообщения у всех.
+- SQL-199 и bucket `team-chat` выполняет Сергей.
+- Статус «в сети» / «на смене» из presence/shifts (часть 5 ТЗ).
+- Свой текст статуса (profile-based).
+- Полноценная пересылка сообщений (сейчас копирует текст в поле ввода).
+- Видео и боты — следующий этап.

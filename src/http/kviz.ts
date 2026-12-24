@@ -1,6 +1,7 @@
 import path from 'path';
 import fs from 'fs';
 import express, { Router, Application, Request, Response, NextFunction } from 'express';
+import { getTeamChatInfo } from './teamChat';
 import { supabase } from '../db/supabase';
 import { getSession, getSessionWithPerms, requireAdmin, can, invalidateOrgCache } from './auth';
 import { PERM_CATALOG as permCatalog } from '../core/permissions';
@@ -297,13 +298,16 @@ function buildRouter(): Router {
         : Promise.resolve(0),
     ]);
     const sw_enabled = (swRowRes.data as null | { value: unknown })?.value !== 'false';
+    const teamChatInfo = await getTeamChatInfo(session.id);
     const badgesResult = {
-      chats:          (chatsRes.count ?? 0),
-      refunds:        (refundsRes.count ?? 0),
-      tasks:          (tasksRes.count ?? 0),
-      notifications:  (notifRes.count ?? 0),
-      summary_alerts: branchCtrlRes,
-      service_alert:  (serviceAlertRes.count ?? 0),
+      chats:              (chatsRes.count ?? 0),
+      refunds:            (refundsRes.count ?? 0),
+      tasks:              (tasksRes.count ?? 0),
+      notifications:      (notifRes.count ?? 0),
+      summary_alerts:     branchCtrlRes,
+      service_alert:      (serviceAlertRes.count ?? 0),
+      team_chat_unread:   teamChatInfo.unread,
+      team_chat_available: teamChatInfo.available,
       sw_enabled,
     };
     badgesCache.set(badgeKey, { data: badgesResult, exp: Date.now() + 20_000 });

@@ -66,6 +66,7 @@
   var bpNewCount          = 0;
   var tasksBadgeCount     = 0;
   var bellUnreadCount     = 0;
+  var teamChatUnreadCount = 0;
 
   // ── Badge helpers ───────────────────────────────────────────────────────────
   function setBadge(id, n) {
@@ -80,16 +81,17 @@
     var bpNew      = (currentTab === 'bp')      ? 0 : bpNewCount;
     var tasksNew   = (currentTab === 'tasks')   ? 0 : tasksBadgeCount;
     var serviceNew = (currentTab === 'service') ? 0 : serviceAlertCount;
-    setBadge('badge-tab-kviz',       kvizDraftCount);
-    setBadge('badge-tab-chats',      chatsNew);
-    setBadge('badge-tab-bp',         bpNew);
-    setBadge('badge-tab-tasks',      tasksNew);
-    setBadge('badge-tab-service',    serviceNew);
-    setBadge('badge-choice-kviz',    kvizDraftCount);
-    setBadge('badge-choice-chats',   chatsNew);
-    setBadge('badge-choice-bp',      bpNewCount);
-    setBadge('badge-choice-tasks',   tasksBadgeCount);
-    setBadge('badge-choice-service', serviceAlertCount);
+    setBadge('badge-tab-kviz',        kvizDraftCount);
+    setBadge('badge-tab-chats',       chatsNew);
+    setBadge('badge-tab-bp',          bpNew);
+    setBadge('badge-tab-tasks',       tasksNew);
+    setBadge('badge-tab-service',     serviceNew);
+    setBadge('badge-choice-kviz',     kvizDraftCount);
+    setBadge('badge-choice-chats',    chatsNew);
+    setBadge('badge-choice-bp',       bpNewCount);
+    setBadge('badge-choice-tasks',    tasksBadgeCount);
+    setBadge('badge-choice-service',  serviceAlertCount);
+    setBadge('rail-badge-team-chat',  teamChatUnreadCount);
     updateDrawerBadges();
   }
 
@@ -727,6 +729,9 @@
         serviceAlertCount = typeof data.service_alert === 'number' ? data.service_alert : 0;
         setBellBadge(typeof data.notifications === 'number' ? data.notifications : 0);
         setSummaryAlertsBadge(typeof data.summary_alerts === 'number' ? data.summary_alerts : 0);
+        teamChatUnreadCount = typeof data.team_chat_unread === 'number' ? data.team_chat_unread : 0;
+        var chatBtn = $('rail-btn-team-chat');
+        if (chatBtn) chatBtn.style.display = data.team_chat_available ? '' : 'none';
         updateBadges();
         if (typeof data.sw_enabled === 'boolean') applySw(data.sw_enabled);
       })
@@ -756,7 +761,7 @@
         try {
           var d = JSON.parse(ev.data);
           broadcastLive({ type: 'live', topic: d.topic, id: d.id, action: d.action, by: d.by, date: d.date, sound: d.sound });
-          if (d.topic === 'chats' || d.topic === 'tasks' || d.topic === 'service') pollBadges();
+          if (d.topic === 'chats' || d.topic === 'tasks' || d.topic === 'service' || d.topic === 'team-chat') pollBadges();
           if (d.topic === 'important' && window._impLoad) window._impLoad();
           if (d.topic === 'sound' && d.sound && window.ui && window.ui.playSound) window.ui.playSound(d.sound);
           if (d.topic === 'sound.policy') {
@@ -938,6 +943,18 @@
     if (window.SW_HAS_SUMMARY)   { var sb = $('rail-btn-summary');   if (sb) sb.style.display = ''; }
     if (window.SW_HAS_IDEAS)     { var idb = $('rail-btn-ideas');    if (idb) idb.style.display = ''; }
 
+    // Team chat button — sends postMessage to active iframe (opens full overlay)
+    var tcBtn = $('rail-btn-team-chat');
+    if (tcBtn) {
+      tcBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var active = document.querySelector('.pane:not(.hidden) iframe.frame');
+        if (active && active.contentWindow) {
+          try { active.contentWindow.postMessage({ type: 'sw-chat-open' }, origin); } catch (ee) {}
+        }
+      });
+    }
+
     // Tips for rail buttons
     if (window.ui && window.ui.tip) {
       var RAIL_TIPS = {
@@ -946,6 +963,7 @@
         'bell-btn': 'Уведомления',
         'rail-btn-kb': 'База знаний',
         'rail-btn-ideas': 'Идеи',
+        'rail-btn-team-chat': 'Чат сотрудников',
       };
       for (var rtId in RAIL_TIPS) {
         var rtEl = $(rtId);
@@ -1264,6 +1282,7 @@
       { id: 'drawer-sum-extra',    label: 'Итоги дня',                             icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-summary'); closeDrawer(); }, show: !!window.SW_HAS_SUMMARY },
       { id: 'drawer-ideas-extra',  label: 'Идеи',            badgeId: 'ideas',     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a7 7 0 0 1 7 7c0 2.6-1.4 4.9-3.5 6.2V17a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-1.8C6.4 13.9 5 11.6 5 9a7 7 0 0 1 7-7z"/><path d="M9 21h6"/><path d="M9 18h6"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-ideas'); closeDrawer(); }, show: !!window.SW_HAS_IDEAS },
       { id: 'drawer-people-extra', label: 'Коллеги в сети',                        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-people'); closeDrawer(); }, show: true },
+      { id: 'drawer-chat-extra',   label: 'Чат сотрудников', badgeId: 'team-chat', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>', action: function(){ var active = document.querySelector('.pane:not(.hidden) iframe.frame'); if (active && active.contentWindow) { try { active.contentWindow.postMessage({ type: 'sw-chat-open' }, origin); } catch(ee) {} } closeDrawer(); }, show: true },
     ];
     var sep = document.createElement('div');
     sep.className = 'drawer-sep drawer-extra-only';
@@ -1352,9 +1371,10 @@
     var ideaBadgeEl = $('rail-badge-ideas');   var ideaN = ideaBadgeEl && ideaBadgeEl.style.display !== 'none' ? (parseInt(ideaBadgeEl.textContent, 10) || 0) : 0;
     setDEx('important', impN);
     setDEx('ideas', ideaN);
+    setDEx('team-chat', teamChatUnreadCount);
     // Ham dot: show if any badge
     var hamDot = $('ham-dot');
-    if (hamDot) hamDot.style.display = (kvizDraftCount + chatsUnreadCount + bpNewCount + tasksBadgeCount + bellUnreadCount + impN + ideaN > 0) ? 'block' : 'none';
+    if (hamDot) hamDot.style.display = (kvizDraftCount + chatsUnreadCount + bpNewCount + tasksBadgeCount + bellUnreadCount + impN + ideaN + teamChatUnreadCount > 0) ? 'block' : 'none';
   }
 
   // ── Mobile user avatar button ───────────────────────────────────────────────

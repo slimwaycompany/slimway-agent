@@ -60,6 +60,7 @@ import { buildStaffScheduleRouter } from './http/staffSchedule';
 import { materializeAllStaff } from './core/staffSchedule';
 import { initServerBoots, markCleanShutdown } from './core/serverBoots';
 import { monitorMiddleware, startMonitor } from './core/monitor';
+import { mountTeamChatRoutes } from './http/teamChat';
 
 const PROCESS_STARTED_AT = new Date().toISOString();
 
@@ -803,6 +804,7 @@ mountScriptologRoutes(app);
 mountKvizRoutes(app);
 mountFeedRoutes(app);
 mountTasksRoutes(app);
+mountTeamChatRoutes(app);
 mountWindowRoutes(app);
 mountTelegramRoute(app);
 app.use(buildCheckinRouter());

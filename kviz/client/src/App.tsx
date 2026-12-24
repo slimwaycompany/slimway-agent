@@ -40,6 +40,7 @@ const IdeasPage         = lazy(() => import('./pages/crm/IdeasPage'));
 const TasksPage         = lazy(() => import('./pages/crm/tasks/TasksPage'));
 const ProfilePage       = lazy(() => import('./pages/crm/ProfilePage'));
 const CheckinModal      = lazy(() => import('./pages/crm/bp/CheckinModal'));
+const TeamChatWindow    = lazy(() => import('./pages/crm/TeamChatWindow'));
 
 function PageSkeleton() {
   return (
@@ -206,6 +207,8 @@ function MeasureLandingPage() {
 export default function App() {
   const [checkinOpen, setCheckinOpen] = useState(false);
   const closeCheckin = useCallback(() => setCheckinOpen(false), []);
+  const [teamChatOpen, setTeamChatOpen] = useState(false);
+  const closeTeamChat = useCallback(() => setTeamChatOpen(false), []);
 
   // Signal shell that this iframe is ready to receive sw-open messages
   useEffect(() => {
@@ -246,6 +249,8 @@ export default function App() {
         }
       } else if (e.data.type === 'sw-checkin-open') {
         setCheckinOpen(true);
+      } else if (e.data.type === 'sw-chat-open') {
+        setTeamChatOpen(true);
       }
     }
     function onKey(e: KeyboardEvent) {
@@ -321,6 +326,7 @@ export default function App() {
     </Suspense>
     <Toaster />
     <Suspense fallback={null}><CheckinModal open={checkinOpen} onClose={closeCheckin} /></Suspense>
+    <Suspense fallback={null}><TeamChatWindow open={teamChatOpen} onClose={closeTeamChat} /></Suspense>
     </ConfirmProvider>
   );
 }

@@ -812,6 +812,7 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
       <button class="rail-btn" id="bell-btn" aria-label="Уведомления">${ICONS.bell}<span class="rail-badge" id="bell-badge" style="display:none">0</span></button>
       <button class="rail-btn" id="rail-btn-kb" aria-label="База знаний"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></button>
       <button class="rail-btn" id="rail-btn-ideas" aria-label="Идеи" style="display:none">${ICONS.ideas}<span class="rail-badge" id="rail-badge-ideas" style="display:none"></span></button>
+      <button class="rail-btn" id="rail-btn-team-chat" aria-label="Чат" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span class="rail-badge" id="rail-badge-team-chat" style="display:none"></span></button>
       <div class="rail-sep"></div>
       <div id="rail-online">
         <div id="rail-people-list"></div>
