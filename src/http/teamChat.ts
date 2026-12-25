@@ -141,6 +141,19 @@ async function syncAudienceMembers(chatId: string, audience: string, unitIds: st
   }
 }
 
+// In-memory rate limit: 20 messages per 10s per user
+const msgRateMap = new Map<string, number[]>();
+function checkMsgRate(userId: string): boolean {
+  const now = Date.now();
+  const times = (msgRateMap.get(userId) ?? []).filter(t => now - t < 10_000);
+  if (times.length >= 20) return false;
+  msgRateMap.set(userId, [...times, now]);
+  if (msgRateMap.size > 500) {
+    for (const [k, v] of msgRateMap) { if (v.every(t => now - t >= 10_000)) msgRateMap.delete(k); }
+  }
+  return true;
+}
+
 export function mountTeamChatRoutes(app: Application): void {
 
   // ── Active staff list (for member picker) ────────────────────────────────────
@@ -363,7 +376,11 @@ export function mountTeamChatRoutes(app: Application): void {
     const membersWithName = (members ?? []).map((m: Row) => ({
       ...m, display_name: userMap.get(m.user_id as string) ?? 'Неизвестно',
     }));
-    res.json({ chat, members: membersWithName });
+    const { data: statuses } = await supabase.from('team_user_status')
+      .select('user_id, status_text').in('user_id', memberIds);
+    const statusMap = new Map((statuses ?? []).map((s: Row) => [s.user_id as string, s.status_text as string | null]));
+    const membersOut = membersWithName.map((m: Row) => ({ ...m, status_text: statusMap.get(m.user_id as string) ?? null }));
+    res.json({ chat, members: membersOut });
   });
 
   // ── Update chat (name, pin) ──────────────────────────────────────────────────
@@ -376,15 +393,24 @@ export function mountTeamChatRoutes(app: Application): void {
     const memberRole = await getMemberRole(chatId, session.id);
     if (!memberRole) return res.status(403).json({ error: 'Нет доступа' });
 
-    const { name, is_pinned, is_archived, is_muted, marked_unread } = req.body as {
+    const { name, is_pinned, is_archived, is_muted, marked_unread, muted_until, is_hidden, clear_history } = req.body as {
       name?: string; is_pinned?: boolean; is_archived?: boolean; is_muted?: boolean; marked_unread?: boolean;
+      muted_until?: string | null; is_hidden?: boolean; clear_history?: boolean;
     };
     // Personal settings for this user
     const memberUpd: Record<string, unknown> = {};
     if (typeof is_pinned === 'boolean') memberUpd.is_pinned = is_pinned;
     if (typeof is_archived === 'boolean') memberUpd.is_archived = is_archived;
-    if (typeof is_muted === 'boolean') memberUpd.is_muted = is_muted;
+    if (typeof is_muted === 'boolean') { memberUpd.is_muted = is_muted; if (!is_muted) memberUpd.muted_until = null; }
     if (typeof marked_unread === 'boolean') memberUpd.marked_unread = marked_unread;
+    if (typeof is_hidden === 'boolean') memberUpd.is_hidden = is_hidden;
+    if ('muted_until' in req.body) { memberUpd.muted_until = muted_until ?? null; memberUpd.is_muted = !!muted_until; }
+    if (clear_history) {
+      const { data: maxMsg } = await supabase.from('team_messages')
+        .select('id').eq('chat_id', chatId).order('id', { ascending: false }).limit(1).maybeSingle();
+      if (maxMsg) memberUpd.cleared_id = (maxMsg as Row).id;
+      if (is_hidden) memberUpd.is_hidden = true;
+    }
     if (Object.keys(memberUpd).length) {
       await supabase.from('team_chat_members')
         .update(memberUpd).eq('chat_id', chatId).eq('user_id', session.id);
@@ -563,6 +589,10 @@ export function mountTeamChatRoutes(app: Application): void {
       }
     }
 
+    if (!checkMsgRate(session.id)) {
+      return res.status(429).json({ error: 'Слишком много сообщений. Подождите немного.' });
+    }
+
     const sql222 = await checkSql222();
     const { body, kind = 'text', reply_to, fwd_chat_id, fwd_message_id, forwarded_from,
             file_path, file_name, file_size, file_mime, client_key } =
@@ -572,6 +602,11 @@ export function mountTeamChatRoutes(app: Application): void {
         client_key?: string;
       };
     if (kind === 'text' && !body?.trim()) return res.status(400).json({ error: 'Пустое сообщение' });
+    if (reply_to) {
+      const { data: replyMsg } = await supabase.from('team_messages')
+        .select('id').eq('id', reply_to).eq('chat_id', chatId).maybeSingle();
+      if (!replyMsg) return res.status(400).json({ error: 'Сообщение для ответа не найдено в этом чате' });
+    }
 
     // Idempotency by client_key (SQL-222 only)
     if (sql222 && client_key) {
@@ -937,6 +972,31 @@ export function mountTeamChatRoutes(app: Application): void {
     const userMap = new Map((users ?? []).map((u: Row) => [u.id as string, u.display_name as string]));
     const result = (pinned ?? []).map((m: Row) => ({ ...m, sender_name: userMap.get(m.sender_id as string) ?? 'Неизвестно' }));
     res.json({ messages: result });
+  });
+
+  // ── Media / files / voice for InfoPanel tabs ─────────────────────────────────
+  app.get('/kviz/api/team-chat/chats/:id/media', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql199())) return res.status(503).json({ error: 'SQL-199 не выполнен' });
+    if (!(await isMember(req.params.id, session.id))) return res.status(403).json({ error: 'Нет доступа' });
+
+    const kind = req.query.kind as string;
+    if (!['image', 'file', 'voice'].includes(kind)) return res.status(400).json({ error: 'kind: image|file|voice' });
+
+    const before = req.query.before as string | undefined;
+    let q = supabase.from('team_messages')
+      .select('id, kind, file_path, file_name, file_size, file_mime, body, sender_id, created_at')
+      .eq('chat_id', req.params.id).eq('kind', kind).eq('is_deleted', false)
+      .order('created_at', { ascending: false }).limit(50);
+    if (before) q = q.lt('created_at', before);
+    const { data: messages, error } = await q;
+    if (error) return res.status(500).json({ error: error.message });
+
+    const senderIds = [...new Set((messages ?? []).map((m: Row) => m.sender_id as string))];
+    const { data: users } = await supabase.from('app_users').select('id, display_name').in('id', senderIds);
+    const userMap = new Map((users ?? []).map((u: Row) => [u.id as string, u.display_name as string]));
+    res.json({ messages: (messages ?? []).map((m: Row) => ({ ...m, sender_name: userMap.get(m.sender_id as string) ?? 'Неизвестно' })) });
   });
 
   // ── SQL check status (for admin info) ─────────────────────────────────────────

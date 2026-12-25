@@ -22,7 +22,7 @@ export interface Message {
   reactions?: Record<string, { count: number; mine: boolean }>;
 }
 
-export interface Member { user_id: string; display_name: string; role: MemberRole; }
+export interface Member { user_id: string; display_name: string; role: MemberRole; status_text?: string | null; }
 
 export async function apiFetch(url: string, opts?: RequestInit) {
   const r = await fetch(url, { credentials: 'include', ...opts });

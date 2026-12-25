@@ -46,7 +46,20 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
     const { ok, data } = await apiFetch('/kviz/api/team-chat/chats');
     setLoadingChats(false);
     if (!ok) { if ((data as { sql?: boolean }).sql === false) setSqlMissing(true); return; }
-    setChats((data.chats as ChatItem[]) ?? []);
+    const chatList = (data.chats as ChatItem[]) ?? [];
+    setChats(chatList);
+    // Auto-create notes chat if user doesn't have one yet
+    if (!chatList.some(c => c.kind === 'notes')) {
+      apiFetch('/kviz/api/team-chat/chats', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'notes' }),
+      }).then(({ ok: noteOk, data: nd }) => {
+        if (noteOk && (nd as Record<string, unknown>).chat) setChats(cs => [
+          (nd as Record<string, unknown>).chat as ChatItem,
+          ...cs.filter(c => c.kind !== 'notes'),
+        ]);
+      }).catch(() => {});
+    }
   }, []);
 
   useEffect(() => { if (open || page) loadChats(); }, [open, page, loadChats]);

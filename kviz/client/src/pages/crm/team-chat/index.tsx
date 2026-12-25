@@ -6,6 +6,7 @@ import { Composer } from './Composer';
 import { InfoPanel } from './InfoPanel';
 import { CreateChatModal, MembersPanel, SettingsPanel } from './ChatSettings';
 import { ChatAvatar } from './ui';
+import { Tip } from '../../../components/Tip';
 
 interface Props { open: boolean; onClose(): void; initialPartnerId?: string | null; page?: boolean; }
 
@@ -76,7 +77,7 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
               loadingChats={loadingChats} sqlMissing={sqlMissing}
               onSearch={setSearch} onTabChange={setTab}
               onSelect={handleSelect} onNew={() => setShowCreate(true)}
-              onPin={pinChat} onLeave={leaveChat}
+              onPin={pinChat} onLeave={leaveChat} onReload={loadChats}
             />
           </div>
         )}
@@ -95,6 +96,7 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
                 </button>
               )}
               {selectedChat ? (
+                <Tip id="team-chat.info-btn">
                 <button onClick={() => setShowInfo(v => !v)}
                   style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'none', border: 'none',
                     cursor: 'pointer', flex: 1, minWidth: 0, textAlign: 'left', padding: 0 }}>
@@ -108,6 +110,7 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
                     )}
                   </div>
                 </button>
+                </Tip>
               ) : (
                 <span style={{ flex: 1, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>Чат сотрудников</span>
               )}
@@ -195,7 +198,7 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
             {infoOverlay && selectedChat && (
               <div style={{ position: 'absolute', top: 0, right: 0, bottom: 0, width: 300, zIndex: 4,
                 boxShadow: '-4px 0 20px rgba(0,0,0,.12)' }}>
-                <InfoPanel chat={selectedChat} myRole={myRole} onClose={() => setShowInfo(false)} />
+                <InfoPanel chat={selectedChat} myRole={myRole} userId={userId} onClose={() => setShowInfo(false)} />
               </div>
             )}
           </div>
@@ -204,7 +207,7 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
         {/* Right: info panel (3rd column, wide screens only) */}
         {infoColumn && selectedChat && (
           <div style={{ width: 300, flexShrink: 0, overflow: 'hidden' }}>
-            <InfoPanel chat={selectedChat} myRole={myRole} onClose={() => setShowInfo(false)} />
+            <InfoPanel chat={selectedChat} myRole={myRole} userId={userId} onClose={() => setShowInfo(false)} />
           </div>
         )}
       </div>
