@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import bcrypt from 'bcryptjs';
 import { supabase } from '../db/supabase';
 import { getSession, requireAuth, requireAdmin, getSessionWithPerms, can, canDo, requirePerm, seeAll, windowSecret, allow } from './auth';
@@ -27,9 +27,23 @@ import { resolveBranches, parseReportSettings } from '../core/reportFilter';
 import { checkSql188, triggerEvaluate, evaluateDevices } from '../core/deviceService';
 import { idempotent } from '../core/idempotency';
 import { setMainPlan, refreshMainPlan, refreshAllMainPlans } from '../core/mainPlan';
+import { assertShiftForMoney, ShiftError } from '../core/cashShift';
 
 const BRANCH_ID         = FIRST_BRANCH_ID; // legacy — being replaced per-handler; ASTANA-ONLY uses stay
 const GENERIC_CRM_ERROR = 'Ошибка кассы, сообщите администратору';
+
+/** Runs assertShiftForMoney BEFORE idempotent() so a shift error never gets cached. */
+function shiftCheckMW(req: Request, res: Response, next: NextFunction) {
+  const session = getSession(req);
+  if (!session) return next();
+  const branchId = getActiveBranchId(session as any);
+  const body = req.body as Record<string, unknown>;
+  const shiftId = typeof body.shift_id === 'string' ? body.shift_id : null;
+  assertShiftForMoney(shiftId, branchId).then(() => next(), (e) => {
+    if (e instanceof ShiftError) res.status(e.status).json(e.body);
+    else next(e);
+  });
+}
 
 let _sql219: boolean | null = null;
 async function checkSql219(): Promise<boolean> {
@@ -2651,7 +2665,11 @@ export function buildCrmRouter(): Router {
       const { data, error } = await supabase.from('crm_cash_shifts')
         .select('*').eq('branch_id', branchId).eq('status', 'open').maybeSingle();
       if (error) { res.status(500).json({ error: error.message }); return; }
-      if (data) { res.json(data); return; }
+      if (data) {
+        const today = todayUtc5();
+        res.json({ ...data, is_past_day: (data as any).shift_date !== today, server_today: today });
+        return;
+      }
       // No open shift — return last closed shift info for reference on "shift closed" screen
       const { data: last } = await supabase.from('crm_cash_shifts')
         .select('counted_cash,number,closed_at')
@@ -2859,9 +2877,7 @@ export function buildCrmRouter(): Router {
       }
       if (!b.amount || n0(b.amount) <= 0) { res.status(400).json({ error: 'Укажите сумму' }); return; }
       if (!b.comment || !String(b.comment).trim()) { res.status(400).json({ error: 'Комментарий обязателен' }); return; }
-      // Check shift is open
-      const { data: shift } = await supabase.from('crm_cash_shifts').select('status').eq('id', req.params.id).single();
-      if (!shift || shift.status !== 'open') { res.status(409).json({ error: 'Смена не открыта' }); return; }
+      await assertShiftForMoney(req.params.id, getActiveBranchId(session as any));
 
       const { data, error } = await supabase.from('crm_cash_movements').insert({
         shift_id: req.params.id,
@@ -2870,7 +2886,10 @@ export function buildCrmRouter(): Router {
       }).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json(data);
-    } catch (e) { res.status(500).json({ error: String(e) }); }
+    } catch (e) {
+      if (e instanceof ShiftError) { res.status(e.status).json(e.body); return; }
+      res.status(500).json({ error: String(e) });
+    }
   });
 
   // ── Sales ─────────────────────────────────────────────────────────────────────
@@ -2935,7 +2954,7 @@ export function buildCrmRouter(): Router {
 
   // ── Checkout ──────────────────────────────────────────────────────────────────
 
-  r.post('/kviz/api/crm/checkout', idempotent('crm.checkout'), async (req, res) => {
+  r.post('/kviz/api/crm/checkout', shiftCheckMW, idempotent('crm.checkout'), async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!requirePerm(req, res, 'kassa.sale', 'edit', session)) return;
     const branchId = getActiveBranchId(session);
@@ -3099,6 +3118,9 @@ export function buildCrmRouter(): Router {
       const result = data as { sale_id: string; number: number; total: number };
       await writeAudit('sale', result.sale_id, 'checkout', session.display_name);
 
+      // Ensure sale.branch_id matches shift (RPC defaults to FIRST_BRANCH_ID)
+      supabase.from('crm_sales').update({ branch_id: branchId }).eq('id', result.sale_id).neq('branch_id', branchId).then(() => {});
+
       // Fill price/sale_id/sold_by in resulting crm_client_plans
       const planItem = items.find(it => it.type === 'plan');
       if (planItem && payload.client_id) {
@@ -3134,6 +3156,8 @@ export function buildCrmRouter(): Router {
     if (!requireKassaToken(req, res)) return;
     try {
       const b = req.body as Record<string, unknown>;
+      const branchId = getActiveBranchId(session);
+      await assertShiftForMoney(typeof b.shift_id === 'string' ? b.shift_id : null, branchId);
       const rawPays = Array.isArray(b.payments) ? b.payments as Record<string, unknown>[] : [];
       const payments = rawPays.filter(p => p.method_id && Number(p.amount) > 0)
         .map(p => ({ method_id: Number(p.method_id), amount: Number(p.amount) }));
@@ -3146,7 +3170,10 @@ export function buildCrmRouter(): Router {
       await writeAudit('sale', String(b.sale_id), 'topup', session.display_name);
       if (b.client_id) runAutomation({ clientIds: [String(b.client_id)] }).catch(console.error);
       res.json(data);
-    } catch (e) { res.status(500).json({ error: GENERIC_CRM_ERROR }); }
+    } catch (e) {
+      if (e instanceof ShiftError) { res.status(e.status).json(e.body); return; }
+      res.status(500).json({ error: GENERIC_CRM_ERROR });
+    }
   });
 
   // ── Рассрочки: список ─────────────────────────────────────────────────────────
@@ -3213,16 +3240,14 @@ export function buildCrmRouter(): Router {
 
   // ── Refund ────────────────────────────────────────────────────────────────────
 
-  r.post('/kviz/api/crm/refund', idempotent('crm.refund'), async (req, res) => {
+  r.post('/kviz/api/crm/refund', shiftCheckMW, idempotent('crm.refund'), async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!requirePerm(req, res, 'kassa.refunds', 'edit', session)) return;
     if (!requireKassaToken(req, res, ['full', 'master'])) return;
     const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
-      const { data: openShift } = await supabase.from('crm_cash_shifts')
-        .select('id').eq('branch_id', branchId).eq('status', 'open').maybeSingle();
-      if (!openShift) { res.status(409).json({ error: 'Нет открытой смены' }); return; }
+      const openShift = await assertShiftForMoney(null, branchId);
 
       const rawItems = Array.isArray(b.items) ? b.items as Record<string, unknown>[] : [];
       const rawPays  = Array.isArray(b.payments) ? b.payments as Record<string, unknown>[] : [];
@@ -3252,7 +3277,7 @@ export function buildCrmRouter(): Router {
         const cashMethodIds = new Set((cashMethods ?? []).map((m: Record<string, unknown>) => Number(m.id)));
         const cashRefundAmt = payments.filter(p => cashMethodIds.has(p.method_id)).reduce((s, p) => s + p.amount, 0);
         if (cashRefundAmt > 0) {
-          const have = await cashInShift(String((openShift as Record<string, unknown>).id));
+          const have = await cashInShift(openShift.id);
           if (cashRefundAmt > have) {
             const hasNegPerm = canDo(session, 'kassa.refund_minus', 'create') || can(session, 'kassa.refund_negative', 'edit');
             if (!hasNegPerm) {
@@ -3271,6 +3296,8 @@ export function buildCrmRouter(): Router {
       }
       const result = data as { refund_id: string; amount: number };
       await writeAudit('refund', result.refund_id, 'refund', session.display_name);
+      // Ensure refund.branch_id matches shift
+      supabase.from('crm_refunds').update({ branch_id: branchId }).eq('id', result.refund_id).neq('branch_id', branchId).then(() => {});
       if (b.sale_id) {
         supabase.from('crm_sales').select('client_id').eq('id', b.sale_id).maybeSingle().then(r => {
           const cid = (r.data as Record<string,unknown> | null)?.client_id as string | null;
@@ -3282,6 +3309,7 @@ export function buildCrmRouter(): Router {
       }
       res.json(result);
     } catch (e) {
+      if (e instanceof ShiftError) { res.status(e.status).json(e.body); return; }
       console.error('[refund] unexpected:', e);
       res.status(500).json({ error: GENERIC_CRM_ERROR });
     }
@@ -7380,9 +7408,7 @@ export function buildCrmRouter(): Router {
       }
       const amount = Math.round(Number((rq as any).approved_amount ?? (rq as any).calc_amount ?? 0));
       if (!(amount > 0)) { res.status(400).json({ error: 'Сумма возврата по заявке равна 0' }); return; }
-      const { data: openShift } = await supabase.from('crm_cash_shifts')
-        .select('id').eq('branch_id', branchId).eq('status', 'open').maybeSingle();
-      if (!openShift) { res.status(409).json({ error: 'Нет открытой смены' }); return; }
+      const openShift = await assertShiftForMoney(null, branchId);
 
       // crm_refund ждёт тот же payload, что и POST /refund: shift_id, reason, created_by, items[], payments[]
       let itemsQ = supabase.from('crm_sale_items').select('id,qty,total').eq('sale_id', (rq as any).sale_id);
@@ -7435,7 +7461,7 @@ export function buildCrmRouter(): Router {
         const cashMethodIds = new Set((cashMethods ?? []).map((m: Record<string, unknown>) => Number(m.id)));
         const cashAmt = payments.filter(p => cashMethodIds.has(p.method_id)).reduce((s, p) => s + p.amount, 0);
         if (cashAmt > 0) {
-          const have = await cashInShift(String((openShift as Record<string, unknown>).id));
+          const have = await cashInShift(openShift.id);
           if (cashAmt > have) {
             const hasNegPerm = canDo(session, 'kassa.refund_minus', 'create') || can(session, 'kassa.refund_negative', 'edit');
             if (!hasNegPerm) {
@@ -7470,7 +7496,10 @@ export function buildCrmRouter(): Router {
       }
       if ((rq as any).client_id) runAutomation({ clientIds: [String((rq as any).client_id)] }).catch(console.error);
       res.json({ ok: true, refund_id });
-    } catch (e) { res.status(500).json({ error: String(e) }); }
+    } catch (e) {
+      if (e instanceof ShiftError) { res.status(e.status).json(e.body); return; }
+      res.status(500).json({ error: String(e) });
+    }
   });
 
   // POST /kviz/api/crm/refund-requests/:id/allow-negative — allow cash-negative refund

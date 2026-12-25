@@ -6836,6 +6836,96 @@ function AggregatorSection() {
   );
 }
 
+// ── Announcement Section ───────────────────────────────────────────────────────
+
+interface AnnData { on: boolean; text: string; tone: 'info' | 'warn' | 'urgent'; until: string | null; updated_by?: string; updated_at?: string }
+
+function AnnouncementSection() {
+  const { role } = useContext(PermContext);
+  const [ann, setAnn] = useState<AnnData>({ on: false, text: '', tone: 'info', until: null });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [loaded, setLoaded] = useState(false);
+
+  async function load() {
+    const r = await api('GET', '/kviz/api/announcement');
+    if (r.ok) {
+      if (r.data) setAnn(r.data as AnnData);
+      else {
+        // Load even if inactive (need raw state) — re-fetch raw from server
+        // If null, it's either off or never set; use defaults
+      }
+    }
+    setLoaded(true);
+  }
+  useEffect(() => { void load(); }, []); // eslint-disable-line
+
+  async function save() {
+    if (ann.on && !ann.text.trim()) { setMsg('Введите текст объявления'); return; }
+    setBusy(true); setMsg('');
+    const r = await api('PUT', '/kviz/api/announcement', ann);
+    setBusy(false);
+    if (r.ok) { setMsg('Сохранено'); setTimeout(() => setMsg(''), 2000); }
+    else setMsg((r.data as { error?: string })?.error || 'Ошибка');
+  }
+
+  if (role !== 'admin') return null;
+  if (!loaded) return <div style={{ padding: 20, color: 'var(--text-3)', fontSize: 14 }}>Загрузка…</div>;
+
+  const toneOpts: { value: AnnData['tone']; label: string }[] = [
+    { value: 'info',   label: '💙 Информация' },
+    { value: 'warn',   label: '🟡 Предупреждение' },
+    { value: 'urgent', label: '🔴 Срочно' },
+  ];
+
+  return (
+    <div>
+      <div style={S.sectionTitle}>Объявление для всех</div>
+      <div style={S.list}>
+        <div style={S.row}>
+          <span style={{ fontWeight: 600 }}>Показывать</span>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none' }}>
+            <input type="checkbox" checked={ann.on} onChange={e => setAnn(a => ({ ...a, on: e.target.checked }))} />
+            {ann.on ? 'Включено' : 'Выключено'}
+          </label>
+        </div>
+        <div style={{ padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div>
+            <label style={S.label}>Текст объявления ({ann.text.length}/500)</label>
+            <textarea style={{ ...S.inp, minHeight: 60, resize: 'vertical' as const }}
+              value={ann.text} maxLength={500}
+              onChange={e => setAnn(a => ({ ...a, text: e.target.value }))}
+              placeholder="Текст объявления…" />
+          </div>
+          <div>
+            <label style={S.label}>Вид</label>
+            <select style={S.inp} value={ann.tone} onChange={e => setAnn(a => ({ ...a, tone: e.target.value as AnnData['tone'] }))}>
+              {toneOpts.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </div>
+          <div>
+            <label style={S.label}>Показывать до (или пусто — пока не выключу)</label>
+            <input type="datetime-local" style={S.inp} value={ann.until ? ann.until.slice(0, 16) : ''} onChange={e => setAnn(a => ({ ...a, until: e.target.value ? new Date(e.target.value).toISOString() : null }))} />
+          </div>
+          {ann.text && (
+            <div>
+              <label style={S.label}>Предпросмотр</label>
+              <div style={{ height: 28, display: 'flex', alignItems: 'center', padding: '0 12px', borderRadius: 4, fontSize: 13, fontWeight: 600,
+                background: ann.tone === 'urgent' ? 'var(--danger-soft,#fee2e2)' : ann.tone === 'warn' ? 'var(--warn-bg,#fef9c3)' : 'var(--info-bg,#e8f4fd)',
+                color: ann.tone === 'urgent' ? 'var(--danger,#dc2626)' : ann.tone === 'warn' ? 'var(--warn,#92400e)' : 'var(--info,#0369a1)',
+              }}>{ann.text}</div>
+            </div>
+          )}
+        </div>
+        <div style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 12 }}>
+          <button style={S.saveBtn} onClick={save} disabled={busy}>{busy ? 'Сохранение…' : 'Сохранить'}</button>
+          {msg && <span style={{ fontSize: 13, color: msg === 'Сохранено' ? 'var(--success,#16a34a)' : 'var(--danger)' }}>{msg}</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── Vault Section ─────────────────────────────────────────────────────────────
 
 interface VaultStatus { maintenance: boolean; az5: boolean; pz1: boolean; has_render_api: boolean; has_mass_reset: boolean }
@@ -7715,8 +7805,9 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
     { id: 'sounds',     label: 'Звуки',        Icon: Volume2 },
     { id: 'summary',    label: 'Сводка',       Icon: Sun },
     { id: 'security',   label: 'Безопасность', Icon: Shield },
-    { id: 'vault',       label: 'Сейф',         Icon: Lock,     permKey: 'settings.vault' },
-    { id: 'monitoring',  label: 'Мониторинг',   Icon: Activity, permKey: 'infra.monitoring', tip: 'Производительность сервера: p50/p95/p99, RPS, память, медленные запросы, ошибки.' },
+    { id: 'vault',         label: 'Сейф',         Icon: Lock,      permKey: 'settings.vault' },
+    { id: 'announcement',  label: 'Объявление',   Icon: Megaphone, permKey: 'settings.vault', tip: 'Объявление для всех сотрудников — полоса сверху без перезагрузки страницы.' },
+    { id: 'monitoring',    label: 'Мониторинг',   Icon: Activity,  permKey: 'infra.monitoring', tip: 'Производительность сервера: p50/p95/p99, RPS, память, медленные запросы, ошибки.' },
   ]},
   { id: 'studio', label: 'Студия',        sections: [
     { id: 'branch',    label: 'Филиал',                Icon: Building2,    permKey: 'settings.branch' },
@@ -9184,6 +9275,7 @@ export default function SettingsPage() {
         {section === 'bp-tools'         && <BpToolsSection />}
         {section === 'aggregator'       && <AggregatorSection />}
         {section === 'vault'            && <VaultSection />}
+        {section === 'announcement'     && <AnnouncementSection />}
         {section === 'security'         && <SecuritySection />}
         {section === 'docs'             && <DocumentsSection />}
         {section === 'important'        && <ImportantSection />}

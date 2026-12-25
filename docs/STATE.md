@@ -23,7 +23,7 @@
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 24.12.2026 | task 213: branch_ids на слайдах (SQL-213), вращение всегда, branch_id в studio_results из сессии/bulk |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
 | CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 24.12.2026 | task 219: RPC crm_clients_list, кэш меток, AbortController, IndexedDB-кэш списка |
-| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 24.12.2026 | task 214: документы из отчётов (оверлей), кнопки РКО/ПКО (unpost/delete), убран branch-фильтр в finance.ts |
+| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 25.12.2026 | task 223: незакрытая смена прошлого дня блокирует кассу и денежные операции; объявление для всех в оболочке |
 | CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 24.12.2026 | task 209: один перенос на запись (moves_count), метки клиента в записи, меню ⋯ как правая панель |
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 24.12.2026 | task 212: сверка с Fitbase (группы а–г), дубли по телефону, произвольные поля; ждёт SQL-212 |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |

@@ -8,6 +8,7 @@ import { renderDoc } from './docs';
 import { getActiveBranchId } from '../core/branch';
 import { resolveBranches, parseReportSettings } from '../core/reportFilter';
 import { idempotent } from '../core/idempotency';
+import { assertShiftForMoney, ShiftError } from '../core/cashShift';
 
 type Row = Record<string, unknown>;
 
@@ -365,11 +366,15 @@ export function buildFinanceRouter(): Router {
       const sql175 = await checkSql175();
       const source = sql175 && docPre.source ? String(docPre.source) : 'cash';
 
-      // For cash source: need open shift in doc's branch
+      // For cash source: need current open shift in doc's branch
       let shift: Row | null = null;
       if (source === 'cash') {
-        shift = await openShift(docBranchId);
-        if (!shift) { res.status(409).json({ error: 'Нет открытой смены кассы. Откройте смену в Кассе' }); return; }
+        try {
+          shift = await assertShiftForMoney(null, docBranchId) as unknown as Row;
+        } catch (se) {
+          if (se instanceof ShiftError) { res.status(se.status).json(se.body); return; }
+          throw se;
+        }
       }
 
       const amount = Number(docPre.amount ?? 0);

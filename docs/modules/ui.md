@@ -190,6 +190,11 @@
 
 ## Сделано
 
+### 25.12.2026 · task 223 · полоса объявлений в оболочке
+- `src/http/shell.ts`: `#ann-bar` (28px, тона info/warn/urgent), CSS `--ann-h`, API GET/PUT `/kviz/api/announcement`; `#work-area` учитывает `--ann-h`.
+- `public/shell-app.js`: `loadAnnouncement()` при старте и при SSE `announcement.changed`; авто-скрытие по `until`.
+- `kviz/client/src/pages/crm/SettingsPage.tsx`: раздел «Объявление» (только admin) в группе «Настройки».
+
 ### 24.12.2026 · task 215 · Светлая тема, переключатели, профиль, SettingsPage, shell
 
 **`src/http/shell.ts`** — правила `#app-bg.bg-lagoon/.bg-wave/.bg-dusk` обёрнуты в `[data-theme="dark"]` → цветные фоны активны только в тёмной теме, в светлой показывается `--app-bg` (#e9eef4). `.wb-close-all` переведена с `rgba(255,255,255,...)` на `var(--border)`, `var(--bar-text-2)`, hover → `var(--bar-active-bg)`, `var(--on-app)`.

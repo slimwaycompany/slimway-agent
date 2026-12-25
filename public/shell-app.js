@@ -832,6 +832,7 @@
         try {
           var d = JSON.parse(ev.data);
           broadcastLive({ type: 'live', topic: d.topic, id: d.id, action: d.action, by: d.by, date: d.date, sound: d.sound });
+          if (d.topic === 'announcement.changed') loadAnnouncement();
           if (d.topic === 'chats' || d.topic === 'tasks' || d.topic === 'service' || d.topic === 'team-chat') pollBadges();
           if (d.topic === 'important' && window._impLoad) window._impLoad();
           if (d.topic === 'sound' && d.sound && window.ui && window.ui.playSound) window.ui.playSound(d.sound);
@@ -862,6 +863,46 @@
 
     connect();
   }());
+
+  // ── Announcement bar ──────────────────────────────────────────────────────────
+  var _annUntil = null;
+  function loadAnnouncement() {
+    fetch('/kviz/api/announcement', { credentials: 'include' })
+      .then(function(r) { return r.ok ? r.json() : null; })
+      .then(function(d) { showAnnouncement(d); })
+      .catch(function() {});
+  }
+  function showAnnouncement(d) {
+    var bar = document.getElementById('ann-bar');
+    if (!bar) return;
+    if (_annUntil) { clearTimeout(_annUntil); _annUntil = null; }
+    if (!d || !d.on) {
+      bar.style.display = 'none';
+      document.documentElement.style.setProperty('--ann-h', '0px');
+      return;
+    }
+    bar.className = 'ann-' + (d.tone || 'info');
+    bar.style.display = 'flex';
+    bar.textContent = d.text || '';
+    var h = window.innerWidth <= 640 ? 32 : 28;
+    document.documentElement.style.setProperty('--ann-h', h + 'px');
+    // Auto-hide when until expires
+    if (d.until) {
+      var ms = new Date(d.until).getTime() - Date.now();
+      if (ms > 0 && ms < 86400000 * 7) {
+        _annUntil = setTimeout(function() { showAnnouncement(null); }, ms);
+      }
+    }
+  }
+  document.getElementById('ann-bar') && document.getElementById('ann-bar').addEventListener('click', function() {
+    var bar = document.getElementById('ann-bar');
+    if (!bar) return;
+    bar.classList.toggle('ann-expanded');
+    var h = bar.offsetHeight;
+    document.documentElement.style.setProperty('--ann-h', h + 'px');
+  });
+  loadAnnouncement();
+  window.loadAnnouncement = loadAnnouncement;
 
   // ── Footer clock (UTC+5) ────────────────────────────────────────────────────
   (function () {

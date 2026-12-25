@@ -1,4 +1,6 @@
 ﻿import { useState, useEffect, useRef, useCallback } from 'react';
+import { useLive } from '../../lib/live';
+import { useClientSearch, ClientSearchResult } from '../../lib/useClientSearch';
 import { useOpenEntity } from '../../lib/useOpenEntity';
 import { toast } from '../../lib/toast';
 import { itemLabel } from '../../utils/planItemLabel';
@@ -15,6 +17,7 @@ import CashCounter from '../../components/CashCounter';
 interface Shift {
   id: string; number: number; opened_by: string; opened_at: string;
   opening_cash: number; status: string; shift_date: string;
+  is_past_day?: boolean; server_today?: string;
 }
 interface Movement {
   id: string; type: 'in' | 'out'; amount: number;
@@ -192,6 +195,47 @@ function CloseShiftWithDoc({ shift, kassaToken, onDone, onClose }: { shift: Shif
   );
 }
 
+// ── PastDayShiftModal ──────────────────────────────────────────────────────────
+
+function PastDayShiftModal({ shift, kassaToken, canClose, onClosed, onRecheck }: {
+  shift: Shift; kassaToken: string; canClose: boolean;
+  onClosed: () => void; onRecheck: () => void;
+}) {
+  const [closing, setClosing] = useState(false);
+  const d = new Date(shift.shift_date);
+  const dateStr = `${String(d.getUTCDate()).padStart(2,'0')}.${String(d.getUTCMonth()+1).padStart(2,'0')}.${d.getUTCFullYear()}`;
+  const timeStr = new Date(shift.opened_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Yekaterinburg' });
+
+  if (closing) {
+    return <CloseShiftWithDoc shift={shift} kassaToken={kassaToken} onDone={onClosed} onClose={() => setClosing(false)} />;
+  }
+
+  return (
+    <div style={{ display: 'flex', height: '100vh', alignItems: 'center', justifyContent: 'center', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--surface-2)' }}>
+      <div style={{ background: 'var(--surface)', borderRadius: 16, border: '1px solid var(--danger)', padding: '32px 40px', textAlign: 'center', maxWidth: 400, width: '90%' }}>
+        <div style={{ fontSize: 40, marginBottom: 12 }}>⚠️</div>
+        <h2 style={{ margin: '0 0 8px', fontSize: 20, color: 'var(--danger)' }}>Не закрыта смена № {shift.number}</h2>
+        <p style={{ color: 'var(--text-2)', fontSize: 14, margin: '0 0 6px' }}>
+          Открыта: {dateStr}, {timeStr}, {shift.opened_by}
+        </p>
+        <p style={{ color: 'var(--text-2)', fontSize: 14, margin: '0 0 20px' }}>
+          Продажи, возвраты и движения денег остановлены, пока смена не закрыта.
+        </p>
+        {canClose ? (
+          <button style={{ ...S.saveBtn, background: 'var(--danger)', width: '100%' }} onClick={() => setClosing(true)}>
+            Закрыть смену
+          </button>
+        ) : (
+          <>
+            <p style={{ color: 'var(--text-2)', fontSize: 14, margin: '0 0 16px' }}>Позовите управляющего — {shift.opened_by}</p>
+            <button style={{ ...S.outlineBtn, width: '100%' }} onClick={onRecheck}>Проверить снова</button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ── SaleScreen ─────────────────────────────────────────────────────────────────
 
 function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, kassaMode, onCancel, onDone }: {
@@ -207,6 +251,15 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
   const [client, setClient] = useState<ClientSearch | null | 'guest'>(null);
   const [clientSearch, setClientSearch] = useState('');
   const [clientResults, setClientResults] = useState<ClientSearch[]>([]);
+  const clientFetchFn = useCallback(async (q: string, signal: AbortSignal): Promise<ClientSearchResult[]> => {
+    const res = await fetch(`/kviz/api/crm/clients?search=${encodeURIComponent(q)}&limit=8`, { credentials: 'include', signal });
+    if (!res.ok) throw new Error('http ' + res.status);
+    const d = await res.json() as { items?: ClientSearch[] };
+    const items = d.items ?? [];
+    setClientResults(items);
+    return items as unknown as ClientSearchResult[];
+  }, []);
+  const { setQuery: setClientSearchQ } = useClientSearch(clientFetchFn);
   const [manager, setManager] = useState('');
   const [cart, setCart] = useState<CartItem[]>([]);
   const [discountKind, setDiscountKind] = useState<'none' | 'promo' | 'admin'>('none');
@@ -1397,6 +1450,8 @@ export default function KassaPage() {
   const doneContractRef = useRef<HTMLIFrameElement>(null);
   const [kassaToken, setKassaToken] = useState<string | null>(null);
   const [kassaMode, setKassaMode] = useState('');
+  const [pastDayShift, setPastDayShift] = useState<Shift | null>(null);
+  const canClose = useCan('kassa.shift_open_close', 'create') || usePerm('kassa.shift', 'edit');
 
   async function loadState(token: string) {
     const [meRes, shiftRes, pmRes, usersRes] = await Promise.all([
@@ -1410,8 +1465,16 @@ export default function KassaPage() {
     if (Array.isArray(pmRes.data)) setPayMethods(pmRes.data);
     if (Array.isArray(usersRes.data)) setUsers(usersRes.data);
     if (shiftRes.data && shiftRes.data.id) {
-      setShift(shiftRes.data); setScreen('open');
+      if (shiftRes.data.is_past_day) {
+        setPastDayShift(shiftRes.data);
+        setShift(shiftRes.data);
+        setScreen('open');
+      } else {
+        setPastDayShift(null);
+        setShift(shiftRes.data); setScreen('open');
+      }
     } else {
+      setPastDayShift(null);
       setLastClosed(shiftRes.data?.last_closed ?? null);
       setShift(null); setScreen('closed');
     }
@@ -1422,6 +1485,19 @@ export default function KassaPage() {
     setKassaMode(mode);
     loadState(token);
   }
+
+  // Reload on tab visibility change and kassa.changed event
+  useLive(['kassa.changed'], () => { if (kassaToken) loadState(kassaToken); });
+  useEffect(() => {
+    if (!kassaToken) return;
+    function onVisible() { if (!document.hidden) loadState(kassaToken!); }
+    document.addEventListener('visibilitychange', onVisible);
+    // Recheck at UTC midnight (= UTC+5 05:00, so 19:00 UTC = UTC+5 midnight)
+    const now = Date.now();
+    const msToMidnightUtc = 86400000 - (now % 86400000);
+    const t = setTimeout(() => { loadState(kassaToken!); }, msToMidnightUtc);
+    return () => { document.removeEventListener('visibilitychange', onVisible); clearTimeout(t); };
+  }, [kassaToken]); // eslint-disable-line
 
   if (!kassaToken) return <KassaAuthOverlay onAuth={handleAuth} />;
 
@@ -1457,6 +1533,17 @@ export default function KassaPage() {
         <iframe ref={doneContractRef} style={{ display: 'none' }} title="contract" />
       </div>
     </div>
+  );
+
+  // Past-day shift blocks the kassa — show blocking modal over all screens
+  if (pastDayShift) return (
+    <PastDayShiftModal
+      shift={pastDayShift}
+      kassaToken={kassaToken}
+      canClose={canClose}
+      onClosed={() => { setPastDayShift(null); loadState(kassaToken); }}
+      onRecheck={() => loadState(kassaToken)}
+    />
   );
 
   if (screen === 'closed') return (

@@ -27,6 +27,15 @@
 
 ## Сделано
 
+### 25.12.2026 · task 223 · незакрытая смена прошлого дня блокирует кассу + объявление
+- `src/core/cashShift.ts` (новый) — `todayUtc5()`, `ShiftRow`, `getOpenShift()`, `validateShift()` (pure, без DB), `assertShiftForMoney()`, `ShiftError` (status 409, body {code, error, shift?}).
+- `src/http/crm.ts` — `shiftCheckMW` перед `idempotent()` для checkout и refund (ошибка смены не кэшируется); `assertShiftForMoney` в sale-pay, shifts/:id/movements, refund-requests/:id/execute; GET /shifts/current возвращает `is_past_day` и `server_today`.
+- `src/http/finance.ts` — POST /cash-docs/:id/post с `source='cash'` проверяет смену через `assertShiftForMoney`; ShiftError с кодом SHIFT_PAST_DAY отдаётся 409 вместо «Нет открытой смены».
+- `kviz/client/src/pages/crm/KassaPage.tsx` — `PastDayShiftModal` блокирует экран если `is_past_day`; перезагрузка при `kassa.changed`, при фокусе вкладки и в UTC+5-полночь.
+- `src/http/shell.ts` + `public/shell-app.js` — полоса объявлений `#ann-bar` (28px), `--ann-h` вычитается из `#work-area`; GET/PUT `/kviz/api/announcement` через `app_system_flags` key `'ui.announcement'`; `emitLive({topic:'announcement.changed'})`.
+- `kviz/client/src/pages/crm/SettingsPage.tsx` — `AnnouncementSection` (только admin): тумблер, текст 500 символов, тон (info/warn/urgent), срок; доступен в группе «Настройки → Объявление».
+- `src/core/cashShift.test.ts` (новый) — 6 тестов pure-функции `validateShift`.
+
 ### 25.12.2026 · task 218.1 · окно продажи с возвратами и кнопками
 - `src/http/finance.ts` → `GET /reports/sale/:id`: добавлены `branch_name`, `has_plan`, `refunds[]` из `crm_refund_requests`, `payments[]` с именами через `crm_payment_methods`.
 - `kviz/client/src/components/SaleViewModal.tsx` (новый): полное окно продажи — состав, оплаты, возвраты; «Чек», «Договор», «Оформить возврат», «Копировать ссылку».

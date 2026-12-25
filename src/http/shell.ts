@@ -9,6 +9,8 @@ import { KVIZ_TAB_VISIBLE } from '../core/featureFlags';
 import { getActiveBranchId, getAllowedBranches } from '../core/branch';
 import { encryptTotp, decryptTotp } from './vault';
 import { getShellPhotoUrl } from './profile';
+import { emitLive } from '../core/liveBus';
+import { writeAuditLog } from '../core/audit';
 
 const SHELL_APP_JS = fs.readFileSync(
   path.join(__dirname, '../../public/shell-app.js'),
@@ -172,8 +174,19 @@ html.embed,html.embed body{background:transparent!important}
 [data-theme="dark"] #app-bg.bg-wave{background:radial-gradient(ellipse 120% 30% at 50% 80%,rgba(2,189,182,.35) 0,transparent 55%),radial-gradient(ellipse 80% 50% at 0% 50%,rgba(38,60,217,.4) 0,transparent 60%),linear-gradient(170deg,#1e3a5f 0%,#0f1f33 100%)}
 [data-theme="dark"] #app-bg.bg-dusk{background:radial-gradient(ellipse 80% 60% at 80% 10%,rgba(150,100,230,.5) 0,transparent 60%),radial-gradient(ellipse 60% 80% at 10% 90%,rgba(38,60,217,.4) 0,transparent 60%),linear-gradient(160deg,#2d1b4e 0%,#1a1030 60%,#0a0a1f 100%)}
 
+/* Announcement bar */
+:root{--ann-h:0px}
+#ann-bar{display:none;height:28px;flex-shrink:0;align-items:center;justify-content:center;
+  gap:8px;padding:0 12px;font-size:13px;font-weight:600;cursor:pointer;
+  position:relative;z-index:300;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#ann-bar.ann-info{background:var(--info-bg,#e8f4fd);color:var(--info,#0369a1)}
+#ann-bar.ann-warn{background:var(--warn-bg,#fef9c3);color:var(--warn,#92400e)}
+#ann-bar.ann-urgent{background:var(--danger-soft,#fee2e2);color:var(--danger,#dc2626)}
+#ann-bar.ann-expanded{white-space:normal;height:auto;min-height:28px;align-items:flex-start;padding:4px 12px}
+@media(max-width:640px){#ann-bar{height:32px;font-size:12px;padding-top:env(safe-area-inset-top)}}
 /* Work area */
-#work-area{display:flex;flex-direction:column;height:100vh;height:100dvh;position:relative;z-index:1}
+:root{--ann-h:0px}
+#work-area{display:flex;flex-direction:column;height:calc(100vh - var(--ann-h));height:calc(100dvh - var(--ann-h));position:relative;z-index:1}
 #top-bar{height:56px;flex-shrink:0;display:none;align-items:center;justify-content:space-between;
   padding:0 8px;background:var(--bar);backdrop-filter:blur(18px) saturate(140%);
   -webkit-backdrop-filter:blur(18px) saturate(140%);border-bottom:1px solid var(--line);
@@ -728,6 +741,8 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
 <div id="app-bg"></div>
 <div id="app-bg-veil"></div>
 <script>(function(){var bg=window.SW_APP_BG||'lagoon';var el=document.getElementById('app-bg');if(el&&bg&&bg!=='default')el.className='bg-'+bg;})();</script>
+
+<div id="ann-bar" role="status" aria-live="polite"></div>
 
 <div id="work-area">
   <div id="top-bar">
@@ -1533,6 +1548,53 @@ export function mountShellRoutes(app: Application): void {
       `${COOKIE_NAME}=; HttpOnly; Secure; SameSite=Lax; Max-Age=0; Path=/window`,
       `${COOKIE_NAME}=; HttpOnly; Secure; SameSite=Lax; Max-Age=0; Path=/kviz`,
     ]);
+    res.json({ ok: true });
+  });
+
+  // ── Announcement ─────────────────────────────────────────────────────────────
+
+  interface AnnouncementData {
+    on: boolean; text: string; tone: 'info' | 'warn' | 'urgent';
+    until: string | null; updated_by: string; updated_at: string;
+  }
+
+  function announcementActive(d: AnnouncementData): boolean {
+    if (!d.on) return false;
+    if (d.until && new Date(d.until) < new Date()) return false;
+    return true;
+  }
+
+  app.get('/kviz/api/announcement', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const { data } = await supabase.from('app_system_flags')
+      .select('value').eq('key', 'ui.announcement').maybeSingle();
+    if (!data) { res.json(null); return; }
+    try {
+      const d = JSON.parse(String((data as any).value)) as AnnouncementData;
+      res.json(announcementActive(d) ? d : null);
+    } catch { res.json(null); }
+  });
+
+  app.put('/kviz/api/announcement', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin') { res.status(403).json({ error: 'Только для администратора' }); return; }
+    const b = req.body as Record<string, unknown>;
+    const on   = Boolean(b.on);
+    const text = String(b.text ?? '').trim().slice(0, 500);
+    const tone = ['info', 'warn', 'urgent'].includes(String(b.tone)) ? String(b.tone) as AnnouncementData['tone'] : 'info';
+    const until = b.until ? String(b.until) : null;
+    if (on && !text) { res.status(400).json({ error: 'Текст объявления обязателен' }); return; }
+
+    // Read previous value for audit
+    const { data: prev } = await supabase.from('app_system_flags').select('value').eq('key', 'ui.announcement').maybeSingle();
+    const prevText = prev ? (() => { try { return JSON.parse(String((prev as any).value)).text; } catch { return ''; } })() : '';
+
+    const payload: AnnouncementData = { on, text, tone, until, updated_by: session.display_name, updated_at: new Date().toISOString() };
+    await supabase.from('app_system_flags').upsert({ key: 'ui.announcement', value: JSON.stringify(payload) }, { onConflict: 'key' });
+    await writeAuditLog({ entity_type: 'announcement', entity_id: 'ui.announcement', action: on ? 'enable' : 'disable', actor: session.display_name, details: { prev_text: prevText, new_text: text } });
+    emitLive({ topic: 'announcement.changed' });
     res.json({ ok: true });
   });
 }
