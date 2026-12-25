@@ -385,6 +385,7 @@ function PassportModal({ deviceId, canEdit, onClose, initialTab = 'passport' }: 
   const [sessionsData, setSessionsData] = useState<{ total: number; days: { date: string; count: number }[] } | null>(null);
   const [sessionsDays, setSessionsDays] = useState<7 | 30 | 90>(30);
   const [sessionsLoading, setSessionsLoading] = useState(false);
+  const sessionsGenRef = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
   const [passportFiles, setPassportFiles] = useState<{ id: string; name: string; url: string; mime: string }[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
@@ -410,12 +411,14 @@ function PassportModal({ deviceId, canEdit, onClose, initialTab = 'passport' }: 
   }, [deviceId]);
 
   const loadSessions = useCallback(async (days: number) => {
+    const gen = ++sessionsGenRef.current;
     setSessionsLoading(true);
     try {
       const sd = await apiGet<{ total: number; days: { date: string; count: number }[] }>(`/kviz/api/service/devices/${deviceId}/sessions?days=${days}`);
+      if (sessionsGenRef.current !== gen) return;
       setSessionsData(sd);
-    } catch { /* show empty */ }
-    setSessionsLoading(false);
+    } catch { if (sessionsGenRef.current === gen) setSessionsData(null); }
+    if (sessionsGenRef.current === gen) setSessionsLoading(false);
   }, [deviceId]);
 
   const loadFiles = useCallback(async () => {
@@ -747,8 +750,10 @@ function PassportModal({ deviceId, canEdit, onClose, initialTab = 'passport' }: 
             </div>
           </div>
           {sessionsLoading ? <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-2)' }}>Загрузка…</div>
-            : !sessionsData || sessionsData.days.length === 0
-              ? <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-2)', fontSize: 14 }}>Нет данных</div>
+            : !sessionsData
+              ? <div style={{ padding: 24, textAlign: 'center', color: 'var(--danger)', fontSize: 14 }}>Ошибка загрузки</div>
+            : sessionsData.total === 0
+              ? <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-2)', fontSize: 14 }}>Нет сеансов за {sessionsDays} дней</div>
               : (
                 <>
                   {/* Bar chart */}

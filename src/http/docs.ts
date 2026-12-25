@@ -742,7 +742,8 @@ export function buildDocsRouter(): Router {
 
     if (fileType === 'xlsx') {
       try {
-        const model = await xlsxToSheetJson(buf);
+        const { model, warning: xlsxWarn } = await xlsxToSheetJson(buf);
+        if (xlsxWarn) warnings.push(xlsxWarn);
         if (!model || !model.rows) { res.status(400).json({ error: 'Файл пустой или защищён' }); return; }
         const foundVars = new Set<string>();
         for (const rowCells of model.cells ?? []) {
@@ -805,9 +806,9 @@ export function buildDocsRouter(): Router {
       buffer = fs.readFileSync(xlsxPath);
     }
     try {
-      const model = await xlsxToSheetJson(buffer);
+      const { model, warning: xlsxWarn } = await xlsxToSheetJson(buffer);
       if (!model || !model.rows) { res.status(400).json({ error: 'Файл пустой или защищён' }); return; }
-      res.json({ ok: true, model });
+      res.json({ ok: true, model, ...(xlsxWarn ? { warnings: [xlsxWarn] } : {}) });
     } catch (e) { res.status(500).json({ error: 'Не удалось прочитать xlsx: ' + String(e) }); }
   });
 

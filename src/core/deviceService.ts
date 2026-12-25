@@ -1,6 +1,6 @@
 import { supabase } from '../db/supabase';
 import { acquireLock, releaseLock } from './lock';
-import { createCard } from './tasks';
+import { createCard, moveCard } from './tasks';
 import { emitLive } from './liveBus';
 
 // Guard — false until SQL-188 creates crm_device_labels
@@ -243,7 +243,25 @@ export async function closeLabelDone(
   }).eq('id', labelId);
 
   if (!skipTaskClose && label.task_card_id) {
-    await supabase.from('staff_cards').update({ is_done: true, done_at: now } as any).eq('id', label.task_card_id);
+    // Find the done column on the card's board and move card there
+    const { data: card } = await (supabase as any).from('staff_cards').select('column_id').eq('id', label.task_card_id).single();
+    if (card?.column_id) {
+      const { data: col } = await (supabase as any).from('staff_board_columns').select('board_id').eq('id', card.column_id).single();
+      if (col?.board_id) {
+        const { data: doneCol } = await (supabase as any).from('staff_board_columns')
+          .select('id').eq('board_id', col.board_id).eq('is_done', true).limit(1).single();
+        if (doneCol?.id) {
+          try { await moveCard(label.task_card_id, doneCol.id, 999999, userId, actorName); emitLive({ topic: 'tasks' }); } catch (e) { console.warn('[deviceService] moveCard failed:', e); }
+        } else {
+          console.warn('[deviceService] closeLabelDone: no done column on board', col.board_id);
+          await supabase.from('staff_cards').update({ is_done: true, done_at: now } as any).eq('id', label.task_card_id);
+        }
+      } else {
+        await supabase.from('staff_cards').update({ is_done: true, done_at: now } as any).eq('id', label.task_card_id);
+      }
+    } else {
+      await supabase.from('staff_cards').update({ is_done: true, done_at: now } as any).eq('id', label.task_card_id);
+    }
   }
 
   const logRow: Record<string, unknown> = {

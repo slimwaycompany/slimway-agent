@@ -220,11 +220,19 @@ export function Composer({ onCreated, isMod, canEvent, canBp = false }: Props) {
 
     setSending(true);
 
+    // flush any unsaved link from the input field
+    const finalLinks = [...links];
+    if (linkUrl.trim()) {
+      const url = /^https?:\/\//i.test(linkUrl.trim()) ? linkUrl.trim() : `https://${linkUrl.trim()}`;
+      finalLinks.push({ url, title: url });
+      setLinkUrl('');
+    }
+
     const bodyKind = tab === 'thanks' ? 'thanks' : tab === 'poll' ? 'poll' : tab === 'event' ? 'event' : 'post';
     const body: Record<string, unknown> = {
       kind: bodyKind,
       text: tab === 'event' ? evTitle : text,
-      links, files,
+      links: finalLinks, files,
       is_important: tab === 'important' || isImportant,
       audience_kind: audience.kind,
       audience_unit_ids: audience.unit_ids,
@@ -431,7 +439,8 @@ export function Composer({ onCreated, isMod, canEvent, canBp = false }: Props) {
           )}
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <input value={linkUrl} onChange={e => setLinkUrl(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (linkUrl.trim()) { setLinks(ls => [...ls, { url: linkUrl.trim(), title: linkUrl.trim() }]); setLinkUrl(''); } } }}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (linkUrl.trim()) { const u = /^https?:\/\//i.test(linkUrl.trim()) ? linkUrl.trim() : `https://${linkUrl.trim()}`; setLinks(ls => [...ls, { url: u, title: u }]); setLinkUrl(''); } } }}
+              onBlur={() => { if (linkUrl.trim()) { const u = /^https?:\/\//i.test(linkUrl.trim()) ? linkUrl.trim() : `https://${linkUrl.trim()}`; setLinks(ls => [...ls, { url: u, title: u }]); setLinkUrl(''); } }}
               placeholder="Ссылка (Enter для добавления)"
               style={{ flex: 1, minWidth: 160, padding: '6px 10px', borderRadius: 'var(--r-sm)', border: '1px solid var(--border)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 13, fontFamily: 'inherit' }} />
             <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading}

@@ -1,7 +1,43 @@
 import ExcelJS from 'exceljs';
 import path from 'path';
+import JSZip from 'jszip';
 
 type Values = Record<string, string>;
+
+/** Strip xl/drawings and xl/media from an xlsx buffer; warn on return. */
+async function stripDrawingsFromBuffer(buf: Buffer): Promise<Buffer> {
+  const zip = await JSZip.loadAsync(buf);
+  const toRemove: string[] = [];
+  zip.forEach(rel => {
+    if (rel.startsWith('xl/drawings/') || rel.startsWith('xl/media/')) toRemove.push(rel);
+  });
+  for (const r of toRemove) zip.remove(r);
+  // Patch worksheet .rels files
+  for (const relPath of Object.keys(zip.files).filter(p => p.startsWith('xl/worksheets/_rels/') && p.endsWith('.rels'))) {
+    let xml = await zip.files[relPath]!.async('text');
+    xml = xml.replace(/<Relationship[^>]+(?:drawing|vmlDrawing|image|Drawing)[^/]*\/>/gi, '');
+    zip.file(relPath, xml);
+  }
+  // Patch worksheet XML files
+  for (const wsPath of Object.keys(zip.files).filter(p => p.startsWith('xl/worksheets/') && p.endsWith('.xml') && !p.includes('_rels'))) {
+    let xml = await zip.files[wsPath]!.async('text');
+    xml = xml.replace(/<(?:drawing|legacyDrawing|legacyDrawingHF|picture)[^>]*\/>/gi, '');
+    zip.file(wsPath, xml);
+  }
+  return zip.generateAsync({ type: 'nodebuffer' }) as unknown as Promise<Buffer>;
+}
+
+/** Load buffer into ExcelJS workbook; strip drawings and retry if it crashes. Returns warning string if drawings were stripped. */
+async function loadXlsx(wb: ExcelJS.Workbook, buf: Buffer): Promise<string | null> {
+  try {
+    await wb.xlsx.load(buf as unknown as ArrayBuffer);
+    return null;
+  } catch {
+    const stripped = await stripDrawingsFromBuffer(buf);
+    await wb.xlsx.load(stripped as unknown as ArrayBuffer);
+    return 'Картинки из файла не перенесены';
+  }
+}
 
 // Inline copy of amountInWords (client lib not available on server)
 const HUNDREDS = ['','сто','двести','триста','четыреста','пятьсот','шестьсот','семьсот','восемьсот','девятьсот'];
@@ -77,7 +113,9 @@ function cellText(cell: ExcelJS.Cell): string {
 /** Fill {placeholders} in every cell of the workbook, return xlsx Buffer. */
 export async function fillXlsxTemplate(templatePath: string, values: Values): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.readFile(path.resolve(templatePath));
+  const fileBuf = await require('fs').promises.readFile(path.resolve(templatePath));
+  const warn = await loadXlsx(wb, fileBuf);
+  if (warn) console.warn('[xlsxTemplate] fillXlsxTemplate:', warn);
 
   wb.eachSheet(ws => {
     ws.eachRow({ includeEmpty: false }, row => {
@@ -108,7 +146,8 @@ export async function fillXlsxTemplate(templatePath: string, values: Values): Pr
 /** Convert first sheet of xlsx buffer to print-ready HTML (one page). */
 export async function xlsxToPrintHtml(buffer: Buffer): Promise<string> {
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buffer as unknown as ArrayBuffer);
+  const warn = await loadXlsx(wb, buffer);
+  if (warn) console.warn('[xlsxTemplate] xlsxToPrintHtml:', warn);
   const ws = wb.worksheets[0];
   if (!ws) return '<p>Нет листа</p>';
 
@@ -294,12 +333,12 @@ export interface SheetModel {
 }
 
 /** Convert first sheet of xlsx buffer to SheetModel (for the sheet editor). */
-export async function xlsxToSheetJson(buffer: Buffer): Promise<SheetModel> {
+export async function xlsxToSheetJson(buffer: Buffer): Promise<{ model: SheetModel; warning?: string }> {
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buffer as unknown as ArrayBuffer);
+  const warning = await loadXlsx(wb, buffer) ?? undefined;
   const ws = wb.worksheets[0];
   if (!ws || !ws.dimensions) {
-    return { rows: 10, cols: 5, colWidths: Array(5).fill(56) as number[], rowHeights: Array(10).fill(20) as number[], cells: [], merges: [] };
+    return { model: { rows: 10, cols: 5, colWidths: Array(5).fill(56) as number[], rowHeights: Array(10).fill(20) as number[], cells: [], merges: [] }, warning };
   }
 
   const dim = ws.dimensions;
@@ -420,9 +459,12 @@ export async function xlsxToSheetJson(buffer: Buffer): Promise<SheetModel> {
   const defaultFontSize = 10;
 
   return {
-    rows, cols, colWidths, rowHeights, cells, merges,
-    pageSetup: { orientation, ml, mr, mt, mb },
-    defaultFont: defaultFontName,
-    defaultFontSize,
+    model: {
+      rows, cols, colWidths, rowHeights, cells, merges,
+      pageSetup: { orientation, ml, mr, mt, mb },
+      defaultFont: defaultFontName,
+      defaultFontSize,
+    },
+    warning,
   };
 }

@@ -52,7 +52,7 @@ export function planMatchesSlot(
   if (slot && plan.time_from && plan.time_to) {
     const tf = plan.time_from.slice(0, 5);
     const tt = plan.time_to.slice(0, 5);
-    if (slot < tf || slot >= tt) {
+    if (slot < tf || slot > tt) {
       return `Не то время: ${tf}–${tt}`;
     }
   }

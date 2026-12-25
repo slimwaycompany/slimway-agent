@@ -189,6 +189,7 @@ export default function SheetEditor({ model, onChange, fields, readOnly }: Props
   }
 
   function handleEditKey(e: React.KeyboardEvent<HTMLInputElement>) {
+    e.stopPropagation();
     if (e.key === 'Enter') { e.preventDefault(); commitEdit(); }
     if (e.key === 'Escape') { setEditing(null); }
     if (e.key === 'Tab') { e.preventDefault(); commitEdit(); if (sel && sel.c < model.cols - 1) setSel({ r: sel.r, c: sel.c + 1 }); }
@@ -451,7 +452,7 @@ export default function SheetEditor({ model, onChange, fields, readOnly }: Props
                             onChange={e => setEditVal(e.target.value)}
                             onBlur={commitEdit}
                             onKeyDown={handleEditKey}
-                            style={{ width: '100%', border: 'none', outline: 'none', background: 'transparent', fontFamily: 'inherit', fontSize: 'inherit', fontWeight: 'inherit', textAlign: (cell?.ha ?? 'left') as 'left' | 'center' | 'right' }}
+                            style={{ width: '100%', border: 'none', outline: 'none', background: 'transparent', fontFamily: 'inherit', fontSize: 'inherit', fontWeight: 'inherit', textAlign: (cell?.ha ?? 'left') as 'left' | 'center' | 'right', color: '#000' }}
                           />
                         ) : (cell?.v ?? '')}
                       </td>

@@ -915,7 +915,7 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
   async function setMainPlan(planId: string | null) {
     const { ok, data } = await apiJSON('PATCH', `/kviz/api/crm/clients/${clientId}/main-plan`, { plan_id: planId });
     if (!ok) { toast.error((data as { error?: string }).error || 'Ошибка'); return; }
-    loadClient(); loadSummary();
+    loadClient(); loadSummary(); reloadPlans();
   }
 
   async function addTag(tagId: string) {

@@ -62,6 +62,27 @@
 
 ## Сделано
 
+### 25.12.2026 · task 231 · Состав абонемента: delete-first, time_to включительно, reload, xlsx без чертежей
+
+**`src/http/crm.ts`**:
+- `PATCH /plans/:id`: сохранение состава теперь сначала удаляет старые строки, потом вставляет новые (было наоборот → ошибка `duplicate key crm_plan_items_plan_id_device_type_code_key`). При ошибке вставки старые строки восстанавливаются.
+- `GET /suggest-slots`: `t + step <= rEnd` → `t <= rEnd` (граничный слот включается в подсказки).
+
+**`kviz/client/src/lib/planRestriction.ts`**: `slot >= tt` → `slot > tt` (time_to — последний допустимый слот включительно).
+
+**`kviz/client/src/pages/crm/ClientsPage.tsx`**: после смены основного абонемента (`setMainPlan`) добавлен вызов `reloadPlans()` — список абонементов обновляется без перезагрузки страницы.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`**: рядом с полем `time_to` подпись «Последняя запись в HH:MM», поле обёрнуто в `<Tip id="plans.time_to">`.
+
+**`src/lib/xlsxTemplate.ts`** и **`src/http/docs.ts`**:
+- `stripDrawingsFromBuffer(buf)` через jszip: удаляет `xl/drawings`, `xl/media`, чистит `.rels` и worksheet XML от drawingML-ссылок.
+- `loadXlsx(wb, buf)`: попытка штатной загрузки → при ошибке strip + повтор + предупреждение «В файле удалены чертежи/изображения (1С-формат)».
+- `xlsxToSheetJson` возвращает `{model, warning?}` (было просто `model`); оба вызывающих места в `docs.ts` обновлены.
+- Добавлен `jszip` в `package.json` dependencies.
+
+### 25.12.2026 · task 231 · SheetEditor: stopPropagation в редакторе ячейки
+**`kviz/client/src/pages/crm/SheetEditor.tsx`**: `handleEditKey` первым вызовом делает `e.stopPropagation()` — клавиши в поле ячейки не перехватываются родительской таблицей. Текст в редактируемой ячейке всегда `color:'#000'`.
+
 ### 25.12.2026 · task 221 · Документы: effectiveKind, единая загрузка docx/xlsx
 `src/http/docs.ts`: `effectiveKind(code, rec)` — вид формы из сохранённого шаблона (sheet_json/html), иначе KIND_META; заменил прямое чтение KIND_META во всех маршрутах. `detectOfficeType(buf)` — magic bytes OLE2/ZIP+word//xl/. Единый `POST /import` возвращает `{kind, fields_found, fields_missing, fields_unknown, warnings}`; предупреждение при смене вида и для РКО/ПКО с docx. `SettingsPage.tsx`: одна кнопка «Загрузить файл» (.docx/.xlsx), расширенный импорт-результат.
 
@@ -605,6 +626,7 @@
 - **Lifecycle пауза основного абонемента** (`runCrmLifecycle`) — добавлена логика 03.12.2026 (коммит 0b7ba97). Поведение на проде не проверялось: проверить при следующем прогоне lifecycle, что вторичные планы реально получают `paused_by_main=true`.
 
 ## Следующее
+- **25.12.2026, 34 правки Сергея** (`docs/plan-2026-12-25-2-tz.md`), ТЗ собраны, порядок в `docs/QUEUE.md`: 231 (состав абонемента, время включительно, загрузка форм), 233 (заморозка всех, передача, остаток из crm_client_plan_items), 234 (метки), 235 (скорость карточки), 236 (конструктор форм). 239 (вкладка «Акции», ограничения покупки, гибкие промокоды).
 - **24.12.2026, 22:03, список Сергея (11 пунктов), ТЗ 217–221 собраны (`docs/tasks`).** ТЗ 219: п.10 скорость списка клиентов и фильтров. ТЗ 221: п.2 docx и xlsx для любой формы. Причины и решения: `docs/plan-2026-12-24-4-tz.md`.
 - **24.12.2026, список Сергея (42 пункта).** ТЗ 203 (сохранение абонемента, метки; собрано). Причины и решения: `docs/plan-2026-12-24-tz.md`.
 - **23.12.2026 — список Сергея (50 пунктов), записано, ТЗ не собирать до «собирай».** План, причины, вопросы: `docs/plan-2026-12-23-tz.md`.

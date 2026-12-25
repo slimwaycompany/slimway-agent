@@ -6,6 +6,7 @@ import { Card } from '../../components/ui/Card';
 import { MeasureLayout } from './MeasureLayout';
 import { useClientSearch, fetchMeasureClients } from '../../lib/useClientSearch';
 import { copyDocLink } from '../../components/DocLinkChip';
+import { Tip } from '../../components/Tip';
 
 const FIELDS = [
   { key: 'neck',        label: 'Шея',           unit: 'см', min: 10,  max: 200 },
@@ -98,6 +99,17 @@ export default function NewMeasurePage() {
 
   const prevM = selectedClient?.measurements.at(-1) ?? null;
   const startM = selectedClient?.measurements[0] ?? null;
+  const dateMin = prevM ? prevM.measured_at.slice(0, 10) : undefined;
+
+  // Recalculate date constraints on client change
+  useEffect(() => {
+    const today = todayStr();
+    setDate(d => {
+      if (dateMin && d < dateMin) return dateMin;
+      if (d > today) return today;
+      return d;
+    });
+  }, [selectedClient?.id, dateMin]);
 
 
   async function selectSuggestion(c: Client) {
@@ -438,8 +450,9 @@ export default function NewMeasurePage() {
         {selectedClient && (
           <>
             <div className="field" style={{ marginBottom: 16 }}>
-              <label>Дата замера</label>
-              <input type="date" value={date} max={todayStr()} onChange={e => setDate(e.target.value)} />
+              <Tip id="measure.date"><label>Дата замера</label></Tip>
+              <input type="date" value={date} min={dateMin} max={todayStr()} onChange={e => setDate(e.target.value)} />
+              {prevM && <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 4 }}>Прошлый замер {prevM.measured_at.slice(0, 10).split('-').reverse().join('.')}</div>}
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 0 }}>

@@ -1038,7 +1038,10 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
                 <span style={{ fontSize: 12, color: 'var(--text-2)' }}>с</span>
                 <input type="time" step={600} style={{ ...S.inp, width: 110 }} value={timeFrom} onChange={e => setTimeFrom(e.target.value)} />
                 <span style={{ fontSize: 12, color: 'var(--text-2)' }}>до</span>
-                <input type="time" step={600} style={{ ...S.inp, width: 110 }} value={timeTo} onChange={e => setTimeTo(e.target.value)} />
+                <Tip id="plans.time_to">
+                  <input type="time" step={600} style={{ ...S.inp, width: 110 }} value={timeTo} onChange={e => setTimeTo(e.target.value)} />
+                </Tip>
+                {timeTo && <span style={{ fontSize: 11, color: 'var(--text-2)' }}>Последняя запись в {timeTo}</span>}
               </div>
               {editPlan !== 'new' && (
                 <Tip id="settings.plans.apply_to_sold">

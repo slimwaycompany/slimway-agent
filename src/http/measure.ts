@@ -677,6 +677,17 @@ export function buildMeasureRouter(): Router {
     const val = validateMeasurement(body);
     if (!val.ok) { res.status(400).json({ error: val.error }); return; }
 
+    // Check measured_at >= last measurement date for this client
+    const { data: prevMs } = await supabase.from('body_measurements')
+      .select('measured_at').eq('client_id', client_id)
+      .order('measured_at', { ascending: false }).limit(1);
+    if (prevMs && prevMs.length > 0) {
+      const prevDay = yekDay(String(prevMs[0].measured_at));
+      if (measured_at < prevDay) {
+        res.status(400).json({ error: `Дата раньше прошлого замера (${prevDay.split('-').reverse().join('.')})` }); return;
+      }
+    }
+
     const { data: client } = await supabase.from('body_clients').select('id, fitbase_client_id').eq('id', client_id).single();
     if (!client) { res.status(404).json({ error: 'Клиент не найден' }); return; }
 
@@ -730,6 +741,24 @@ export function buildMeasureRouter(): Router {
       const consultantName = session?.display_name || String(existing.consultant);
       const measured_at   = body.measured_at ? String(body.measured_at) : String(existing.measured_at);
       if (measured_at > todayYek()) { res.status(400).json({ error: 'Дата не может быть в будущем' }); return; }
+      if (body.measured_at) {
+        // Validate date is between adjacent measurements (prev and next)
+        const { data: adjacent } = await supabase.from('body_measurements')
+          .select('measured_at,id').eq('client_id', existing.client_id)
+          .neq('id', req.params.id).order('measured_at');
+        const adjDays = (adjacent ?? []).map((r: Record<string,unknown>) => yekDay(String(r.measured_at)));
+        const before = adjDays.filter(d => d < yekDay(String(existing.measured_at)));
+        const after  = adjDays.filter(d => d > yekDay(String(existing.measured_at)));
+        const minDate = before.at(-1) ?? null;
+        const maxDate = after[0] ?? todayYek();
+        const newDay = yekDay(measured_at);
+        if (minDate && newDay < minDate) {
+          res.status(400).json({ error: `Дата раньше прошлого замера (${minDate.split('-').reverse().join('.')})` }); return;
+        }
+        if (newDay > maxDate) {
+          res.status(400).json({ error: `Дата позже следующего замера (${maxDate.split('-').reverse().join('.')})` }); return;
+        }
+      }
 
       const nowHHMM = new Date(Date.now() + 5 * 3600_000).toISOString().slice(11, 16);
       const note = `исправлено ${consultantName} ${nowHHMM}`;

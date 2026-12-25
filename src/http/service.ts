@@ -180,8 +180,11 @@ export function buildServiceRouter(): Router {
 
       await snoozeLabelUnblock(req.params.id, session.id, session.display_name, comment.trim());
       await writeAuditLog({ entity_type: 'device_label', entity_id: req.params.id, action: 'unblock', actor: session.display_name, details: { comment } });
-      const ev = await evaluateDevices(branchId);
-      if (!ev.ran) { res.status(503).json({ error: 'Расчёт занят, попробуйте через минуту' }); return; }
+      let ev = await evaluateDevices(branchId);
+      for (let attempt = 1; attempt < 3 && !ev.ran; attempt++) {
+        await new Promise(r => setTimeout(r, 1000));
+        ev = await evaluateDevices(branchId);
+      }
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -467,7 +470,9 @@ export function buildServiceRouter(): Router {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     if (!req.file) { res.status(400).json({ error: 'Файл не передан' }); return; }
-    if (!req.file.mimetype.startsWith('image/')) { res.status(400).json({ error: 'Только изображения' }); return; }
+    if (!req.file.mimetype.startsWith('image/')) { res.status(400).json({ error: 'Формат не поддерживается' }); return; }
+    const MAX_PHOTO_MB = 10;
+    if (req.file.size > MAX_PHOTO_MB * 1024 * 1024) { res.status(400).json({ error: `Файл больше ${MAX_PHOTO_MB} МБ` }); return; }
     try {
       const { data: device } = await (supabase as any).from('crm_devices').select('id,branch_id,photo_path').eq('id', req.params.id).single();
       if (!device) { res.status(404).json({ error: 'Аппарат не найден' }); return; }
@@ -478,8 +483,15 @@ export function buildServiceRouter(): Router {
         await supabase.storage.from('device-files').remove([String(device.photo_path)]);
       }
       const { error: upErr } = await supabase.storage.from('device-files').upload(path, req.file.buffer, { contentType: req.file.mimetype, upsert: true });
-      if (upErr) { res.status(500).json({ error: 'Ошибка загрузки фото' }); return; }
-      await (supabase as any).from('crm_devices').update({ photo_path: path }).eq('id', req.params.id);
+      if (upErr) {
+        console.error('[service] photo upload:', upErr.message);
+        const msg = /not found|does not exist/i.test(upErr.message)
+          ? 'Хранилище не создано, выполните SQL-231'
+          : `Ошибка загрузки фото: ${upErr.message}`;
+        res.status(500).json({ error: msg }); return;
+      }
+      const { error: dbErr } = await (supabase as any).from('crm_devices').update({ photo_path: path }).eq('id', req.params.id);
+      if (dbErr) { console.error('[service] photo db update:', dbErr.message); res.status(500).json({ error: `Ошибка сохранения пути: ${dbErr.message}` }); return; }
       const { data: su } = await supabase.storage.from('device-files').createSignedUrl(path, 3600);
       await writeAuditLog({ entity_type: 'device', entity_id: req.params.id, action: 'photo_upload', actor: session.display_name });
       res.json({ ok: true, photo_url: su?.signedUrl ?? '' });
@@ -580,19 +592,25 @@ export function buildServiceRouter(): Router {
       if (!device) { res.status(404).json({ error: 'Аппарат не найден' }); return; }
       if (!(await canPassport(session, 'view', device.branch_id))) { res.status(403).json({ error: 'Нет доступа' }); return; }
       const days = Number(req.query.days ?? 90);
+      const TZ_OFFSET = 5 * 60; // UTC+5 in minutes
       const cutoff = new Date(Date.now() - days * 86400_000).toISOString();
       const { data, count } = await (supabase as any).from('crm_bookings')
         .select('starts_at', { count: 'exact' } as any)
         .eq('device_id', req.params.id).eq('status', 'attended')
         .gte('starts_at', cutoff).order('starts_at');
-      const TZ_OFFSET = 5 * 60; // UTC+5 in minutes
       const byDay = new Map<string, number>();
       for (const r of data ?? []) {
         const d = new Date(new Date(r.starts_at).getTime() + TZ_OFFSET * 60_000);
         const key = d.toISOString().slice(0, 10);
         byDay.set(key, (byDay.get(key) ?? 0) + 1);
       }
-      const result = Array.from(byDay.entries()).sort((a, b) => a[0].localeCompare(b[0])).map(([date, cnt]) => ({ date, count: cnt }));
+      // zero-fill: generate all calendar days in the range (UTC+5)
+      const nowUt5 = new Date(Date.now() + TZ_OFFSET * 60_000);
+      const result: { date: string; count: number }[] = [];
+      for (let i = days - 1; i >= 0; i--) {
+        const key = new Date(nowUt5.getTime() - i * 86400_000).toISOString().slice(0, 10);
+        result.push({ date: key, count: byDay.get(key) ?? 0 });
+      }
       res.json({ total: count ?? 0, days: result });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });

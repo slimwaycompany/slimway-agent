@@ -1290,9 +1290,16 @@ export function buildCrmRouter(): Router {
 
       if (Array.isArray(b.items)) {
         const items = b.items as Record<string, unknown>[];
-        // Fetch old IDs first; insert new rows; then delete old by ID (atomic-ish: safe if delete fails)
-        const { data: oldItemsData } = await supabase.from('crm_plan_items').select('id').eq('plan_id', req.params.id);
+        // Check for duplicate device_type_code in new items before writing
+        const codes = items.filter(it => !Array.isArray(it.device_type_codes) || (it.device_type_codes as unknown[]).length < 2).map(it => it.device_type_code as string).filter(Boolean);
+        if (new Set(codes).size < codes.length) { res.status(400).json({ error: 'Один и тот же аппарат указан дважды' }); return; }
+        // Fetch old items for rollback; delete first; then insert new (avoids duplicate key on plan_id+device_type_code)
+        const { data: oldItemsData } = await supabase.from('crm_plan_items').select('*').eq('plan_id', req.params.id);
         const oldIds = ((oldItemsData || []) as Record<string, unknown>[]).map(r => r.id as string);
+        if (oldIds.length > 0) {
+          const { error: de } = await supabase.from('crm_plan_items').delete().in('id', oldIds);
+          if (de) { res.status(500).json({ error: `Не удалось удалить старый состав: ${de.message}` }); return; }
+        }
         if (items.length > 0) {
           const rows = items.map((it, i) => {
             const isPool = Array.isArray(it.device_type_codes) && (it.device_type_codes as unknown[]).length >= 2;
@@ -1308,18 +1315,12 @@ export function buildCrmRouter(): Router {
             };
           });
           const { error: ie } = await supabase.from('crm_plan_items').insert(rows);
-          if (ie) { res.status(500).json({ error: `Состав: ${ie.message}` }); return; }
-        }
-        if (oldIds.length > 0) {
-          const { error: de } = await supabase.from('crm_plan_items').delete().in('id', oldIds);
-          if (de) {
-            // Roll back newly inserted rows so old items are preserved
-            if (items.length > 0) {
-              const rollbackQ = (supabase.from('crm_plan_items').delete().eq('plan_id', req.params.id) as any);
-              if (oldIds.length > 0) await rollbackQ.not('id', 'in', `(${oldIds.join(',')})`);
-              else await rollbackQ;
+          if (ie) {
+            // Roll back: re-insert old items
+            if (oldItemsData && oldItemsData.length > 0) {
+              await supabase.from('crm_plan_items').insert(oldItemsData as any[]);
             }
-            res.status(500).json({ error: 'Не удалось обновить состав, изменения отменены' }); return;
+            res.status(500).json({ error: `Состав: ${ie.message}` }); return;
           }
         }
       }
@@ -3942,7 +3943,7 @@ export function buildCrmRouter(): Router {
       if (promo.max_uses_per_client && b.client_id) {
         const { count } = await supabase.from('crm_promo_usages')
           .select('id', { count: 'exact', head: true })
-          .eq('promo_code_id', promo.id).eq('client_id', b.client_id as string);
+          .eq('promo_id', promo.id).eq('client_id', b.client_id as string);
         if (count && count >= promo.max_uses_per_client) {
           res.status(400).json({ error: 'Вы уже использовали этот промокод' }); return;
         }
@@ -4641,17 +4642,25 @@ export function buildCrmRouter(): Router {
 
       // Load firing device labels (guarded — absent before SQL-188)
       const labelsByDevice = new Map<string, Array<{id: string; color: string; name: string; emoji: string | null}>>();
+      const snoozedLabelsByDevice = new Map<string, Array<{id: string; name: string; color: string; until: string}>>();
       if (await checkSql188()) {
         const realDeviceIds = Object.values(realByType).flat().map(d => d.id);
         if (realDeviceIds.length) {
+          const nowIso = new Date().toISOString();
           const { data: firingLabels } = await (supabase as any).from('crm_device_labels')
-            .select('id,device_id,crm_device_label_types(name,color,emoji,is_active)')
+            .select('id,device_id,snoozed_until,crm_device_label_types(name,color,emoji,is_active)')
             .in('device_id', realDeviceIds).not('due_since', 'is', null);
           for (const l of firingLabels ?? []) {
             const lt = l.crm_device_label_types as any;
             if (!lt?.is_active) continue;
-            if (!labelsByDevice.has(l.device_id)) labelsByDevice.set(l.device_id, []);
-            labelsByDevice.get(l.device_id)!.push({ id: l.id, color: lt.color, name: lt.name, emoji: lt.emoji ?? null });
+            const isSnoozed = l.snoozed_until && l.snoozed_until > nowIso;
+            if (isSnoozed) {
+              if (!snoozedLabelsByDevice.has(l.device_id)) snoozedLabelsByDevice.set(l.device_id, []);
+              snoozedLabelsByDevice.get(l.device_id)!.push({ id: l.id, name: lt.name, color: lt.color, until: l.snoozed_until });
+            } else {
+              if (!labelsByDevice.has(l.device_id)) labelsByDevice.set(l.device_id, []);
+              labelsByDevice.get(l.device_id)!.push({ id: l.id, color: lt.color, name: lt.name, emoji: lt.emoji ?? null });
+            }
           }
         }
         triggerEvaluate(branchId);
@@ -4662,7 +4671,7 @@ export function buildCrmRouter(): Router {
         .map(dt => ({
           type_code: dt.code, name: dt.name, short_name: (dt as any).short_name ?? null,
           grid_step_minutes: dt.grid_step_minutes ?? 40,
-          devices: (realByType[dt.code] || []).map(d => ({ ...d, labels: labelsByDevice.get(d.id) ?? [] })),
+          devices: (realByType[dt.code] || []).map(d => ({ ...d, labels: labelsByDevice.get(d.id) ?? [], snoozed_labels: snoozedLabelsByDevice.get(d.id) ?? [] })),
           virtual_devices: (virtByType[dt.code] || []),
         }));
 
@@ -5183,7 +5192,7 @@ export function buildCrmRouter(): Router {
         const isToday = d === date;
         const rStart = planTf ? Math.max(sh, slotMins(planTf.slice(0,5))) : sh;
         const rEnd   = planTt ? Math.min(em, slotMins(planTt.slice(0,5))) : em;
-        for (let t = rStart; t + step <= rEnd; t += step) {
+        for (let t = rStart; t <= rEnd; t += step) {
           if (isToday && t < afterMins + step) continue; // skip current and past slots
           const slotMs  = new Date(`${d}T${minsToStr(t)}:00+05:00`).getTime();
           const slotEndMs = slotMs + step * 60_000;

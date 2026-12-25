@@ -19,7 +19,7 @@ import { copyDocLink } from '../../components/DocLinkChip';
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 interface AdSource { id: string; name: string; requires_referrer: boolean; is_active: boolean }
-interface DeviceInfo { id: string; number: string; status: string; session_minutes: number | null; blocked_at?: string | null; labels?: Array<{id: string; color: string; name: string}> }
+interface DeviceInfo { id: string; number: string; status: string; session_minutes: number | null; blocked_at?: string | null; labels?: Array<{id: string; color: string; name: string; emoji?: string | null}>; snoozed_labels?: Array<{id: string; name: string; color: string; until: string}> }
 interface VirtualDevice { id: string; number: string }
 interface DayBlock {
   type_code: string; name: string; short_name?: string | null; grid_step_minutes: number;
@@ -2026,7 +2026,7 @@ export default function SchedulePage() {
             const nowTop = date === today ? nowLineOffset(dayData.day_start) : null;
             void nowTick;
 
-            const realDevices = block.devices.filter(d => d.status === 'working' || (cfg.showRepair && d.status !== 'disabled'));
+            const realDevices = block.devices.filter(d => d.status === 'working' || !!d.blocked_at || (cfg.showRepair && d.status !== 'disabled'));
             const virtDevices = block.virtual_devices ?? [];
 
             // Virtual columns: show extraVirtual, plus always show if has booking today
@@ -2131,8 +2131,11 @@ export default function SchedulePage() {
                       ...shownVirtual.map(d => ({ ...d, status: 'working' as const, session_minutes: null, isVirtual: true })),
                     ].map((dev, _devIdx) => {
                       const isVirt = dev.isVirtual;
-                      const isRepair = !isVirt && dev.status !== 'working';
-                      const isBlocked = !isVirt && !!dev.blocked_at;
+                      const isRepair = !isVirt && dev.status !== 'working' && !dev.blocked_at;
+                      const hasActiveLabels = (dev.labels ?? []).length > 0;
+                      const hasSnoozedLabels = (dev.snoozed_labels ?? []).length > 0;
+                      const isBlocked = !isVirt && !!dev.blocked_at && hasActiveLabels;
+                      const isSnoozedOnly = !isVirt && !!dev.blocked_at && !hasActiveLabels && hasSnoozedLabels;
                       const devBookings = bkgs.filter(b => b.device_id === dev.id);
                       const colBg = isVirt
                         ? 'repeating-linear-gradient(45deg, var(--surface) 0px, var(--surface) 6px, var(--surface-muted) 6px, var(--surface-muted) 12px)'
@@ -2140,7 +2143,7 @@ export default function SchedulePage() {
                           ? 'repeating-linear-gradient(45deg, var(--surface-3) 0px, var(--surface-3) 6px, var(--surface-2) 6px, var(--surface-2) 12px)'
                           : isRepair ? 'var(--surface-muted)' : 'var(--surface)';
                       const cellBorder = isVirt ? '1px dashed var(--border)' : '1px solid var(--border)';
-                      const colNeedsWidth = devBookings.length > 0 || isBlocked;
+                      const colNeedsWidth = devBookings.length > 0 || isBlocked || isSnoozedOnly;
 
                       return (
                         <div key={dev.id} style={{
@@ -2161,7 +2164,7 @@ export default function SchedulePage() {
                             {isVirt
                               ? (isDynamic && !devBookings.length)
                                 ? <span style={{ fontWeight: 700, fontSize: 9 }}>{dev.number}</span>
-                                : <><span style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Доп. {dev.number}</span><span style={{ fontSize: 9, fontWeight: 400, color: 'var(--text-3)', flexShrink: 0 }}>сверх</span></>
+                                : <><span style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flexShrink: 1, minWidth: 0 }}>Доп. {dev.number}</span><span style={{ fontSize: 9, fontWeight: 400, color: 'var(--text-3)', flexShrink: 0 }}>сверх</span></>
                               : (isDynamic && !colNeedsWidth)
                                 ? <>
                                     <span style={{ fontWeight: 700, fontSize: 9, flexShrink: 0 }} title={`${block.name} ${dev.number}`}>{dev.number}</span>
@@ -2174,9 +2177,18 @@ export default function SchedulePage() {
                                     )}
                                   </>
                                 : <>
-                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }} title={`${block.name} ${dev.number}`}>{block.short_name || block.type_code.toLowerCase()} {dev.number}</span>
-                                    {isRepair && !dev.blocked_at && <span style={{ fontSize: 9, fontWeight: 400, flexShrink: 0 }}>Ремонт</span>}
-                                    {dev.blocked_at && <Tip id="schedule.device.lock"><span style={{ fontSize: 9, fontWeight: 600, color: 'var(--danger)', flexShrink: 0, cursor: 'pointer' }} onClick={e => { e.stopPropagation(); if (canServiceView) setDeviceLabelModal(dev.id); }}>🔒 ТО</span></Tip>}
+                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flexShrink: 1, minWidth: 0 }} title={`${block.name} ${dev.number}`}>{block.short_name || block.type_code.toLowerCase()} {dev.number}</span>
+                                    {isRepair && <span style={{ fontSize: 9, fontWeight: 400, flexShrink: 0 }}>Ремонт</span>}
+                                    {isBlocked && <Tip id="schedule.device_blocked"><span style={{ fontSize: 9, fontWeight: 600, color: 'var(--danger)', flexShrink: 0, cursor: 'pointer' }} onClick={e => { e.stopPropagation(); if (canServiceView) setDeviceLabelModal(dev.id); }}>🔒 ТО</span></Tip>}
+                                    {isSnoozedOnly && (
+                                      <Tip id="schedule.device_snooze">
+                                        <span style={{ fontSize: 9, opacity: 0.6, flexShrink: 0, cursor: 'pointer' }}
+                                          onClick={e => { e.stopPropagation(); if (canServiceView) setDeviceLabelModal(dev.id); }}
+                                          title={(dev.snoozed_labels ?? []).map((sl: any) => `снято до ${new Date(sl.until).toLocaleString('ru', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`).join('; ')}>
+                                          ⏰ до {new Date((dev.snoozed_labels ?? [])[0]?.until ?? 0).toLocaleString('ru', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                                        </span>
+                                      </Tip>
+                                    )}
                                     {!isVirt && canServiceView && (dev.labels ?? []).length > 0 && (
                                       <span style={{ display: 'flex', gap: 2, flexShrink: 0, cursor: 'pointer' }}
                                         onClick={e => { e.stopPropagation(); setDeviceLabelModal(dev.id); }}
@@ -2200,7 +2212,7 @@ export default function SchedulePage() {
                             <div key={s}
                               style={{ height: getMarkH(i), background: colBg, borderBottom: slotSet.has(s) ? cellBorder : `1px dashed ${isVirt ? 'var(--border)' : 'var(--border)'}`, borderRight: cellBorder, boxSizing: 'border-box', cursor: (!isRepair && canBook && !isPast) ? 'pointer' : 'default' }}
                               onClick={() => {
-                                if (!isVirt && dev.blocked_at) { toast.info('Аппарат закрыт на обслуживание'); return; }
+                                if (!isVirt && isBlocked) { toast.info('Аппарат закрыт на обслуживание'); return; }
                                 if (!isRepair && canBook && !isPast) {
                                   setFormCtx({ type_code: block.type_code, slot: s, device_id: dev.id, isVirtualDevice: isVirt, freeTime: !slotSet.has(s) ? true : undefined });
                                 }

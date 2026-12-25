@@ -12,11 +12,9 @@ function postOpenEntity(kind: string, id: string) {
   window.dispatchEvent(new CustomEvent('app:open-entity', { detail: { kind, id } }));
 }
 
-// Render text with any ?open=kind:id links as chips.
+// Render text with ?open=kind:id chips and http/https URLs as links.
 // Fetches labels from /api/links/resolve in one batch per unique set of links.
 export function DocLinkText({ text }: { text: string }) {
-  // Find all ?open=kind:id tokens in the text
-  const BASE = window.location.origin;
   const regex = /\?open=([a-z_]+):([0-9a-f-]{36})/g;
   const matches: { kind: string; id: string; full: string }[] = [];
   let m: RegExpExecArray | null;
@@ -47,29 +45,38 @@ export function DocLinkText({ text }: { text: string }) {
       .catch(() => {});
   }, [text]);
 
-  if (!matches.length) return <>{text}</>;
-
-  // Split text into segments: plain text and link chips
+  // Split text into segments: plain, ?open chips, and http/https URLs
   const parts: React.ReactNode[] = [];
+  // Combined regex: ?open=kind:uuid OR https?://url (strip trailing punctuation)
+  const combined = /(?:\?open=([a-z_]+):([0-9a-f-]{36})|(https?:\/\/[^\s<>"')\]]+))/g;
   let last = 0;
   let idx = 0;
-  const r2 = /\?open=([a-z_]+):([0-9a-f-]{36})/g;
-  while ((m = r2.exec(text)) !== null) {
-    if (m.index > last) parts.push(text.slice(last, m.index));
-    const key = `${m[1]}:${m[2]}`;
-    const lbl = labels[key];
-    parts.push(
-      <button key={idx++}
-        onClick={() => postOpenEntity(m![1], m![2])}
-        style={{
-          display: 'inline-block', background: 'color-mix(in srgb, var(--primary) 12%, var(--bg))',
-          color: 'var(--primary)', border: '1px solid color-mix(in srgb, var(--primary) 30%, transparent)',
-          borderRadius: 6, padding: '1px 7px', fontSize: 11, fontWeight: 600,
-          cursor: 'pointer', fontFamily: 'inherit', verticalAlign: 'middle', margin: '0 2px',
-        }}
-      >{lbl ?? (m[1] + ':' + m[2].slice(0, 8))}</button>
-    );
-    last = m.index + m[0].length;
+  let cm: RegExpExecArray | null;
+  while ((cm = combined.exec(text)) !== null) {
+    if (cm.index > last) parts.push(text.slice(last, cm.index));
+    if (cm[1] && cm[2]) {
+      // ?open chip
+      const key = `${cm[1]}:${cm[2]}`;
+      const lbl = labels[key];
+      parts.push(
+        <button key={idx++}
+          onClick={() => postOpenEntity(cm![1], cm![2])}
+          style={{
+            display: 'inline-block', background: 'color-mix(in srgb, var(--primary) 12%, var(--bg))',
+            color: 'var(--primary)', border: '1px solid color-mix(in srgb, var(--primary) 30%, transparent)',
+            borderRadius: 6, padding: '1px 7px', fontSize: 11, fontWeight: 600,
+            cursor: 'pointer', fontFamily: 'inherit', verticalAlign: 'middle', margin: '0 2px',
+          }}
+        >{lbl ?? (cm[1] + ':' + cm[2].slice(0, 8))}</button>
+      );
+    } else if (cm[3]) {
+      // http/https URL — strip trailing punctuation
+      const url = cm[3].replace(/[.,!?;:'")\]]+$/, '');
+      const tail = cm[3].slice(url.length);
+      parts.push(<a key={idx++} href={url} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--primary)' }}>{url}</a>);
+      if (tail) parts.push(tail);
+    }
+    last = cm.index + cm[0].length;
   }
   if (last < text.length) parts.push(text.slice(last));
   return <>{parts}</>;
