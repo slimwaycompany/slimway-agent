@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
+import { Tip } from '../../../components/Tip';
 import { showConfirm } from '../../../lib/confirm';
 import { DocLinkText } from '../../../components/DocLinkChip';
 import type { Message, MemberRole, ChatKind } from './helpers';
@@ -149,7 +150,7 @@ export function MessageBubble({ msg, isMine, chatId, chatKind, myRole, showName,
                 </div>
               )}
               {!msg.is_deleted && <>
-                <Btn onClick={() => { setMenuOpen(false); onReply(msg); }}>Ответить</Btn>
+                <Tip id="team-chat.reply"><Btn onClick={() => { setMenuOpen(false); onReply(msg); }}>Ответить</Btn></Tip>
                 <Btn onClick={() => { setMenuOpen(false); onForward(msg); }}>Переслать</Btn>
                 {msg.kind === 'text' && (
                   <Btn onClick={() => { setMenuOpen(false); navigator.clipboard?.writeText(msg.body ?? '').catch(() => {}); }}>Копировать текст</Btn>

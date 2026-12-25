@@ -7,36 +7,76 @@
 
 ## Где код
 - **Сервер:** `src/http/teamChat.ts` — все API-маршруты `/kviz/api/team-chat/*`, экспортирует `mountTeamChatRoutes(app)` и `getTeamChatInfo(userId)`.
-- **Оболочка:** `public/shell-app.js` — переменная `teamChatUnreadCount`, обработка в `pollBadges()`/`updateBadges()`, кнопка `rail-btn-team-chat`, пункт в `DRAWER_EXTRAS`.
-- **React:** `kviz/client/src/pages/crm/TeamChatWindow.tsx` — полнооконный оверлей, открывается через `sw-chat-open` postMessage.
+- **Оболочка:** `public/shell-app.js` — переменная `teamChatUnreadCount`, обработка в `pollBadges()`/`updateBadges()`, кнопка `rail-btn-team-chat`, пункт в `DRAWER_EXTRAS`; iframe `/kviz/team-chat` создаётся один раз при монтировании и скрывается при закрытии.
+- **React (главный компонент):** `kviz/client/src/pages/crm/TeamChatWindow.tsx` — ре-экспорт из `team-chat/index.tsx`.
+- **React (разбито по файлам):** `kviz/client/src/pages/crm/team-chat/`
+  - `index.tsx` — 3-колоночный layout (320px список + flex переписка + 300px info), логика открытия/закрытия.
+  - `useTeamChat.ts` — весь state: чаты, сообщения, отправка, реакции, загрузка файлов, live-события.
+  - `ChatList.tsx` — список чатов с поиском, вкладками, контекстным меню (закрепить, заглушить, архив, очистить историю, покинуть/удалить).
+  - `Conversation.tsx` — лента сообщений (точечный фон, дата-разделители, до 800px ширина).
+  - `MessageBubble.tsx` — пузырь сообщения с контекстным меню, реакциями, поддержкой касания.
+  - `Composer.tsx` — поле ввода (до 7 строк), вложения, голосовое, ответ/редактирование.
+  - `InfoPanel.tsx` — панель информации с вкладками Участники/Медиа/Файлы/Голосовые и статусом.
+  - `ChatSettings.tsx` — `CreateChatModal`, `MembersPanel`, `SettingsPanel`.
+  - `helpers.ts` — типы (ChatItem, Message, Member), `apiFetch`, `fmtTime`, `nameToColor`, `getSignedUrl`.
+  - `ui.tsx` — `ChatAvatar`, `SignedMedia`.
 - **App.tsx:** lazy-import `TeamChatWindow`, обработчик `sw-chat-open` → `setTeamChatOpen(true)`.
-- **Права:** `src/core/permissions.ts` — блок `team_chat` с `team_chat.main/create/edit`; все 24 пресета получают `v('team_chat.main')`.
+- **Права:** `src/core/permissions.ts` — блок `team_chat` с `team_chat.main/create/channel`; все 24 пресета получают `v('team_chat.main')`.
 - **Badges:** `src/http/kviz.ts` — `/kviz/api/badges` возвращает `team_chat_unread` и `team_chat_available`.
 
 ## Таблицы
-- `team_chats` — чаты (kind: dm/group/channel/notes)
-- `team_chat_members` — участники (role: owner/admin/member, is_pinned, last_read_at)
-- `team_messages` — сообщения (kind: text/image/file/voice/system; soft-delete)
+- `team_chats` — чаты (kind: dm/group/channel/notes; audience/audience_unit_ids из SQL-206; is_archived)
+- `team_chat_members` — участники (role: owner/admin/member; is_pinned, is_muted, muted_until, is_archived, is_hidden, cleared_id, marked_unread; last_read_id/last_read_at из SQL-222; via: manual/audience)
+- `team_messages` — сообщения (kind: text/image/file/voice/system; soft-delete: is_deleted=true, body в DB; client_key из SQL-222)
+- `team_message_reactions` — реакции (message_id, user_id, emoji) — SQL-222
+- `team_message_hidden` — «Удалить у себя» (message_id, user_id) — SQL-222
+- `team_user_status` — статус сотрудника (user_id, status_text ≤80, until_at) — SQL-222
 - Bucket: `team-chat` (Supabase Storage, закрытый) — файлы через подписанные URL (600с)
 
-**SQL-199 выполняет Сергей вручную.** Без него кнопка скрыта (`team_chat_available: false` в `/kviz/api/badges`).
+**SQL-199 выполняет Сергей вручную.** Без него кнопка скрыта (`team_chat_available: false` в `/kviz/api/badges`). SQL-206 — audience на чатах. SQL-222 — client_key, реакции, скрытые сообщения, статусы, last_read_id.
 
 ## Ключевые решения
 - Кнопка чата последняя в `#rail`; скрыта пока SQL-199 не выполнен.
-- Окно — 95%vw × 95%vh, `position:fixed` внутри React-iframe (не оболочки). Слева: `clamp(280px, 30%, 360px)` список; справа: переписка.
+- Окно — 96%vw × 96%vh, `position:fixed`, `border-radius:18`, zIndex 9201. Три колонки: 320px список | flex переписка | 300px info (overlay <1180px, колонка ≥1180px).
 - Мобильный (≤640): список и переписка — отдельные экраны (mobileView state), переключение кнопкой «←».
-- SSE: оболочка слушает SSE `/kviz/api/live` и пересылает `{type:'live', topic:'team-chat'}` во все iframe; TeamChatWindow ловит `window.addEventListener('message', ...)`.
-- DM — один на пару; Notes — один на пользователя; при дубликате сервер возвращает `{existing: true}`.
-- Мягкое удаление: `is_deleted: true, body: null` (текст сохраняется в DB, отображается «Сообщение удалено»).
-- Файлы: `multer` memoryStorage + Supabase bucket `team-chat`; опасные MIME заблокированы; скачивание через подписанные URL.
+- **Persistent iframe**: оболочка создаёт `/kviz/team-chat` iframe один раз (как ideas popup); закрытие = `display:none`, место/черновик/прокрутка сохраняются.
+- SSE: оболочка слушает SSE `/kviz/api/live` и пересылает `{type:'live', topic:'team-chat', data:{...}}` в team-chat iframe; клиент обновляет только одно сообщение или строку чата, не делает полный рефреш.
+- DM — один на пару; Notes — один на пользователя; при дубликате сервер возвращает `{existing: true}`. Notes создаются автоматически при первом открытии через `useTeamChat.loadChats`.
+- **Мягкое удаление**: `is_deleted: true`, body **сохраняется** в DB, сервер не отдаёт его клиентам; отображается «Сообщение удалено». «Удалить у себя» — вставляет запись в `team_message_hidden`.
+- Файлы: `multer` memoryStorage + Supabase bucket `team-chat`; опасные расширения/MIME заблокированы; path = `{chatId}/{userId}/{ts}.{ext}`, сервер проверяет `filePath.startsWith(chatId + '/')`.
 - Голосовые: `MediaRecorder` в браузере (до 3 мин), аудио `audio/webm`, прослушать перед отправкой.
-- Права v3: `team_chat.main` (view = пользоваться), `team_chat.create` (edit = группы), `team_chat.edit` (edit = каналы).
+- **Лимит**: 20 сообщений за 10 с на пользователя (in-memory Map); reply_to проверяется — должно принадлежать тому же чату.
+- Права v3: `team_chat.main` (view = пользоваться), `team_chat.create` (edit = группы), `team_chat.channel` (edit = каналы).
+- Своё сообщение справа — мягкий бирюзовый `color-mix(in srgb, var(--accent) 22%, var(--surface))`, чужое слева — `var(--surface)` с рамкой; border-radius с «хвостиком».
+- Заглушённые чаты: иконка 🔇 в строке, счётчик непрочитанных серый.
 
 ## Мобильная версия
 - На телефоне (≤640): список и переписка отдельными экранами (`mobileView: 'list'|'chat'`).
 - Инпут `font-size:16px` предотвращает автозум iOS.
 
 ## Сделано
+
+### 25.12.2026 · 79e32b7 · task 222 ч.6-7: меню чата, заметки, InfoPanel с вкладками
+- **ChatList.tsx**: контекстное меню — «Без звука» (1ч/8ч/до завтра/навсегда), «Включить звук», «В архив», «Очистить историю у себя», «Удалить чат у себя» (DM/заметки), «Отметить прочитанным/непрочитанным». 🔇 перед именем и серый счётчик у заглушённых.
+- **Сервер PATCH /chats/:id**: поля `muted_until` (ISO timestamp), `is_hidden`, `clear_history` (находит max message id и устанавливает `cleared_id`).
+- **Автоматические Заметки**: `useTeamChat.loadChats` создаёт notes-чат если у пользователя нет ни одного.
+- **InfoPanel.tsx**: вкладки Участники (группа/канал) / Медиа / Файлы / Голосовые; статус партнёра в DM; статус участников группы из `team_user_status`.
+- **GET /chats/:id/media**: новый эндпоинт, параметр `kind=image|file|voice`, возвращает 50 последних с именем отправителя.
+- **GET /chats/:id members**: поле `status_text` из `team_user_status`.
+- **Безопасность (ч.9)**: лимит 20 сообщений/10с на пользователя (in-memory); проверка reply_to — должно быть в том же чате.
+
+### 25.12.2026 · a7b88cc · task 222 ч.4-5: переработка UI, компоновка, контекстное меню
+- Файл `TeamChatWindow.tsx` (1200 строк) разбит на 8 файлов в `team-chat/`.
+- 3-колоночный layout: 320px список + flex переписка + 300px info panel (overlay/column по ширине).
+- Окно: 96% экрана, скругление 18, zIndex 9201. Компонент `MessageBubble` с меню реакций, ответить/редактировать/удалить/закрепить/переслать, long-press на телефоне.
+- Мягкий бирюзовый для своих сообщений; эндпоинт POST /messages/:id/hide для «Удалить у себя».
+
+### 25.12.2026 · 0cc177b · task 222 ч.1-3: серверные баги, SSE data, постоянный iframe
+- Исправлено: шапка чата всегда видна; мягкое удаление (`is_deleted`, body в DB); syncAudienceMembers через `app_org_unit_members` с рекурсией вложенных отделов; права удаления по роли в чате, не глобальной.
+- SSE LiveEvent дополнен полем `data`; оболочка передаёт событие в team-chat iframe целиком.
+- Переписка открывается в постоянном iframe оболочки (`frame`-класс, как ideas), прячется при закрытии.
+- `checkSql222()`, `useTeamChat` hook, `team_chat_list`/`team_chat_unread` RPC.
+
 ### 24.12.2026 · task 206 · чат всем сотрудникам, настройки, «Написать», идеи-попап
 - **`src/core/permissions.ts`:** `team_chat.edit` → `team_chat.channel`; `team_chat.main` убран из обязательных проверок; в ACCESS_CATALOG добавлены `shell.important`, `shell.summary`, `team_chat.create`, `team_chat.channel`; LEGACY_TO_V3 обновлён.
 - **`src/http/teamChat.ts`:** убраны `team_chat.main` gates с GET/POST `/chats` — чат доступен всем авторизованным; `checkSql199` теперь кэширует только успех; добавлен `checkSql206()`; `syncAudienceMembers()`; GET/PATCH `/chats/:id/settings` эндпоинты (имя + audience + members); PATCH `/chats/:id/members/:userId/role`.
@@ -73,16 +113,16 @@
 
 **`src/http/teamChat.ts`** — проверка `filePath.startsWith(req.params.id + '/')` предотвращает доступ к файлам чужих чатов по подписанному URL.
 
-## Открытые баги
-Найдены чтением кода 24.12.2026 (9402f17), исправляет ТЗ 222:
-- На компьютере нет шапки чата: участники, настройки, закрепить и выйти видны только на телефоне (mobileView).
-- Цитата ответа, закреплённые и галочки прочтения не показываются; «Переслать» копирует текст в поле.
-- Любое событие перезагружает список и последние 50 сообщений, подгруженная история пропадает; входящее в открытый чат остаётся непрочитанным.
-- syncAudienceMembers читает app_users.unit_id (в коде больше нигде нет), ошибку не проверяет и удаляет участников по отделу.
-- Админ группы видит «Удалить» у чужих, сервер отвечает 403; при удалении текст стирается в базе.
+## Открытые баги (после ТЗ 222)
+- «Переслать» — реализовано как копирование «[Переслано]» в поле ввода; полноценное окно выбора чатов не сделано.
+- «Кто прочитал» — кнопка есть в меню, но показывает пустой список (нет логики запроса).
+- «Создать задачу» из сообщения — кнопка есть, но окно постановки не открывается.
+- Создание группы/канала в два шага (люди → название/фото) не реализовано: один шаг.
+- Права `rights` на конкретные действия администратора (rights jsonb) не реализованы.
+- Упоминания (`@`) и поиск внутри чата не реализованы (ТЗ 222.1).
+- Опросы, темы, комментарии канала, отложенные — ТЗ 222.1.
 
 ## Следующее
-- ТЗ 222 (`docs/tasks/222-team-chat-telegram.md`): окно, реалтайм, сообщения, меню, группы и каналы. Перед ним SQL-222.
-- ТЗ 222.1: опросы, темы, комментарии, отложенные, статистика.
-- Образец вида: `docs/reference/maket-team-chat/index.html`.
-- Не берём: звонки и трансляции (отдельная большая работа), геолокация, контакты, QR, «пожаловаться», блокировка сотрудника (в личные могут писать все).
+- ТЗ 222.1: опросы, темы, комментарии канала, отложенные сообщения, статистика, упоминания, поиск внутри чата.
+- Недоделки 222: «Кто прочитал», полное «Переслать», «Создать задачу», двухшаговое создание группы.
+- Не берём: звонки и трансляции (отдельная большая работа), геолокация, контакты, QR, «пожаловаться», блокировка сотрудника.
