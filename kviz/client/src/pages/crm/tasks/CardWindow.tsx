@@ -6,12 +6,13 @@ import { showConfirm } from '../../../lib/confirm';
 import { Icon } from '../../../components/ui/Icon';
 import { Tip } from '../../../components/Tip';
 import { DocLinkText, copyDocLink } from '../../../components/DocLinkChip';
+import { getCurrentUser } from '../../../lib/currentUser';
 import type { LucideIcon } from 'lucide-react';
 import {
   Check, X, Send, Eye, EyeOff, Archive, Copy, Activity,
   MessageSquare, PlusCircle, Move, UserPlus, Calendar,
   Edit2, CheckSquare, CheckCircle, Paperclip, Tag,
-  AlignLeft, ChevronDown, ChevronRight, Trash2, Link2,
+  AlignLeft, ChevronDown, ChevronRight, Trash2, Link2, Image as ImageIcon,
 } from 'lucide-react';
 
 interface CardFile {
@@ -37,6 +38,8 @@ interface CardDetail {
   repeat_rule: Record<string, unknown> | null;
   is_done: boolean;
   is_archived: boolean;
+  check_result: boolean;
+  review_requested_at: string | null;
   lead_id: string | null;
   lead_name: string | null;
   created_by: string;
@@ -142,6 +145,10 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   const [loadError, setLoadError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const [returnOpen, setReturnOpen] = useState(false);
+  const [returnComment, setReturnComment] = useState('');
+  const [commentFiles, setCommentFiles] = useState<File[]>([]);
+  const commentFileInputRef = useRef<HTMLInputElement>(null);
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [allColumns, setAllColumns] = useState<ColItem[]>([]);
   const [allLabels, setAllLabels] = useState<LabelItem[]>([]);
@@ -228,9 +235,18 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
   }
 
   async function postComment() {
-    if (!comment.trim()) return;
+    if (!comment.trim() && commentFiles.length === 0) return;
     setCommenting(true);
-    const res = await apiPost<{ ok: boolean }>(`/api/tasks/cards/${cardId}/events`, { kind: 'comment', body: comment.trim() });
+    // Upload pending files first, collect names for comment text
+    let text = comment.trim();
+    for (const f of commentFiles) {
+      await uploadFile(f);
+      if (text) text += '\n';
+      text += `📎 ${f.name}`;
+    }
+    setCommentFiles([]);
+    if (!text) { setCommenting(false); return; }
+    const res = await apiPost<{ ok: boolean }>(`/api/tasks/cards/${cardId}/events`, { kind: 'comment', body: text });
     setCommenting(false);
     if (res?.ok) { setComment(''); load(true); } else toast.error('Не удалось отправить');
   }
@@ -320,11 +336,37 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
     await patch({ label_ids: next });
   }
 
+  async function compressImage(file: File): Promise<File> {
+    if (!file.type.startsWith('image/') || file.size < 800 * 1024) return file;
+    return new Promise(resolve => {
+      const img = new Image();
+      img.onload = () => {
+        const MAX = 1600;
+        let { width, height } = img;
+        if (width > MAX || height > MAX) {
+          const scale = Math.min(MAX / width, MAX / height);
+          width = Math.round(width * scale); height = Math.round(height * scale);
+        }
+        const c = document.createElement('canvas');
+        c.width = width; c.height = height;
+        c.getContext('2d')!.drawImage(img, 0, 0, width, height);
+        c.toBlob(blob => {
+          URL.revokeObjectURL(img.src);
+          if (!blob || blob.size >= file.size) { resolve(file); return; }
+          resolve(new File([blob], file.name.replace(/\.[^.]+$/, '.jpg'), { type: 'image/jpeg' }));
+        }, 'image/jpeg', 0.82);
+      };
+      img.onerror = () => resolve(file);
+      img.src = URL.createObjectURL(file);
+    });
+  }
+
   async function uploadFile(file: File) {
+    const toSend = await compressImage(file);
     setUploading(true);
     try {
       const fd = new FormData();
-      fd.append('file', file);
+      fd.append('file', toSend);
       const res = await fetch(`/kviz/api/tasks/cards/${cardId}/files`, { method: 'POST', body: fd, credentials: 'include' });
       if (!res.ok) {
         const err = await res.json().catch(() => ({})) as { error?: string };
@@ -334,6 +376,22 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
       }
     } catch { toast.error('Ошибка загрузки'); }
     finally { setUploading(false); }
+  }
+
+  async function uploadFiles(files: FileList | File[]) {
+    const arr = Array.from(files).slice(0, 10);
+    if (Array.from(files).length > 10) toast.error('Максимум 10 файлов за раз');
+    for (const f of arr) await uploadFile(f);
+  }
+
+  async function acceptReview() {
+    await patch({ review_accept: true });
+  }
+
+  async function returnReview() {
+    if (!returnComment.trim()) return;
+    const ok = await patch({ review_return: true, comment: returnComment.trim() });
+    if (ok) { setReturnOpen(false); setReturnComment(''); }
   }
 
   async function downloadFile(filePath: string, name: string) {
@@ -411,6 +469,11 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
         <Dialog.Overlay style={{ position: 'fixed', inset: 0, background: 'var(--overlay)', zIndex: 999 }} />
         <Dialog.Content
           aria-label={card.title}
+          onPaste={e => {
+            if (!canEdit) return;
+            const files = Array.from(e.clipboardData?.files ?? []).filter(f => f.type.startsWith('image/'));
+            if (files.length) { e.preventDefault(); uploadFiles(files); }
+          }}
           style={window.innerWidth <= 640 ? {
             position: 'fixed', inset: 0,
             width: '100%', height: '100%', height: '100dvh' as string,
@@ -452,6 +515,11 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
                 </h2>
               )}
               {card.lead_name && <div style={{ fontSize: 12, color: 'var(--primary)', fontWeight: 500, marginTop: 3 }}>{card.lead_name}</div>}
+              {card.review_requested_at && (
+                <span style={{ display: 'inline-flex', alignItems: 'center', marginTop: 4, background: 'color-mix(in srgb, var(--warning, #f59e0b) 15%, transparent)', color: 'var(--warning, #f59e0b)', fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 20, border: '1px solid var(--warning, #f59e0b)' }}>
+                  Ждёт проверки
+                </span>
+              )}
             </div>
             <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)', padding: 4, borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
               <Icon icon={X} size={18} />
@@ -569,7 +637,7 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
                 <section
                   onDragOver={e => { e.preventDefault(); setDragOver(true); }}
                   onDragLeave={() => setDragOver(false)}
-                  onDrop={e => { e.preventDefault(); setDragOver(false); const f = e.dataTransfer.files[0]; if (f && canEdit) uploadFile(f); }}
+                  onDrop={e => { e.preventDefault(); setDragOver(false); if (canEdit && e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files); }}
                   style={{ border: `2px dashed ${dragOver ? 'var(--primary)' : 'transparent'}`, borderRadius: 10, transition: 'border-color .15s', padding: dragOver ? 6 : 0 }}
                 >
                   <SectionHead icon={Paperclip} label={`Вложения${(card.files?.length ?? 0) > 0 ? ` (${card.files!.length})` : ''}`} extra={
@@ -580,29 +648,32 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
                       </button>
                     ) : undefined
                   } />
-                  <input ref={fileInputRef} type="file" style={{ display: 'none' }} onChange={e => { const f = e.target.files?.[0]; if (f) uploadFile(f); e.target.value = ''; }} />
+                  <input ref={fileInputRef} type="file" multiple style={{ display: 'none' }} onChange={e => { if (e.target.files?.length) uploadFiles(e.target.files); e.target.value = ''; }} />
                   {(card.files ?? []).length > 0 ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                      {(card.files ?? []).map(f => (
-                        <div key={f.path} style={{ display: 'flex', alignItems: 'center', gap: 7, padding: '4px 6px', borderRadius: 7, background: 'var(--bg)' }}>
-                          <Icon icon={Paperclip} size={12} style={{ color: 'var(--text-3)', flexShrink: 0 }} />
-                          <button onClick={() => downloadFile(f.path, f.name)}
-                            style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', fontSize: 12, color: 'var(--primary)', fontFamily: 'inherit', padding: 0, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {f.name}
-                          </button>
-                          <span style={{ fontSize: 11, color: 'var(--text-3)', flexShrink: 0 }}>{formatBytes(f.size)}</span>
-                          {canEdit && (
-                            <button onClick={() => deleteFile(f.path, f.name)}
-                              style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)', padding: 2, display: 'flex', borderRadius: 4 }}>
-                              <Icon icon={Trash2} size={12} />
+                      {(card.files ?? []).map(f => {
+                        const isImg = f.mime.startsWith('image/');
+                        return (
+                          <div key={f.path} style={{ display: 'flex', alignItems: 'center', gap: 7, padding: '4px 6px', borderRadius: 7, background: 'var(--bg)' }}>
+                            <Icon icon={isImg ? ImageIcon : Paperclip} size={12} style={{ color: 'var(--text-3)', flexShrink: 0 }} />
+                            <button onClick={() => downloadFile(f.path, f.name)}
+                              style={{ flex: 1, background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', fontSize: 12, color: 'var(--primary)', fontFamily: 'inherit', padding: 0, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {f.name}
                             </button>
-                          )}
-                        </div>
-                      ))}
+                            <span style={{ fontSize: 11, color: 'var(--text-3)', flexShrink: 0 }}>{formatBytes(f.size)}</span>
+                            {canEdit && (
+                              <button onClick={() => deleteFile(f.path, f.name)}
+                                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)', padding: 2, display: 'flex', borderRadius: 4 }}>
+                                <Icon icon={Trash2} size={12} />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   ) : (
                     <div style={{ fontSize: 12, color: 'var(--text-3)', padding: '2px 2px' }}>
-                      {canEdit ? 'Перетащите или нажмите «+ Прикрепить»' : 'Нет вложений'}
+                      {canEdit ? 'Перетащите, вставьте (Ctrl+V) или нажмите «+ Прикрепить»' : 'Нет вложений'}
                     </div>
                   )}
                 </section>
@@ -679,6 +750,34 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
                 </div>
               )}
 
+              {/* Review result: accept / return for author */}
+              {card.review_requested_at && card.created_by === getCurrentUser() && (
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' as const, padding: '4px 0' }}>
+                  <button onClick={acceptReview} style={{ ...btnPrimary, fontSize: 13, padding: '8px 18px', background: 'var(--success, #22c55e)' }}>
+                    Принять
+                  </button>
+                  <button onClick={() => setReturnOpen(true)} style={{ ...btnSecondary, fontSize: 13, padding: '8px 18px' }}>
+                    Вернуть…
+                  </button>
+                </div>
+              )}
+              {returnOpen && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '8px 10px', background: 'var(--bg)', borderRadius: 10, border: '1px solid var(--line)' }}>
+                  <textarea
+                    autoFocus
+                    value={returnComment}
+                    onChange={e => setReturnComment(e.target.value)}
+                    placeholder="Причина возврата (обязательно)…"
+                    rows={3}
+                    style={{ width: '100%', padding: '7px 10px', borderRadius: 8, border: '1.5px solid var(--line)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 13, fontFamily: 'inherit', resize: 'none', outline: 'none', boxSizing: 'border-box' }}
+                  />
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button onClick={returnReview} disabled={!returnComment.trim()} style={{ ...btnPrimary, fontSize: 12, opacity: returnComment.trim() ? 1 : 0.5 }}>Вернуть</button>
+                    <button onClick={() => { setReturnOpen(false); setReturnComment(''); }} style={{ ...btnSecondary, fontSize: 12 }}>Отмена</button>
+                  </div>
+                </div>
+              )}
+
               {/* Tabs: Комментарии / История */}
               <div style={{ borderBottom: '2px solid var(--line)', display: 'flex', gap: 0, marginTop: 8 }}>
                 {(['comments', 'history'] as const).map(t => (
@@ -726,19 +825,42 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
               {/* Comment input */}
               {tabView === 'comments' && (
                 <Tip id="tasks.card.comment">
-                  <div style={{ display: 'flex', gap: 6, paddingTop: 4 }}>
-                    <textarea
-                      ref={commentRef}
-                      value={comment}
-                      onChange={e => setComment(e.target.value)}
-                      onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) postComment(); }}
-                      placeholder="Комментарий… (Ctrl+Enter)"
-                      rows={2}
-                      style={{ flex: 1, padding: '7px 10px', borderRadius: 8, border: '1.5px solid var(--line)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 12, fontFamily: 'inherit', resize: 'none', outline: 'none' }}
-                    />
-                    <button onClick={postComment} disabled={commenting || !comment.trim()} style={{ ...btnSmall, alignSelf: 'flex-end', opacity: commenting || !comment.trim() ? 0.5 : 1 }}>
-                      <Icon icon={Send} size={13} />
-                    </button>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingTop: 4 }}>
+                    {commentFiles.length > 0 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap' as const, gap: 4 }}>
+                        {commentFiles.map((f, i) => (
+                          <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: 'var(--bg)', border: '1px solid var(--line)', borderRadius: 6, padding: '2px 7px', fontSize: 11 }}>
+                            <Icon icon={f.type.startsWith('image/') ? ImageIcon : Paperclip} size={10} style={{ color: 'var(--text-3)' }} />
+                            {f.name}
+                            <button onClick={() => setCommentFiles(p => p.filter((_, j) => j !== i))} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-3)', padding: 0, display: 'flex' }}><Icon icon={X} size={10} /></button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <textarea
+                        ref={commentRef}
+                        value={comment}
+                        onChange={e => setComment(e.target.value)}
+                        onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) postComment(); }}
+                        onPaste={e => {
+                          const files = Array.from(e.clipboardData?.files ?? []).filter(f => f.type.startsWith('image/'));
+                          if (files.length) { e.preventDefault(); setCommentFiles(p => [...p, ...files].slice(0, 10)); }
+                        }}
+                        placeholder="Комментарий… (Ctrl+Enter)"
+                        rows={2}
+                        style={{ flex: 1, padding: '7px 10px', borderRadius: 8, border: '1.5px solid var(--line)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 12, fontFamily: 'inherit', resize: 'none', outline: 'none' }}
+                      />
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignSelf: 'flex-end' }}>
+                        <input ref={commentFileInputRef} type="file" multiple style={{ display: 'none' }} onChange={e => { if (e.target.files?.length) setCommentFiles(p => [...p, ...Array.from(e.target.files!)].slice(0, 10)); e.target.value = ''; }} />
+                        <button onClick={() => commentFileInputRef.current?.click()} style={{ ...btnSmall, padding: '5px 8px', background: 'var(--bg)', border: '1px solid var(--line)', color: 'var(--text-3)' }}>
+                          <Icon icon={Paperclip} size={13} />
+                        </button>
+                        <button onClick={postComment} disabled={commenting || (!comment.trim() && commentFiles.length === 0)} style={{ ...btnSmall, alignSelf: 'flex-end', opacity: commenting || (!comment.trim() && commentFiles.length === 0) ? 0.5 : 1 }}>
+                          <Icon icon={Send} size={13} />
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </Tip>
               )}

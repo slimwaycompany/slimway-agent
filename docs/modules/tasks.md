@@ -81,6 +81,18 @@
 ## Сделано
 <!-- новые записи сверху -->
 
+### 25.12.2026 · task 217.1 ч.4+6+8 · review UI, файлы в комментарии, copyDocLink замера, тесты
+
+**`kviz/client/src/pages/crm/tasks/CardWindow.tsx`**:
+- ч.4: добавлены `review_requested_at`, `check_result` в `CardDetail`; badge «Ждёт проверки» в заголовке; кнопки «Принять» / «Вернуть» для автора задачи (`getCurrentUser()`) + диалог с обязательным комментарием; вызов `patch({ review_accept: true })` / `patch({ review_return: true, comment })`.
+- ч.6: `compressImage()` — canvas-resize изображений >800 КБ до 1600px JPEG 0.82; `uploadFiles()` — загружает до 10 за раз, сжимает каждый; `type="file" multiple`; Ctrl+V в окне карточки → вставка изображений из буфера; иконка `ImageIcon` для картинок в списке вложений; файл-кнопка 📎 в области комментария, `commentFiles` state; paste в textarea; при отправке комментария сначала загружает файлы, добавляет «📎 filename» в текст.
+
+**`kviz/client/src/pages/measure/NewMeasurePage.tsx`**: кнопка «🔗 Скопировать ссылку» в результате замера — `copyDocLink('measure', result.m.id)`.
+
+**`src/http/tasks.test.ts`** (новый): 7 тестов `nextRunAt` — daily, weekly (UTC+5), weekdays, monthly, every_n_days, until, legacy freq.
+
+**`package.json`**: добавлен `tsx src/http/tasks.test.ts` в `npm test`.
+
 ### 25.12.2026 · tasks 223ebdc..10fa48b · task 217.1 · права, режим «Все», вкладки досок, UTC+5
 
 **`src/core/tasks.ts`**: добавлены `canSeeCard()` и `canEditCard()` (SessionLike, card, boardMemberIds). `countMyActiveTasks(userId, branchId)` — единственная функция для бейджа (незавершённые, не шаблон, исполнитель).
@@ -93,7 +105,6 @@
 
 **`kviz/client/src/pages/crm/tasks/CardWindow.tsx`**: при смене срока отправляется `T23:59:00+05:00`; отображение через `Asia/Yekaterinburg`.
 
-**Не сделано:** файлы в комментариях (ч.6), copyDocLink для замера (ч.6), тесты (ч.8).
 
 ### 25.12.2026 · tasks a9b6dfd..68d93ec · task 217.1 ч.6–7 · EntityModalRouter, copyDocLink везде, мобильная доска
 

@@ -12,7 +12,7 @@
     "import:trial-state": "tsx scripts/importTrialState.ts",
     "check-tree": "node scripts/check-tree.js",
     "check:mobile": "node scripts/check-mobile.js",
-    "test": "tsx src/telegram/phone.test.ts && tsx src/telegram/inbodyView.test.ts && tsx src/http/studioResults.test.ts && tsx src/core/clientAutoLabels.test.ts && tsx src/http/asyncErrors.test.ts"
+    "test": "tsx src/telegram/phone.test.ts && tsx src/telegram/inbodyView.test.ts && tsx src/http/studioResults.test.ts && tsx src/core/clientAutoLabels.test.ts && tsx src/http/asyncErrors.test.ts && tsx src/http/tasks.test.ts"
   },
   "engines": {
     "node": ">=22"

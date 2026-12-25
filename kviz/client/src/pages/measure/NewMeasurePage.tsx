@@ -4,6 +4,8 @@ import { useNavigate } from 'react-router-dom';
 import { apiGet, apiPost } from '../../api';
 import { Card } from '../../components/ui/Card';
 import { MeasureLayout } from './MeasureLayout';
+import { useClientSearch, fetchMeasureClients } from '../../lib/useClientSearch';
+import { copyDocLink } from '../../components/DocLinkChip';
 
 const FIELDS = [
   { key: 'neck',        label: 'Шея',           unit: 'см', min: 10,  max: 200 },
@@ -70,8 +72,8 @@ function shortId(id: string) {
 export default function NewMeasurePage() {
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
-  const [suggestions, setSuggestions] = useState<Client[]>([]);
-  const [showDrop, setShowDrop] = useState(false);
+  const { setQuery: setSearchQ, results: suggestions, clear: clearSuggestions } = useClientSearch(fetchMeasureClients);
+  const showDrop = suggestions.length > 0;
   const [selectedClient, setSelectedClient] = useState<SavedClient | null>(null);
   const [newClientMode, setNewClientMode] = useState(false);
   const [newName, setNewName] = useState('');
@@ -92,27 +94,14 @@ export default function NewMeasurePage() {
   const [studioWarn, setStudioWarn] = useState<string | null>(null);
   const [showInbodyModal, setShowInbodyModal] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fieldRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
   const prevM = selectedClient?.measurements.at(-1) ?? null;
   const startM = selectedClient?.measurements[0] ?? null;
 
-  // Debounced search
-  useEffect(() => {
-    if (query.length < 2) { setSuggestions([]); setShowDrop(false); return; }
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(async () => {
-      try {
-        const data = await apiGet(`/api/measure/clients?q=${encodeURIComponent(query)}`);
-        setSuggestions(data);
-        setShowDrop(true);
-      } catch { setShowDrop(false); }
-    }, 250);
-  }, [query]);
 
   async function selectSuggestion(c: Client) {
-    setShowDrop(false);
+    clearSuggestions();
     setQuery(c.name);
     if (c.id) {
       const data = await apiGet(`/api/measure/clients/${c.id}`);
@@ -339,6 +328,7 @@ export default function NewMeasurePage() {
 
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             <button className="btn btn-secondary" onClick={copyResult}>📋 Скопировать итог</button>
+            <button className="btn btn-secondary" onClick={() => copyDocLink('measure', result!.m.id).then(() => toast.success('Ссылка скопирована'))}>🔗 Скопировать ссылку</button>
             <button className="btn btn-primary" style={{ flex: 1 }} onClick={() => { setResult(null); setSelectedClient(null); setQuery(''); setValues({} as Record<FieldKey, string>); }}>
               + Новый замер
             </button>
@@ -378,8 +368,8 @@ export default function NewMeasurePage() {
             style={{ width: '100%', padding: '12px 14px', border: '2px solid var(--border)', borderRadius: 8, fontSize: 15 }}
             placeholder="Имя или телефон"
             value={query}
-            onChange={e => { setQuery(e.target.value); setSelectedClient(null); setNewClientMode(false); }}
-            onFocus={() => suggestions.length > 0 && setShowDrop(true)}
+            onChange={e => { setQuery(e.target.value); setSearchQ(e.target.value); setSelectedClient(null); setNewClientMode(false); }}
+            onFocus={() => {}}
           />
           {showDrop && suggestions.length > 0 && (
             <div className="measure-dropdown">
@@ -391,7 +381,7 @@ export default function NewMeasurePage() {
                   {c.measure_count > 0 && <span style={{ marginLeft: 8, fontSize: 12, color: 'var(--text-3)' }}>замеров: {c.measure_count} · посл. {c.last_measured ? fmtDate(c.last_measured) : '—'}</span>}
                 </div>
               ))}
-              <div className="measure-dropdown-item measure-new-client" onClick={() => { setShowDrop(false); setNewClientMode(true); setNewName(query); }}>
+              <div className="measure-dropdown-item measure-new-client" onClick={() => { clearSuggestions(); setNewClientMode(true); setNewName(query); }}>
                 + Новый клиент
               </div>
             </div>
