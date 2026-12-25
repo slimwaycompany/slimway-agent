@@ -42,11 +42,12 @@ const envSchema = z.object({
   // ── Vault / security ──────────────────────────────────────────────────────
   ADMIN_VAULT_PASSWORD_HASH: z.string().optional(), // bcrypt hash; not set = vault disabled
   VAULT_PATH: z.string().optional(),               // secret live-link path ≥24 chars; not set = no live link
-  MASS_RESET_PASSWORD: z.string().optional(),      // plaintext; not set = mass reset disabled
   RENDER_API_KEY: z.string().optional(),
   RENDER_SERVICE_ID: z.string().optional(),
   TOTP_ENC_KEY: z.string().optional(),             // 32 bytes hex for AES-256-GCM
-  STAFF_PWD_KEY: z.string().optional(),            // 32 bytes base64 for AES-256-GCM (staff password copy)
+  PUBLIC_BASE_URL: z.string().default('https://slimway-agent.onrender.com'),
+  MAIL_RELAY_URL: z.string().optional(),           // Google Apps Script relay URL
+  MAIL_RELAY_SECRET: z.string().optional(),        // shared secret for relay
   SYS_MAINTENANCE: z.string().transform(v => v === '1').default('0'),
   SYS_AZ5: z.string().transform(v => v === '1').default('0'),
   SYS_PZ1: z.string().transform(v => v === '1').default('0'),

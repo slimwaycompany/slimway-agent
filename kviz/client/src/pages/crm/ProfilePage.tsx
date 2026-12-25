@@ -13,7 +13,7 @@ import BpCardModal from './bp/BpCardModal';
 import { BP_PROCESSES } from './bp/BpConfig';
 import type { BpProcessConfig } from './bp/BpConfig';
 
-type TabId = 'profile' | 'tasks' | 'calendar' | 'feed' | 'documents' | 'efficiency' | 'time' | 'reports';
+type TabId = 'profile' | 'tasks' | 'calendar' | 'feed' | 'documents' | 'efficiency' | 'time' | 'reports' | 'security';
 
 interface Contact { id: string; kind: string; value: string; label: string | null; is_public: boolean; sort: number }
 interface Shift { date: string; started_at: string | null; late_minutes: number | null }
@@ -1016,6 +1016,84 @@ function ReportsTab({ userId }: { userId: string }) {
   );
 }
 
+// ── Security tab ───────────────────────────────────────────────────────────────
+
+function SecurityTab() {
+  const [emailStatus, setEmailStatus] = useState<{ email: string | null; email_verified_at: string | null; pending_email?: string | null } | null>(null);
+  const [newEmail, setNewEmail] = useState('');
+  const [code, setCode] = useState('');
+  const [step, setStep] = useState<'view' | 'code'>('view');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  async function load() {
+    const r = await fetch('/kviz/api/me/email', { credentials: 'include' });
+    if (r.ok) { const d = await r.json(); setEmailStatus(d); setNewEmail(d.email || ''); }
+  }
+
+  useEffect(() => { load(); }, []);
+
+  async function sendCode() {
+    if (!newEmail) { setMsg('Введите адрес почты'); return; }
+    setBusy(true); setMsg('');
+    const r = await fetch('/kviz/api/me/email', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: newEmail }) });
+    const d = await r.json().catch(() => ({}));
+    setBusy(false);
+    if (r.ok) { setStep('code'); setMsg('Код отправлен на ' + newEmail); }
+    else setMsg(d.error || 'Ошибка');
+  }
+
+  async function confirmCode() {
+    if (!code) { setMsg('Введите код'); return; }
+    setBusy(true); setMsg('');
+    const r = await fetch('/kviz/api/me/email/confirm', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
+    const d = await r.json().catch(() => ({}));
+    setBusy(false);
+    if (r.ok) { setStep('view'); setCode(''); setMsg('✓ Почта подтверждена'); void load(); }
+    else setMsg(d.error || 'Неверный или истёкший код');
+  }
+
+  return (
+    <Card>
+      <div style={{ maxWidth: 480 }}>
+        <div style={s.h3}>Почта для входа</div>
+        {emailStatus && emailStatus.email && (
+          <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 12 }}>
+            Текущая: <strong>{emailStatus.email}</strong>{' '}
+            {emailStatus.email_verified_at
+              ? <span style={{ color: 'var(--success,#16a34a)' }}>✓ подтверждена</span>
+              : <span style={{ color: 'var(--warning,#d97706)' }}>не подтверждена</span>}
+          </div>
+        )}
+        {step === 'view' && (
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' as const }}>
+            <input style={{ ...s.inp, flex: 1, minWidth: 220 }} type="email" value={newEmail}
+              onChange={e => { setNewEmail(e.target.value); setMsg(''); }}
+              placeholder="Введите e-mail" />
+            <button style={s.btn} onClick={sendCode} disabled={busy}>{busy ? '…' : 'Подтвердить'}</button>
+          </div>
+        )}
+        {step === 'code' && (
+          <div>
+            <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 8 }}>Введите 6-значный код из письма:</div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' as const }}>
+              <input style={{ ...s.inp, width: 140 }} type="text" inputMode="numeric" maxLength={6} value={code}
+                onChange={e => { setCode(e.target.value.replace(/\D/g, '')); setMsg(''); }}
+                placeholder="123456" autoFocus />
+              <button style={s.btn} onClick={confirmCode} disabled={busy}>{busy ? '…' : 'Подтвердить'}</button>
+              <button style={s.btnSm} onClick={() => { setStep('view'); setCode(''); setMsg(''); }}>Изменить почту</button>
+            </div>
+          </div>
+        )}
+        {msg && <div style={{ marginTop: 10, fontSize: 13, color: msg.startsWith('✓') ? 'var(--success,#16a34a)' : 'var(--danger)' }}>{msg}</div>}
+        <div style={{ marginTop: 16, fontSize: 12, color: 'var(--text-3)' }}>
+          Почта нужна для восстановления пароля по ссылке. Администратор не видит ваш пароль.
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 // ── Main page ──────────────────────────────────────────────────────────────────
 
 export default function ProfilePage() {
@@ -1048,6 +1126,7 @@ export default function ProfilePage() {
     { id: 'efficiency', label: 'Эффективность' },
     { id: 'time',       label: 'Время' },
     { id: 'reports',    label: 'Отчёты' },
+    ...(isSelf ? [{ id: 'security' as TabId, label: 'Вход и безопасность' }] : []),
   ];
 
   const visibleTabs = profile
@@ -1123,6 +1202,7 @@ export default function ProfilePage() {
         {activeTab === 'efficiency' && userId && <EfficiencyTab userId={userId} isSelf={isSelf} />}
         {activeTab === 'time' && userId && <TimeTab userId={userId} />}
         {activeTab === 'reports' && userId && <ReportsTab userId={userId} />}
+        {activeTab === 'security' && isSelf && <SecurityTab />}
       </div>
     </PageFrame>
   );

@@ -11,6 +11,13 @@ import { encryptTotp, decryptTotp } from './vault';
 import { getShellPhotoUrl } from './profile';
 import { emitLive } from '../core/liveBus';
 import { writeAuditLog } from '../core/audit';
+import { env } from '../config';
+import {
+  checkSql224A, createEmailVerifyCode, verifyEmailCode,
+  createResetToken, checkResetToken, redeemResetToken,
+  markCodeSent, maskEmail, checkIpRL, checkStaffRL,
+} from '../core/authCodes';
+import { sendAuthMail } from '../core/mail';
 
 const SHELL_APP_JS = fs.readFileSync(
   path.join(__dirname, '../../public/shell-app.js'),
@@ -82,6 +89,9 @@ input:focus{border-color:var(--primary)}
   </div>
   <button class="btn" id="btn">Войти</button>
   <div class="err" id="err"></div>
+  <div id="login-step-extra" style="margin-top:10px;text-align:center">
+    <a href="/reset" style="font-size:12px;color:var(--text-2);text-decoration:none">Забыли пароль?</a>
+  </div>
 </div>
 <script>
 var login=document.getElementById('login'),pw=document.getElementById('pw'),btn=document.getElementById('btn'),err=document.getElementById('err');
@@ -121,6 +131,122 @@ login.focus();
 </script>
 </body>
 </html>`;
+
+// ── Reset password page ──────────────────────────────────────────────────────
+
+const RESET_HTML = `<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<title>SlimWay — Новый пароль</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/ui/tokens.css">
+<style>
+*{box-sizing:border-box;margin:0;padding:0;scrollbar-width:none}
+html{height:100%}
+body{height:100%;display:flex;align-items:center;justify-content:center;padding:16px;
+  font-family:'Manrope',system-ui,sans-serif;background:var(--app-bg)}
+.card{position:relative;z-index:1;width:min(320px,100%);padding:40px 36px;
+  background:var(--card-glass);backdrop-filter:blur(8px) saturate(140%);
+  -webkit-backdrop-filter:blur(8px) saturate(140%);
+  border:1px solid var(--card-edge);border-radius:22px;
+  box-shadow:0 4px 32px rgba(2,49,100,0.12);text-align:center}
+.logo{width:48px;height:48px;margin:0 auto 14px;border-radius:14px;
+  background:linear-gradient(135deg,var(--brand),var(--accent));
+  display:flex;align-items:center;justify-content:center;
+  color:var(--on-primary);font-weight:700;font-size:18px}
+h1{font-size:22px;font-weight:700;margin-bottom:5px;color:var(--text)}
+.sub{font-size:13px;color:var(--text-2);margin-bottom:28px}
+input[type=password]{width:100%;padding:12px 14px;margin-bottom:14px;
+  border:1.5px solid var(--border);border-radius:10px;
+  background:var(--input-bg);font-size:16px;font-family:inherit;
+  outline:none;color:var(--text);transition:border-color .15s}
+input:focus{border-color:var(--primary)}
+.btn{width:100%;padding:12px;border:none;border-radius:10px;
+  background:var(--primary);color:var(--on-primary);font-size:15px;font-weight:600;
+  font-family:inherit;cursor:pointer;transition:opacity .15s,transform .1s}
+.btn:hover{opacity:.9}.btn:active{transform:scale(.98)}.btn:disabled{opacity:.6;cursor:not-allowed}
+.err{margin-top:12px;font-size:13px;color:var(--red);min-height:20px}
+.ok{margin-top:12px;font-size:13px;color:var(--green,#16a34a);min-height:20px}
+#loading{color:var(--text-2);font-size:14px;padding:20px 0}
+#main{display:none}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="logo">SW</div>
+  <h1>SlimWay</h1>
+  <p class="sub">Новый пароль</p>
+  <div id="loading">Проверяем ссылку…</div>
+  <div id="main">
+    <p id="hint" style="font-size:13px;color:var(--text-2);margin-bottom:16px;text-align:left"></p>
+    <input type="password" id="pw1" placeholder="Новый пароль (мин. 8 символов)" autocomplete="new-password">
+    <input type="password" id="pw2" placeholder="Повторите пароль" autocomplete="new-password">
+    <button class="btn" id="btn">Задать пароль</button>
+    <div class="err" id="err"></div>
+    <div class="ok" id="ok"></div>
+  </div>
+  <div id="done" style="display:none">
+    <div style="font-size:14px;color:var(--text-2);margin-bottom:16px">Пароль изменён. Войдите с новым паролем.</div>
+    <a href="/login" style="display:block;padding:12px;border-radius:10px;background:var(--primary);color:var(--on-primary);font-size:15px;font-weight:600;text-decoration:none">Войти</a>
+  </div>
+  <div id="invalid" style="display:none">
+    <div style="font-size:14px;color:var(--text-2)"></div>
+    <div style="margin-top:16px"><a href="/login" style="font-size:13px;color:var(--text-2)">← Войти</a></div>
+  </div>
+</div>
+<script>
+var token=location.hash.slice(1);
+var loading=document.getElementById('loading'),main=document.getElementById('main');
+var done=document.getElementById('done'),invalid=document.getElementById('invalid');
+var pw1=document.getElementById('pw1'),pw2=document.getElementById('pw2');
+var btn=document.getElementById('btn'),err=document.getElementById('err');
+var hint=document.getElementById('hint');
+if(!token){loading.style.display='none';invalid.style.display='block';invalid.querySelector('div').textContent='Ссылка не содержит токен.';}
+else{
+  fetch('/api/reset/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:token})})
+    .then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d};});})
+    .then(function(v){
+      loading.style.display='none';
+      if(!v.ok){invalid.style.display='block';invalid.querySelector('div').textContent=v.d.error||'Ссылка недействительна';}
+      else{hint.textContent='Логин: '+v.d.login;main.style.display='block';pw1.focus();}
+    })
+    .catch(function(){loading.style.display='none';invalid.style.display='block';invalid.querySelector('div').textContent='Нет связи с сервером.';});
+}
+btn.addEventListener('click',function(){
+  err.textContent='';
+  if(pw1.value.length<8){err.textContent='Минимум 8 символов';return;}
+  if(pw1.value!==pw2.value){err.textContent='Пароли не совпадают';return;}
+  btn.disabled=true;
+  fetch('/api/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:token,password:pw1.value})})
+    .then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d};});})
+    .then(function(v){
+      btn.disabled=false;
+      if(v.ok){main.style.display='none';done.style.display='block';}
+      else{err.textContent=v.d.error||'Ошибка';}
+    })
+    .catch(function(){btn.disabled=false;err.textContent='Нет связи с сервером';});
+});
+pw2.addEventListener('keydown',function(e){if(e.key==='Enter')btn.click();});
+</script>
+</body>
+</html>`;
+
+// ── IP rate limiters for unauthenticated endpoints ───────────────────────────
+
+type RLBucket2 = { count: number; resetAt: number };
+const _forgotIpRL = new Map<string, RLBucket2>();
+const _resetIpRL  = new Map<string, RLBucket2>();
+function _consumeRL(map: Map<string, RLBucket2>, key: string, limit: number): boolean {
+  const now = Date.now();
+  let b = map.get(key);
+  if (!b || b.resetAt < now) { b = { count: 0, resetAt: now + 3_600_000 }; map.set(key, b); }
+  if (b.count >= limit) return false;
+  b.count++; return true;
+}
 
 // ── SVG tab icons (Lucide 24×24, stroke 1.75) ───────────────────────────────
 
@@ -1433,6 +1559,171 @@ export function mountShellRoutes(app: Application): void {
       login: pending.login, display_name: pending.displayName,
       role: pending.role, auth_version: pending.authVersion,
     }, pending.ip, pending.ua);
+  });
+
+  // ── Password reset / invite page ─────────────────────────────────────────
+
+  app.get('/reset', (_req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store, no-cache');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.send(RESET_HTML);
+  });
+
+  // POST /api/reset/check { token } — verify link before showing form
+  app.post('/api/reset/check', async (req, res) => {
+    const ip = String(req.ip || req.socket?.remoteAddress || '');
+    if (!_consumeRL(_resetIpRL, ip, 20)) { res.status(429).json({ error: 'Слишком много запросов' }); return; }
+    const { token } = req.body as Record<string, string>;
+    if (!token) { res.status(400).json({ error: 'Токен обязателен' }); return; }
+    const result = await checkResetToken(token);
+    if ('error' in result) { res.status(400).json({ error: result.error }); return; }
+    res.json({ ok: true, login: result.login });
+  });
+
+  // POST /api/reset { token, password } — set new password
+  app.post('/api/reset', async (req, res) => {
+    const ip = String(req.ip || req.socket?.remoteAddress || '');
+    if (!_consumeRL(_resetIpRL, ip, 20)) { res.status(429).json({ error: 'Слишком много запросов' }); return; }
+    const { token, password } = req.body as Record<string, string>;
+    if (!token || !password) { res.status(400).json({ error: 'Токен и пароль обязательны' }); return; }
+    if (password.length < 8) { res.status(400).json({ error: 'Пароль минимум 8 символов' }); return; }
+
+    // Verify token is valid before redeeming (to get login for password check)
+    const check = await checkResetToken(token);
+    if ('error' in check) { res.status(400).json({ error: check.error }); return; }
+    if (password === check.login) { res.status(400).json({ error: 'Пароль не должен совпадать с логином' }); return; }
+
+    // Atomic redeem
+    const redeem = await redeemResetToken(token);
+    if ('error' in redeem) { res.status(400).json({ error: redeem.error }); return; }
+
+    // Set password via RPC
+    const { error: pwErr } = await supabase.rpc('app_set_password', { p_user_id: redeem.userId, p_password: password });
+    if (pwErr) {
+      // Undo redeem
+      await supabase.from('app_auth_codes').update({ used_at: null }).eq('id', redeem.codeId);
+      if (pwErr.message.includes('password_too_short')) { res.status(400).json({ error: 'Пароль минимум 6 символов' }); return; }
+      res.status(500).json({ error: 'Не удалось установить пароль' }); return;
+    }
+
+    // Revoke all sessions
+    const now = new Date().toISOString();
+    await supabase.from('app_sessions')
+      .update({ revoked_at: now, revoked_by: 'password_reset', revoke_reason: 'password_reset' })
+      .eq('user_id', redeem.userId).is('revoked_at', null);
+    const { data: uv } = await supabase.from('app_users').select('auth_version').eq('id', redeem.userId).maybeSingle();
+    await supabase.from('app_users').update({ auth_version: ((uv?.auth_version as number) || 1) + 1 }).eq('id', redeem.userId);
+    const { invalidateUserCache } = await import('./auth');
+    invalidateUserCache(redeem.userId);
+
+    await writeAuditLog({ entity_type: 'app_users', entity_id: redeem.userId, action: 'password_set_via_link', actor: 'self', details: { ip } });
+    res.json({ ok: true });
+  });
+
+  // POST /api/forgot-password { login_or_email } — always same response
+  app.post('/api/forgot-password', async (req, res) => {
+    const ip = String(req.ip || req.socket?.remoteAddress || '');
+    if (!_consumeRL(_forgotIpRL, ip, 10)) { res.status(429).json({ error: 'Слишком много запросов' }); return; }
+    const { login_or_email } = req.body as Record<string, string>;
+    // Always same response, send email async after responding
+    res.json({ ok: true, message: 'Если такой сотрудник есть и почта подтверждена, мы отправили письмо' });
+    if (!login_or_email?.trim()) return;
+    if (!await checkSql224A()) return;
+    const q = login_or_email.trim().toLowerCase();
+    const { data: user } = await supabase.from('app_users')
+      .select('id, login, display_name, email, email_verified_at, is_active, fired_at')
+      .or(`login.eq.${q},email.ilike.${q}`)
+      .maybeSingle();
+    if (!user || !user.email_verified_at || !user.is_active || user.fired_at) return;
+    if (!checkStaffRL(user.id as string, 5)) return;
+    if (!checkIpRL(ip, 10)) return;
+    const result = await createResetToken(user.id as string, user.email as string, 'password_reset', user.id as string, (user.display_name || user.login) as string, ip);
+    if ('error' in result) return;
+    const link = `${env.PUBLIC_BASE_URL}/reset#${result.token}`;
+    const mailResult = await sendAuthMail(
+      user.email as string,
+      'Сброс пароля — SlimWay',
+      `<p>Поступил запрос на сброс пароля для аккаунта <b>${user.login}</b>.</p><p><a href="${link}">Задать новый пароль</a></p><p>Ссылка действует 30 минут. Если это не вы, сообщите руководителю.</p>`,
+      `Поступил запрос на сброс пароля для аккаунта ${user.login}. Перейдите по ссылке для изменения пароля. Ссылка действует 30 минут. Если это не вы — сообщите руководителю.`,
+    );
+    await markCodeSent(result.id, 'ok' in mailResult);
+    await writeAuditLog({ entity_type: 'app_users', entity_id: user.id as string, action: 'password_reset_sent', actor: 'forgot-password', details: { email: maskEmail(user.email as string), ip, sent: 'ok' in mailResult } });
+  });
+
+  // POST /kviz/api/me/email { email } — request email verification
+  app.post('/kviz/api/me/email', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!await checkSql224A()) { res.status(503).json({ error: 'Выполните SQL-224-A' }); return; }
+    const { email } = req.body as Record<string, string>;
+    if (!email?.trim()) { res.status(400).json({ error: 'Укажите почту' }); return; }
+    const e = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) { res.status(400).json({ error: 'Неверный формат почты' }); return; }
+    // Check uniqueness (verified emails only)
+    const { data: dup } = await supabase.from('app_users')
+      .select('id').neq('id', session.id)
+      .ilike('email', e).not('email_verified_at', 'is', null).maybeSingle();
+    if (dup) { res.status(409).json({ error: 'Эта почта уже подтверждена у другого сотрудника' }); return; }
+    const result = await createEmailVerifyCode(session.id, e, session.display_name, String(req.ip || ''));
+    if ('error' in result) { res.status(400).json({ error: result.error }); return; }
+    // Save unconfirmed email to user record
+    await supabase.from('app_users').update({ email: e }).eq('id', session.id);
+    const mailResult = await sendAuthMail(
+      e,
+      'Код подтверждения почты — SlimWay',
+      `<p>Ваш код подтверждения: <b>${result.code}</b></p><p>Действует 15 минут.</p>`,
+      `Ваш код подтверждения: ${result.code}. Действует 15 минут.`,
+    );
+    await markCodeSent(result.id, 'ok' in mailResult, 'error' in mailResult ? mailResult.error : undefined);
+    if (!('ok' in mailResult)) { res.status(500).json({ error: `Не удалось отправить письмо: ${mailResult.error}` }); return; }
+    await writeAuditLog({ entity_type: 'app_users', entity_id: session.id, action: 'email_verify_requested', actor: session.display_name, details: { email: maskEmail(e) } });
+    res.json({ ok: true });
+  });
+
+  // POST /kviz/api/me/email/confirm { code } — confirm email code
+  app.post('/kviz/api/me/email/confirm', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!await checkSql224A()) { res.status(503).json({ error: 'Выполните SQL-224-A' }); return; }
+    const { code } = req.body as Record<string, string>;
+    if (!code?.trim()) { res.status(400).json({ error: 'Введите код' }); return; }
+    const result = await verifyEmailCode(session.id, code.trim());
+    if ('error' in result) { res.status(400).json({ error: result.error }); return; }
+    // Check if old verified email existed — notify it
+    const { data: oldUser } = await supabase.from('app_users').select('email, email_verified_at').eq('id', session.id).maybeSingle();
+    const oldEmail = oldUser?.email_verified_at ? oldUser.email as string | null : null;
+    // Set confirmed
+    await supabase.from('app_users').update({ email: result.email, email_verified_at: new Date().toISOString() }).eq('id', session.id);
+    if (oldEmail && oldEmail !== result.email) {
+      await sendAuthMail(oldEmail, 'Почта для входа изменена — SlimWay',
+        `<p>Почта для входа в SlimWay была изменена. Если это не вы, сообщите руководителю.</p>`,
+        'Почта для входа в SlimWay была изменена. Если это не вы, сообщите руководителю.');
+    }
+    await writeAuditLog({ entity_type: 'app_users', entity_id: session.id, action: 'email_verified', actor: session.display_name, details: { email: maskEmail(result.email) } });
+    res.json({ ok: true, email: result.email });
+  });
+
+  // GET /kviz/api/me/email — get current email info
+  app.get('/kviz/api/me/email', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const { data: user } = await supabase.from('app_users').select('email, email_verified_at').eq('id', session.id).maybeSingle();
+    res.json({ email: user?.email ?? null, email_verified_at: user?.email_verified_at ?? null });
+  });
+
+  // POST /kviz/api/vault/mail-test — admin: test email sending
+  app.post('/kviz/api/vault/mail-test', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session || session.role !== 'admin') { res.status(403).json({ error: 'Только для Разработчика' }); return; }
+    const { data: me } = await supabase.from('app_users').select('email, email_verified_at').eq('id', session.id).maybeSingle();
+    const to = (me?.email_verified_at && me?.email) ? me.email as string : env.ALERT_EMAIL;
+    const result = await sendAuthMail(to, 'Тест почты — SlimWay', '<p>Это тестовое письмо. Почта работает.</p>', 'Это тестовое письмо. Почта работает.');
+    if ('ok' in result) {
+      res.json({ ok: true, via: (env.MAIL_RELAY_URL ? 'проверено' : 'smtp'), to });
+    } else {
+      res.status(500).json({ error: result.error, via: 'failed' });
+    }
   });
 
   // ── TOTP setup (personal, all users) ─────────────────────────────────────

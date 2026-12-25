@@ -6933,7 +6933,7 @@ function AnnouncementSection() {
 
 // ── Vault Section ─────────────────────────────────────────────────────────────
 
-interface VaultStatus { maintenance: boolean; az5: boolean; pz1: boolean; has_render_api: boolean; has_mass_reset: boolean }
+interface VaultStatus { maintenance: boolean; az5: boolean; pz1: boolean; has_render_api: boolean }
 interface VaultSessionRow { id: string; created_at: string; last_seen_at: string; ip: string | null; app_users: { login: string; display_name: string | null } }
 interface PasswordSnapshotRow { id: string; created_at: string; created_by: string; count: number; restored_at: string | null }
 
@@ -6953,6 +6953,8 @@ function VaultSection() {
   const [actionMsg, setActionMsg] = useState('');
   const [actionBusy, setActionBusy] = useState(false);
   const [massConfirm, setMassConfirm] = useState('');
+  const [mailTestBusy, setMailTestBusy] = useState(false);
+  const [mailTestMsg, setMailTestMsg] = useState('');
   const [showAz5Enable, setShowAz5Enable] = useState(false);
   const [az5Word, setAz5Word]   = useState('');
   const [az5Pw, setAz5Pw]       = useState('');
@@ -7046,12 +7048,12 @@ function VaultSection() {
     setActionMsg(r.ok ? '✓ Выполнено' : (r.data?.error || 'Ошибка'));
   }
 
-  async function massReset() {
-    if (massConfirm !== 'СМЕНИТЬ') { setActionMsg('Введите «СМЕНИТЬ»'); return; }
+  async function massInvite() {
+    if (massConfirm !== 'ПРИГЛАСИТЬ') { setActionMsg('Введите «ПРИГЛАСИТЬ»'); return; }
     setActionBusy(true); setActionMsg('');
-    const r = await vapi('POST', 'mass-reset-passwords', { confirm: 'СМЕНИТЬ', except_me: false, actor_name: actorName });
+    const r = await vapi('POST', 'mass-invite', { confirm: 'ПРИГЛАСИТЬ' });
     setActionBusy(false);
-    if (r.ok) { setMassConfirm(''); setActionMsg(`✓ Пароли сброшены. Ошибок: ${(r.data?.errors as unknown[])?.length || 0}`); void loadSnapshots(); }
+    if (r.ok) { setMassConfirm(''); setActionMsg(`✓ Отправлено: ${r.data?.sent ?? 0}, пропущено: ${r.data?.skipped ?? 0}`); }
     else setActionMsg(r.data?.error || 'Ошибка');
   }
 
@@ -7203,19 +7205,29 @@ function VaultSection() {
           </div>
 
           <div style={S.list}>
-            <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--border)', fontWeight: 700 }}>Сменить пароли всем</div>
+            <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--border)', fontWeight: 700 }}>Отправить ссылки для входа всем</div>
             <div style={{ padding: '10px 14px' }}>
-              {status?.has_mass_reset ? (
-                <>
-                  <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 10 }}>Устанавливает единый пароль из <code>MASS_RESET_PASSWORD</code>. Создаёт снимок хэшей для восстановления.</div>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' as const }}>
-                    <input type="text" style={{ ...S.inp, width: 220 }} value={massConfirm} onChange={e => setMassConfirm(e.target.value)} placeholder='Введите «СМЕНИТЬ»' />
-                    <button style={S.delBtn} onClick={() => void massReset()} disabled={actionBusy}>Сменить пароли</button>
-                  </div>
-                </>
-              ) : (
-                <div style={{ fontSize: 13, color: 'var(--text-3)' }}><code>MASS_RESET_PASSWORD</code> не задан — функция недоступна.</div>
-              )}
+              <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 10 }}>Отправляет ссылку для установки пароля всем активным сотрудникам с подтверждённой почтой.</div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' as const }}>
+                <input type="text" style={{ ...S.inp, width: 220 }} value={massConfirm} onChange={e => setMassConfirm(e.target.value)} placeholder='Введите «ПРИГЛАСИТЬ»' />
+                <button style={S.editBtn} onClick={() => void massInvite()} disabled={actionBusy}>Отправить ссылки</button>
+              </div>
+            </div>
+          </div>
+
+          <div style={S.list}>
+            <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--border)', fontWeight: 700 }}>Проверка отправки почты</div>
+            <div style={{ padding: '10px 14px' }}>
+              <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 10 }}>Отправляет тестовое письмо на вашу подтверждённую почту (или на ALERT_EMAIL).</div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' as const }}>
+                <button style={S.editBtn} onClick={async () => {
+                  setMailTestBusy(true); setMailTestMsg('');
+                  const r = await vapi('POST', 'mail-test', {});
+                  setMailTestBusy(false);
+                  setMailTestMsg(r.ok ? `✓ Отправлено на ${(r.data as { to?: string })?.to ?? ''}` : (r.data?.error || 'Ошибка'));
+                }} disabled={mailTestBusy}>Отправить тест</button>
+                {mailTestMsg && <span style={{ fontSize: 13, color: mailTestMsg.startsWith('✓') ? 'var(--success,#16a34a)' : 'var(--danger)' }}>{mailTestMsg}</span>}
+              </div>
             </div>
           </div>
 

@@ -252,6 +252,7 @@ async function hourlyCleanup() {
     () => supabase.from('app_api_slow').delete().lt('at', cut30d),
     () => supabase.from('app_client_perf').delete().lt('at', cut30d),
     () => supabase.from('app_metrics_5m').delete().lt('bucket_at', cut90d),
+    () => supabase.from('app_auth_codes').delete().lt('created_at', cut90d),
   ];
   for (const t of tasks) {
     try { await t(); }

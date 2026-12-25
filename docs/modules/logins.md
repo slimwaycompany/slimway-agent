@@ -60,6 +60,59 @@
 
 ## Сделано
 
+### 25.12.2026 · task 224 · Почта сотрудника и сброс пароля по ссылке
+
+**`src/core/authCodes.ts`** (новый): `checkSql224A()` (guard на таблицу), `hashCode/safeCompare` (HMAC-SHA256 + timingSafeEqual), `maskEmail`, rate limiters (`rlStaff/rlEmail/rlIp`, 1 ч), `checkAndSetCooldown` (60 с), `createEmailVerifyCode/verifyEmailCode` (6 цифр, 15 мин, 5 попыток), `createResetToken/redeemResetToken/checkResetToken` (32 байта base64url, SHA-256 в базе, invite=72 ч, reset=30 мин), `markCodeSent`.
+
+**`src/core/mail.ts`**: `sendAuthMail(to, subject, html, text)` — SMTP + запасной путь через Google Apps Script (MAIL_RELAY_URL/MAIL_RELAY_SECRET). `docs/reference/mail-relay.gs` — скрипт Apps Script.
+
+**`src/http/shell.ts`**: `/reset` (GET — страница нового пароля без обращения к токену при открытии); `POST /api/reset/check`; `POST /api/reset` (redeem + `app_set_password` rpc + отзыв сессий + auth_version++); `POST /api/forgot-password` (ответ до отправки, одинаковое время); `GET/POST /kviz/api/me/email`; `POST /kviz/api/me/email/confirm`; `POST /kviz/api/vault/mail-test`. Ссылка «Забыли пароль?» на `/login`.
+
+**`src/http/staff.ts`**: `POST /api/staff/:id/password-reset` (admin не может сбросить другому admin; принимает `email` если у сотрудника нет почты); `GET /api/staff` теперь отдаёт `email, email_verified_at`; `POST /api/staff` принимает `email + send_invite` вместо `password`. Удалены: `GET/POST /api/staff/:id/password`, `encryptStaffPwd/decryptStaffPwd`.
+
+**`src/http/vault.ts`**: `POST /kviz/api/vault/mass-invite` (вместо `mass-reset-passwords`) — шлёт ссылки всем активным сотрудникам с подтверждённой почтой.
+
+**`src/core/monitor.ts`**: чистка `app_auth_codes` старше 90 дней в `hourlyCleanup`.
+
+**`kviz/client/src/pages/crm/StaffPage.tsx`**: убраны `has_password_enc`, `can_change_passwords`, `viewPassword/changePassword/toggleCanChangePasswords`, `password` из create-формы. Добавлены: `email/email_verified_at` в `StaffMember`, `ResetLinkBlock` (показывает поле email если нет), фильтр «Без почты», invite-чекбокс при создании.
+
+**`kviz/client/src/pages/crm/ProfilePage.tsx`**: вкладка «Вход и безопасность» (только для себя) — `SecurityTab` с полем почты, статусом подтверждения, 6-значным кодом.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`**: `VaultSection` → кнопка «Отправить ссылки всем» (`massInvite`, confirm='ПРИГЛАСИТЬ') вместо mass-reset; блок «Проверить почту» (mail-test).
+
+**`src/core/authCodes.test.ts`** + добавлен в `npm test`.
+
+**Нужен SQL-224-A** (Сергей):
+```sql
+alter table app_users add column if not exists email text;
+alter table app_users add column if not exists email_verified_at timestamptz;
+create unique index if not exists app_users_email_verified_uniq on app_users (lower(email)) where email_verified_at is not null and fired_at is null;
+create table if not exists app_auth_codes (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references app_users(id),
+  kind text not null check (kind in ('email_verify','password_reset','invite')),
+  email text not null,
+  secret_hash text not null,
+  expires_at timestamptz not null,
+  attempts int not null default 0,
+  max_attempts int not null default 5,
+  send_status text not null default 'queued' check (send_status in ('queued','sent','failed')),
+  send_error text,
+  used_at timestamptz,
+  cancelled_at timestamptz,
+  requested_by_id uuid references app_users(id),
+  requested_by text,
+  ip text,
+  created_at timestamptz default now()
+);
+```
+
+**SQL-224-B** (после выкладки): `update app_users set password_enc = null;`
+
+**Аварийный вход для Сергея**: если все пароли неизвестны — в Supabase SQL Editor: `select app_set_password('<user_id>', 'новый-пароль');`
+
+**env**: добавить `MAIL_RELAY_URL` и `MAIL_RELAY_SECRET` (опциональные, нужны только если SMTP недоступен с Render).
+
 ### 24.12.2026 · task 216 · Вкладки профиля: задачи, лента, документы, эффективность, время, отчёты
 
 **`src/http/profile.ts`:**
@@ -488,6 +541,7 @@ SQL-140 уже выполнен Сергеем. `STAFF_PWD_KEY` — 32 байт�
 - `kassa.bonus` — ключ в PERM_CATALOG есть, но оплата бонусами в checkout не реализована (бонусы — только balance-ops). Когда появится — добавить `requirePerm(kassa.bonus)` в `/kviz/api/crm/checkout`.
 
 ## Следующее
+- **25.12.2026, 34 правки Сергея** (`docs/plan-2026-12-25-2-tz.md`), ТЗ собраны, после 228: 232 (каталог прав дополняется всем, что проверяет код), 230 (сессии в Сейфе). Правило Сергея: «все новое функции нужно добавлять» в Структуру компании.
 - **25.12.2026, список Сергея (7 пунктов), записано, ТЗ не собирать до «собирай».** п.6 подтверждение почты и сброс пароля письмом, убрать показ сохранённых паролей → ТЗ 224. План и вопросы: `docs/plan-2026-12-25-tz.md`.
 - **24.12.2026, список Сергея (42 пункта).** ТЗ 204 (вид профиля, ждёт скрин). Причины и решения: `docs/plan-2026-12-24-tz.md`.
 - **Компоновка и вкладки профиля — отдельное ТЗ по скринам Сергея.** Текущий вид не менялся (task 186 ч.17 — только сервер, цвета, открытие). Когда Сергей пришлёт скрины — собирать ТЗ.

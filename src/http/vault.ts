@@ -5,6 +5,8 @@ import nodemailer from 'nodemailer';
 import { env } from '../config';
 import { supabase, activateAz5, restoreSupabase } from '../db/supabase';
 import { invalidateUserCache } from './auth';
+import { checkSql224A, createResetToken, markCodeSent, maskEmail } from '../core/authCodes';
+import { sendAuthMail } from '../core/mail';
 
 // ── System mode flags — source of truth is app_system_flags table ───────────
 // Safe defaults: start with everything off; DB poll fills actual state within seconds.
@@ -539,7 +541,6 @@ export function mountVaultRoutes(app: Application): void {
     res.json({
       maintenance: _maintenance, az5: _az5, pz1: _pz1,
       has_render_api: Boolean(env.RENDER_API_KEY && env.RENDER_SERVICE_ID),
-      has_mass_reset: Boolean(env.MASS_RESET_PASSWORD),
       has_totp: Boolean(env.TOTP_ENC_KEY),
       flags_source: 'db',
       flags_last_read: _flagsLastRead?.toISOString() ?? null,
@@ -603,42 +604,36 @@ export function mountVaultRoutes(app: Application): void {
     res.json({ ok: true });
   }));
 
-  // ── Mass password reset ───────────────────────────────────────────────────
+  // ── Mass invite links (replaces mass password reset) ─────────────────────
 
-  app.post('/kviz/api/vault/mass-reset-passwords', wrap(async (req, res) => {
+  app.post('/kviz/api/vault/mass-invite', wrap(async (req, res) => {
     if (!requireVaultToken(req, res)) return;
-    if (!env.MASS_RESET_PASSWORD) {
-      res.status(503).json({ error: 'MASS_RESET_PASSWORD не задан в env' }); return;
-    }
-    const { confirm, except_me, actor_id, actor_name } = req.body as Record<string, unknown>;
-    if (confirm !== 'СМЕНИТЬ') {
-      res.status(400).json({ error: 'Введите слово СМЕНИТЬ для подтверждения' }); return;
+    if (!await checkSql224A()) { res.status(503).json({ error: 'Выполните SQL-224-A' }); return; }
+    const { confirm, actor_id, actor_name } = req.body as Record<string, unknown>;
+    if (confirm !== 'ПРИГЛАСИТЬ') {
+      res.status(400).json({ error: 'Введите слово ПРИГЛАСИТЬ для подтверждения' }); return;
     }
     const { data: users, error: ue } = await supabase
-      .from('app_users').select('id,login,password_hash').eq('is_active', true);
+      .from('app_users').select('id, login, display_name, email, email_verified_at').eq('is_active', true).is('fired_at', null);
     if (ue) { res.status(500).json({ error: ue.message }); return; }
 
-    // 1. Snapshot
-    const { error: se } = await supabase.from('app_password_snapshots').insert({
-      created_by: String(actor_name || actor_id || 'vault'),
-      reason: 'mass_reset',
-      data: (users || []).map(u => ({ user_id: u.id, login: u.login, hash: (u as Record<string,unknown>).password_hash })),
-    });
-    if (se) { res.status(500).json({ error: 'Не удалось создать снимок: ' + se.message }); return; }
-
-    // 2. Reset
-    const errors: { login: string; error: string }[] = [];
+    const actorName = String(actor_name || actor_id || 'vault');
+    const sent: string[] = [];
+    const failed: { login: string; error: string }[] = [];
     for (const u of users || []) {
-      if (except_me && u.id === actor_id) continue;
-      const { error: pe } = await supabase.rpc('app_set_password', { p_user_id: u.id as string, p_password: env.MASS_RESET_PASSWORD });
-      if (pe) errors.push({ login: u.login as string, error: pe.message });
-      await supabase.from('app_sessions')
-        .update({ revoked_at: new Date().toISOString(), revoked_by: 'vault', revoke_reason: 'mass_reset' })
-        .eq('user_id', u.id as string).is('revoked_at', null);
-      await bumpAuthVersion(u.id as string);
+      if (!u.email_verified_at || !u.email) continue;
+      const result = await createResetToken(u.id as string, u.email as string, 'password_reset', String(actor_id || ''), actorName, 'vault');
+      if ('error' in result) { failed.push({ login: u.login as string, error: result.error }); continue; }
+      const link = `${env.PUBLIC_BASE_URL}/reset#${result.token}`;
+      const mailResult = await sendAuthMail(u.email as string, 'Ссылка для входа — SlimWay',
+        `<p>${actorName} отправил вам новую ссылку для входа в SlimWay.</p><p><a href="${link}">Задать пароль</a></p><p>Ссылка действует 30 минут.</p>`,
+        `${actorName} отправил вам новую ссылку для входа. Перейдите для установки пароля. Ссылка действует 30 минут.`);
+      await markCodeSent(result.id, 'ok' in mailResult, 'error' in mailResult ? mailResult.error : undefined);
+      if ('ok' in mailResult) sent.push(maskEmail(u.email as string));
+      else failed.push({ login: u.login as string, error: 'error' in mailResult ? mailResult.error : 'unknown' });
     }
-    await vaultLog('mass_reset_passwords', { count: (users || []).length, errors: errors.length });
-    res.json({ ok: true, errors });
+    await vaultLog('mass_invite', { sent: sent.length, failed: failed.length });
+    res.json({ ok: true, sent: sent.length, failed });
   }));
 
   // ── Password snapshots ────────────────────────────────────────────────────

@@ -41,6 +41,10 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 25.12.2026 · task 224 · Почта сотрудника и сброс пароля по ссылке (инфра-часть)
+
+**`src/core/mail.ts`**: `sendAuthMail(to, subject, html, text)` — SMTP через nodemailer; при ошибке пробует запасной путь: POST на `MAIL_RELAY_URL` с `{ secret, to, subject, html, text }`. `docs/reference/mail-relay.gs` — Google Apps Script для того же ящика (секрет в Script Properties). **`src/config.ts`**: добавлены `MAIL_RELAY_URL`, `MAIL_RELAY_SECRET` (опциональные); удалены `STAFF_PWD_KEY`, `MASS_RESET_PASSWORD`. **`src/http/shell.ts`**: `/reset` страница + `POST /api/reset/check` + `POST /api/reset` + `POST /api/forgot-password`.
+
 ### 25.12.2026 · task 221 · Формы docx и xlsx, планировщик задач сервером
 
 **`src/core/scheduler.ts`** (новый): `startScheduler()`/`stopScheduler()`/`runJob(name, source)`. Три задачи: `feed-auto` (ежедневно после 08:00 UTC+5), `tasks-due` (каждые 15 мин), `device-maintenance` (каждые 30 мин). Dedup через `app_scheduled_runs` (INSERT → 23505 → stale recovery >15 мин → retry on error ×3 через 5 мин). Manual-запуск получает уникальный слот `ISO-19`. Запускается только при `RENDER=true && !SCHEDULER_OFF`. Первый тик через 30 с, затем каждые 60 с. Cleanup строк >60 дней раз в сутки. При maintenance/AZ5 — silent skip. Если таблица не создана (SQL-221 не выполнен) — прямой запуск без dedup.
@@ -411,6 +415,7 @@
 - **48 ошибок `tsc --noEmit`** в несвязанных модулях (выявлено хотфикс 89b-1, 24.11.2026): `App.tsx`, `kviz/client/src/components/tv/` (ImageBox, TvBackground, TvScreen, TvScreenEditor, tvScreenLayout.ts), `src/pages/ResultsPage.tsx`, `SummaryPage.tsx`, `src/pages/crm/FunnelPage.tsx`, `StagePopup.tsx`, `src/pages/manager/ManagerPage.tsx`, `src/pages/crm/ClientPage.tsx` (если есть), `src/pages/measure/NewMeasurePage.tsx`, `src/pages/reports/ReportsPage.tsx`, `src/utils/inbody.ts`, `parseLookinBodyCSV.ts`. Не добавлять `tsc --noEmit` в `npm run build` — слишком много, в чужих модулях. Чинить по одному при работе с соответствующим модулем.
 
 ## Следующее
+- **25.12.2026, 34 правки Сергея** (`docs/plan-2026-12-25-2-tz.md`), ТЗ собраны, после 228: 235 (единые имена событий, задания по расписанию), 230 (проверка имён в сборке).
 - **25.12.2026, список Сергея (7 пунктов), записано, ТЗ не собирать до «собирай».** п.5 объявление над вкладками → ТЗ 223; п.1 staging, копии, независимый мониторинг → ТЗ 225. План и вопросы: `docs/plan-2026-12-25-tz.md`.
 - **24.12.2026, 22:03, список Сергея (11 пунктов), ТЗ 217–221 собраны (`docs/tasks`).** ТЗ 221: п.8 ежедневные задачи внутри сервера с догоном при старте. П.4 Graphify: предложено после 217. Причины и решения: `docs/plan-2026-12-24-4-tz.md`.
 - **24.12.2026, список Сергея (42 пункта).** ТЗ 202 (собрано): сервер завершается на unhandledRejection, async-маршруты без обёртки; падение пишется как чистая остановка. Причины и решения: `docs/plan-2026-12-24-tz.md`.

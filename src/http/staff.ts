@@ -6,34 +6,8 @@ import { PERM_CATALOG, POSITION_PRESETS, ACCESS_CATALOG, ACCESS_BLOCKS, AccessSc
 import { env } from '../config';
 import type { ExtendedSession, OrgNode } from './auth';
 import { getPhotoUrl } from './profile';
-
-// AES-256-GCM helpers for staff password copy
-function encryptStaffPwd(plaintext: string): string | null {
-  if (!env.STAFF_PWD_KEY) return null;
-  try {
-    const key = Buffer.from(env.STAFF_PWD_KEY, 'base64');
-    const iv = crypto.randomBytes(12);
-    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-    const enc = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
-    const tag = cipher.getAuthTag();
-    return `${iv.toString('base64')}:${tag.toString('base64')}:${enc.toString('base64')}`;
-  } catch { return null; }
-}
-
-function decryptStaffPwd(enc: string): string | null {
-  if (!env.STAFF_PWD_KEY) return null;
-  try {
-    const [ivB64, tagB64, dataB64] = enc.split(':');
-    if (!ivB64 || !tagB64 || !dataB64) return null;
-    const key = Buffer.from(env.STAFF_PWD_KEY, 'base64');
-    const iv = Buffer.from(ivB64, 'base64');
-    const tag = Buffer.from(tagB64, 'base64');
-    const data = Buffer.from(dataB64, 'base64');
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-    decipher.setAuthTag(tag);
-    return decipher.update(data).toString('utf8') + decipher.final('utf8');
-  } catch { return null; }
-}
+import { checkSql224A, createResetToken, markCodeSent, maskEmail } from '../core/authCodes';
+import { sendAuthMail } from '../core/mail';
 
 type Perms = Record<string, PermEntry>;
 
@@ -300,7 +274,7 @@ export function mountStaffRoutes(app: Application): void {
     if (!r) return;
     const sql154 = r.session.can_change_passwords !== undefined;
     let q = (supabase.from('app_users') as any)
-      .select(`id, login, display_name, full_name, role, phone, iin, is_active, fired_at, last_login_at, created_at, position_id, custom_permissions, branch_id, all_branches, is_dietitian, password_enc, photo_path${r.isAdmin && sql154 ? ', can_change_passwords' : ''}`)
+      .select(`id, login, display_name, full_name, role, phone, iin, is_active, fired_at, last_login_at, created_at, position_id, custom_permissions, branch_id, all_branches, is_dietitian, photo_path, email, email_verified_at${r.isAdmin && sql154 ? ', can_change_passwords' : ''}`)
       .order('display_name', { ascending: true });
     // Non-admin: only own branch, no admins
     if (!r.isAdmin) {
@@ -351,8 +325,6 @@ export function mountStaffRoutes(app: Application): void {
       departments: [],  // legacy field kept for compat
       units: unitsByUser[u.id as string] || [],
       branch_ids: branchIdsByUser[u.id as string] || [],
-      has_password_enc: Boolean(u.password_enc),
-      password_enc: undefined, // never expose the encrypted value in list
       photo_url: photoUrls[i] || null,
       can_change_passwords: r.isAdmin && sql154 ? Boolean(u.can_change_passwords) : undefined,
     })));
@@ -361,9 +333,9 @@ export function mountStaffRoutes(app: Application): void {
   app.post('/api/staff', async (req, res) => {
     const r = await requireStaffAccess(req, res, 'edit');
     if (!r) return;
-    const { login, display_name, full_name, role, phone, iin, password, position_id, branch_id, all_branches } = req.body as Record<string, unknown>;
-    if (!login || !display_name || !password) {
-      res.status(400).json({ error: 'login, display_name, password обязательны' }); return;
+    const { login, display_name, full_name, role, phone, iin, email, send_invite, position_id, branch_id, all_branches } = req.body as Record<string, unknown>;
+    if (!login || !display_name) {
+      res.status(400).json({ error: 'login, display_name обязательны' }); return;
     }
     const finalRole = String(role || 'manager');
     if (!['admin', 'manager'].includes(finalRole)) {
@@ -386,12 +358,14 @@ export function mountStaffRoutes(app: Application): void {
         res.status(403).json({ error: 'Нельзя выдать права шире своих' }); return;
       }
     }
+    // Random initial password — nobody knows it; staff will login via invite link
+    const initPwd = crypto.randomBytes(24).toString('base64url');
     const { data, error } = await supabase.rpc('app_create_user', {
       p_login: String(login).trim().toLowerCase(),
       p_display_name: String(display_name).trim(),
       p_role: finalRole,
       p_phone: phone ? String(phone).trim() : null,
-      p_password: String(password),
+      p_password: initPwd,
     });
     if (error) {
       const msg = error.message;
@@ -399,7 +373,6 @@ export function mountStaffRoutes(app: Application): void {
         res.status(409).json({ error: 'Такой логин уже есть' }); return;
       }
       if (msg.includes('bad_login')) { res.status(400).json({ error: 'Логин: латиница, цифры, . _ -, от 3 до 32 символов' }); return; }
-      if (msg.includes('password_too_short')) { res.status(400).json({ error: 'Пароль минимум 6 символов' }); return; }
       res.status(500).json({ error: 'Не удалось создать сотрудника' }); return;
     }
     const newId = data as string;
@@ -408,15 +381,14 @@ export function mountStaffRoutes(app: Application): void {
     if (position_id) patch.position_id = position_id;
     if (full_name) patch.full_name = String(full_name).trim() || null;
     if (iin) patch.iin = String(iin).replace(/\D/g, '');
+    const emailStr = email ? String(email).trim().toLowerCase() : null;
+    if (emailStr) patch.email = emailStr;
     if (r.isAdmin) {
       if (branch_id !== undefined) patch.branch_id = branch_id || null;
       if (all_branches !== undefined) patch.all_branches = Boolean(all_branches);
     } else if (r.session.branch_id) {
       patch.branch_id = r.session.branch_id;
     }
-    // Store password copy
-    const pwdEnc = encryptStaffPwd(String(password));
-    if (pwdEnc) patch.password_enc = pwdEnc;
     if (Object.keys(patch).length > 0) {
       await supabase.from('app_users').update(patch).eq('id', newId);
     }
@@ -426,6 +398,21 @@ export function mountStaffRoutes(app: Application): void {
     }
     await auditLog(r.session.display_name, 'create', newId, { login: String(login).trim().toLowerCase() });
     res.status(201).json({ id: newId });
+    // Send invite link if email given and requested
+    if (emailStr && send_invite) {
+      const sql224 = await checkSql224A();
+      if (sql224) {
+        const result = await createResetToken(newId, emailStr, 'invite', r.session.id, r.session.display_name, String(req.ip || ''));
+        if (!('error' in result)) {
+          const link = `${env.PUBLIC_BASE_URL}/reset#${result.token}`;
+          const mailResult = await sendAuthMail(emailStr, 'Приглашение в SlimWay',
+            `<p>${r.session.display_name} пригласил вас в SlimWay.</p><p><a href="${link}">Задать пароль и войти</a></p><p>Ссылка действует 72 часа.</p>`,
+            `Вас пригласили в SlimWay. Перейдите по ссылке для создания пароля. Ссылка действует 72 часа.`);
+          await markCodeSent(result.id, 'ok' in mailResult, 'error' in mailResult ? mailResult.error : undefined);
+          await auditLog(r.session.display_name, 'invite_sent', newId, { email: maskEmail(emailStr), sent: 'ok' in mailResult });
+        }
+      }
+    }
   });
 
   app.patch('/api/staff/:id', async (req, res) => {
@@ -529,64 +516,54 @@ export function mountStaffRoutes(app: Application): void {
     res.json({ ok: true });
   });
 
-  app.post('/api/staff/:id/password', async (req, res) => {
+  // POST /api/staff/:id/password-reset — send password reset/invite link
+  app.post('/api/staff/:id/password-reset', async (req, res) => {
     const r = await requireStaffAccess(req, res, 'edit');
     if (!r) return;
     const { id } = req.params;
-    if (!r.isAdmin) {
-      // SQL-154 not yet executed
-      if (r.session.can_change_passwords === undefined) {
-        res.status(503).json({ error: 'Не выполнен SQL-154' }); return;
-      }
-      if (!r.session.can_change_passwords) {
-        res.status(403).json({ error: 'Нет права менять пароли' }); return;
-      }
-      if (id === r.session.id) {
-        res.status(403).json({ error: 'Свой пароль меняет только Разработчик' }); return;
-      }
-      // Target must not be admin
-      const { data: tgt } = await supabase.from('app_users').select('role').eq('id', id).maybeSingle();
-      if (tgt?.role === 'admin') {
-        res.status(403).json({ error: 'Пароль Разработчика может менять только он сам' }); return;
-      }
+    // Admin can only reset themselves or non-admin users; they cannot reset other admins
+    const { data: target } = await supabase.from('app_users')
+      .select('id, login, display_name, role, email, email_verified_at, is_active, fired_at')
+      .eq('id', id).maybeSingle();
+    if (!target) { res.status(404).json({ error: 'Сотрудник не найден' }); return; }
+    if (!target.is_active || target.fired_at) { res.status(409).json({ error: 'Нельзя сбросить пароль уволенному или деактивированному' }); return; }
+    if (r.isAdmin && id !== r.session.id && target.role === 'admin') {
+      res.status(403).json({ error: 'Разработчик сбрасывает только свой пароль' }); return;
     }
-    const { password } = req.body as Record<string, string>;
-    if (!password || password.length < 6) {
-      res.status(400).json({ error: 'Пароль минимум 6 символов' }); return;
-    }
-    const { error } = await supabase.rpc('app_set_password', { p_user_id: id, p_password: password });
-    if (error) {
-      if (error.message.includes('password_too_short')) { res.status(400).json({ error: 'Пароль минимум 6 символов' }); return; }
-      res.status(500).json({ error: 'Не удалось сменить пароль' }); return;
-    }
-    // Store encrypted copy
-    const pwdEnc = encryptStaffPwd(password);
-    if (pwdEnc) {
-      await supabase.from('app_users').update({ password_enc: pwdEnc }).eq('id', id);
-    }
-    invalidateUserCache(id);
-    await auditLog(r.session.display_name, 'set_password', id, {});
-    res.json({ ok: true });
-  });
+    if (!await checkSql224A()) { res.status(503).json({ error: 'Выполните SQL-224-A' }); return; }
 
-  // GET /api/staff/:id/password — admin only: decrypt and return staff password
-  app.get('/api/staff/:id/password', async (req, res) => {
-    const session = await getSessionWithPerms(req);
-    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (session.role !== 'admin') { res.status(403).json({ error: 'Только для Разработчика' }); return; }
-    const { id } = req.params;
-    const { data: user } = await supabase.from('app_users').select('password_enc').eq('id', id).maybeSingle();
-    if (!user) { res.status(404).json({ error: 'Сотрудник не найден' }); return; }
-    if (!user.password_enc) {
-      res.json({ password: null, note: 'Пароль задан до 10.12, смените, чтобы видеть' }); return;
+    const { email: bodyEmail } = req.body as Record<string, string>;
+    // Determine email to send to
+    let emailTo: string | null = target.email as string | null;
+    let emailIsVerified = Boolean(target.email_verified_at);
+    if (bodyEmail?.trim()) {
+      emailTo = bodyEmail.trim().toLowerCase();
+      emailIsVerified = false; // admin-provided email is unconfirmed
     }
-    if (!env.STAFF_PWD_KEY) {
-      res.json({ password: null, note: 'Не задан ключ STAFF_PWD_KEY' }); return;
+    if (!emailTo) { res.status(400).json({ error: 'Укажите почту' }); return; }
+
+    const result = await createResetToken(id, emailTo, 'password_reset', r.session.id, r.session.display_name, String(req.ip || ''));
+    if ('error' in result) { res.status(400).json({ error: result.error }); return; }
+
+    // Save email if admin provided a new one (unverified)
+    if (bodyEmail?.trim() && emailTo !== (target.email as string)) {
+      await supabase.from('app_users').update({ email: emailTo }).eq('id', id);
     }
-    const pwd = decryptStaffPwd(user.password_enc as string);
-    if (!pwd) { res.json({ password: null, note: 'Не удалось расшифровать пароль' }); return; }
-    await auditLog(session.display_name, 'view_password', id, {});
-    res.json({ password: pwd });
+
+    const link = `${env.PUBLIC_BASE_URL}/reset#${result.token}`;
+    const timeStr = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    const mailResult = await sendAuthMail(emailTo,
+      'Сброс пароля — SlimWay',
+      `<p>${r.session.display_name} запросил сброс пароля для аккаунта <b>${target.login}</b>.</p><p><a href="${link}">Задать новый пароль</a></p><p>Ссылка действует 30 минут. Если это не вы, сообщите руководителю.</p>`,
+      `${r.session.display_name} запросил сброс пароля. Перейдите по ссылке для изменения пароля. Ссылка действует 30 минут.`);
+    await markCodeSent(result.id, 'ok' in mailResult, 'error' in mailResult ? mailResult.error : undefined);
+    await auditLog(r.session.display_name, 'password_reset_sent', id, { email: maskEmail(emailTo), time: timeStr, sent: 'ok' in mailResult });
+
+    if (!('ok' in mailResult)) {
+      res.status(500).json({ error: `Письмо не ушло: ${mailResult.error}`, sent_at: null });
+    } else {
+      res.json({ ok: true, email_masked: maskEmail(emailTo), sent_at: timeStr });
+    }
   });
 
   // GET /api/staff/:id/permissions

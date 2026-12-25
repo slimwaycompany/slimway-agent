@@ -45,11 +45,20 @@
 | 222 | team-chat (infra, logins, ui, tasks) | Чат сотрудников как в Telegram: окно, реалтайм, сообщения, меню, группы и каналы (после 221, SQL-222) | `docs/tasks/222-team-chat-telegram.md` | 🟡 частично — ч.1–7 и ч.9 (rate-limit, reply_to, file-path) сделаны; ч.8 (двухшаговое создание, rights), «Кто прочитал», «Переслать» в отдельное окно — не сделаны |
 | 222.1 | team-chat (infra) | Опросы, темы, комментарии канала, отложенные, статистика (после проверки 222, без SQL) | `docs/tasks/222-1-team-chat-topics-polls.md` | ✅ готово |
 | 223 | crm-kassa (bp, ui, protect) | Незакрытая смена прошлого дня блокирует кассу, объявление для всех сверху (после 217.1, до 220, без SQL) | `docs/tasks/223-shift-past-day-announcement.md` | ✅ готово |
-| 224 | logins (protect, infra) | Почта сотрудника, сброс пароля по ссылке, конец показа паролей (после 222.1, SQL-224-A до, SQL-224-B после проверки) | `docs/tasks/224-email-password-reset.md` | ⏳ ждёт |
+| 224 | logins (protect, infra) | Почта сотрудника, сброс пароля по ссылке, конец показа паролей (после 222.1, SQL-224-A до, SQL-224-B после проверки) | `docs/tasks/224-email-password-reset.md` | ✅ готово (ждёт SQL-224-A) |
 | 225 | infra (protect, reports) | Независимый мониторинг, проверки GitHub, staging, копии и откат (после 224, SQL-225) | `docs/tasks/225-staging-monitoring-backups.md` | ⏳ ждёт |
 | 226 | sklad (crm-kassa, bp, reports, crm-core) | Документы как в 1С: одно окно, список, кто создал и провёл, история (после 225, SQL-226) | `docs/tasks/226-documents-1c-standard.md` | ⏳ ждёт |
 | 227 | crm-kassa (ui) | Касса карточками по макету, смешанная оплата (после 223 и 226, SQL-227) | `docs/tasks/227-kassa-cards-layout.md` | ⏳ ждёт |
 | 228 | crm-kassa (crm-core, reports, bp) | Кешбэк бонусами, возврат тем же способом оплаты (после 221 и 227, SQL-228) | `docs/tasks/228-cashback-bonuses.md` | ⏳ ждёт |
+| 230 | ui (team-chat, reports, crm-kassa, bp, logins, infra) | Быстрые фиксы 1: чат, видимые ошибки, РКО и ПКО, сессии Сейфа (после 228, без SQL) | `docs/tasks/230-fast-fixes-chat-kassa-errors.md` | ⏳ ждёт |
+| 231 | crm-schedule (service, crm-core, zamery, tasks, feed) | Быстрые фиксы 2: расписание, метки аппаратов, состав абонемента, дата замера, формы, ссылки (после 230, SQL-231) | `docs/tasks/231-fast-fixes-schedule-plans-docs.md` | ⏳ ждёт |
+| 232 | logins (tasks, service, crm-kassa, crm-core, crm-schedule, feed, reports, protect) | Структура компании: все функции видны и настраиваются (после 231, без SQL) | `docs/tasks/232-access-catalog.md` | ⏳ ждёт |
+| 233 | crm-core (bp, crm-kassa, crm-schedule, crm-leads) | Заморозка всех абонементов, передача, остаток, пауза, удержание в возврате (после 232, SQL-233) | `docs/tasks/233-plans-freeze-transfer-refund.md` | ⏳ ждёт |
+| 234 | crm-core (crm-schedule, zamery, vazhnoe) | Метки только действующим, «Нет абонемента», «Реактивация», «Есть результат» (после 233, SQL-234) | `docs/tasks/234-auto-labels-active-clients.md` | ⏳ ждёт |
+| 235 | infra (crm-kassa, reports, sklad, bp, crm-core, tasks) | Обновление без перезагрузки, скорость карточки клиента и задач (после 234, без SQL) | `docs/tasks/235-realtime-and-speed.md` | ⏳ ждёт |
+| 236 | crm-core (ui) | Конструктор печатных форм (после 235, без SQL) | `docs/tasks/236-forms-constructor.md` | ⏳ ждёт |
+| 237 | service (crm-schedule, logins) | Правила ТО в «Сервисе», в настройках только вид (после 236, без SQL) | `docs/tasks/237-service-label-rules.md` | ⏳ ждёт |
+| 238 | feed (ui, tasks, team-chat) | Превью ссылок, крупные вложения, поиск как Spotlight (после 237, SQL-238) | `docs/tasks/238-link-previews-spotlight.md` | ⏳ ждёт |
 | 199.1 | team-chat | Чат сотрудников: имена в списке, проверка ошибок при создании чата | `docs/tasks/199-1-team-chat-fix.md` | ✅ готово |
 | 199 | team-chat, infra, logins | Чат сотрудников, первый этап: оболочка, типы чатов, сообщения, файлы/голос, SSE, права, подсказки | `docs/tasks/199-team-chat.md` | 🟡 частично — код готов; ждёт SQL-199 и bucket `team-chat` (Сергей) |
 | 200 | ui, crm-core, bp, zamery, sklad, service, reports | Остальные экраны в новом виде: PageFrame/Card/PageToolbar, hex→токены | `docs/tasks/200-screens-new-look.md` | ✅ готово |

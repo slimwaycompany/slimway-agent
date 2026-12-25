@@ -64,3 +64,32 @@ export async function alertAuthError(): Promise<void> {
 export async function sendDailySummary(subject: string, body: string): Promise<void> {
   await send(subject, body);
 }
+
+// ── Transactional auth mail (no throttle) ────────────────────────────────────
+
+export async function sendAuthMail(
+  to: string, subject: string, html: string, text: string,
+): Promise<{ ok: true } | { error: string }> {
+  try {
+    await transporter.sendMail({ from: env.SMTP_USER, to, subject, html, text });
+    return { ok: true };
+  } catch (smtpErr) {
+    const smtpMsg = (smtpErr as Error).message;
+    // Relay fallback when SMTP port is blocked
+    if (env.MAIL_RELAY_URL && env.MAIL_RELAY_SECRET) {
+      try {
+        const r = await fetch(env.MAIL_RELAY_URL, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ secret: env.MAIL_RELAY_SECRET, to, subject, html, text }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (r.ok) return { ok: true };
+        const body = await r.text().catch(() => '');
+        return { error: `relay: ${r.status} ${body.slice(0, 200)}` };
+      } catch (relayErr) {
+        return { error: `smtp: ${smtpMsg}; relay: ${(relayErr as Error).message}` };
+      }
+    }
+    return { error: smtpMsg };
+  }
+}

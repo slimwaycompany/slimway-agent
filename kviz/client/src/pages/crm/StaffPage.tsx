@@ -2,7 +2,7 @@
 import { useNavigate } from 'react-router-dom';
 import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
-import { useRole, useUserId, useCanChangePasswords, useCan } from '../../lib/permContext';
+import { useRole, useUserId, useCan } from '../../lib/permContext';
 import { ACTION_COLUMNS } from '../../lib/accessLabels';
 import { Avatar } from '../../components/ui/Avatar';
 
@@ -14,8 +14,8 @@ interface StaffMember {
   last_login_at: string | null; created_at: string;
   position_id: string | null; position_name: string | null;
   custom_permissions: boolean; branch_id: string | null; all_branches: boolean; branch_ids: string[];
-  is_dietitian: boolean; departments: string[]; units: Array<{ id: string; path: string }>; has_password_enc: boolean;
-  can_change_passwords?: boolean; photo_path?: string | null; photo_url?: string | null;
+  is_dietitian: boolean; departments: string[]; units: Array<{ id: string; path: string }>;
+  email: string | null; email_verified_at: string | null; photo_path?: string | null; photo_url?: string | null;
 }
 
 interface Position {
@@ -711,13 +711,45 @@ function ActsPrintSection({ member, positions }: { member: StaffMember; position
   );
 }
 
+function ResetLinkBlock({ memberId, hasEmail }: { memberId: string; hasEmail: boolean }) {
+  const [email, setEmail] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  async function send() {
+    setBusy(true); setMsg('');
+    const body: Record<string, unknown> = {};
+    if (!hasEmail && email) body.email = email;
+    const r = await api('POST', `/api/staff/${memberId}/password-reset`, body);
+    setBusy(false);
+    if (r.ok) setMsg(`✓ Ссылка отправлена на ${(r.data as { email?: string })?.email ?? ''}`);
+    else setMsg((r.data as { error?: string })?.error || 'Ошибка');
+  }
+
+  return (
+    <div>
+      {!hasEmail && (
+        <div style={{ marginBottom: 6 }}>
+          <input style={{ ...S.input, fontSize: 13 }} type="email" value={email} onChange={e => setEmail(e.target.value)}
+            placeholder="Укажите e-mail для отправки ссылки" />
+        </div>
+      )}
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' as const }}>
+        <button style={{ ...S.btn, ...S.btnSecondary, fontSize: 12 }} onClick={send} disabled={busy}>
+          {busy ? 'Отправляю…' : 'Отправить ссылку для сброса пароля'}
+        </button>
+        {msg && <span style={{ fontSize: 12, color: msg.startsWith('✓') ? 'var(--success,#16a34a)' : 'var(--danger)' }}>{msg}</span>}
+      </div>
+    </div>
+  );
+}
+
 function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, onRefresh, isAdmin }: {
   member: StaffMember; catalog: PermBlock[]; allStaff: StaffMember[];
   positions: Position[]; positionsLoaded: boolean; onRefresh: () => void; isAdmin: boolean;
 }) {
   const navigate = useNavigate();
   const currentUserId = useUserId();
-  const canChangePasswords = useCanChangePasswords();
   const canPrintActs = useCan('staff.print_acts', 'print');
   const isAdminMember = member.role === 'admin';
   const isFired = !member.is_active;
@@ -730,10 +762,6 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
   const [availBranches, setAvailBranches] = useState<{ id: string; short_code: string | null; name: string }[]>([]);
   const [branchesSaving, setBranchesSaving] = useState(false);
   const [permsSaving, setPermsSaving] = useState(false);
-  const [newPw, setNewPw] = useState('');
-  const [showPw, setShowPw] = useState(false);
-  const [visiblePw, setVisiblePw] = useState<string | null>(null);
-  const [pwErr, setPwErr] = useState('');
   const [editErr, setEditErr] = useState('');
   const [logEntries, setLogEntries] = useState<LoginLogEntry[] | null>(null);
   const [showLog, setShowLog] = useState(false);
@@ -760,7 +788,7 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
     setCustomPerms(member.custom_permissions);
     setBranchIds(member.branch_ids ?? []);
     setMemberAllBranches(member.all_branches);
-    setNewPw(''); setPwErr(''); setEditErr(''); setShowLog(false); setLogEntries(null); setConfirm(null); setVisiblePw(null);
+    setEditErr(''); setShowLog(false); setLogEntries(null); setConfirm(null);
     setPermView(member.units.length > 0 ? 'v3' : 'legacy');
     loadPerms();
   }, [member.id, loadPerms]);
@@ -805,27 +833,6 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
     const r = await api('PATCH', `/api/staff/${member.id}`, { is_active: active });
     if (!r.ok) { toast.error(r.data.error || 'Ошибка'); return; }
     setForm(f => ({ ...f, is_active: active }));
-    onRefresh();
-  }
-
-  async function viewPassword() {
-    const r = await api('GET', `/api/staff/${member.id}/password`);
-    if (!r.ok) { toast.error(r.data.error || 'Ошибка'); return; }
-    if (r.data.password) setVisiblePw(r.data.password as string);
-    else toast.info(r.data.note || 'Нет пароля');
-  }
-
-  async function changePassword() {
-    setPwErr('');
-    if (!newPw) { setPwErr('Введите пароль'); return; }
-    const r = await api('POST', `/api/staff/${member.id}/password`, { password: newPw });
-    if (!r.ok) { setPwErr(r.data.error || 'Ошибка'); return; }
-    setNewPw('');
-  }
-
-  async function toggleCanChangePasswords(val: boolean) {
-    const r = await api('PATCH', `/api/staff/${member.id}`, { can_change_passwords: val });
-    if (!r.ok) { toast.error(r.data.error || 'Ошибка'); return; }
     onRefresh();
   }
 
@@ -1060,39 +1067,14 @@ function StaffDetail({ member, catalog, allStaff, positions, positionsLoaded, on
       <div style={S.divider} />
 
       <div style={S.section}>
-        <div style={S.sectionTitle}>Пароль</div>
+        <div style={S.sectionTitle}>Пароль и почта</div>
+        <div style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 8 }}>
+          Почта: {member.email
+            ? <><strong>{member.email}</strong> {member.email_verified_at ? <span style={{ color: 'var(--success,#16a34a)' }}>✓ подтверждена</span> : <span style={{ color: 'var(--warning,#d97706)' }}>не подтверждена</span>}</>
+            : <span style={{ color: 'var(--text-3)' }}>не задана</span>}
+        </div>
         {isAdmin && !isAdminMember && (
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, cursor: 'pointer', userSelect: 'none' as const }}>
-            <input type="checkbox" checked={Boolean(member.can_change_passwords)}
-              onChange={e => toggleCanChangePasswords(e.target.checked)} style={{ width: 14, height: 14 }} />
-            <span>
-              <span style={{ fontSize: 13, fontWeight: 600, display: 'block' }}>Может менять пароли</span>
-              <span style={{ fontSize: 11, color: 'var(--text-2)' }}>Может задавать пароли другим сотрудникам (кроме Разработчика)</span>
-            </span>
-          </label>
-        )}
-        {(isAdmin || (canChangePasswords && !isAdminMember && member.id !== currentUserId)) && (
-          <>
-            <div style={S.row}>
-              <div style={{ flex: 1 }}>
-                <input style={{ ...S.input, fontFamily: 'inherit' }} type={showPw ? 'text' : 'password'} value={newPw}
-                  onChange={e => setNewPw(e.target.value)} placeholder="Новый пароль (мин. 6 симв.)" />
-              </div>
-              <button style={{ ...S.btn, ...S.btnSecondary }} onClick={() => setShowPw(v => !v)}>{showPw ? '👁' : '👁‍🗨'}</button>
-              <button style={{ ...S.btn, ...S.btnSecondary }} onClick={changePassword}>Задать</button>
-            </div>
-            {pwErr && <div style={S.err}>{pwErr}</div>}
-          </>
-        )}
-        {isAdmin && member.has_password_enc && (
-          <div style={{ marginTop: 8 }}>
-            {visiblePw
-              ? <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', background: 'var(--surface-2)', borderRadius: 6, fontSize: 13 }}>
-                  <span style={{ fontFamily: 'monospace', flex: 1 }}>{visiblePw}</span>
-                  <button style={{ ...S.btn, ...S.btnSecondary, fontSize: 11 }} onClick={() => setVisiblePw(null)}>Скрыть</button>
-                </div>
-              : <button style={{ ...S.btn, ...S.btnSecondary, fontSize: 12 }} onClick={viewPassword}>Показать сохранённый пароль</button>}
-          </div>
+          <ResetLinkBlock memberId={member.id} hasEmail={Boolean(member.email)} />
         )}
       </div>
 
@@ -1198,9 +1180,10 @@ export default function StaffPage() {
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedPos, setSelectedPos] = useState<string | 'new' | null>(null);
   const [showFired, setShowFired] = useState(false);
+  const [showNoEmail, setShowNoEmail] = useState(false);
   const [staffSearch, setStaffSearch] = useState('');
   const [showCreate, setShowCreate] = useState(false);
-  const [createForm, setCreateForm] = useState({ login: '', display_name: '', full_name: '', role: 'manager', phone: '', password: '', position_id: '' });
+  const [createForm, setCreateForm] = useState({ login: '', display_name: '', full_name: '', role: 'manager', phone: '', email: '', send_invite: false, position_id: '' });
   const [createErr, setCreateErr] = useState('');
   const [creating, setCreating] = useState(false);
 
@@ -1236,24 +1219,25 @@ export default function StaffPage() {
 
   const visibleStaff = useMemo(() => {
     let list = staff.filter(s => showFired ? true : s.is_active);
+    if (showNoEmail) list = list.filter(s => !s.email);
     if (staffSearch.trim()) {
       const q = staffSearch.toLowerCase();
       list = list.filter(s => s.display_name.toLowerCase().includes(q) || s.login.toLowerCase().includes(q));
     }
     return list;
-  }, [staff, showFired, staffSearch]);
+  }, [staff, showFired, showNoEmail, staffSearch]);
 
   const selectedMember = staff.find(s => s.id === selected);
   const selectedPosition = selectedPos === 'new' ? 'new' : positions.find(p => p.id === selectedPos);
 
   async function doCreate() {
     setCreateErr('');
-    if (!createForm.login || !createForm.display_name || !createForm.password) { setCreateErr('Заполните обязательные поля'); return; }
+    if (!createForm.login || !createForm.display_name) { setCreateErr('Заполните обязательные поля'); return; }
     setCreating(true);
     const r = await api('POST', '/api/staff', { ...createForm, full_name: createForm.full_name.trim() || undefined });
     setCreating(false);
     if (!r.ok) { setCreateErr(r.data.error || 'Ошибка'); return; }
-    setShowCreate(false); setCreateForm({ login: '', display_name: '', full_name: '', role: 'manager', phone: '', password: '', position_id: '' });
+    setShowCreate(false); setCreateForm({ login: '', display_name: '', full_name: '', role: 'manager', phone: '', email: '', send_invite: false, position_id: '' });
     await loadStaff();
     setSelected(r.data.id);
   }
@@ -1285,6 +1269,10 @@ export default function StaffPage() {
               <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--text-2)', cursor: 'pointer' }}>
                 <input type="checkbox" checked={showFired} onChange={e => setShowFired(e.target.checked)} />
                 Показать уволенных
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--text-2)', cursor: 'pointer', marginTop: 2 }}>
+                <input type="checkbox" checked={showNoEmail} onChange={e => setShowNoEmail(e.target.checked)} />
+                Без почты
               </label>
             </>
           )}
@@ -1350,7 +1338,7 @@ export default function StaffPage() {
               ['Имя *', 'display_name', 'Вера', 'text'],
               ['Полное имя', 'full_name', 'Иванова Вера Алексеевна', 'text'],
               ['Телефон', 'phone', '+7…', 'text'],
-              ['Пароль *', 'password', '', 'password'],
+              ['E-mail', 'email', 'vera@example.com', 'email'],
             ].map(([lbl, fld, ph, tp]) => (
               <div key={fld} style={{ marginBottom: 8 }}>
                 <label style={S.label}>{lbl}</label>
@@ -1360,6 +1348,12 @@ export default function StaffPage() {
                   autoFocus={fld === 'login'} />
               </div>
             ))}
+            {createForm.email && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, cursor: 'pointer', userSelect: 'none' as const, fontSize: 13 }}>
+                <input type="checkbox" checked={createForm.send_invite} onChange={e => setCreateForm(f => ({ ...f, send_invite: e.target.checked }))} style={{ width: 14, height: 14 }} />
+                Отправить ссылку для входа на почту
+              </label>
+            )}
             {isAdmin && (
               <div style={{ marginBottom: 8 }}>
                 <label style={S.label}>Роль</label>
