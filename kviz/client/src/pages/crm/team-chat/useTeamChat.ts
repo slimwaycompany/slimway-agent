@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback, useContext } from 'react';
 import { PermContext } from '../../../lib/permContext';
 import { getCurrentUser } from '../../../lib/currentUser';
 import { toast } from '../../../lib/toast';
-import { apiFetch, ChatItem, Message, MemberRole } from './helpers';
+import { apiFetch, ChatItem, Message, MemberRole, Topic } from './helpers';
 
 interface Opts { open: boolean; page?: boolean; initialPartnerId?: string | null; }
 
@@ -29,6 +29,14 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
   const [pendingVoiceUrl, setPendingVoiceUrl] = useState<string | null>(null);
   const [showInfo, setShowInfo] = useState(false);
   const [mobileView, setMobileView] = useState<'list' | 'chat'>('list');
+  const [topics, setTopics] = useState<Topic[]>([]);
+  const [selectedTopic, setSelectedTopicState] = useState<string | null>(null);
+  const selectedTopicRef = useRef<string | null>(null);
+
+  function setSelectedTopic(id: string | null) {
+    selectedTopicRef.current = id;
+    setSelectedTopicState(id);
+  }
 
   const typingSignalRef = useRef<ReturnType<typeof setTimeout>>();
   const typingDisplayRef = useRef<ReturnType<typeof setTimeout>>();
@@ -101,11 +109,19 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page]);
 
+  const loadTopics = useCallback(async (chatId: string) => {
+    const { ok, data } = await apiFetch(`/kviz/api/team-chat/chats/${chatId}/topics`);
+    if (ok) setTopics((data.topics as Topic[]) ?? []);
+    else setTopics([]);
+  }, []);
+
   const loadMessages = useCallback(async (chatId: string, before?: string) => {
     setLoadingMsgs(true);
-    const url = before
-      ? `/kviz/api/team-chat/chats/${chatId}/messages?before=${encodeURIComponent(before)}`
-      : `/kviz/api/team-chat/chats/${chatId}/messages`;
+    const params: string[] = [];
+    if (before) params.push(`before=${encodeURIComponent(before)}`);
+    const topicId = selectedTopicRef.current;
+    if (topicId) params.push(`topic_id=${encodeURIComponent(topicId)}`);
+    const url = `/kviz/api/team-chat/chats/${chatId}/messages` + (params.length ? '?' + params.join('&') : '');
     const { ok, data } = await apiFetch(url);
     setLoadingMsgs(false);
     if (!ok) return;
@@ -120,9 +136,14 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
   }, []);
 
   useEffect(() => {
-    if (selectedId) { setMessages([]); setReplyTo(null); setEditMsg(null); loadMessages(selectedId); markRead(selectedId); }
+    if (selectedId) {
+      setMessages([]); setReplyTo(null); setEditMsg(null);
+      setTopics([]); setSelectedTopic(null);
+      loadMessages(selectedId); markRead(selectedId);
+      void loadTopics(selectedId);
+    }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId, loadMessages]);
+  }, [selectedId, loadMessages, loadTopics]);
 
   async function markRead(chatId: string) {
     await apiFetch(`/kviz/api/team-chat/chats/${chatId}/read`, { method: 'POST' });
@@ -172,7 +193,13 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
     }, 400);
   }
 
-  async function sendMessage() {
+  // Reload messages when topic filter changes
+  useEffect(() => {
+    if (selectedId) { setMessages([]); loadMessages(selectedId); }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedTopic]);
+
+  async function sendMessage(opts?: { isSilent?: boolean }) {
     if (!selectedId || sending) return;
     const text = inputText.trim();
     if (editMsg) {
@@ -194,7 +221,11 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
     if (text) {
       await apiFetch(`/kviz/api/team-chat/chats/${selectedId}/messages`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ body: text, kind: 'text', reply_to: replyTo?.id ?? undefined }),
+        body: JSON.stringify({
+          body: text, kind: 'text', reply_to: replyTo?.id ?? undefined,
+          topic_id: selectedTopicRef.current ?? undefined,
+          is_silent: opts?.isSilent ? true : undefined,
+        }),
       });
     }
     setSending(false); setInputText(''); setReplyTo(null);
@@ -273,6 +304,7 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
     sending, pendingVoice, pendingVoiceUrl, setPendingVoice, setPendingVoiceUrl,
     showInfo, setShowInfo, mobileView, setMobileView, isPhone,
     msgsEndRef, textareaRef, fileInputRef,
+    topics, selectedTopic, setSelectedTopic, loadTopics,
     loadChats, loadMessages, markRead, sendMessage, uploadAndSend, handleFiles,
     deleteMessage, pinMessage, reactToMessage, pinChat, leaveChat, onScrollMessages,
   };

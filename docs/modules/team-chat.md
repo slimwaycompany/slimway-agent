@@ -56,6 +56,38 @@
 
 ## Сделано
 
+### 25.12.2026 · task 222.1: опросы, темы, комментарии, отложенные, статистика
+
+**Сервер (`src/http/teamChat.ts`):**
+- Добавлен `checkSql2221()` — guard для новых таблиц. Добавлен `runScheduledTeamChat()` — экспортируется в `src/core/scheduler.ts`, запускается раз в минуту, захват атомарным UPDATE waiting→sending по `client_key=id`, возврат зависших >5 мин.
+- GET /messages: фильтр `comment_of IS NULL`, параметр `topic_id`, обогащение poll-сообщений данными из `team_polls`/`team_poll_votes`, счётчик `comment_count` для постов канала.
+- POST /messages: принимает `topic_id`, `is_silent`; проверяет закрытую тему через `canSendInTopic()`.
+- **Опросы:** POST/GET /polls, POST /polls/:id/vote, DELETE /polls/:id/vote, POST /polls/:id/close, GET /polls/:id/voters/:optionNo.
+- **Темы:** GET/POST/PATCH/DELETE /chats/:id/topics.
+- **Комментарии:** GET/POST /messages/:id/comments.
+- **Отложенные:** GET/POST/PATCH/DELETE /chats/:id/scheduled.
+- **Статистика:** GET /chats/:id/stats (кол-во прочитавших каждый пост). POST /messages/:id/remind (throttle: раз в сутки на пост).
+- **Приглашения:** POST /chats/:id/invite (токен в settings.invite_token), GET /join/:token (вступить если settings.open).
+- **Экспорт:** POST /chats/:id/export (HTML без вложений, audit log через `core/audit`).
+
+**Чистая логика (`src/http/teamChatLogic.ts`):** `applyPollAnonymity`, `canSendInTopic`, `isMainFeedMessage` — тесты в `teamChatLogic.test.ts`.
+
+**Клиент:**
+- `helpers.ts`: типы `Poll`, `PollVoteCount`, `Topic`, `ScheduledMsg`; поля `poll?`, `comment_of?`, `topic_id?`, `comment_count?`, `is_silent?` в `Message`.
+- `useTeamChat.ts`: `topics[]`, `selectedTopic`, `loadTopics`, topic-aware `loadMessages` (читает топик из ref), `sendMessage` принимает `{ isSilent? }` и пишет `topic_id` из `selectedTopic`.
+- `PollCard.tsx`: рендер опроса — варианты до голоса, проценты/полоски после, клик=голосование/отмена, кнопка «Завершить», список проголосовавших (не анонимный).
+- `TopicsBar.tsx`: горизонтальная полоса тем «Все темы» + пиллюли; 🔒 для закрытых.
+- `CommentThread.tsx`: боковая панель ветки комментариев — оригинальный пост вверху, список комментариев, composer внизу.
+- `ScheduledList.tsx` + `SchedulePicker`: попап отложенных («Сейчас»/«Отменить»), модальный пикер datetime-local.
+- `CreatePoll.tsx`: модальное окно создания опроса (вопрос, варианты до 12, is_multiple, is_anonymous).
+- `Composer.tsx`: split-кнопка отправки (▾ → «Без звука»/«Отложить»), кнопка 📊 для создания опроса.
+- `MessageBubble.tsx`: рендер `<PollCard>`, кнопка «💬 Комментарии» для постов канала, «Напомнить непрочитавшим» в меню.
+- `Conversation.tsx`: `TopicsBar` над лентой, props `onComment`, `onPollChanged`, `onRemind`.
+- `InfoPanel.tsx`: вкладка «Статистика» для владельца/администратора канала — прочитавшие/всего, кнопка «Напомнить».
+- `ChatSettings.tsx` (`SettingsPanel`): toggles `open`/`topics`/`comments` (sql222), управление темами (список, создать/закрыть/удалить).
+- `index.tsx`: состояния `commentPost`, `showScheduled`, `scheduledPayload`, `showCreatePoll`; ⏰ кнопка в шапке; правая колонка — CommentThread или InfoPanel.
+- `tips.ts`: 10 новых подсказок для опросов, тем, комментариев, отложенных, статистики.
+
 ### 25.12.2026 · 79e32b7 · task 222 ч.6-7: меню чата, заметки, InfoPanel с вкладками
 - **ChatList.tsx**: контекстное меню — «Без звука» (1ч/8ч/до завтра/навсегда), «Включить звук», «В архив», «Очистить историю у себя», «Удалить чат у себя» (DM/заметки), «Отметить прочитанным/непрочитанным». 🔇 перед именем и серый счётчик у заглушённых.
 - **Сервер PATCH /chats/:id**: поля `muted_until` (ISO timestamp), `is_hidden`, `clear_history` (находит max message id и устанавливает `cleared_id`).

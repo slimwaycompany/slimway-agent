@@ -5,6 +5,7 @@ import { DocLinkText } from '../../../components/DocLinkChip';
 import type { Message, MemberRole, ChatKind } from './helpers';
 import { fmtTime, nameToColor } from './helpers';
 import { ChatAvatar, SignedMedia } from './ui';
+import { PollCard } from './PollCard';
 
 const QUICK_EMOJI = ['👍', '❤️', '🔥', '👏', '😁', '🙏'];
 
@@ -23,10 +24,13 @@ interface Props {
   onForward(m: Message): void;
   onReact(chatId: string, msgId: string, emoji: string): void;
   onImageClick(url: string): void;
+  onComment?(m: Message): void;
+  onPollChanged?(msgId: string): void;
+  onRemind?(msgId: string): void;
 }
 
 export function MessageBubble({ msg, isMine, chatId, chatKind, myRole, showName, userId,
-  onReply, onEdit, onDelete, onPin, onForward, onReact, onImageClick }: Props) {
+  onReply, onEdit, onDelete, onPin, onForward, onReact, onImageClick, onComment, onPollChanged, onRemind }: Props) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [delOpen, setDelOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -99,7 +103,11 @@ export function MessageBubble({ msg, isMine, chatId, chatKind, myRole, showName,
                   <SignedMedia chatId={chatId} filePath={msg.file_path} mime={msg.file_mime}
                     fileName={msg.file_name} onImageClick={onImageClick} />
                 )}
-                {msg.body && msg.kind !== 'text' && (
+                {msg.kind === 'poll' && msg.poll && (
+                  <PollCard poll={msg.poll} messageId={msg.id} chatId={chatId} isMine={isMine}
+                    myRole={myRole} onChanged={() => onPollChanged?.(msg.id)} />
+                )}
+                {msg.body && msg.kind !== 'text' && msg.kind !== 'poll' && (
                   <div style={{ fontSize: 13, color: 'var(--text-2)', marginTop: 4 }}>{msg.body}</div>
                 )}
               </>
@@ -110,6 +118,17 @@ export function MessageBubble({ msg, isMine, chatId, chatKind, myRole, showName,
             <span style={{ fontSize: 10, color: 'var(--text-2)' }}>{fmtTime(msg.created_at)}</span>
           </div>
         </div>
+
+        {/* Comments button (channel posts) */}
+        {chatKind === 'channel' && onComment && !msg.is_deleted && (
+          <div style={{ marginTop: 4 }}>
+            <button onClick={() => onComment(msg)}
+              style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 20, padding: '3px 10px',
+                fontSize: 12, cursor: 'pointer', color: 'var(--text-2)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              💬 {(msg.comment_count ?? 0) > 0 ? `Комментарии: ${msg.comment_count}` : 'Комментировать'}
+            </button>
+          </div>
+        )}
 
         {/* Reactions chips */}
         {msg.reactions && Object.keys(msg.reactions).length > 0 && (
@@ -158,6 +177,9 @@ export function MessageBubble({ msg, isMine, chatId, chatKind, myRole, showName,
                 {canEdit && <Btn onClick={() => { setMenuOpen(false); onEdit(msg); }}>Редактировать</Btn>}
                 <Btn onClick={() => { setMenuOpen(false); onPin(msg); }}>{msg.is_pinned ? 'Открепить' : 'Закрепить'}</Btn>
                 {isGroup && isMine && <Btn onClick={() => setMenuOpen(false)}>Кто прочитал</Btn>}
+                {chatKind === 'channel' && onRemind && (myRole === 'admin' || myRole === 'owner') && (
+                  <Btn onClick={() => { setMenuOpen(false); onRemind(msg.id); }}>Напомнить непрочитавшим</Btn>
+                )}
               </>}
               {!msg.is_deleted && canDeleteForAll && (
                 <Btn danger onClick={() => { setMenuOpen(false); setDelOpen(true); }}>Удалить</Btn>

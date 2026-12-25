@@ -2,6 +2,7 @@ import { supabase } from '../db/supabase';
 import { runFeedAuto } from '../http/feed';
 import { runTasksDue } from '../http/tasksDue';
 import { evaluateDevices, checkSql188 } from './deviceService';
+import { runScheduledTeamChat } from '../http/teamChat';
 import { isMaintenance, isAz5Mode } from '../http/vault';
 import { env } from '../config';
 
@@ -47,6 +48,12 @@ const JOBS: JobDef[] = [
     slot: (now) => intervalSlot(now, 15),
     shouldRun: () => true,
     run: async () => { const r = await runTasksDue(); return r as JobResult; },
+  },
+  {
+    name: 'team-chat-scheduled',
+    slot: (now) => intervalSlot(now, 1),
+    shouldRun: () => true,
+    run: async () => { const r = await runScheduledTeamChat(); return r as JobResult; },
   },
   {
     name: 'device-maintenance',

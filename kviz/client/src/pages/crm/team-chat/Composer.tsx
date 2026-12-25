@@ -59,6 +59,8 @@ interface Props {
   isPhone: boolean;
   onChange(val: string): void;
   onSend(): void;
+  onSendSilent?(): void;
+  onSchedule?(): void;
   onFiles(files: FileList | null): void;
   onPaste(e: React.ClipboardEvent): void;
   onDrop(e: React.DragEvent): void;
@@ -66,14 +68,16 @@ interface Props {
   onCancelEdit(): void;
   onVoiceDone(blob: Blob): void;
   onCancelVoice(): void;
+  onCreatePoll?(): void;
 }
 
 export function Composer({
   inputText, replyTo, editMsg, pendingVoiceUrl, sending,
-  textareaRef, fileInputRef, isPhone, onChange, onSend, onFiles,
-  onPaste, onDrop, onCancelReply, onCancelEdit, onVoiceDone, onCancelVoice,
+  textareaRef, fileInputRef, isPhone, onChange, onSend, onSendSilent, onSchedule, onFiles,
+  onPaste, onDrop, onCancelReply, onCancelEdit, onVoiceDone, onCancelVoice, onCreatePoll,
 }: Props) {
   const voiceRecorder = useVoiceRecorder(onVoiceDone);
+  const [showSendMenu, setShowSendMenu] = useState(false);
 
   return (
     <div style={{ flexShrink: 0, borderTop: '1px solid var(--border)' }} onDrop={onDrop} onDragOver={e => e.preventDefault()}>
@@ -109,6 +113,12 @@ export function Composer({
           style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-2)', padding: '6px 4px', flexShrink: 0, display: 'flex', alignItems: 'center' }}>
           <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66L9.41 17.41a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>
         </button>
+        {onCreatePoll && !editMsg && (
+          <button onClick={onCreatePoll} title="Создать опрос"
+            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-2)', padding: '6px 4px', flexShrink: 0, display: 'flex', alignItems: 'center' }}>
+            <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          </button>
+        )}
         <Tip id="team-chat.voice">
           {voiceRecorder.recording ? (
             <button onClick={voiceRecorder.stop}
@@ -135,16 +145,46 @@ export function Composer({
             const t = e.currentTarget; t.style.height = 'auto';
             t.style.height = Math.min(t.scrollHeight, 168) + 'px';
           }} />
-        <button onClick={onSend} disabled={sending || (!inputText.trim() && !pendingVoiceUrl)}
-          title={editMsg ? 'Сохранить' : 'Отправить'}
-          style={{ background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: '50%',
-            width: 38, height: 38, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-            flexShrink: 0, opacity: (sending || (!inputText.trim() && !pendingVoiceUrl)) ? .4 : 1, transition: 'opacity .15s' }}>
-          {editMsg
-            ? <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
-            : <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></svg>
-          }
-        </button>
+        <div style={{ position: 'relative', flexShrink: 0, display: 'flex' }}>
+          <button onClick={onSend} disabled={sending || (!inputText.trim() && !pendingVoiceUrl)}
+            title={editMsg ? 'Сохранить' : 'Отправить'}
+            style={{ background: 'var(--accent)', color: '#fff', border: 'none',
+              borderRadius: (onSchedule && !editMsg) ? '50% 0 0 50%' : '50%',
+              width: 38, height: 38, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
+              opacity: (sending || (!inputText.trim() && !pendingVoiceUrl)) ? .4 : 1, transition: 'opacity .15s' }}>
+            {editMsg
+              ? <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+              : <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></svg>
+            }
+          </button>
+          {!editMsg && onSchedule && (
+            <button onClick={() => setShowSendMenu(v => !v)} disabled={!inputText.trim() && !pendingVoiceUrl}
+              style={{ background: 'var(--accent)', color: '#fff', border: 'none', borderLeft: '1px solid rgba(255,255,255,.3)',
+                borderRadius: '0 50% 50% 0', width: 20, height: 38, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                opacity: (!inputText.trim() && !pendingVoiceUrl) ? .4 : 1, fontSize: 10 }}>
+              ▾
+            </button>
+          )}
+          {showSendMenu && (
+            <div style={{ position: 'absolute', bottom: '100%', right: 0, marginBottom: 6,
+              background: 'var(--surface)', borderRadius: 10, boxShadow: '0 4px 20px rgba(0,0,0,.18)',
+              border: '1px solid var(--border)', minWidth: 180, zIndex: 10 }}
+              onMouseLeave={() => setShowSendMenu(false)}>
+              {onSendSilent && (
+                <button onClick={() => { setShowSendMenu(false); onSendSilent(); }}
+                  style={{ width: '100%', padding: '10px 14px', background: 'none', border: 'none', textAlign: 'left',
+                    cursor: 'pointer', fontSize: 14, color: 'var(--text)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                  🔇 Без звука
+                </button>
+              )}
+              <button onClick={() => { setShowSendMenu(false); onSchedule!(); }}
+                style={{ width: '100%', padding: '10px 14px', background: 'none', border: 'none', textAlign: 'left',
+                  cursor: 'pointer', fontSize: 14, color: 'var(--text)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                ⏰ Отложить…
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

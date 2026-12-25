@@ -1,8 +1,10 @@
 import { Application, Request, Response } from 'express';
 import multer from 'multer';
+import crypto from 'crypto';
 import { supabase } from '../db/supabase';
 import { getSessionWithPerms, can, allow } from './auth';
 import { emitLive } from '../core/liveBus';
+import { applyPollAnonymity, canSendInTopic } from './teamChatLogic';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
@@ -30,6 +32,15 @@ async function checkSql222(): Promise<boolean> {
   if (_sql222 === true) return true;
   const { error } = await supabase.from('team_messages').select('client_key').limit(1);
   if (!error) _sql222 = true;
+  return !error;
+}
+
+// Lazy check: SQL-222.1 (team_polls, team_chat_topics, team_scheduled_messages, comment_of, topic_id)
+let _sql2221: boolean | null = null;
+async function checkSql2221(): Promise<boolean> {
+  if (_sql2221 === true) return true;
+  const { error } = await supabase.from('team_polls').select('message_id').limit(1);
+  if (!error) _sql2221 = true;
   return !error;
 }
 
@@ -152,6 +163,77 @@ function checkMsgRate(userId: string): boolean {
     for (const [k, v] of msgRateMap) { if (v.every(t => now - t >= 10_000)) msgRateMap.delete(k); }
   }
   return true;
+}
+
+/** Called by the scheduler every minute to send due scheduled messages. */
+export async function runScheduledTeamChat(): Promise<{ sent: number; failed: number }> {
+  if (!(await checkSql2221())) return { sent: 0, failed: 0 };
+
+  // Recover stuck rows (sending > 5 min) back to waiting
+  const stuckCutoff = new Date(Date.now() - 5 * 60_000).toISOString();
+  await supabase.from('team_scheduled_messages')
+    .update({ status: 'waiting' }).eq('status', 'sending').lt('updated_at', stuckCutoff);
+
+  // Atomically claim all due messages (waiting → sending)
+  const { data: claimed, error: claimErr } = await supabase.from('team_scheduled_messages')
+    .update({ status: 'sending', updated_at: new Date().toISOString() })
+    .eq('status', 'waiting').lte('send_at', new Date().toISOString())
+    .select('id, chat_id, sender_id, payload');
+
+  if (claimErr || !claimed?.length) return { sent: 0, failed: 0 };
+
+  let sent = 0; let failed = 0;
+  for (const row of claimed as Row[]) {
+    try {
+      const chatId = row.chat_id as string;
+      const senderId = row.sender_id as string;
+      const payload = row.payload as Record<string, unknown>;
+      const schedId = row.id as string | number;
+
+      // Verify sender is still active and member of this chat
+      const { data: user } = await supabase.from('app_users').select('id, display_name, is_active').eq('id', senderId).maybeSingle();
+      if (!user || !(user as Row).is_active) throw new Error('Пользователь неактивен');
+      const { data: member } = await supabase.from('team_chat_members').select('role').eq('chat_id', chatId).eq('user_id', senderId).maybeSingle();
+      if (!member) throw new Error('Пользователь не состоит в чате');
+
+      // Check if already sent (idempotency by client_key = schedId)
+      const { data: existing } = await supabase.from('team_messages')
+        .select('id').eq('chat_id', chatId).eq('client_key', String(schedId)).maybeSingle();
+      if (existing) {
+        await supabase.from('team_scheduled_messages').update({ status: 'sent' }).eq('id', schedId);
+        sent++; continue;
+      }
+
+      // Build message row from payload
+      const chatKind = payload.kind as string || 'text';
+      const insertRow: Record<string, unknown> = {
+        chat_id: chatId, sender_id: senderId, kind: chatKind,
+        body: payload.body ?? null,
+        file_path: payload.file_path ?? null, file_name: payload.file_name ?? null,
+        file_size: payload.file_size ?? null, file_mime: payload.file_mime ?? null,
+        client_key: String(schedId),
+      };
+      if (payload.reply_to) insertRow.reply_to = payload.reply_to;
+      if (payload.topic_id) insertRow.topic_id = payload.topic_id;
+
+      const { data: msg, error: msgErr } = await supabase.from('team_messages').insert(insertRow).select('id').single();
+      if (msgErr || !msg) throw new Error(msgErr?.message ?? 'insert failed');
+
+      await supabase.from('team_chats').update({ updated_at: new Date().toISOString() }).eq('id', chatId);
+      await supabase.from('team_scheduled_messages').update({ status: 'sent' }).eq('id', schedId);
+
+      const participants = await getChatUserIds(chatId);
+      emitLive({ topic: 'team-chat', action: 'message', users: participants,
+        data: { ...(msg as Row), chat_id: chatId, sender_id: senderId, sender_name: (user as Row).display_name, ...insertRow } });
+      sent++;
+    } catch (e) {
+      await supabase.from('team_scheduled_messages')
+        .update({ status: 'failed', error: String(e) }).eq('id', row.id as string);
+      console.error('[team-chat-scheduled] failed for', row.id, e);
+      failed++;
+    }
+  }
+  return { sent, failed };
 }
 
 export function mountTeamChatRoutes(app: Application): void {
@@ -516,13 +598,16 @@ export function mountTeamChatRoutes(app: Application): void {
     if (!(await checkSql199())) return res.status(503).json({ error: 'SQL-199 не выполнен' });
     if (!(await isMember(req.params.id, session.id))) return res.status(403).json({ error: 'Нет доступа' });
 
-    const before = req.query.before as string | undefined;
-    const after  = req.query.after  as string | undefined; // for catching up after reconnect
-    const sql222 = await checkSql222();
+    const before   = req.query.before   as string | undefined;
+    const after    = req.query.after    as string | undefined;
+    const topicId  = req.query.topic_id as string | undefined;
+    const sql222   = await checkSql222();
+    const sql2221  = await checkSql2221();
 
+    const extraCols = sql2221 ? ', comment_of, topic_id' : '';
     const selectFields: string = sql222
-      ? 'id, chat_id, sender_id, kind, body, reply_to, fwd_chat_id, fwd_message_id, file_path, file_name, file_size, file_mime, is_edited, is_deleted, is_pinned, created_at, edited_at, client_key'
-      : 'id, chat_id, sender_id, kind, body, reply_to, forwarded_from, file_path, file_name, file_size, file_mime, is_edited, is_deleted, is_pinned, created_at, edited_at';
+      ? `id, chat_id, sender_id, kind, body, reply_to, fwd_chat_id, fwd_message_id, file_path, file_name, file_size, file_mime, is_edited, is_deleted, is_pinned, created_at, edited_at, client_key${extraCols}`
+      : `id, chat_id, sender_id, kind, body, reply_to, forwarded_from, file_path, file_name, file_size, file_mime, is_edited, is_deleted, is_pinned, created_at, edited_at${extraCols}`;
 
     let q = supabase.from('team_messages')
       .select(selectFields)
@@ -531,6 +616,9 @@ export function mountTeamChatRoutes(app: Application): void {
       .limit(50);
     if (before) q = q.lt('created_at', before);
     if (after)  q = q.gt('id', after);
+    // Exclude comment threads from main feed
+    if (sql2221) q = (q as any).is('comment_of', null);
+    if (sql2221 && topicId) q = (q as any).eq('topic_id', topicId);
     const { data: rawMessages, error } = await q;
     if (error) return res.status(500).json({ error: error.message });
     const messages = rawMessages as unknown as Row[] | null;
@@ -556,18 +644,84 @@ export function mountTeamChatRoutes(app: Application): void {
       }
     }
 
-    const enriched = (messages ?? []).map((m: Row) => ({
+    const baseEnriched: Row[] = (messages ?? []).map((m: Row) => ({
       ...m,
-      body: m.is_deleted ? null : m.body,  // Don't expose deleted body to clients
+      body: m.is_deleted ? null : m.body,
       sender_name: userMap.get(m.sender_id as string) ?? 'Неизвестно',
       reply_to_body: m.reply_to ? (replyMap.get(m.reply_to as string | number)?.body ?? null) : null,
       reply_to_sender: m.reply_to ? (replyMap.get(m.reply_to as string | number)?.sender_name ?? null) : null,
     }));
 
+    // Attach poll data for poll-kind messages
+    let enriched = baseEnriched as Row[];
+    if (sql2221) {
+      const pollIds = baseEnriched.filter(m => m.kind === 'poll').map(m => m.id as string);
+      const commentParentIds = baseEnriched.map(m => m.id as string | number);
+      const session2 = session; // closure
+
+      // Fetch poll metadata + votes
+      const pollMap = new Map<string, Row>();
+      if (pollIds.length) {
+        const { data: polls } = await supabase.from('team_polls')
+          .select('message_id, question, options, is_multiple, is_anonymous, closed_at')
+          .in('message_id', pollIds);
+        const { data: allVotes } = await supabase.from('team_poll_votes')
+          .select('message_id, user_id, option_no').in('message_id', pollIds);
+        const { data: voteUsers } = allVotes?.length
+          ? await supabase.from('app_users').select('id, display_name')
+              .in('id', [...new Set((allVotes ?? []).map((v: Row) => v.user_id as string))])
+          : { data: null };
+        const voteUserMap = new Map((voteUsers ?? []).map((u: Row) => [u.id as string, u.display_name as string]));
+
+        for (const poll of (polls ?? []) as Row[]) {
+          const msgId = poll.message_id as string;
+          const votes = (allVotes ?? []).filter((v: Row) => String(v.message_id) === String(msgId)) as Row[];
+          const optionCount = (poll.options as string[]).length;
+          const voteCounts = Array.from({ length: optionCount }, (_, i) => {
+            const forOption = votes.filter(v => Number(v.option_no) === i);
+            return {
+              option_no: i,
+              count: forOption.length,
+              voters: poll.is_anonymous ? [] : forOption.map(v => voteUserMap.get(v.user_id as string) ?? ''),
+            };
+          });
+          const myVotes = votes.filter(v => v.user_id === session2.id).map(v => Number(v.option_no));
+          pollMap.set(msgId, {
+            question: poll.question,
+            options: poll.options,
+            is_multiple: poll.is_multiple,
+            is_anonymous: poll.is_anonymous,
+            closed_at: poll.closed_at,
+            my_votes: myVotes,
+            vote_counts: applyPollAnonymity(voteCounts, poll.is_anonymous as boolean),
+            total_votes: new Set(votes.map(v => v.user_id as string)).size,
+          });
+        }
+      }
+
+      // Fetch comment counts for posts in this chat
+      const { data: commentCounts } = commentParentIds.length
+        ? await supabase.from('team_messages')
+            .select('comment_of', { count: 'exact', head: false })
+            .in('comment_of', commentParentIds).eq('is_deleted', false)
+        : { data: null };
+      const ccMap = new Map<string, number>();
+      for (const c of (commentCounts ?? []) as Row[]) {
+        const key = String(c.comment_of);
+        ccMap.set(key, (ccMap.get(key) ?? 0) + 1);
+      }
+
+      enriched = baseEnriched.map(m => ({
+        ...m,
+        poll: pollMap.get(m.id as string) ?? undefined,
+        comment_count: ccMap.get(String(m.id)) ?? 0,
+      }));
+    }
+
     if (after) {
-      res.json({ messages: enriched }); // already ascending
+      res.json({ messages: enriched });
     } else {
-      res.json({ messages: enriched.reverse() }); // oldest first
+      res.json({ messages: enriched.reverse() });
     }
   });
 
@@ -582,9 +736,9 @@ export function mountTeamChatRoutes(app: Application): void {
 
     const { data: chatRow } = await supabase.from('team_chats').select('kind, settings').eq('id', chatId).single();
     const chatKind = (chatRow as Row | null)?.kind as string | undefined;
+    const msgRole = await getMemberRole(chatId, session.id);
     if (chatKind === 'channel') {
-      const role = await getMemberRole(chatId, session.id);
-      if (!['owner', 'admin'].includes(role ?? '')) {
+      if (!['owner', 'admin'].includes(msgRole ?? '')) {
         return res.status(403).json({ error: 'В канале могут писать только владелец и администраторы' });
       }
     }
@@ -593,14 +747,24 @@ export function mountTeamChatRoutes(app: Application): void {
       return res.status(429).json({ error: 'Слишком много сообщений. Подождите немного.' });
     }
 
-    const sql222 = await checkSql222();
+    const sql222  = await checkSql222();
+    const sql2221 = await checkSql2221();
     const { body, kind = 'text', reply_to, fwd_chat_id, fwd_message_id, forwarded_from,
-            file_path, file_name, file_size, file_mime, client_key } =
+            file_path, file_name, file_size, file_mime, client_key, topic_id, is_silent } =
       req.body as {
         body?: string; kind?: string; reply_to?: string | number; fwd_chat_id?: string; fwd_message_id?: string | number;
         forwarded_from?: string; file_path?: string; file_name?: string; file_size?: number; file_mime?: string;
-        client_key?: string;
+        client_key?: string; topic_id?: string; is_silent?: boolean;
       };
+
+    // If a topic is active, check the user can write to it
+    if (sql2221 && topic_id) {
+      const { data: topic } = await supabase.from('team_chat_topics')
+        .select('is_closed').eq('id', topic_id).eq('chat_id', chatId).maybeSingle();
+      if (topic && !canSendInTopic(msgRole ?? 'member', (topic as Row).is_closed as boolean)) {
+        return res.status(403).json({ error: 'Тема закрыта: только администраторы могут писать' });
+      }
+    }
     if (kind === 'text' && !body?.trim()) return res.status(400).json({ error: 'Пустое сообщение' });
     if (reply_to) {
       const { data: replyMsg } = await supabase.from('team_messages')
@@ -631,6 +795,10 @@ export function mountTeamChatRoutes(app: Application): void {
       if (client_key) insertRow.client_key = client_key;
     } else if (forwarded_from) {
       (insertRow as Record<string, unknown>).forwarded_from = forwarded_from;
+    }
+    if (sql2221) {
+      if (topic_id) insertRow.topic_id = topic_id;
+      if (is_silent) insertRow.is_silent = true;
     }
 
     const { data: msg, error } = await supabase.from('team_messages').insert(insertRow).select().single();
@@ -1007,6 +1175,526 @@ export function mountTeamChatRoutes(app: Application): void {
       sql199: await checkSql199(),
       sql206: await checkSql206(),
       sql222: await checkSql222(),
+      sql2221: await checkSql2221(),
     });
+  });
+
+  // ══════════════════════════════════════════════════════════════════════════════
+  // PART 1 — POLLS
+  // ══════════════════════════════════════════════════════════════════════════════
+
+  // Create poll (creates message + poll row atomically)
+  app.post('/kviz/api/team-chat/chats/:id/polls', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql2221())) return res.status(503).json({ error: 'SQL-222.1 не выполнен' });
+    const chatId = req.params.id;
+    if (!(await isMember(chatId, session.id))) return res.status(403).json({ error: 'Нет доступа' });
+
+    const { question, options, is_multiple = false, is_anonymous = false } =
+      req.body as { question?: string; options?: string[]; is_multiple?: boolean; is_anonymous?: boolean };
+    if (!question?.trim()) return res.status(400).json({ error: 'Укажите вопрос' });
+    if (!Array.isArray(options) || options.length < 2 || options.length > 12) {
+      return res.status(400).json({ error: 'Нужно от 2 до 12 вариантов ответа' });
+    }
+
+    const { data: msg, error: msgErr } = await supabase.from('team_messages')
+      .insert({ chat_id: chatId, sender_id: session.id, kind: 'poll', body: question })
+      .select('id').single();
+    if (msgErr || !msg) return res.status(500).json({ error: 'Не удалось создать опрос' });
+
+    const msgId = (msg as Row).id;
+    const { error: pollErr } = await supabase.from('team_polls').insert({
+      message_id: msgId, question, options, is_multiple, is_anonymous, closed_at: null,
+    });
+    if (pollErr) {
+      await supabase.from('team_messages').delete().eq('id', msgId);
+      return res.status(500).json({ error: 'Не удалось сохранить опрос' });
+    }
+
+    await supabase.from('team_chats').update({ updated_at: new Date().toISOString() }).eq('id', chatId);
+    const participants = await getChatUserIds(chatId);
+    const msgFull = { id: msgId, chat_id: chatId, sender_id: session.id, sender_name: session.display_name,
+      kind: 'poll', body: question, created_at: new Date().toISOString(), is_deleted: false, is_pinned: false, is_edited: false,
+      reply_to: null, forwarded_from: null, file_path: null, file_name: null, file_size: null, file_mime: null, edited_at: null,
+      poll: { question, options, is_multiple, is_anonymous, closed_at: null, my_votes: [], vote_counts: [], total_votes: 0 } };
+    emitLive({ topic: 'team-chat', action: 'message', by: session.id, users: participants, data: msgFull });
+    res.json({ message: msgFull });
+  });
+
+  // Vote on poll
+  app.post('/kviz/api/team-chat/chats/:id/polls/:pollId/vote', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql2221())) return res.status(503).json({ error: 'SQL-222.1 не выполнен' });
+    const chatId = req.params.id; const pollId = req.params.pollId;
+    if (!(await isMember(chatId, session.id))) return res.status(403).json({ error: 'Нет доступа' });
+
+    const { option_nos } = req.body as { option_nos?: number[] };
+    if (!Array.isArray(option_nos) || option_nos.length === 0) {
+      return res.status(400).json({ error: 'Укажите варианты ответа' });
+    }
+
+    const { data: poll } = await supabase.from('team_polls')
+      .select('options, is_multiple, is_anonymous, closed_at').eq('message_id', pollId).maybeSingle();
+    if (!poll) return res.status(404).json({ error: 'Опрос не найден' });
+    if ((poll as Row).closed_at) return res.status(400).json({ error: 'Опрос закрыт' });
+    const optCount = ((poll as Row).options as string[]).length;
+    if (option_nos.some(n => n < 0 || n >= optCount)) {
+      return res.status(400).json({ error: 'Неверный номер варианта' });
+    }
+    const toVote = (poll as Row).is_multiple ? option_nos : [option_nos[0]];
+
+    // Delete existing votes then insert new
+    await supabase.from('team_poll_votes').delete().eq('message_id', pollId).eq('user_id', session.id);
+    if (toVote.length) {
+      await supabase.from('team_poll_votes').insert(toVote.map(n => ({ message_id: pollId, user_id: session.id, option_no: n })));
+    }
+    const participants = await getChatUserIds(chatId);
+    emitLive({ topic: 'team-chat', action: 'poll.vote', users: participants, data: { chat_id: chatId, message_id: pollId } });
+    res.json({ ok: true });
+  });
+
+  // Retract vote
+  app.delete('/kviz/api/team-chat/chats/:id/polls/:pollId/vote', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql2221())) return res.status(503).json({ error: 'SQL-222.1 не выполнен' });
+    const chatId = req.params.id; const pollId = req.params.pollId;
+    if (!(await isMember(chatId, session.id))) return res.status(403).json({ error: 'Нет доступа' });
+
+    const { data: poll } = await supabase.from('team_polls').select('closed_at').eq('message_id', pollId).maybeSingle();
+    if (!poll) return res.status(404).json({ error: 'Опрос не найден' });
+    if ((poll as Row).closed_at) return res.status(400).json({ error: 'Опрос закрыт' });
+
+    await supabase.from('team_poll_votes').delete().eq('message_id', pollId).eq('user_id', session.id);
+    const participants = await getChatUserIds(chatId);
+    emitLive({ topic: 'team-chat', action: 'poll.vote', users: participants, data: { chat_id: chatId, message_id: pollId } });
+    res.json({ ok: true });
+  });
+
+  // Close poll (author or admin/owner)
+  app.post('/kviz/api/team-chat/chats/:id/polls/:pollId/close', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql2221())) return res.status(503).json({ error: 'SQL-222.1 не выполнен' });
+    const chatId = req.params.id; const pollId = req.params.pollId;
+    if (!(await isMember(chatId, session.id))) return res.status(403).json({ error: 'Нет доступа' });
+
+    const { data: msg } = await supabase.from('team_messages').select('sender_id').eq('id', pollId).eq('chat_id', chatId).maybeSingle();
+    if (!msg) return res.status(404).json({ error: 'Опрос не найден' });
+    const myRole = await getMemberRole(chatId, session.id);
+    const isAuthor = (msg as Row).sender_id === session.id;
+    if (!isAuthor && !['owner', 'admin'].includes(myRole ?? '')) {
+      return res.status(403).json({ error: 'Только автор или администратор может закрыть опрос' });
+    }
+
+    await supabase.from('team_polls').update({ closed_at: new Date().toISOString() }).eq('message_id', pollId);
+    const participants = await getChatUserIds(chatId);
+    emitLive({ topic: 'team-chat', action: 'poll.closed', users: participants, data: { chat_id: chatId, message_id: pollId } });
+    res.json({ ok: true });
+  });
+
+  // Get voters for a specific option (non-anonymous polls only)
+  app.get('/kviz/api/team-chat/chats/:id/polls/:pollId/voters/:optionNo', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql2221())) return res.status(503).json({ error: 'SQL-222.1 не выполнен' });
+    const chatId = req.params.id; const pollId = req.params.pollId;
+    if (!(await isMember(chatId, session.id))) return res.status(403).json({ error: 'Нет доступа' });
+
+    const { data: poll } = await supabase.from('team_polls').select('is_anonymous').eq('message_id', pollId).maybeSingle();
+    if (!poll) return res.status(404).json({ error: 'Опрос не найден' });
+    if ((poll as Row).is_anonymous) return res.status(403).json({ error: 'Анонимный опрос — имена скрыты' });
+
+    const optionNo = parseInt(req.params.optionNo, 10);
+    const { data: votes } = await supabase.from('team_poll_votes')
+      .select('user_id').eq('message_id', pollId).eq('option_no', optionNo);
+    const userIds = (votes ?? []).map((v: Row) => v.user_id as string);
+    const { data: users } = userIds.length
+      ? await supabase.from('app_users').select('id, display_name').in('id', userIds)
+      : { data: [] };
+    res.json({ voters: (users ?? []).map((u: Row) => ({ id: u.id, display_name: u.display_name })) });
+  });
+
+  // ══════════════════════════════════════════════════════════════════════════════
+  // PART 2 — TOPICS
+  // ══════════════════════════════════════════════════════════════════════════════
+
+  app.get('/kviz/api/team-chat/chats/:id/topics', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql2221())) return res.json({ topics: [] });
+    if (!(await isMember(req.params.id, session.id))) return res.status(403).json({ error: 'Нет доступа' });
+
+    const { data: topics } = await supabase.from('team_chat_topics')
+      .select('id, name, sort, is_closed').eq('chat_id', req.params.id).order('sort');
+    res.json({ topics: topics ?? [] });
+  });
+
+  app.post('/kviz/api/team-chat/chats/:id/topics', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql2221())) return res.status(503).json({ error: 'SQL-222.1 не выполнен' });
+    const chatId = req.params.id;
+    const myRole = await getMemberRole(chatId, session.id);
+    if (!myRole) return res.status(403).json({ error: 'Нет доступа' });
+    if (!['owner', 'admin'].includes(myRole)) return res.status(403).json({ error: 'Только администратор' });
+
+    const { name } = req.body as { name?: string };
+    if (!name?.trim()) return res.status(400).json({ error: 'Укажите название темы' });
+    if (name.length > 60) return res.status(400).json({ error: 'Название до 60 символов' });
+
+    const { data: last } = await supabase.from('team_chat_topics').select('sort').eq('chat_id', chatId).order('sort', { ascending: false }).limit(1).maybeSingle();
+    const sort = ((last as Row | null)?.sort as number ?? 0) + 10;
+
+    const { data: topic, error } = await supabase.from('team_chat_topics')
+      .insert({ chat_id: chatId, name: name.trim(), sort, is_closed: false }).select().single();
+    if (error || !topic) return res.status(500).json({ error: 'Не удалось создать тему' });
+    res.json({ topic });
+  });
+
+  app.patch('/kviz/api/team-chat/chats/:id/topics/:topicId', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql2221())) return res.status(503).json({ error: 'SQL-222.1 не выполнен' });
+    const chatId = req.params.id;
+    const myRole = await getMemberRole(chatId, session.id);
+    if (!myRole || !['owner', 'admin'].includes(myRole)) return res.status(403).json({ error: 'Только администратор' });
+
+    const { name, sort, is_closed } = req.body as { name?: string; sort?: number; is_closed?: boolean };
+    const upd: Record<string, unknown> = {};
+    if (name !== undefined) { if (name.length > 60) return res.status(400).json({ error: 'Название до 60 символов' }); upd.name = name; }
+    if (sort !== undefined) upd.sort = sort;
+    if (typeof is_closed === 'boolean') upd.is_closed = is_closed;
+    if (!Object.keys(upd).length) return res.status(400).json({ error: 'Нечего обновлять' });
+
+    await supabase.from('team_chat_topics').update(upd).eq('id', req.params.topicId).eq('chat_id', chatId);
+    res.json({ ok: true });
+  });
+
+  app.delete('/kviz/api/team-chat/chats/:id/topics/:topicId', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql2221())) return res.status(503).json({ error: 'SQL-222.1 не выполнен' });
+    const chatId = req.params.id;
+    const myRole = await getMemberRole(chatId, session.id);
+    if (!myRole || !['owner', 'admin'].includes(myRole)) return res.status(403).json({ error: 'Только администратор' });
+
+    await supabase.from('team_chat_topics').delete().eq('id', req.params.topicId).eq('chat_id', chatId);
+    res.json({ ok: true });
+  });
+
+  // ══════════════════════════════════════════════════════════════════════════════
+  // PART 3 — COMMENTS IN CHANNEL
+  // ══════════════════════════════════════════════════════════════════════════════
+
+  // Get comments for a post
+  app.get('/kviz/api/team-chat/chats/:id/messages/:msgId/comments', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql2221())) return res.status(503).json({ error: 'SQL-222.1 не выполнен' });
+    if (!(await isMember(req.params.id, session.id))) return res.status(403).json({ error: 'Нет доступа' });
+
+    // Verify the parent post belongs to this chat
+    const { data: parent } = await supabase.from('team_messages').select('id, body, sender_id, kind, created_at')
+      .eq('id', req.params.msgId).eq('chat_id', req.params.id).maybeSingle();
+    if (!parent) return res.status(404).json({ error: 'Сообщение не найдено' });
+
+    const { data: comments, error } = await supabase.from('team_messages')
+      .select('id, sender_id, kind, body, file_path, file_name, file_size, file_mime, is_deleted, is_edited, created_at, edited_at, reply_to')
+      .eq('chat_id', req.params.id)
+      .eq('comment_of', req.params.msgId)
+      .eq('is_deleted', false)
+      .order('created_at', { ascending: true });
+    if (error) return res.status(500).json({ error: error.message });
+
+    const senderIds = [...new Set((comments ?? []).map((c: Row) => c.sender_id as string))];
+    const { data: users } = await supabase.from('app_users').select('id, display_name').in('id', senderIds);
+    const userMap = new Map((users ?? []).map((u: Row) => [u.id as string, u.display_name as string]));
+
+    const { data: parentUser } = await supabase.from('app_users').select('display_name').eq('id', (parent as Row).sender_id as string).single();
+
+    res.json({
+      post: { ...parent, sender_name: (parentUser as Row | null)?.display_name ?? 'Неизвестно' },
+      comments: (comments ?? []).map((c: Row) => ({ ...c, sender_name: userMap.get(c.sender_id as string) ?? 'Неизвестно' })),
+    });
+  });
+
+  // Add comment to a post (comment_of = post message id)
+  app.post('/kviz/api/team-chat/chats/:id/messages/:msgId/comments', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql2221())) return res.status(503).json({ error: 'SQL-222.1 не выполнен' });
+    const chatId = req.params.id; const postId = req.params.msgId;
+    if (!(await isMember(chatId, session.id))) return res.status(403).json({ error: 'Нет доступа' });
+    if (!checkMsgRate(session.id)) return res.status(429).json({ error: 'Слишком много сообщений. Подождите немного.' });
+
+    // Verify post exists in this chat
+    const { data: parent } = await supabase.from('team_messages').select('id, sender_id').eq('id', postId).eq('chat_id', chatId).is('comment_of', null).maybeSingle();
+    if (!parent) return res.status(404).json({ error: 'Пост не найден' });
+
+    const { body, file_path, file_name, file_size, file_mime, kind = 'text' } =
+      req.body as { body?: string; file_path?: string; file_name?: string; file_size?: number; file_mime?: string; kind?: string };
+    if (kind === 'text' && !body?.trim()) return res.status(400).json({ error: 'Пустой комментарий' });
+
+    const { data: comment, error } = await supabase.from('team_messages').insert({
+      chat_id: chatId, sender_id: session.id, kind, body: body ?? null,
+      comment_of: postId, file_path: file_path ?? null, file_name: file_name ?? null,
+      file_size: file_size ?? null, file_mime: file_mime ?? null,
+    }).select().single();
+    if (error || !comment) return res.status(500).json({ error: 'Не удалось добавить комментарий' });
+
+    // Notify: post author + previous commenters get a live event
+    const { data: prevCommenters } = await supabase.from('team_messages')
+      .select('sender_id').eq('comment_of', postId).eq('is_deleted', false).neq('sender_id', session.id);
+    const notifyUsers = [...new Set([
+      (parent as Row).sender_id as string,
+      ...(prevCommenters ?? []).map((c: Row) => c.sender_id as string),
+      session.id,
+    ])].filter(id => id !== session.id);
+
+    const commentWithSender = { ...(comment as Row), sender_name: session.display_name };
+    emitLive({ topic: 'team-chat', action: 'comment', users: [...await getChatUserIds(chatId)],
+      data: { chat_id: chatId, post_id: postId, comment: commentWithSender } });
+    res.json({ comment: commentWithSender });
+  });
+
+  // ══════════════════════════════════════════════════════════════════════════════
+  // PART 4 — SCHEDULED MESSAGES
+  // ══════════════════════════════════════════════════════════════════════════════
+
+  app.get('/kviz/api/team-chat/chats/:id/scheduled', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql2221())) return res.json({ scheduled: [] });
+    if (!(await isMember(req.params.id, session.id))) return res.status(403).json({ error: 'Нет доступа' });
+
+    const { data } = await supabase.from('team_scheduled_messages')
+      .select('id, chat_id, sender_id, payload, send_at, status, error')
+      .eq('chat_id', req.params.id).eq('sender_id', session.id)
+      .in('status', ['waiting', 'failed']).order('send_at');
+    res.json({ scheduled: data ?? [] });
+  });
+
+  app.post('/kviz/api/team-chat/chats/:id/scheduled', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql2221())) return res.status(503).json({ error: 'SQL-222.1 не выполнен' });
+    const chatId = req.params.id;
+    if (!(await isMember(chatId, session.id))) return res.status(403).json({ error: 'Нет доступа' });
+
+    const { payload, send_at } = req.body as { payload?: Record<string, unknown>; send_at?: string };
+    if (!payload || !send_at) return res.status(400).json({ error: 'payload и send_at обязательны' });
+    const sendDate = new Date(send_at);
+    if (isNaN(sendDate.getTime()) || sendDate <= new Date()) {
+      return res.status(400).json({ error: 'send_at должен быть в будущем' });
+    }
+
+    const { data, error } = await supabase.from('team_scheduled_messages')
+      .insert({ chat_id: chatId, sender_id: session.id, payload, send_at, status: 'waiting' }).select().single();
+    if (error || !data) return res.status(500).json({ error: 'Не удалось сохранить' });
+    res.json({ scheduled: data });
+  });
+
+  app.patch('/kviz/api/team-chat/chats/:id/scheduled/:schedId', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql2221())) return res.status(503).json({ error: 'SQL-222.1 не выполнен' });
+    const chatId = req.params.id; const schedId = req.params.schedId;
+
+    const { data: sched } = await supabase.from('team_scheduled_messages')
+      .select('id, sender_id, payload').eq('id', schedId).eq('chat_id', chatId).maybeSingle();
+    if (!sched) return res.status(404).json({ error: 'Не найдено' });
+    if ((sched as Row).sender_id !== session.id) return res.status(403).json({ error: 'Нет прав' });
+
+    const { send_at, send_now } = req.body as { send_at?: string; send_now?: boolean };
+    if (send_now) {
+      // Send immediately: change status to waiting with past time
+      await supabase.from('team_scheduled_messages')
+        .update({ send_at: new Date(Date.now() - 1000).toISOString(), status: 'waiting' }).eq('id', schedId);
+      return res.json({ ok: true });
+    }
+    if (send_at) {
+      const d = new Date(send_at);
+      if (isNaN(d.getTime()) || d <= new Date()) return res.status(400).json({ error: 'send_at должен быть в будущем' });
+      await supabase.from('team_scheduled_messages').update({ send_at, status: 'waiting' }).eq('id', schedId);
+    }
+    res.json({ ok: true });
+  });
+
+  app.delete('/kviz/api/team-chat/chats/:id/scheduled/:schedId', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql2221())) return res.status(503).json({ error: 'SQL-222.1 не выполнен' });
+
+    const { data: sched } = await supabase.from('team_scheduled_messages')
+      .select('sender_id').eq('id', req.params.schedId).eq('chat_id', req.params.id).maybeSingle();
+    if (!sched) return res.status(404).json({ error: 'Не найдено' });
+    if ((sched as Row).sender_id !== session.id) return res.status(403).json({ error: 'Нет прав' });
+
+    await supabase.from('team_scheduled_messages').update({ status: 'cancelled' }).eq('id', req.params.schedId);
+    res.json({ ok: true });
+  });
+
+  // ══════════════════════════════════════════════════════════════════════════════
+  // PART 5 — STATS, REMIND, OPEN/INVITE, EXPORT
+  // ══════════════════════════════════════════════════════════════════════════════
+
+  // Channel statistics: post read counts for the last 100 posts
+  app.get('/kviz/api/team-chat/chats/:id/stats', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql222())) return res.status(503).json({ error: 'SQL-222 не выполнен' });
+    const chatId = req.params.id;
+    const myRole = await getMemberRole(chatId, session.id);
+    if (!myRole) return res.status(403).json({ error: 'Нет доступа' });
+    if (!['owner', 'admin'].includes(myRole)) return res.status(403).json({ error: 'Только администраторы видят статистику' });
+
+    const { data: chat } = await supabase.from('team_chats').select('kind').eq('id', chatId).single();
+    if (!chat || (chat as Row).kind !== 'channel') return res.status(400).json({ error: 'Статистика только для каналов' });
+
+    // Last 100 posts
+    const { data: posts } = await supabase.from('team_messages')
+      .select('id, body, kind, created_at').eq('chat_id', chatId).eq('is_deleted', false)
+      .order('created_at', { ascending: false }).limit(100);
+
+    const { data: members } = await supabase.from('team_chat_members')
+      .select('user_id, last_read_id').eq('chat_id', chatId);
+    const memberCount = (members ?? []).length;
+
+    const { data: users } = await supabase.from('app_users').select('id, display_name')
+      .in('id', (members ?? []).map((m: Row) => m.user_id as string));
+    const userMap = new Map((users ?? []).map((u: Row) => [u.id as string, u.display_name as string]));
+
+    const stats = (posts ?? []).map((p: Row) => {
+      const postId = p.id as number;
+      const readers = (members ?? []).filter((m: Row) => m.last_read_id != null && (m.last_read_id as number) >= postId);
+      const unread = (members ?? []).filter((m: Row) => !m.last_read_id || (m.last_read_id as number) < postId);
+      return {
+        id: p.id,
+        body: p.body,
+        kind: p.kind,
+        created_at: p.created_at,
+        read_count: readers.length,
+        member_count: memberCount,
+        unread_members: unread.map((m: Row) => ({ user_id: m.user_id, display_name: userMap.get(m.user_id as string) ?? 'Неизвестно' })),
+      };
+    });
+
+    res.json({ stats, member_count: memberCount });
+  });
+
+  // Remind unread members about a post (channel only, no more than once per day)
+  const remindThrottle = new Map<string, string>(); // "chatId:msgId" → ISO date YYYY-MM-DD
+  app.post('/kviz/api/team-chat/chats/:id/messages/:msgId/remind', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql222())) return res.status(503).json({ error: 'SQL-222 не выполнен' });
+    const chatId = req.params.id; const msgId = req.params.msgId;
+    const myRole = await getMemberRole(chatId, session.id);
+    if (!myRole || !['owner', 'admin'].includes(myRole)) return res.status(403).json({ error: 'Только администраторы' });
+
+    const today = new Date().toISOString().slice(0, 10);
+    const key = `${chatId}:${msgId}`;
+    if (remindThrottle.get(key) === today) return res.status(429).json({ error: 'Уже отправили напоминание сегодня' });
+    remindThrottle.set(key, today);
+
+    // Find unread members
+    const { data: msg } = await supabase.from('team_messages').select('id, body').eq('id', msgId).eq('chat_id', chatId).maybeSingle();
+    if (!msg) return res.status(404).json({ error: 'Сообщение не найдено' });
+
+    const { data: members } = await supabase.from('team_chat_members').select('user_id, last_read_id').eq('chat_id', chatId);
+    const unread = (members ?? []).filter((m: Row) => !m.last_read_id || (m.last_read_id as number) < ((msg as Row).id as number)).map((m: Row) => m.user_id as string);
+    if (!unread.length) return res.json({ ok: true, reminded: 0 });
+
+    emitLive({ topic: 'team-chat', action: 'remind', users: unread, data: { chat_id: chatId, message_id: msgId } });
+    res.json({ ok: true, reminded: unread.length });
+  });
+
+  // Generate or get existing invite link for a chat
+  app.post('/kviz/api/team-chat/chats/:id/invite', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql199())) return res.status(503).json({ error: 'SQL-199 не выполнен' });
+    const chatId = req.params.id;
+    const myRole = await getMemberRole(chatId, session.id);
+    if (!myRole || !['owner', 'admin'].includes(myRole)) return res.status(403).json({ error: 'Только администраторы' });
+
+    const { data: chat } = await supabase.from('team_chats').select('settings, name, kind').eq('id', chatId).single();
+    if (!chat) return res.status(404).json({ error: 'Чат не найден' });
+    const settings = ((chat as Row).settings as Record<string, unknown>) ?? {};
+    let token = settings.invite_token as string | undefined;
+    if (!token) {
+      token = crypto.randomBytes(16).toString('hex');
+      await supabase.from('team_chats').update({ settings: { ...settings, invite_token: token } }).eq('id', chatId);
+    }
+    res.json({ token, link: `/kviz/team-chat/join/${token}` });
+  });
+
+  // Join via invite link
+  app.get('/kviz/api/team-chat/join/:token', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql199())) return res.status(503).json({ error: 'SQL-199 не выполнен' });
+
+    const token = req.params.token;
+    // Find chat by settings.invite_token — Supabase JSONB contains
+    const { data: chats } = await supabase.from('team_chats').select('id, name, kind, settings').filter('settings->>invite_token', 'eq', token);
+    const chat = (chats ?? [])[0] as Row | undefined;
+    if (!chat) return res.status(404).json({ error: 'Ссылка недействительна' });
+
+    const chatId = chat.id as string;
+    const settings = (chat.settings as Record<string, unknown>) ?? {};
+    const isOpen = !!settings.open;
+    const alreadyMember = await isMember(chatId, session.id);
+
+    if (alreadyMember) return res.json({ chat: { id: chatId, name: chat.name, kind: chat.kind }, joined: true, existing: true });
+
+    if (isOpen) {
+      await supabase.from('team_chat_members').upsert({ chat_id: chatId, user_id: session.id, role: 'member', via: 'invite' }, { onConflict: 'chat_id,user_id', ignoreDuplicates: true });
+      return res.json({ chat: { id: chatId, name: chat.name, kind: chat.kind }, joined: true });
+    }
+
+    // Closed: return chat info so client can show "request" UI
+    res.json({ chat: { id: chatId, name: chat.name, kind: chat.kind }, joined: false, can_request: true });
+  });
+
+  // Export chat history as HTML (owner only, text messages only, no attachments)
+  app.post('/kviz/api/team-chat/chats/:id/export', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql199())) return res.status(503).json({ error: 'SQL-199 не выполнен' });
+    const chatId = req.params.id;
+    const myRole = await getMemberRole(chatId, session.id);
+    if (myRole !== 'owner') return res.status(403).json({ error: 'Только владелец может экспортировать переписку' });
+
+    const { data: chat } = await supabase.from('team_chats').select('name, kind').eq('id', chatId).single();
+    const { data: messages } = await supabase.from('team_messages')
+      .select('id, sender_id, body, kind, created_at').eq('chat_id', chatId).eq('is_deleted', false)
+      .order('created_at', { ascending: true }).limit(5000);
+
+    const senderIds = [...new Set((messages ?? []).map((m: Row) => m.sender_id as string))];
+    const { data: users } = await supabase.from('app_users').select('id, display_name').in('id', senderIds);
+    const userMap = new Map((users ?? []).map((u: Row) => [u.id as string, u.display_name as string]));
+
+    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const rows = (messages ?? []).map((m: Row) => {
+      const name = esc(userMap.get(m.sender_id as string) ?? 'Неизвестно');
+      const time = new Date(m.created_at as string).toLocaleString('ru');
+      const body = m.kind === 'text' ? esc((m.body as string) ?? '') : `[${m.kind}]`;
+      return `<tr><td style="color:#888;white-space:nowrap;padding-right:12px">${time}</td><td style="font-weight:600;padding-right:12px">${name}</td><td>${body}</td></tr>`;
+    }).join('');
+    const html = `<!DOCTYPE html><html lang="ru"><head><meta charset="UTF-8"><title>${esc((chat as Row | null)?.name as string ?? chatId)}</title><style>body{font-family:sans-serif;font-size:13px}table{border-collapse:collapse;width:100%}td{padding:3px 8px;vertical-align:top}</style></head><body><h2>${esc((chat as Row | null)?.name as string ?? chatId)}</h2><p>Экспорт: ${new Date().toLocaleString('ru')}, пользователь: ${esc(session.display_name)}</p><table>${rows}</table></body></html>`;
+
+    // Write to audit log
+    try {
+      const { writeAuditLog } = await import('../core/audit');
+      await writeAuditLog({ actor: session.display_name, action: 'chat_export', entity_type: 'team_chats', entity_id: chatId, details: { chat_name: (chat as Row | null)?.name } });
+    } catch {}
+
+    res.set('Content-Type', 'text/html; charset=utf-8');
+    res.set('Content-Disposition', `attachment; filename="chat-${chatId}.html"`);
+    res.send(html);
   });
 }

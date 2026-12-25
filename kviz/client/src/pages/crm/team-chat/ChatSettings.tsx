@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { showConfirm } from '../../../lib/confirm';
+import { toast } from '../../../lib/toast';
 import { apiFetch } from './helpers';
-import type { ChatItem, ChatKind, Member } from './helpers';
+import type { ChatItem, ChatKind, Member, Topic } from './helpers';
 
 interface AppUser { id: string; display_name: string; }
 
@@ -206,15 +207,27 @@ export function MembersPanel({ chatId, myRole, onClose }: {
 
 type Audience = 'all' | 'units' | 'members';
 
-export function SettingsPanel({ chatId, myRole, onClose, onUpdated }: {
-  chatId: string; myRole: 'owner' | 'admin' | 'member'; onClose(): void; onUpdated(name: string): void;
+export function SettingsPanel({ chatId, myRole, chatKind, onClose, onUpdated }: {
+  chatId: string; myRole: 'owner' | 'admin' | 'member'; chatKind?: string; onClose(): void; onUpdated(name: string): void;
 }) {
   const [name, setName] = useState('');
   const [audience, setAudience] = useState<Audience>('all');
   const [hasSql206, setHasSql206] = useState(false);
+  const [hasSql222, setHasSql222] = useState(false);
+  const [chatSettings, setChatSettings] = useState<Record<string, unknown>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  // Topics management state
+  const [topics, setTopics] = useState<Topic[]>([]);
+  const [newTopicName, setNewTopicName] = useState('');
+  const [addingTopic, setAddingTopic] = useState(false);
+
+  const kind = chatKind ?? '';
+  const topicsEnabled = !!(chatSettings.topics);
+  const commentsEnabled = !!(chatSettings.comments);
+  const isOpen = !!(chatSettings.open);
 
   useEffect(() => {
     apiFetch(`/kviz/api/team-chat/chats/${chatId}/settings`).then(({ ok, data }) => {
@@ -222,21 +235,57 @@ export function SettingsPanel({ chatId, myRole, onClose, onUpdated }: {
         const chat = data.chat as Record<string, unknown>;
         setName((chat.name as string) ?? '');
         if (data.sql206 && chat.audience != null) { setAudience(chat.audience as Audience); setHasSql206(true); }
+        if (data.sql222) { setHasSql222(true); setChatSettings((chat.settings as Record<string, unknown>) ?? {}); }
       }
       setLoading(false);
     });
+    apiFetch(`/kviz/api/team-chat/chats/${chatId}/topics`)
+      .then(({ ok, data }) => { if (ok) setTopics((data.topics as Topic[]) ?? []); });
   }, [chatId]);
 
   async function save() {
     setSaving(true); setError('');
     const body: Record<string, unknown> = { name: name.trim() };
     if (hasSql206) body.audience = audience;
+    if (hasSql222) body.settings = chatSettings;
     const { ok, data } = await apiFetch(`/kviz/api/team-chat/chats/${chatId}/settings`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
     setSaving(false);
     if (!ok) { setError((data.error as string) ?? 'Ошибка'); return; }
     onUpdated(name.trim()); onClose();
+  }
+
+  async function addTopic() {
+    if (!newTopicName.trim()) return;
+    setAddingTopic(true);
+    const { ok, data } = await apiFetch(`/kviz/api/team-chat/chats/${chatId}/topics`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: newTopicName.trim() }),
+    });
+    setAddingTopic(false);
+    if (!ok) { toast.error((data.error as string) ?? 'Ошибка'); return; }
+    setTopics(prev => [...prev, data.topic as Topic]);
+    setNewTopicName('');
+  }
+
+  async function toggleTopicClosed(t: Topic) {
+    await apiFetch(`/kviz/api/team-chat/chats/${chatId}/topics/${t.id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_closed: !t.is_closed }),
+    });
+    setTopics(prev => prev.map(x => x.id === t.id ? { ...x, is_closed: !t.is_closed } : x));
+  }
+
+  async function deleteTopic(id: string) {
+    const ok = await showConfirm('Удалить тему? Сообщения в ней останутся.', { okText: 'Удалить', danger: true });
+    if (!ok) return;
+    await apiFetch(`/kviz/api/team-chat/chats/${chatId}/topics/${id}`, { method: 'DELETE' });
+    setTopics(prev => prev.filter(x => x.id !== id));
+  }
+
+  function toggleSetting(key: string, val: boolean) {
+    setChatSettings(prev => ({ ...prev, [key]: val }));
   }
 
   const canEdit = myRole === 'owner' || myRole === 'admin';
@@ -277,6 +326,14 @@ export function SettingsPanel({ chatId, myRole, onClose, onUpdated }: {
               ))}
             </div>
           )}
+          {hasSql222 && canEdit && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)' }}>Возможности</div>
+              <Toggle label="Открытый — любой сотрудник может вступить" checked={isOpen} onChange={v => toggleSetting('open', v)} />
+              {kind === 'group' && <Toggle label="Темы сообщений" checked={topicsEnabled} onChange={v => toggleSetting('topics', v)} />}
+              {kind === 'channel' && <Toggle label="Комментарии к постам" checked={commentsEnabled} onChange={v => toggleSetting('comments', v)} />}
+            </div>
+          )}
           {error && <p style={{ color: 'var(--error, #ef4444)', fontSize: 13, margin: 0 }}>{error}</p>}
           {canEdit && (
             <button onClick={save} disabled={saving}
@@ -285,8 +342,47 @@ export function SettingsPanel({ chatId, myRole, onClose, onUpdated }: {
               {saving ? 'Сохраняем…' : 'Сохранить'}
             </button>
           )}
+
+          {/* Topics management — group only, admin only */}
+          {hasSql222 && topicsEnabled && kind === 'group' && canEdit && (
+            <div>
+              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 8 }}>Темы</div>
+              {topics.map(t => (
+                <div key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 0', borderBottom: '1px solid color-mix(in srgb, var(--border) 40%, transparent)' }}>
+                  <span style={{ flex: 1, fontSize: 13, color: t.is_closed ? 'var(--text-2)' : 'var(--text)' }}>
+                    {t.is_closed ? '🔒 ' : ''}{t.name}
+                  </span>
+                  <button onClick={() => void toggleTopicClosed(t)}
+                    style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 6, padding: '2px 7px', fontSize: 11, cursor: 'pointer', color: 'var(--text-2)' }}>
+                    {t.is_closed ? 'Открыть' : 'Закрыть'}
+                  </button>
+                  <button onClick={() => void deleteTopic(t.id)}
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--error, #ef4444)', fontSize: 15, padding: '2px 4px' }}>✕</button>
+                </div>
+              ))}
+              <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+                <input value={newTopicName} onChange={e => setNewTopicName(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter') void addTopic(); }}
+                  placeholder="Новая тема" maxLength={60}
+                  style={{ flex: 1, padding: '7px 10px', borderRadius: 8, border: '1px solid var(--border)',
+                    background: 'var(--surface)', color: 'var(--text)', fontSize: 13, outline: 'none' }} />
+                <button onClick={() => void addTopic()} disabled={addingTopic || !newTopicName.trim()}
+                  style={{ background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: 8,
+                    padding: '7px 12px', fontSize: 13, cursor: 'pointer', opacity: !newTopicName.trim() ? .4 : 1 }}>+</button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
+  );
+}
+
+function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange(v: boolean): void }) {
+  return (
+    <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13, color: 'var(--text)' }}>
+      <input type="checkbox" checked={checked} onChange={e => onChange(e.target.checked)} style={{ accentColor: 'var(--accent)', width: 16, height: 16 }} />
+      {label}
+    </label>
   );
 }

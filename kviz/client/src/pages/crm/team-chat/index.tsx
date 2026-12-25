@@ -5,8 +5,13 @@ import { Conversation } from './Conversation';
 import { Composer } from './Composer';
 import { InfoPanel } from './InfoPanel';
 import { CreateChatModal, MembersPanel, SettingsPanel } from './ChatSettings';
+import { CommentThread } from './CommentThread';
+import { ScheduledList, SchedulePicker } from './ScheduledList';
+import { CreatePoll } from './CreatePoll';
 import { ChatAvatar } from './ui';
 import { Tip } from '../../../components/Tip';
+import { apiFetch } from './helpers';
+import type { Message } from './helpers';
 
 interface Props { open: boolean; onClose(): void; initialPartnerId?: string | null; page?: boolean; }
 
@@ -15,6 +20,10 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
   const [showCreate, setShowCreate] = useState(false);
   const [showMembers, setShowMembers] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [commentPost, setCommentPost] = useState<Message | null>(null);
+  const [showScheduled, setShowScheduled] = useState(false);
+  const [scheduledPayload, setScheduledPayload] = useState<Record<string, unknown> | null>(null);
+  const [showCreatePoll, setShowCreatePoll] = useState(false);
 
   // Esc to close
   useEffect(() => {
@@ -36,15 +45,17 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
     sending, pendingVoice, pendingVoiceUrl, setPendingVoice, setPendingVoiceUrl,
     showInfo, setShowInfo, mobileView, setMobileView, isPhone,
     msgsEndRef, textareaRef, fileInputRef,
-    loadMessages, sendMessage, handleFiles,
+    topics, selectedTopic, setSelectedTopic, loadMessages, sendMessage, handleFiles,
     deleteMessage, pinMessage, reactToMessage, pinChat, leaveChat, onScrollMessages,
   } = tc;
 
   const isNarrow = typeof window !== 'undefined' && window.innerWidth <= 1180;
   const showList = !isPhone || mobileView === 'list';
   const showChatPanel = !isPhone || mobileView === 'chat';
-  const infoOverlay = showInfo && isNarrow;
-  const infoColumn = showInfo && !isNarrow;
+  // Comment thread replaces info panel when open; on phone it's a separate view
+  const rightPanel: 'info' | 'comments' | null = commentPost ? 'comments' : showInfo ? 'info' : null;
+  const infoOverlay = rightPanel !== null && isNarrow;
+  const infoColumn = rightPanel !== null && !isNarrow;
 
   function handleSelect(id: string) {
     setSelectedId(id);
@@ -122,6 +133,13 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
                   👥 {selectedChat.member_count}
                 </button>
               )}
+              {selectedChat && canSend && (
+                <button onClick={() => setShowScheduled(v => !v)} title="Отложенные сообщения"
+                  style={{ background: 'none', border: '1px solid var(--border)', cursor: 'pointer',
+                    color: 'var(--text-2)', fontSize: 13, padding: '4px 8px', borderRadius: 6 }}>
+                  ⏰
+                </button>
+              )}
               {selectedChat && (myRole === 'owner' || myRole === 'admin') && (selectedChat.kind === 'group' || selectedChat.kind === 'channel') && (
                 <button onClick={() => setShowSettings(v => !v)}
                   style={{ background: 'none', border: '1px solid var(--border)', cursor: 'pointer',
@@ -157,6 +175,10 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
                   onDelete={deleteMessage} onPin={pinMessage}
                   onForward={m => setInputText('[Переслано] ' + (m.body ?? ''))}
                   onReact={reactToMessage} onImageClick={url => setLightboxUrl(url)}
+                  topics={topics} selectedTopic={selectedTopic} onTopicSelect={setSelectedTopic}
+                  onComment={setCommentPost}
+                  onPollChanged={() => { if (selectedId) void loadMessages(selectedId); }}
+                  onRemind={msgId => void apiFetch(`/kviz/api/team-chat/chats/${selectedId}/messages/${msgId}/remind`, { method: 'POST' })}
                 />
 
                 {canSend && (
@@ -165,6 +187,13 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
                     pendingVoiceUrl={pendingVoiceUrl} sending={sending}
                     textareaRef={textareaRef} fileInputRef={fileInputRef} isPhone={isPhone}
                     onChange={onInputChange} onSend={() => void sendMessage()} onFiles={handleFiles}
+                    onSendSilent={() => void sendMessage({ isSilent: true })}
+                    onSchedule={() => {
+                      const payload: Record<string, unknown> = { body: inputText.trim(), kind: 'text' };
+                      if (selectedTopic) payload.topic_id = selectedTopic;
+                      setScheduledPayload(payload);
+                    }}
+                    onCreatePoll={() => setShowCreatePoll(true)}
                     onPaste={e => { const files = e.clipboardData?.files; if (files?.length) { e.preventDefault(); void handleFiles(files); } }}
                     onDrop={e => { e.preventDefault(); void handleFiles(e.dataTransfer.files); }}
                     onCancelReply={() => setReplyTo(null)}
@@ -188,26 +217,35 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
                   <MembersPanel chatId={selectedId} myRole={myRole} onClose={() => setShowMembers(false)} />
                 )}
                 {showSettings && selectedId && (
-                  <SettingsPanel chatId={selectedId} myRole={myRole} onClose={() => setShowSettings(false)}
+                  <SettingsPanel chatId={selectedId} myRole={myRole} chatKind={selectedChat?.kind} onClose={() => setShowSettings(false)}
                     onUpdated={newName => setChats(cs => cs.map(c => c.id === selectedId ? { ...c, display_name: newName || c.display_name } : c))} />
+                )}
+                {showScheduled && selectedId && (
+                  <ScheduledList chatId={selectedId} onClose={() => setShowScheduled(false)} />
                 )}
               </>
             )}
 
-            {/* Info panel overlay on narrow screens */}
+            {/* Right panel overlay on narrow screens */}
             {infoOverlay && selectedChat && (
               <div style={{ position: 'absolute', top: 0, right: 0, bottom: 0, width: 300, zIndex: 4,
                 boxShadow: '-4px 0 20px rgba(0,0,0,.12)' }}>
-                <InfoPanel chat={selectedChat} myRole={myRole} userId={userId} onClose={() => setShowInfo(false)} />
+                {rightPanel === 'comments' && commentPost
+                  ? <CommentThread post={commentPost} chatId={selectedChat.id} userId={userId} myRole={myRole} isPhone={isPhone} onClose={() => setCommentPost(null)} />
+                  : <InfoPanel chat={selectedChat} myRole={myRole} userId={userId} onClose={() => setShowInfo(false)} />
+                }
               </div>
             )}
           </div>
         )}
 
-        {/* Right: info panel (3rd column, wide screens only) */}
+        {/* Right: info panel / comment thread (3rd column, wide screens only) */}
         {infoColumn && selectedChat && (
           <div style={{ width: 300, flexShrink: 0, overflow: 'hidden' }}>
-            <InfoPanel chat={selectedChat} myRole={myRole} userId={userId} onClose={() => setShowInfo(false)} />
+            {rightPanel === 'comments' && commentPost
+              ? <CommentThread post={commentPost} chatId={selectedChat.id} userId={userId} myRole={myRole} isPhone={false} onClose={() => setCommentPost(null)} />
+              : <InfoPanel chat={selectedChat} myRole={myRole} userId={userId} onClose={() => setShowInfo(false)} />
+            }
           </div>
         )}
       </div>
@@ -224,6 +262,16 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
       {showCreate && (
         <CreateChatModal onClose={() => setShowCreate(false)}
           onCreated={chat => { setChats(cs => [chat, ...cs]); setSelectedId(chat.id); if (isPhone) setMobileView('chat'); }} />
+      )}
+      {scheduledPayload && selectedId && (
+        <SchedulePicker chatId={selectedId} payload={scheduledPayload}
+          onDone={() => { setScheduledPayload(null); setInputText(''); textareaRef.current && (textareaRef.current.style.height = 'auto'); }}
+          onCancel={() => setScheduledPayload(null)} />
+      )}
+      {showCreatePoll && selectedId && (
+        <CreatePoll chatId={selectedId}
+          onDone={() => { setShowCreatePoll(false); void loadMessages(selectedId); }}
+          onCancel={() => setShowCreatePoll(false)} />
       )}
     </>
   );
