@@ -43,7 +43,7 @@
 | 220 | service, ui, zamery, feed | Паспорт аппарата, прокрутка, InBody, события ленты (после 218, SQL-220 и 220.1) | `docs/tasks/220-look-passport-scroll-inbody-events.md` | ✅ готово (см. Журнал) |
 | 221 | infra, crm-core, feed, tasks, service | Формы из docx и xlsx, запуск по расписанию сервером (после 220, SQL-221) | `docs/tasks/221-docs-formats-scheduler.md` | ✅ готово (см. Журнал) |
 | 222 | team-chat (infra, logins, ui, tasks) | Чат сотрудников как в Telegram: окно, реалтайм, сообщения, меню, группы и каналы (после 221, SQL-222) | `docs/tasks/222-team-chat-telegram.md` | 🟡 частично — ч.1–7 и ч.9 (rate-limit, reply_to, file-path) сделаны; ч.8 (двухшаговое создание, rights), «Кто прочитал», «Переслать» в отдельное окно — не сделаны |
-| 222.1 | team-chat (infra) | Опросы, темы, комментарии канала, отложенные, статистика (после проверки 222, без SQL) | `docs/tasks/222-1-team-chat-topics-polls.md` | ⏳ ждёт |
+| 222.1 | team-chat (infra) | Опросы, темы, комментарии канала, отложенные, статистика (после проверки 222, без SQL) | `docs/tasks/222-1-team-chat-topics-polls.md` | 🔧 в работе (Claude Code, 25.12.2026) |
 | 223 | crm-kassa (bp, ui, protect) | Незакрытая смена прошлого дня блокирует кассу, объявление для всех сверху (после 217.1, до 220, без SQL) | `docs/tasks/223-shift-past-day-announcement.md` | ✅ готово |
 | 224 | logins (protect, infra) | Почта сотрудника, сброс пароля по ссылке, конец показа паролей (после 222.1, SQL-224-A до, SQL-224-B после проверки) | `docs/tasks/224-email-password-reset.md` | ⏳ ждёт |
 | 225 | infra (protect, reports) | Независимый мониторинг, проверки GitHub, staging, копии и откат (после 224, SQL-225) | `docs/tasks/225-staging-monitoring-backups.md` | ⏳ ждёт |
