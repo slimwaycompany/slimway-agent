@@ -237,7 +237,6 @@ export default function NewMeasurePage() {
     setFbSendingResult(true); setFbErrorResult(null);
     try {
       const r = await apiPost(`/api/measure/measurements/${result.m.id}/fitbase`, {});
-      if (r.error) throw new Error(r.error);
       setFbAtResult(r.fitbase_comment_at);
     } catch (e) { setFbErrorResult(String(e)); }
     finally { setFbSendingResult(false); }
@@ -247,8 +246,7 @@ export default function NewMeasurePage() {
     setSyncing(true); setSyncResult(null);
     try {
       const r = await apiPost('/api/measure/clients/sync', {});
-      if (r.error) { setSyncResult(`Ошибка: ${r.error}`); }
-      else { setSyncResult(`Добавлено/обновлено: ${r.upserted}, связано: ${r.linked} · ${new Date(r.last_sync_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`); }
+      setSyncResult(`Добавлено/обновлено: ${r.upserted}, связано: ${r.linked} · ${new Date(r.last_sync_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`);
     } catch (e) { setSyncResult(`Ошибка: ${String(e)}`); }
     finally { setSyncing(false); }
   }

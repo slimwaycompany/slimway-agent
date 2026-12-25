@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useMemo, useEffect, useRef, Fragment, useContext } from 'react';
 import { PermContext, useCan, useRole } from '../../lib/permContext';
 import CashDocsJournal from '../finance/CashDocsJournal';
-import { EntityModalRouter, RefundDocModal, type RefundRq } from '../../components/EntityModalRouter';
+import { EntityModalRouter, RefundDocModal, CashDocModal, type RefundRq } from '../../components/EntityModalRouter';
 import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import Modal from '../../components/ui/Modal';
@@ -5040,6 +5040,8 @@ const STATUS_COLOR: Record<string, string> = { new: '#F59E0B', approved: '#3B82F
 const ALL_STATUSES = ['new', 'approved', 'rejected', 'done', 'cancelled'];
 const METHOD_LABELS: Record<string, string> = { cash: 'Наличные', card: 'Карта', transfer: 'Перевод', deposit: 'Депозит' };
 
+const fmtRefundDate = fmtDate;
+
 function RefundsSection() {
   const { role, access } = useContext(PermContext);
   const canExport = role === 'admin' || (access['reports.refunds']?.['export']?.scope ?? 'none') !== 'none';
@@ -6505,11 +6507,35 @@ function InstallmentsShellSection() {
 }
 
 function RkoShellSection() {
-  return <ReportShellSection configId="rko" fetcher={fetchRko} />;
+  const canCreate = useCan('finance.rko', 'create');
+  const [creating, setCreating] = useState(false);
+  const extraActions = canCreate ? () => (
+    <button onClick={() => setCreating(true)} style={{ padding: '0 14px', height: 'var(--btn)', borderRadius: 'var(--r-sm)', border: '1px solid var(--accent)', cursor: 'pointer', fontSize: 13, fontFamily: 'inherit', background: 'var(--accent)', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+      + Создать
+    </button>
+  ) : undefined;
+  return (
+    <>
+      <ReportShellSection configId="rko" fetcher={fetchRko} extraActions={extraActions} />
+      {creating && <CashDocModal kind="rko" docId={null} onClose={() => setCreating(false)} onChanged={() => setCreating(false)} />}
+    </>
+  );
 }
 
 function PkoShellSection() {
-  return <ReportShellSection configId="pko" fetcher={fetchPko} />;
+  const canCreate = useCan('finance.pko', 'create');
+  const [creating, setCreating] = useState(false);
+  const extraActions = canCreate ? () => (
+    <button onClick={() => setCreating(true)} style={{ padding: '0 14px', height: 'var(--btn)', borderRadius: 'var(--r-sm)', border: '1px solid var(--accent)', cursor: 'pointer', fontSize: 13, fontFamily: 'inherit', background: 'var(--accent)', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+      + Создать
+    </button>
+  ) : undefined;
+  return (
+    <>
+      <ReportShellSection configId="pko" fetcher={fetchPko} extraActions={extraActions} />
+      {creating && <CashDocModal kind="pko" docId={null} onClose={() => setCreating(false)} onChanged={() => setCreating(false)} />}
+    </>
+  );
 }
 
 function BpZReportShellSection() {

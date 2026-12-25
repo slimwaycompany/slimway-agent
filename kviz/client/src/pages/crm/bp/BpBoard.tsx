@@ -4,7 +4,7 @@ import {
   DndContext, DragOverlay, useDraggable, useDroppable,
   type DragEndEvent, type DragStartEvent, PointerSensor, useSensor, useSensors,
 } from '@dnd-kit/core';
-import { apiGet, apiPost } from '../../../api';
+import { apiGet, apiPost, ApiError } from '../../../api';
 import { useLive } from '../../../lib/live';
 import { usePerm, useRole } from '../../../lib/permContext';
 import { toast } from '../../../lib/toast';
@@ -239,8 +239,8 @@ export default function BpBoard({ cfg }: { cfg: BpProcessConfig }) {
       return;
     }
 
-    const r = await apiPost(`/api/bp/cards/${card.id}/move`, { to_stage: toStage });
-    if (r?.error) { toast.error(r.error); return; }
+    try { await apiPost(`/api/bp/cards/${card.id}/move`, { to_stage: toStage }); }
+    catch (e) { toast.error(e instanceof ApiError ? e.message : String(e)); return; }
     toast.success('Стадия обновлена');
     load();
   }
@@ -254,9 +254,8 @@ export default function BpBoard({ cfg }: { cfg: BpProcessConfig }) {
       return () => { openCard(card); toast.info('Укажите данные для перехода на следующий этап'); };
     }
     return async () => {
-      const r = await apiPost(`/api/bp/cards/${card.id}/move`, { to_stage: tx.to });
-      if (r?.error) toast.error(r.error);
-      else { toast.success('Стадия обновлена'); load(); }
+      try { await apiPost(`/api/bp/cards/${card.id}/move`, { to_stage: tx.to }); toast.success('Стадия обновлена'); load(); }
+      catch (e) { toast.error(e instanceof ApiError ? e.message : String(e)); }
     };
   }
 
@@ -460,9 +459,9 @@ function ResultDialog({ card, toStage, onDone, onCancel }: { card: Card; toStage
     if (!result) { toast.error('Выберите итог: ровно или не ровно'); return; }
     if (result === 'uneven' && !comment.trim()) { toast.error('Опишите, что не сошлось'); return; }
     setSending(true);
-    const r = await apiPost(`/api/bp/cards/${card.id}/move`, { to_stage: toStage, result, comment: comment.trim() || undefined });
+    try { await apiPost(`/api/bp/cards/${card.id}/move`, { to_stage: toStage, result, comment: comment.trim() || undefined }); }
+    catch (e) { setSending(false); toast.error(e instanceof ApiError ? e.message : String(e)); return; }
     setSending(false);
-    if (r?.error) { toast.error(r.error); return; }
     toast.success('Стадия обновлена');
     onDone();
   }

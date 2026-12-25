@@ -60,6 +60,11 @@
 
 ## Сделано
 
+### 25.12.2026 · task 230 · видимые ошибки в BpBoard/BpCardModal/BpCreateModal, доступ к статьям расходов
+
+- `kviz/client/src/pages/crm/bp/BpBoard.tsx`, `BpCardModal.tsx`, `BpCreateModal.tsx`: все вызовы `apiPost`/`apiGet` обёрнуты в `try/catch(ApiError)`, ошибки показываются через `toast.error()`.
+- `src/http/bp.ts`: `GET /kviz/api/bp/expense-items` — проверка доступа расширена: принимает `canDo(session, 'finance.rko', 'create')` и `canDo(session, 'finance.pko', 'create')`; исправлен TS2345 (`can()` не принимал `'create'` — заменено на `canDo()`).
+
 ### 24.12.2026 · task 204 · Визуал колонок воронки и досок БП по макету
 
 **`kviz/client/src/pages/crm/BoardShared.tsx`** — `StageArrowHeader` переписан: убран SVG-полигон стрелки, заменён прямым `<div>` с `borderRadius: 'var(--r-sm) var(--r-sm) 0 0'`, высота 38px; цвет текста через `textColorForBg()`.
@@ -342,6 +347,7 @@
 - Нет
 
 ## Следующее
+- **25.12.2026, 34 правки Сергея** (`docs/plan-2026-12-25-2-tz.md`), ТЗ собраны, порядок в `docs/QUEUE.md`: 230 (статьи расходов при праве на РКО), 233 (заявления: заморозка, передача, возврат с удержанием).
 - **24.12.2026, список Сергея (42 пункта).** ТЗ 201 (выпадающий список), ТЗ 202 (убрать отметку из доски), ТЗ 204 (цвета доски). Причины и решения: `docs/plan-2026-12-24-tz.md`.
 - **23.12.2026 — список Сергея (50 пунктов), записано, ТЗ не собирать до «собирай».** План, причины, вопросы: `docs/plan-2026-12-23-tz.md`.
   - ТЗ 190: п.44 «Изменить» должно открывать форму со всеми полями создания: сервер отдаёт `can_edit_fields`/`editable_fields`, `BpCardModal` их не читает.

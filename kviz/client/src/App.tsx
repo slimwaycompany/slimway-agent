@@ -333,7 +333,7 @@ export default function App() {
       <Route path="/crm/feed" element={<ErrorBoundary name="feed"><RequireAuth><FeedPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/ideas" element={<ErrorBoundary name="ideas"><RequireAuth><IdeasPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/tasks" element={<ErrorBoundary name="tasks"><RequireAuth><TasksPage /></RequireAuth></ErrorBoundary>} />
-      <Route path="/team-chat" element={<RequireAuth><TeamChatWindow open page onClose={() => { try { window.parent.postMessage({ type: 'sw-team-chat-close' }, '*'); } catch {} }} /></RequireAuth>} />
+      <Route path="/team-chat" element={<ErrorBoundary name="team-chat"><RequireAuth><TeamChatWindow open page onClose={() => { try { window.parent.postMessage({ type: 'sw-team-chat-close' }, '*'); } catch {} }} /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/profile/:userId" element={<ErrorBoundary name="profile"><RequireAuth><ProfilePage /></RequireAuth></ErrorBoundary>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

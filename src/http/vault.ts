@@ -553,15 +553,29 @@ export function mountVaultRoutes(app: Application): void {
   app.get('/kviz/api/vault/sessions', wrap(async (req, res) => {
     if (!requireVaultToken(req, res)) return;
     const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
-    const { data, error } = await supabase
+    const { data: sessions, error: se } = await supabase
       .from('app_sessions')
-      .select('id,user_id,created_at,last_seen_at,ip,user_agent,revoked_at,revoked_by,app_users!inner(login,display_name,role)')
+      .select('id,user_id,created_at,last_seen_at,ip,user_agent,revoked_at,revoked_by')
       .gte('last_seen_at', since)
       .is('revoked_at', null)
       .order('last_seen_at', { ascending: false })
       .limit(200);
-    if (error) { res.status(500).json({ error: error.message }); return; }
-    res.json(data || []);
+    if (se) { res.status(500).json({ error: se.message }); return; }
+    if (!sessions || sessions.length === 0) { res.json([]); return; }
+    // Fetch user details separately (no FK between app_sessions.user_id and app_users)
+    const userIds = [...new Set((sessions as { user_id: string }[]).map(s => s.user_id))];
+    const { data: users, error: ue } = await supabase
+      .from('app_users')
+      .select('id,login,display_name,role')
+      .in('id', userIds);
+    if (ue) { res.status(500).json({ error: ue.message }); return; }
+    const userMap = Object.fromEntries((users || []).map((u: Record<string, unknown>) => [u.id as string, u]));
+    // Merge: expose no session token; user fields attached as app_users
+    const result = (sessions as Record<string, unknown>[]).map(s => ({
+      ...s,
+      app_users: userMap[s.user_id as string] ?? null,
+    }));
+    res.json(result);
   }));
 
   app.delete('/kviz/api/vault/sessions/:id', wrap(async (req, res) => {

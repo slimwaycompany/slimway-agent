@@ -190,6 +190,11 @@
 
 ## Сделано
 
+### 25.12.2026 · task 230 · оверлей чата, CSS rail-people-list
+
+- `public/shell-app.js`: оверлей `/kviz/team-chat` теперь имеет фон `var(--surface)`, кнопку закрытия ✕ (absolute top-right), Esc-обработчик, 10-секундный таймаут с «Чат не загрузился» и кнопкой «Обновить»; пункт «Чат» в drawer-меню вызывает `window.openTeamChat(null)` вместо postMessage.
+- `src/http/shell.ts`: добавлено CSS-правило `#rail-people-list{display:flex;flex-direction:column;align-items:center;gap:10px;overflow:hidden}`.
+
 ### 25.12.2026 · task 220 · Глобальное скрытие полос прокрутки, новые токены
 
 `kviz/client/src/index.css` — `scrollbar-width: none; -ms-overflow-style: none; *::-webkit-scrollbar { display: none }` глобально; `.body-callout`, `.zone-panel`, `.client-mini-nav` переведены на CSS-токены; добавлен `.ui-btn-primary`. `public/ui/tokens.css` — новые токены: `--chart-circ-*` (обхваты, 5 зон), `--overlay-bg`, `--on-dark`, `--camera-bg`, `--brand-tint`, `--brand-border`, `--brand-row`; dark-overrides для всех новых токенов. `kviz/client/src/pages/measure/ClientPage.tsx` — 19 нарушений `check:colors` заменены на var().
@@ -495,6 +500,7 @@
 18. `LeadDrawer` на iOS — проверить fixed-позицию (`crm-leads.md`).
 
 ## Следующее
+- **25.12.2026, 34 правки Сергея** (`docs/plan-2026-12-25-2-tz.md`), ТЗ собраны, порядок в `docs/QUEUE.md`: 230 (ошибки сервера видны, сборка ловит несуществующие имена), 238 (поиск как Spotlight). 240 (профиль из 5 вкладок, звуки из templates/sounds, «О программе»).
 - **24.12.2026, 22:03, список Сергея (11 пунктов), ТЗ 217–221 собраны (`docs/tasks`).** ТЗ 220: п.5 скрыть полосы прокрутки везде, прокрутка остаётся. Причины и решения: `docs/plan-2026-12-24-4-tz.md`.
 - **24.12.2026:** собрано ТЗ 204 (визуал по одобренному макету, `docs/reference/maket-visual-2026-12-24/`): светлая тема действительно светлая, тени и размеры шрифтов из макета.
 - **24.12.2026, список Сергея (42 пункта).** ТЗ 201 (режимы меню, собрано), ТЗ 204 (светлая тема, токены цвета панелей, проверка цветов до сборки, профиль). Причины и решения: `docs/plan-2026-12-24-tz.md`.

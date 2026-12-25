@@ -329,6 +329,13 @@ export function buildFinanceRouter(): Router {
       if (b.purpose_code !== undefined) upd.purpose_code = String(b.purpose_code).trim() || null;
       if (b.cash_account !== undefined) upd.cash_account = String(b.cash_account).trim() || '1010';
       if (b.comment     !== undefined) upd.comment     = String(b.comment).trim()     || null;
+      if (b.item_id     !== undefined) upd.item_id     = b.item_id     || null;
+      if (b.source      !== undefined) upd.source      = b.source      || null;
+      if (b.branch_id   !== undefined && b.branch_id !== doc.branch_id) {
+        if (scopeCoversDoc(session, permKey, 'edit', { branch_id: String(b.branch_id) })) {
+          upd.branch_id = String(b.branch_id);
+        }
+      }
 
       const { data: updated, error: ue } = await supabase.from('finance_cash_docs').update(upd).eq('id', req.params.id).select('*').single();
       if (ue) { res.status(500).json({ error: ue.message }); return; }

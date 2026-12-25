@@ -965,7 +965,7 @@ function BookingDetailModal({
 
   async function saveNote() {
     const { ok, data } = await apiJ('PATCH', `/kviz/api/crm/schedule/bookings/${booking.id}`, { note, trainer, only_this: onlyThis });
-    if (ok) { setShowTrainer(false); onRefresh(); }
+    if (ok) { onRefresh(); }
     else toast.error((data as { error: string }).error);
   }
 

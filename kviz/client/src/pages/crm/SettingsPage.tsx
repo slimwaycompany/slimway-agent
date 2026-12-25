@@ -8607,7 +8607,7 @@ function DocumentsSection() {
   const [versions, setVersions]     = useState<DocVersion[] | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [formFields, setFormFields] = useState<{ key: string; label: string }[]>([]);
-  const [importResult, setImportResult] = useState<{ warnings: string[]; fields_found: string[]; fields_missing: string[]; fields_unknown: string[] } | null>(null);
+  const [importResult, setImportResult] = useState<{ kind?: string; warnings: string[]; fields_found: string[]; fields_missing: string[]; fields_unknown: string[] } | null>(null);
   const previewIframeRef = useRef<HTMLIFrameElement>(null);
   const previewDebounce = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -8671,7 +8671,7 @@ function DocumentsSection() {
       } else if (d.kind === 'html' && d.html) {
         setHtml(d.html); setSheetModel(null);
       }
-      setImportResult({ warnings: d.warnings ?? [], fields_found: d.fields_found ?? [], fields_missing: d.fields_missing ?? [], fields_unknown: d.fields_unknown ?? [] });
+      setImportResult({ kind: d.kind, warnings: d.warnings ?? [], fields_found: d.fields_found ?? [], fields_missing: d.fields_missing ?? [], fields_unknown: d.fields_unknown ?? [] });
     } finally { setImporting(false); }
   }
 

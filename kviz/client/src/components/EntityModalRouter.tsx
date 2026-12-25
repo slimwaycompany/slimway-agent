@@ -128,7 +128,7 @@ function RefundDocByIdModal({ id, onClose }: { id: string; onClose: () => void }
   return <RefundDocModal rq={rq} onClose={onClose} />;
 }
 
-function CashDocModal({ kind, docId, onClose, onChanged }: { kind: 'rko' | 'pko'; docId: string; onClose: () => void; onChanged: () => void }) {
+export function CashDocModal({ kind, docId, onClose, onChanged }: { kind: 'rko' | 'pko'; docId: string | null; onClose: () => void; onChanged: () => void }) {
   const canCreate = useAllow(`finance.${kind}`, 'create', `finance.${kind}`, 'edit');
   const canEdit   = useAllow(`finance.${kind}`, 'edit',   `finance.${kind}`, 'edit');
   const canPost   = useAllow(`finance.${kind}`, 'post',   `finance.${kind}_post`, 'edit');

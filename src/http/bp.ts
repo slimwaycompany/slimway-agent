@@ -1088,7 +1088,7 @@ export function buildBpRouter(): Router {
   r.get('/kviz/api/bp/expense-items', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    const hasAccess = can(session, 'bp.expense', 'view') || can(session, 'bp.expense_approve', 'view') || can(session, 'settings.expense_items', 'view') || session.role === 'admin';
+    const hasAccess = can(session, 'bp.expense', 'view') || can(session, 'bp.expense_approve', 'view') || can(session, 'settings.expense_items', 'view') || canDo(session, 'bp.expense', 'create') || canDo(session, 'finance.rko', 'view') || canDo(session, 'finance.rko', 'create') || canDo(session, 'finance.pko', 'view') || canDo(session, 'finance.pko', 'create') || session.role === 'admin';
     if (!hasAccess) { res.status(403).json({ error: 'Нет прав' }); return; }
     const branchId = getActiveBranchId(session);
     try {

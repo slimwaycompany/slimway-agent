@@ -1,5 +1,5 @@
 import { useState, useEffect, useContext, useRef } from 'react';
-import { apiGet, apiPost } from '../../../api';
+import { apiGet, apiPost, ApiError } from '../../../api';
 import { toast } from '../../../lib/toast';
 import { PermContext } from '../../../lib/permContext';
 import { type BpProcessConfig, DENOMINATIONS, formatMoney } from './BpConfig';
@@ -699,8 +699,9 @@ export default function BpCreateModal({ cfg, onClose, onCreated }: {
 
   async function submitWithFiles(body: Record<string, unknown>, files: FileInput[] = []) {
     setSending(true);
-    const r = await apiPost('/api/bp/cards', body);
-    if (r?.error) { setSending(false); toast.error(r.error); return; }
+    let r;
+    try { r = await apiPost('/api/bp/cards', body); }
+    catch (e) { setSending(false); toast.error(e instanceof ApiError ? e.message : String(e)); return; }
     const cardId = String(r.id ?? r.card?.id ?? '');
     const proc = String(body.process ?? '');
     const scanKinds = new Set(['z_report', 'terminal']);

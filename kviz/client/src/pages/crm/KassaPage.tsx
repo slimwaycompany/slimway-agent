@@ -918,7 +918,6 @@ function RefundExecuteModal({ rqId, onClose, onDone }: { rqId: string; onClose: 
 
   const amount = rq ? Math.round(Number(rq.approved_amount ?? rq.calc_amount)) : 0;
   const rkoOk = !!(rq?.rko_printed_at);
-  const stmOk = !!(rq?.statement_printed_at);
   const rcpOk = !!(rq?.receipt_printed_at);
   // ТЗ 194: statement no longer required before execute
   const allPrinted = rkoOk && rcpOk;
@@ -966,7 +965,6 @@ function RefundExecuteModal({ rqId, onClose, onDone }: { rqId: string; onClose: 
                   <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 8, fontWeight: 600 }}>1. НАПЕЧАТАЙТЕ ДОКУМЕНТЫ</div>
                   <div style={{ display: 'flex', gap: 8 }}>
                     {btnPrint('РКО', 'rko', rkoOk, rq.rko_printed_at, rq.rko_printed_by_name)}
-                    {btnPrint('Заявление', 'statement', stmOk, rq.statement_printed_at, rq.statement_printed_by_name)}
                     {btnPrint('Возвратный чек', 'receipt', rcpOk, rq.receipt_printed_at, rq.receipt_printed_by_name)}
                   </div>
                 </div>
@@ -1003,7 +1001,6 @@ function RefundExecuteModal({ rqId, onClose, onDone }: { rqId: string; onClose: 
                 <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 10 }}>Повторная печать документов:</div>
                 <div style={{ display: 'flex', gap: 8 }}>
                   {btnPrint('РКО', 'rko', true, rq.rko_printed_at, rq.rko_printed_by_name)}
-                  {btnPrint('Заявление', 'statement', true, rq.statement_printed_at, rq.statement_printed_by_name)}
                   {btnPrint('Возвратный чек', 'receipt', true, rq.receipt_printed_at, rq.receipt_printed_by_name)}
                 </div>
               </div>

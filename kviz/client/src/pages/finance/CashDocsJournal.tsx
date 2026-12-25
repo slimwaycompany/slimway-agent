@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { apiGet, apiPost, apiPatch } from '../../api';
+import { useRowSelect } from '../../lib/useRowSelect';
+import { apiGet, apiPost, apiPatch, ApiError } from '../../api';
 import { usePerm, useAllow, useCanOnDoc, useScope } from '../../lib/permContext';
 import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
@@ -140,14 +141,14 @@ export function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost,
 
     setSaving(true);
     let saved: CashDoc;
-    if (docId) {
-      const r = await apiPatch(`/api/finance/cash-docs/${docId}`, body);
-      if (r?.error) { setSaving(false); toast.error(r.error); return null; }
-      saved = r;
-    } else {
-      const r = await apiPost('/api/finance/cash-docs', body);
-      if (r?.error) { setSaving(false); toast.error(r.error); return null; }
-      saved = r;
+    try {
+      saved = docId
+        ? await apiPatch(`/api/finance/cash-docs/${docId}`, body)
+        : await apiPost('/api/finance/cash-docs', body);
+    } catch (e) {
+      setSaving(false);
+      toast.error(e instanceof ApiError ? e.message : String(e));
+      return null;
     }
     setSaving(false);
     setDoc(saved as CashDoc & Record<string, unknown>);
@@ -163,16 +164,27 @@ export function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost,
     }
     const id = d!.id;
     setPosting(true);
-    const r = await apiPost(`/api/finance/cash-docs/${id}/post`, {});
-    setPosting(false);
-    if (r?.error) {
-      if (r.code === 'INSUFFICIENT_CASH') {
-        const neg = await showConfirm(`${r.error}. Провести в минус?`);
+    let r;
+    try {
+      r = await apiPost(`/api/finance/cash-docs/${id}/post`, {});
+    } catch (e) {
+      setPosting(false);
+      if (e instanceof ApiError && e.code === 'INSUFFICIENT_CASH') {
+        const neg = await showConfirm(
+          { title: e.message, message: 'Провести в минус?', confirmText: 'Провести в минус', okText: 'Провести в минус' },
+          { okText: 'Провести в минус' },
+        );
         if (!neg) return;
         setPosting(true);
-        const r2 = await apiPost(`/api/finance/cash-docs/${id}/post`, { allow_negative: true });
+        let r2;
+        try {
+          r2 = await apiPost(`/api/finance/cash-docs/${id}/post`, { allow_negative: true });
+        } catch (e2) {
+          setPosting(false);
+          toast.error(e2 instanceof ApiError ? e2.message : String(e2));
+          return;
+        }
         setPosting(false);
-        if (r2?.error) { toast.error(r2.error); return; }
         toast.success('Проведён');
         onSaved(r2);
         if (andClose) { onClose(); return; }
@@ -181,8 +193,9 @@ export function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost,
         if (printNow) printDoc(r2.id);
         return;
       }
-      toast.error(r.error); return;
+      toast.error(e instanceof ApiError ? e.message : String(e)); return;
     }
+    setPosting(false);
     toast.success('Проведён');
     onSaved(r);
     if (andClose) { onClose(); return; }
@@ -195,8 +208,11 @@ export function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost,
     if (!doc) return;
     const ok = await showConfirm('Отменить проведение? Движение денег будет аннулировано.');
     if (!ok) return;
-    const r = await apiPost(`/api/finance/cash-docs/${doc.id}/unpost`, {});
-    if (r?.error) { toast.error(r.error); return; }
+    try {
+      await apiPost(`/api/finance/cash-docs/${doc.id}/unpost`, {});
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : String(e)); return;
+    }
     toast.success('Проведение отменено');
     onSaved({ ...doc, status: 'deleted' });
     load();
@@ -208,7 +224,7 @@ export function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost,
     if (!ok) return;
     const resp = await fetch(`/kviz/api/finance/cash-docs/${doc.id}`, { method: 'DELETE', credentials: 'include' });
     const r = await resp.json().catch(() => ({}));
-    if (r?.error) { toast.error(r.error); return; }
+    if (!resp.ok) { toast.error(r?.error ?? 'Ошибка удаления'); return; }
     toast.success('Удалён');
     onClose();
   }
@@ -443,7 +459,7 @@ export default function CashDocsJournal({ kind, initialNew }: { kind: 'rko' | 'p
   const [expenseMap, setExpenseMap] = useState<Record<string, string>>({});
   const [totalPosted, setTotalPosted] = useState(0);
   const [loading, setLoading] = useState(false);
-  const [selId, setSelId] = useState<string | null>(null);
+  const { selRow: selId, setSelRow: setSelId } = useRowSelect();
   const [openDoc, setOpenDoc] = useState<string | null | 'new'>(initialNew ? 'new' : null);
 
   const load = useCallback(async () => {

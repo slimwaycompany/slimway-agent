@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Card } from '../../../components/ui/Card';
-import { apiGet, apiPost, apiPatch } from '../../../api';
+import { apiGet, apiPost, apiPatch, ApiError } from '../../../api';
 import { usePerm, useRole } from '../../../lib/permContext';
 import { Tip } from '../../../components/Tip';
 import { showConfirm } from '../../../lib/confirm';
@@ -88,9 +88,9 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
     if (tx.requireResult && !result) { toast.error('Выберите итог: ровно или не ровно'); return; }
     if (tx.requireResult && result === 'uneven' && !comment.trim()) { toast.error('Опишите, что не сошлось'); return; }
     setSending(true);
-    const r = await apiPost(`/api/bp/cards/${cardId}/move`, { to_stage: tx.to, comment: comment.trim() || undefined, result: result ?? undefined });
+    try { await apiPost(`/api/bp/cards/${cardId}/move`, { to_stage: tx.to, comment: comment.trim() || undefined, result: result ?? undefined }); }
+    catch (e) { setSending(false); toast.error(e instanceof ApiError ? e.message : String(e)); return; }
     setSending(false);
-    if (r?.error) { toast.error(r.error); return; }
     toast.success('Стадия обновлена');
     setComment(''); setResult(null); setMovingTo(null);
     await load(); onRefresh();
@@ -99,9 +99,9 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
   async function sendComment() {
     if (!comment.trim()) return;
     setSending(true);
-    const r = await apiPost(`/api/bp/cards/${cardId}/comment`, { text: comment.trim() });
+    try { await apiPost(`/api/bp/cards/${cardId}/comment`, { text: comment.trim() }); }
+    catch (e) { setSending(false); toast.error(e instanceof ApiError ? e.message : String(e)); return; }
     setSending(false);
-    if (r?.error) { toast.error(r.error); return; }
     setComment('');
     await load(); onRefresh();
   }
@@ -116,9 +116,10 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
     const fd = new FormData(); fd.append('file', compressed);
     const url = isZReport ? `/kviz/api/bp/cards/${cardId}/files?kind=${fileKind}` : `/kviz/api/bp/cards/${cardId}/files`;
     setSending(true);
-    const r = await fetch(url, { method: 'POST', credentials: 'include', body: fd }).then(x => x.json());
+    const resp = await fetch(url, { method: 'POST', credentials: 'include', body: fd });
+    const r = await resp.json().catch(() => ({}));
     setSending(false);
-    if (r?.error) { toast.error(r.error); return; }
+    if (!resp.ok) { toast.error(r?.error ?? 'Ошибка загрузки файла'); return; }
     toast.success('Файл прикреплён');
     await load(); onRefresh();
     if (fileRef.current) fileRef.current.value = '';
@@ -126,8 +127,9 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
 
   async function deleteFile(idx: number) {
     if (!await showConfirm('Удалить файл?')) return;
-    const r = await fetch(`/kviz/api/bp/cards/${cardId}/files/${idx}`, { method: 'DELETE', credentials: 'include' }).then(x => x.json());
-    if (r?.error) { toast.error(r.error); return; }
+    const resp = await fetch(`/kviz/api/bp/cards/${cardId}/files/${idx}`, { method: 'DELETE', credentials: 'include' });
+    const r = await resp.json().catch(() => ({}));
+    if (!resp.ok) { toast.error(r?.error ?? 'Ошибка удаления'); return; }
     await load(); onRefresh();
   }
 
@@ -137,15 +139,16 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
     Object.entries(zCounts).forEach(([d, q]) => { if (Number(q) > 0) cashCount[d] = Number(q); });
     const counted = Object.entries(zCounts).reduce((s, [d, q]) => s + Number(d) * (Number(q) || 0), 0);
     const expectedCash = Number((card?.data as Record<string,unknown>)?.expected_cash ?? 0);
-    const r = await apiPost(`/api/bp/cards/${cardId}/z-fix`, {
-      cash_count: cashCount,
-      counted_cash: counted,
-      difference: counted - expectedCash,
-      cashless_terminal: zCashlessTerm ? Number(zCashlessTerm) : null,
-      comment: zComment.trim() || null,
-    });
+    try {
+      await apiPost(`/api/bp/cards/${cardId}/z-fix`, {
+        cash_count: cashCount,
+        counted_cash: counted,
+        difference: counted - expectedCash,
+        cashless_terminal: zCashlessTerm ? Number(zCashlessTerm) : null,
+        comment: zComment.trim() || null,
+      });
+    } catch (e) { setZFixSaving(false); toast.error(e instanceof ApiError ? e.message : String(e)); return; }
     setZFixSaving(false);
-    if (r?.error) { toast.error(r.error); return; }
     toast.success('Суммы обновлены');
     setShowZFix(false); setZCounts({}); setZCashlessTerm(''); setZComment('');
     await load(); onRefresh();
@@ -175,9 +178,9 @@ export default function BpCardModal({ cardId, initialCard, cfg, onClose, onRefre
     for (const f of (rights?.editable_fields ?? [])) {
       if (!f.startsWith('data.')) payload[f] = editFields[f];
     }
-    const r = await apiPatch<{ ok?: boolean; error?: string }>(`/api/bp/cards/${cardId}`, payload);
+    try { await apiPatch(`/api/bp/cards/${cardId}`, payload); }
+    catch (e) { setEditSaving(false); toast.error(e instanceof ApiError ? e.message : String(e)); return; }
     setEditSaving(false);
-    if (r?.error) { toast.error(r.error); return; }
     toast.success('Сохранено');
     setShowEdit(false);
     await load(); onRefresh();

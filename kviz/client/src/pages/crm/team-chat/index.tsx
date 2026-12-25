@@ -45,7 +45,7 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
     sending, pendingVoice, pendingVoiceUrl, setPendingVoice, setPendingVoiceUrl,
     showInfo, setShowInfo, mobileView, setMobileView, isPhone,
     msgsEndRef, textareaRef, fileInputRef,
-    topics, selectedTopic, setSelectedTopic, loadMessages, sendMessage, handleFiles,
+    topics, selectedTopic, setSelectedTopic, loadChats, loadMessages, sendMessage, handleFiles,
     deleteMessage, pinMessage, reactToMessage, pinChat, leaveChat, onScrollMessages,
   } = tc;
 

@@ -1103,7 +1103,17 @@
       }
       ov = document.createElement('div');
       ov.id = 'team-chat-overlay';
-      ov.style.cssText = 'position:fixed;inset:0;z-index:9100;display:flex';
+      ov.style.cssText = 'position:fixed;inset:0;z-index:9100;display:flex;background:var(--surface)';
+      // Close button
+      var closeBtn = document.createElement('button');
+      closeBtn.setAttribute('aria-label', 'Закрыть чат');
+      closeBtn.style.cssText = 'position:absolute;top:12px;right:16px;z-index:1;background:none;border:none;cursor:pointer;color:var(--text-2);font-size:20px;line-height:1;padding:4px';
+      closeBtn.innerHTML = '&#x2715;';
+      closeBtn.onclick = function () { ov.style.display = 'none'; };
+      ov.appendChild(closeBtn);
+      // Esc closes from shell level
+      var escHandler = function (e) { if (e.key === 'Escape' && ov.style.display !== 'none') ov.style.display = 'none'; };
+      document.addEventListener('keydown', escHandler);
       var fr = document.createElement('iframe');
       fr.id = 'team-chat-iframe';
       fr.src = '/kviz/team-chat';
@@ -1112,6 +1122,19 @@
       fr.className = 'frame';
       ov.appendChild(fr);
       document.body.appendChild(ov);
+      // Fallback: if nothing rendered in 10s, show error
+      var fallbackTimer = setTimeout(function () {
+        try {
+          var doc = fr.contentDocument;
+          if (!doc || doc.body.children.length === 0) {
+            var msg = document.createElement('div');
+            msg.style.cssText = 'position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;color:var(--text-2);font-size:15px';
+            msg.innerHTML = '<span>Чат не загрузился</span><button onclick="document.getElementById(\'team-chat-iframe\').src=\'/kviz/team-chat\'" style="padding:8px 20px;border-radius:8px;border:1px solid var(--border);background:var(--surface-2);cursor:pointer;color:var(--text)">Обновить</button>';
+            ov.appendChild(msg);
+          }
+        } catch (ee) {}
+      }, 10000);
+      fr.addEventListener('load', function () { clearTimeout(fallbackTimer); });
       if (partnerId) {
         fr.addEventListener('load', function () {
           setTimeout(function () {
@@ -1520,7 +1543,7 @@
       { id: 'drawer-sum-extra',    label: 'Итоги дня',                             icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-summary'); closeDrawer(); }, show: !!window.SW_HAS_SUMMARY },
       { id: 'drawer-ideas-extra',  label: 'Идеи',            badgeId: 'ideas',     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a7 7 0 0 1 7 7c0 2.6-1.4 4.9-3.5 6.2V17a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-1.8C6.4 13.9 5 11.6 5 9a7 7 0 0 1 7-7z"/><path d="M9 21h6"/><path d="M9 18h6"/></svg>', action: function(){ window.openIdeasPopup && window.openIdeasPopup(); closeDrawer(); }, show: !!window.SW_HAS_IDEAS },
       { id: 'drawer-people-extra', label: 'Коллеги в сети',                        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-people'); closeDrawer(); }, show: true },
-      { id: 'drawer-chat-extra',   label: 'Чат сотрудников', badgeId: 'team-chat', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>', action: function(){ var active = document.querySelector('.pane:not(.hidden) iframe.frame'); if (active && active.contentWindow) { try { active.contentWindow.postMessage({ type: 'sw-chat-open' }, origin); } catch(ee) {} } closeDrawer(); }, show: true },
+      { id: 'drawer-chat-extra',   label: 'Чат сотрудников', badgeId: 'team-chat', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>', action: function(){ window.openTeamChat && window.openTeamChat(null); closeDrawer(); }, show: true },
     ];
     var sep = document.createElement('div');
     sep.className = 'drawer-sep drawer-extra-only';

@@ -384,6 +384,7 @@ iframe.frame{flex:1;border:none;min-width:0;height:100%;display:block}
   display:none;align-items:center;justify-content:center;padding:0 3px;border:1.5px solid transparent}
 .rail-sep{width:32px;height:1px;background:var(--line);margin:4px 0;flex-shrink:0}
 #rail-online{display:flex;flex-direction:column;align-items:center;gap:4px;flex:1;overflow:hidden;padding:2px 0}
+#rail-people-list{display:flex;flex-direction:column;align-items:center;gap:10px;overflow:hidden}
 .rail-av{width:34px;height:34px;border-radius:50%;background:var(--surface-2);
   display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;
   color:var(--text);cursor:pointer;flex-shrink:0;overflow:visible;position:relative}
@@ -1163,11 +1164,12 @@ async function _finishLogin(
 
   let sid: string | undefined;
   try {
-    const { data: sess } = await supabase.from('app_sessions')
+    const { data: sess, error: sessErr } = await supabase.from('app_sessions')
       .insert({ user_id: userId, ip, user_agent: ua })
       .select('id').single();
+    if (sessErr) console.error('app_sessions insert error:', sessErr.message);
     sid = (sess as Record<string, unknown>)?.id as string | undefined;
-  } catch {}
+  } catch (e) { console.error('app_sessions insert exception:', e); }
 
   const token = makeToken({
     id:           userId,

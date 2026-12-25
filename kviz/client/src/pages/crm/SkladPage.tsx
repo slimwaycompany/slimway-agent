@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useRowSelect } from '../../lib/useRowSelect';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { apiGet, apiPost, apiPatch } from '../../api';
+import { apiGet, apiPost, apiPatch, ApiError } from '../../api';
 import { usePerm, useRole } from '../../lib/permContext';
 import { Card } from '../../components/ui/Card';
 import { PageFrame } from '../../components/ui/PageFrame';
@@ -123,6 +124,7 @@ function Journal({ kind, warehouses, allWarehouses, canPost, canDelete }: {
   const [loading, setLoading] = useState(false);
   const [openDoc, setOpenDoc] = useState<string | null>(null);
   const [formDirty, setFormDirty] = useState(false);
+  const { selRow: selDocId, setSelRow: setSelDocId } = useRowSelect();
 
   const { printHtml, iframe: printIframe } = usePrintDoc();
 
@@ -220,7 +222,11 @@ function Journal({ kind, warehouses, allWarehouses, canPost, canDelete }: {
                 ? `${d.to_branch_name} · ${d.to_wh_name ?? ''}`
                 : (d.wh_to_id ? whLabel(d.wh_to_id) : '—');
               return (
-                <tr key={d.id} onClick={() => setOpenDoc(d.id)} style={{ cursor: 'pointer', borderBottom: '1px solid var(--border)', opacity: d.status === 'deleted' ? 0.5 : 1 }}>
+                <tr key={d.id}
+                  onClick={() => setSelDocId(d.id)}
+                  onDoubleClick={() => setOpenDoc(d.id)}
+                  onMouseDown={e => { if (e.detail > 1) e.preventDefault(); }}
+                  style={{ cursor: 'pointer', borderBottom: '1px solid var(--border)', opacity: d.status === 'deleted' ? 0.5 : 1, background: selDocId === d.id ? 'color-mix(in srgb, var(--primary) 10%, var(--surface))' : '' }}>
                   <td style={{ ...td, fontWeight: 600, textDecoration: d.status === 'deleted' ? 'line-through' : 'none' }}>{d.number}</td>
                   <td style={td}>{d.doc_date}</td>
                   <td style={td}>{fromLabel}</td>
@@ -236,9 +242,8 @@ function Journal({ kind, warehouses, allWarehouses, canPost, canDelete }: {
                     <div style={{ display: 'flex', gap: 4 }}>
                       {d.status === 'in_transit' && canPost && (
                         <button onClick={async () => {
-                          const r = await apiPost(`/api/sklad/docs/${d.id}/accept`, {});
-                          if (r?.error) toast.error(r.error);
-                          else { toast.success('Принято'); load(); }
+                          try { await apiPost(`/api/sklad/docs/${d.id}/accept`, {}); toast.success('Принято'); load(); }
+                          catch (e) { toast.error(e instanceof ApiError ? e.message : String(e)); }
                         }} style={{ ...btnPrimary, padding: '2px 8px', fontSize: 12 }}>Принять</button>
                       )}
                       {canPrintKind && (
@@ -325,12 +330,11 @@ function DocForm({ docId, kind, warehouses, allWarehouses, canPost, canDelete, o
       setLoading(true);
       apiGet(`/api/sklad/docs/${docId}`).then(r => {
         setLoading(false);
-        if (r?.error) { toast.error(r.error); return; }
         const { lines: ls, ...d } = r;
         setDoc(d);
         setLines((ls ?? []).map((l: DocLine & { product_name?: string }) => ({ ...l, product_name: l.product_name ?? '' })));
         loadedRef.current = true;
-      });
+      }).catch(e => { setLoading(false); toast.error(e instanceof ApiError ? e.message : String(e)); });
     } else {
       loadedRef.current = true;
     }
@@ -343,14 +347,16 @@ function DocForm({ docId, kind, warehouses, allWarehouses, canPost, canDelete, o
     if (!validateDoc()) return;
     setSaving(true);
     const body = { ...doc, lines: lines.map(l => ({ product_id: l.product_id, qty: l.qty, price_in: l.price_in, price_out: l.price_out, price_new: l.price_new })) };
-    const r = docId
-      ? await apiPatch(`/api/sklad/docs/${docId}`, body)
-      : await apiPost('/api/sklad/docs', body);
-    if (r?.error) { setErr(r.error); setSaving(false); return; }
+    let r;
+    try {
+      r = docId
+        ? await apiPatch(`/api/sklad/docs/${docId}`, body)
+        : await apiPost('/api/sklad/docs', body);
+    } catch (e) { setErr(e instanceof ApiError ? e.message : String(e)); setSaving(false); return; }
     const id = docId ?? r.id;
     if (andPost) {
-      const rp = await apiPost(`/api/sklad/docs/${id}/post`, {});
-      if (rp?.error) { setErr(rp.error); setSaving(false); return; }
+      try { await apiPost(`/api/sklad/docs/${id}/post`, {}); }
+      catch (e) { setErr(e instanceof ApiError ? e.message : String(e)); setSaving(false); return; }
     }
     setSaving(false);
     if (andClose || andPost) onClose();
@@ -375,9 +381,9 @@ function DocForm({ docId, kind, warehouses, allWarehouses, canPost, canDelete, o
   async function markDelete() {
     if (!docId) return;
     setSaving(true);
-    const r = await apiPost(`/api/sklad/docs/${docId}/delete`, {});
+    try { await apiPost(`/api/sklad/docs/${docId}/delete`, {}); }
+    catch (e) { setSaving(false); setErr(e instanceof ApiError ? e.message : String(e)); return; }
     setSaving(false);
-    if (r?.error) { setErr(r.error); return; }
     onClose();
   }
 
@@ -511,10 +517,9 @@ function DocForm({ docId, kind, warehouses, allWarehouses, canPost, canDelete, o
         <div style={{ paddingTop: 8, borderTop: '1px solid var(--border)' }}>
           <button onClick={async () => {
             setSaving(true);
-            const r = await apiPost(`/api/sklad/docs/${docId}/accept`, {});
+            try { await apiPost(`/api/sklad/docs/${docId}/accept`, {}); toast.success('Перемещение принято'); onClose(); }
+            catch (e) { setSaving(false); setErr(e instanceof ApiError ? e.message : String(e)); return; }
             setSaving(false);
-            if (r?.error) setErr(r.error);
-            else { toast.success('Перемещение принято'); onClose(); }
           }} disabled={saving} style={btnPrimary}>{saving ? '…' : 'Принять перемещение'}</button>
         </div>
       )}

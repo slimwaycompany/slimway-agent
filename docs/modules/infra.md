@@ -41,6 +41,14 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 25.12.2026 · task 230 · ApiError, видимые ошибки, check:names
+
+- `kviz/client/src/api.ts`: добавлен класс `ApiError extends Error` (поля `status`, `code`, `body`); `parseJson` теперь бросает `ApiError` вместо `Error` при `!r.ok`.
+- `kviz/client/src/main.tsx`: обработчик `unhandledrejection` — перехватывает `ApiError`, показывает `toast.error()` с дедупликацией 3 с; 401 игнорируется (сессия истекла).
+- Все вызовы `apiPost`/`apiGet` в `CashDocsJournal.tsx`, `SkladPage.tsx`, `NewMeasurePage.tsx`, `SchedulePage.tsx` переведены с паттерна `r?.error` на `try/catch(ApiError)`.
+- `scripts/check-client-names.js` (новый): запускает `tsc --noEmit` на клиенте, считает фатальными только TS2304/TS2552 (необъявленные имена), прочие ошибки типов пропускает с подсчётом.
+- `package.json`: добавлен скрипт `check:names`; `build` запускает его перед `build:kviz`.
+
 ### 25.12.2026 · task 225 · Мониторинг, CI/staging/бэкапы
 
 **`src/core/appEnv.ts`** (новый): `isStaging`, `isProduction`, `checkStagingGuard()` — сервер не стартует если staging подключён к боевой базе (сравнивает `PROD_SUPABASE_REF` с `SUPABASE_URL`). `isExternalDisabled()` — возвращает `true` в staging.
