@@ -41,7 +41,7 @@
 | 217.1 | tasks, feed, crm-leads, crm-core, sklad, bp, ui | Задачи: доска не открывается (часть 1 первой и отдельным коммитом), права, проверка результата, файлы, ссылки, телефон (после 218.1, до 220, без SQL) | `docs/tasks/217-1-tasks-tail.md` | ✅ готово |
 | 218.2 | reports (crm-kassa, sklad, zamery, crm-schedule, bp) | Остаток 218: оплачено и долг в «Продажах», общий выбор строки, поиск клиента в формах (после 217.1, до 223, без SQL) | `docs/tasks/218-2-tail-lists-search.md` | 🔧 в работе (Claude Code, 25.12.2026) |
 | 220 | service, ui, zamery, feed | Паспорт аппарата, прокрутка, InBody, события ленты (после 218, SQL-220 и 220.1) | `docs/tasks/220-look-passport-scroll-inbody-events.md` | ✅ готово (см. Журнал) |
-| 221 | infra, crm-core, feed, tasks, service | Формы из docx и xlsx, запуск по расписанию сервером (после 220, SQL-221) | `docs/tasks/221-docs-formats-scheduler.md` | ⏳ ждёт |
+| 221 | infra, crm-core, feed, tasks, service | Формы из docx и xlsx, запуск по расписанию сервером (после 220, SQL-221) | `docs/tasks/221-docs-formats-scheduler.md` | 🔧 в работе (Claude Code, 25.12.2026) |
 | 222 | team-chat (infra, logins, ui, tasks) | Чат сотрудников как в Telegram: окно, реалтайм, сообщения, меню, группы и каналы (после 221, SQL-222) | `docs/tasks/222-team-chat-telegram.md` | ⏳ ждёт |
 | 222.1 | team-chat (infra) | Опросы, темы, комментарии канала, отложенные, статистика (после проверки 222, без SQL) | `docs/tasks/222-1-team-chat-topics-polls.md` | ⏳ ждёт |
 | 223 | crm-kassa (bp, ui, protect) | Незакрытая смена прошлого дня блокирует кассу, объявление для всех сверху (после 217.1, до 220, без SQL) | `docs/tasks/223-shift-past-day-announcement.md` | ✅ готово |
