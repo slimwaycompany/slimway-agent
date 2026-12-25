@@ -65,6 +65,7 @@ import { closeAllLiveSse } from './http/kviz';
 import { closeAllTvSse } from './http/tv';
 import { mountTeamChatRoutes } from './http/teamChat';
 import { patchExpressAsync } from './lib/expressAsync';
+import { runJob, startScheduler, stopScheduler } from './core/scheduler';
 
 const PROCESS_STARTED_AT = new Date().toISOString();
 
@@ -599,8 +600,8 @@ app.post('/run/pbx-sync', handlePbxSync);
 async function handleFeedAuto(req: express.Request, res: express.Response): Promise<void> {
   if (!checkSecret(req)) { res.status(401).json({ error: 'Unauthorized' }); return; }
   try {
-    const result = await runFeedAuto();
-    res.json({ ok: true, ...result });
+    const { ok: _ok, ...rest } = await runJob('feed-auto', 'cron');
+    res.json({ ok: true, ...rest });
   } catch (e) { res.status(500).json({ error: String(e) }); }
 }
 app.get('/run/feed-auto',  handleFeedAuto);
@@ -611,11 +612,8 @@ async function handleDeviceMaintenance(req: express.Request, res: express.Respon
   if (!checkSecret(req)) { res.status(401).json({ error: 'Unauthorized' }); return; }
   if (!(await checkSql188())) { res.json({ status: 'skipped', reason: 'SQL-188 not applied' }); return; }
   try {
-    const { data: branches } = await supabase.from('app_org_units' as any)
-      .select('branch_id').eq('kind', 'branch').eq('is_archived', false);
-    const ids: string[] = (branches ?? []).map((b: any) => b.branch_id).filter(Boolean);
-    await Promise.all(ids.map((id: string) => evaluateDevices(id)));
-    res.json({ ok: true, branches: ids.length });
+    const { ok: _ok, ...rest } = await runJob('device-maintenance', 'cron');
+    res.json({ ok: true, ...rest });
   } catch (e) { res.status(500).json({ error: String(e) }); }
 }
 app.get('/run/device-maintenance',  handleDeviceMaintenance);
@@ -651,8 +649,8 @@ app.post('/run/fitbase-history-import/status', handleFitbaseHistoryStatus);
 async function handleTasksDue(req: express.Request, res: express.Response): Promise<void> {
   if (!checkSecret(req)) { res.status(401).json({ error: 'Unauthorized' }); return; }
   try {
-    const result = await runTasksDue();
-    res.json({ ok: true, ...result });
+    const { ok: _ok, ...rest } = await runJob('tasks-due', 'cron');
+    res.json({ ok: true, ...rest });
   } catch (e) { res.status(500).json({ error: String(e) }); }
 }
 app.get('/run/tasks-due',  handleTasksDue);
@@ -1263,6 +1261,7 @@ process.on('uncaughtException', (err: Error) => {
 let _server: ReturnType<typeof app.listen> | null = null;
 async function gracefulShutdown(signal: string): Promise<void> {
   console.log(`[server] ${signal} received, shutting down`);
+  stopScheduler();
   closeAllLiveSse();
   closeAllTvSse();
   if (_server) _server.close();
@@ -1294,8 +1293,9 @@ if (_kmph && !/^\$2[aby]\$\d{2}\$.{53}$/.test(_kmph)) {
 seedOkkPosition().then(() => seedPositionPresets()).then(() => seedAccessTemplates()).catch(() => {/* already logged inside */});
 seedDefaultVersions().catch((e: Error) => console.error('[startup] seedDefaultVersions:', e.message));
 seedKb().catch((e: Error) => console.error('[startup] seedKb:', e.message));
-runFeedAuto().catch((e: Error) => console.error('[startup] runFeedAuto:', e.message));
+runJob('feed-auto', 'server').catch((e: Error) => console.error('[startup] runFeedAuto:', e.message));
 startMonitor();
+startScheduler();
 _server = app.listen(env.PORT, '0.0.0.0', () => console.log(`[server] port ${env.PORT}`));
 _server.keepAliveTimeout = 120_000;
 _server.headersTimeout   = 121_000;

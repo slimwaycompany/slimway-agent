@@ -7,7 +7,7 @@
 | Модуль | Файл | Чат в claude.ai | Статус | Обновлено | Последнее изменение |
 |---|---|---|---|---|---|
 | Лента, уведомления, идеи | `modules/feed.md` | Агент и овчарка | 🟢 | 24.12.2026 | task 215: форма идеи в модальном оверлее (не inline-карточка) |
-| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 24.12.2026 | task 219.1: expressAsync.ts — правильный patch Layer (this.handle), тест asyncErrors |
+| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 25.12.2026 | task 221: scheduler.ts — сервер сам запускает feed-auto/tasks-due/device-maintenance; формы docx и xlsx для любого шаблона |
 | Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 24.12.2026 | task 216: вкладки профиля — задачи/лента/документы/эффективность/время/отчёты по БП; права, CRM-данные |
 | Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 22.12.2026 | task 179: writeAuditLog, audit log columns actor/details, friendly storage errors |
 | Задачи (канбан) | `modules/tasks.md` | Спроектировать канбан и базу знаний | 🟢 | 25.12.2026 | task 217.1 ч.4+6+8: review UI, файлы в комментарии, copyDocLink замера, тесты nextRunAt |

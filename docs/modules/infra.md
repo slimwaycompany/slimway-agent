@@ -25,6 +25,7 @@
 - **postMessage-протокол открытия карточек (task 179+186).** Из любого iframe в оболочку: `{type:'open-entity', kind, id}` — переключить вкладку и открыть карточку (kind: booking/client/lead/task/bp/sale); `{type:'open-profile', id}` — открыть overlay профиля сотрудника. Оболочка проверяет `e.origin`, вид и право на вкладку. `_swOpenQueues` держит очередь пока страница не прислала `{type:'sw-opened', id}`. Нет права: «Нет доступа к разделу». Нет записи: понятное сообщение.
 - Render free (512 МБ), автодеплой из `main`; cron-job.org будит и запускает задачи. Часовой пояс Asia/Yekaterinburg (UTC+5).
 - Cron: `/health` 7:25, 7:35, 7:45, 7:55; trial каждые 5 мин 8–22; budget в 8,10,…,22; daily-summary 22:25 будни / 20:55 выходные.
+- **Планировщик (task 221):** `src/core/scheduler.ts` — сервер сам запускает `feed-auto`, `tasks-due`, `device-maintenance`. Cron-job.org задания `/run/feed-auto`, `/run/tasks-due`, `/run/device-maintenance` **можно отключить** — сервер покрывает их при `RENDER=true`. `/run/*` превращаются в `runJob('...', 'cron')` и продолжают работать как резерв. `/health` оставить (будит Render free-инстанс). `SCHEDULER_OFF=1` полностью отключает планировщик.
 - Cookie `swtoken`: HMAC-SHA256 (ключ `WINDOW_SECRET || CRON_SECRET`), 30 дней, HttpOnly, Secure, SameSite=Lax. Bearer — для iframe расширения.
 - Экран выбора — только сразу после входа; при перезагрузке — та же вкладка (localStorage `sw_tab`).
 - 11+ вкладок: Лента → Менеджер → Агент → Расписание → Клиенты → Воронка → Чаты → Касса → Задачи → Бизнес-процессы → Склад → Квалификация → Замеры → Отчёты → Настройки. Боковые кнопки генерируются динамически в `buildSideBtns()` из `ALL_TABS_ORDER` + `canTab()` (task 170), без хардкода id. Значки шапки: `.hdr-icon-btn` (task 170). Режим ожидания: `#idle-screen` (5 мин, `window.__swBusy`, task 170).
@@ -40,6 +41,24 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 25.12.2026 · task 221 · Формы docx и xlsx, планировщик задач сервером
+
+**`src/core/scheduler.ts`** (новый): `startScheduler()`/`stopScheduler()`/`runJob(name, source)`. Три задачи: `feed-auto` (ежедневно после 08:00 UTC+5), `tasks-due` (каждые 15 мин), `device-maintenance` (каждые 30 мин). Dedup через `app_scheduled_runs` (INSERT → 23505 → stale recovery >15 мин → retry on error ×3 через 5 мин). Manual-запуск получает уникальный слот `ISO-19`. Запускается только при `RENDER=true && !SCHEDULER_OFF`. Первый тик через 30 с, затем каждые 60 с. Cleanup строк >60 дней раз в сутки. При maintenance/AZ5 — silent skip. Если таблица не создана (SQL-221 не выполнен) — прямой запуск без dedup.
+
+**`src/index.ts`**: `/run/feed-auto`, `/run/tasks-due`, `/run/device-maintenance` → `runJob(name, 'cron')`; `startScheduler()` после `startMonitor()`; `stopScheduler()` в `gracefulShutdown`.
+
+**`src/config.ts`**: добавлены `SCHEDULER_OFF` (transform `'1'`→`true`) и `RENDER` (optional string).
+
+**`src/http/monitor.ts`**: `GET /kviz/api/monitor/schedule` — последние 100 строк `app_scheduled_runs`; `POST /kviz/api/monitor/schedule/run` — ручной запуск (только admin).
+
+**`src/http/docs.ts`**: `effectiveKind(code, rec)` — `sheet_json` → 'sheet', `html` → 'html', иначе `KIND_META[code]`; `detectOfficeType(buf)` — OLE2/DOCX/XLSX по magic bytes и ZIP-записям. Единый `POST /kviz/api/docs/templates/:code/import` принимает `.docx`/`.xlsx` ≤2 МБ; возвращает `{kind, fields_found, fields_missing, fields_unknown, warnings}`. `effectiveKind` заменил прямое чтение `KIND_META` во всех маршрутах (список, GET/PUT шаблона, версии, образец, просмотр). Старый `import-xlsx` без файла сохранён для восстановления с диска.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`** (`DocumentsSection`): одна кнопка «Загрузить файл» (`accept=".docx,.xlsx"`); импорт-результат заменил `unknownVars`-баннер (warnings + found/missing/unknown); `effectiveIsSheet` из `importResult`. (`MonitorSection`): блок «Расписание» — таблица трёх задач (статус, источник, время), «Запустить сейчас» для admin.
+
+**`kviz/client/src/tips/tips.ts`**: `settings.docs.import-file`, `settings-monitoring-schedule`.
+
+**`src/core/scheduler.test.ts`** (новый): 3 теста — слот UTC+5 на смене дня, `effectiveKind` все 3 ветки, dedup double-run (insert + claimed=false).
+
 ### 24.12.2026 · task 219.1 · expressAsync.ts — правильный patch Layer, тест asyncErrors
 **`src/lib/expressAsync.ts`** (новый): `patchExpressAsync()` — patch `Layer.prototype.handle_request` через `this.handle` напрямую (не `origHandle`, который не возвращал Promise); ошибка после `res.headersSent` — только лог+end, `next` не вызывается. `src/index.ts`: import + call вместо inline-patch; `addMonitorError` добавлен в `unhandledRejection`. `src/http/asyncErrors.test.ts` (новый): 4 теста (async 500 в app, sync 200, Router 500, error after sent). `package.json`: тест добавлен в `npm test`.
 

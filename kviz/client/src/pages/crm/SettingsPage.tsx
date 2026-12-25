@@ -7622,7 +7622,12 @@ function SparkLine({ data, color = 'var(--primary)' }: { data: number[]; color?:
   );
 }
 
+interface SchedRow { job: string; slot: string; source: string; status: string; attempts: number; started_at: string; finished_at?: string | null; result?: unknown; error?: string | null }
+const JOB_LABELS: Record<string, string> = { 'feed-auto': 'Автопосты', 'tasks-due': 'Задачи', 'device-maintenance': 'Аппараты' };
+const SOURCE_LABELS: Record<string, string> = { server: 'Сервер', cron: 'Планировщик', manual: 'Вручную' };
+
 function MonitorSection() {
+  const { role } = useContext(PermContext);
   const [rows, setRows]     = useState<MetricRow[]>([]);
   const [snap, setSnap]     = useState<SnapShot | null>(null);
   const [errs, setErrs]     = useState<ErrRow[]>([]);
@@ -7635,6 +7640,8 @@ function MonitorSection() {
   const [alertMsg, setAlertMsg]   = useState('');
   const [swEnabled, setSwEnabled] = useState(true);
   const [swSaving, setSwSaving]   = useState(false);
+  const [schedRows, setSchedRows] = useState<SchedRow[]>([]);
+  const [runningJob, setRunningJob] = useState('');
 
   function load() {
     api('GET', `/kviz/api/monitor/summary?hours=${hours}`).then(({ data }) => {
@@ -7650,6 +7657,9 @@ function MonitorSection() {
     api('GET', '/kviz/api/crm/settings/sw').then(({ data }) => {
       setSwEnabled((data as Record<string,unknown>).sw_enabled !== false);
     });
+    api('GET', '/kviz/api/monitor/schedule').then(({ data }) => {
+      setSchedRows((data as { rows: SchedRow[] }).rows ?? []);
+    });
   }
   useEffect(() => { load(); }, [hours]);
 
@@ -7658,6 +7668,18 @@ function MonitorSection() {
     await api('PATCH', '/kviz/api/crm/settings/sw', { sw_enabled: val });
     setSwEnabled(val);
     setSwSaving(false);
+  }
+
+  async function triggerJob(job: string) {
+    setRunningJob(job);
+    try {
+      const { ok, data } = await api('POST', '/kviz/api/monitor/schedule/run', { job });
+      if (!ok) toast.error((data as Record<string, unknown>).error as string || 'Ошибка');
+      else toast.success((data as Record<string, unknown>).skipped ? 'Уже выполнено в этом промежутке' : 'Запущено');
+    } finally {
+      setRunningJob('');
+      api('GET', '/kviz/api/monitor/schedule').then(({ data }) => setSchedRows((data as { rows: SchedRow[] }).rows ?? []));
+    }
   }
 
   async function saveThreshold() {
@@ -7800,6 +7822,38 @@ function MonitorSection() {
       )}
 
       {rows.length === 0 && !snap && <p style={{ color: 'var(--text-3)', fontSize: 14 }}>Нет данных за выбранный период.</p>}
+
+      <Tip id="settings-monitoring-schedule">
+        <h3 style={{ fontSize: 14, fontWeight: 600, margin: '24px 0 10px' }}>Расписание</h3>
+      </Tip>
+      {['feed-auto', 'tasks-due', 'device-maintenance'].map(job => {
+        const last = schedRows.find(r => r.job === job);
+        return (
+          <div key={job} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 12px', marginBottom: 6, background: 'var(--surface-2)', borderRadius: 10, flexWrap: 'wrap' }}>
+            <div style={{ minWidth: 100, fontWeight: 600, fontSize: 13 }}>{JOB_LABELS[job] ?? job}</div>
+            {last ? (
+              <>
+                <div style={{ fontSize: 12, color: last.status === 'error' ? 'var(--danger)' : last.status === 'running' ? 'var(--primary)' : 'var(--text-2)', minWidth: 70 }}>
+                  {last.status === 'ok' ? '✓ ок' : last.status === 'running' ? '⟳ работает' : '✗ ошибка'}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-2)' }}>{SOURCE_LABELS[last.source] ?? last.source}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-3)' }}>{last.started_at ? new Date(last.started_at).toLocaleString('ru-RU') : '—'}</div>
+                {last.status === 'error' && last.error && (
+                  <div style={{ fontSize: 11, color: 'var(--danger)', flex: '1 1 100%', marginTop: 2 }}>{String(last.error).slice(0, 200)}</div>
+                )}
+              </>
+            ) : (
+              <div style={{ fontSize: 12, color: 'var(--text-3)' }}>Нет запусков</div>
+            )}
+            {role === 'admin' && (
+              <button onClick={() => triggerJob(job)} disabled={!!runningJob}
+                style={{ marginLeft: 'auto', padding: '4px 10px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--surface)', cursor: 'pointer', fontSize: 12, color: 'var(--text)' }}>
+                {runningJob === job ? 'Запускаю…' : 'Запустить'}
+              </button>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -8475,11 +8529,10 @@ function DocumentsSection() {
   const [versions, setVersions]     = useState<DocVersion[] | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [formFields, setFormFields] = useState<{ key: string; label: string }[]>([]);
-  const [unknownVars, setUnknownVars] = useState<string[]>([]);
+  const [importResult, setImportResult] = useState<{ warnings: string[]; fields_found: string[]; fields_missing: string[]; fields_unknown: string[] } | null>(null);
   const previewIframeRef = useRef<HTMLIFrameElement>(null);
   const previewDebounce = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const xlsxInputRef = useRef<HTMLInputElement>(null);
-  const docxInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const bp = useBreakpoint();
   const isMobile = bp === 'phone';
 
@@ -8489,7 +8542,7 @@ function DocumentsSection() {
   }, []);
 
   async function loadTemplate(code: string) {
-    setLoading(true); setSelCode(code); setVersions(null); setShowHistory(false); setFormFields([]); setSheetModel(null);
+    setLoading(true); setSelCode(code); setVersions(null); setShowHistory(false); setFormFields([]); setSheetModel(null); setImportResult(null);
     try {
       const [tplRes, fieldsRes] = await Promise.all([
         fetch(`/kviz/api/docs/templates/${code}`, { credentials: 'include' }),
@@ -8527,39 +8580,26 @@ function DocumentsSection() {
     } finally { setImporting(false); }
   }
 
-  async function uploadXlsx(file: File) {
+  async function uploadFile(file: File) {
     setImporting(true);
     try {
       const fd = new FormData();
       fd.append('file', file);
-      const r = await fetch(`/kviz/api/docs/templates/${selCode}/import-xlsx`, { method: 'POST', credentials: 'include', body: fd });
+      const r = await fetch(`/kviz/api/docs/templates/${selCode}/import`, { method: 'POST', credentials: 'include', body: fd });
       if (!r.ok) { const d = await r.json().catch(() => ({})) as { error?: string }; toast.error(d.error || 'Ошибка импорта'); return; }
-      const d = await r.json() as { model: SheetModel };
-      setSheetModel(d.model);
-    } finally { setImporting(false); }
-  }
-
-  async function uploadDocx(file: File) {
-    setImporting(true);
-    try {
-      const fd = new FormData();
-      fd.append('file', file);
-      const r = await fetch(`/kviz/api/docs/templates/${selCode}/import-docx`, { method: 'POST', credentials: 'include', body: fd });
-      if (!r.ok) { const d = await r.json().catch(() => ({})) as { error?: string }; toast.error(d.error || 'Ошибка импорта'); return; }
-      const d = await r.json() as { html: string };
-      setHtml(d.html);
-      // Detect unknown vars
-      const knownKeys = new Set(formFields.map(f => f.key));
-      const found = Array.from(d.html.matchAll(/\{\{(\w+)\}\}/g)).map(m => m[1]);
-      const unknown = [...new Set(found.filter(k => !knownKeys.has(k)))];
-      setUnknownVars(unknown);
+      const d = await r.json() as { kind: 'html' | 'sheet'; html?: string; model?: SheetModel; warnings?: string[]; fields_found?: string[]; fields_missing?: string[]; fields_unknown?: string[] };
+      if (d.kind === 'sheet' && d.model) {
+        setSheetModel(d.model); setHtml('');
+      } else if (d.kind === 'html' && d.html) {
+        setHtml(d.html); setSheetModel(null);
+      }
+      setImportResult({ warnings: d.warnings ?? [], fields_found: d.fields_found ?? [], fields_missing: d.fields_missing ?? [], fields_unknown: d.fields_unknown ?? [] });
     } finally { setImporting(false); }
   }
 
   // Live preview for HTML forms
   useEffect(() => {
-    const selTplKind = templates.find(t => t.code === selCode)?.kind ?? 'html';
-    if (!selCode || selTplKind !== 'html') return;
+    if (!selCode || effectiveIsSheet) return;
     if (previewDebounce.current) clearTimeout(previewDebounce.current);
     previewDebounce.current = setTimeout(async () => {
       const r = await fetch(`/kviz/api/docs/sample/${selCode}`, {
@@ -8593,8 +8633,7 @@ function DocumentsSection() {
 
   async function save() {
     if (!selCode) return;
-    const kind = templates.find(t => t.code === selCode)?.kind ?? 'html';
-    if (kind === 'sheet') {
+    if (effectiveIsSheet) {
       if (!sheetModel) { toast.error('Форма пустая'); return; }
       setSaving(true);
       try {
@@ -8617,6 +8656,7 @@ function DocumentsSection() {
         toast.success('Шаблон сохранён');
       } finally { setSaving(false); }
     }
+    setImportResult(null);
     const updated = await fetch('/kviz/api/docs/templates', { credentials: 'include' }).then(res => res.ok ? res.json() : null) as DocTpl[] | null;
     if (Array.isArray(updated)) setTemplates(updated);
   }
@@ -8658,6 +8698,8 @@ function DocumentsSection() {
 
   const selTpl = templates.find(t => t.code === selCode);
   const isSheet = selTpl?.kind === 'sheet';
+  // After file upload, kind may differ from stored template kind until saved
+  const effectiveIsSheet = importResult ? importResult.kind === 'sheet' : isSheet;
 
   if (!selCode) {
     const groups = Array.from(new Map(templates.map(t => [t.group, true])).keys());
@@ -8695,7 +8737,7 @@ function DocumentsSection() {
   if (loading) return <div style={{ padding: 20, color: 'var(--text-3)' }}>Загрузка…</div>;
 
   // Mobile: show preview only + "Edit on desktop" message for sheet forms
-  if (isMobile && isSheet) {
+  if (isMobile && effectiveIsSheet) {
     return (
       <div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
@@ -8718,13 +8760,12 @@ function DocumentsSection() {
         <button onClick={() => setSelCode(null)} style={{ background: 'none', border: 'none', color: 'var(--primary)', cursor: 'pointer', fontSize: 13, padding: 0 }}>← Документы</button>
         <span style={{ color: 'var(--text-3)' }}>/</span>
         <span style={{ fontWeight: 600 }}>{selTpl?.name}</span>
-        <span style={{ fontSize: 11, padding: '1px 7px', borderRadius: 10, background: isSheet ? 'var(--accent-soft, #ede9fe)' : 'var(--success-soft, #dcfce7)', color: isSheet ? 'var(--accent)' : 'var(--success)' }}>{isSheet ? 'Таблица' : 'Текст'}</span>
+        <span style={{ fontSize: 11, padding: '1px 7px', borderRadius: 10, background: effectiveIsSheet ? 'var(--accent-soft, #ede9fe)' : 'var(--success-soft, #dcfce7)', color: effectiveIsSheet ? 'var(--accent)' : 'var(--success)' }}>{effectiveIsSheet ? 'Таблица' : 'Текст'}</span>
         <span style={{ fontSize: 12, color: 'var(--text-3)', marginLeft: 'auto' }}>Версия {selTpl?.version ?? '—'}</span>
       </div>
 
-      {/* Hidden file inputs */}
-      <input ref={xlsxInputRef} type="file" accept=".xlsx" style={{ display: 'none' }} onChange={e => { const f = e.target.files?.[0]; if (f) uploadXlsx(f); e.target.value = ''; }} />
-      <input ref={docxInputRef} type="file" accept=".docx" style={{ display: 'none' }} onChange={e => { const f = e.target.files?.[0]; if (f) uploadDocx(f); e.target.value = ''; }} />
+      {/* Hidden file input — accepts both docx and xlsx */}
+      <input ref={fileInputRef} type="file" accept=".docx,.xlsx" style={{ display: 'none' }} onChange={e => { const f = e.target.files?.[0]; if (f) uploadFile(f); e.target.value = ''; }} />
 
       <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
         <Tip id="settings.docs.editor">
@@ -8735,31 +8776,34 @@ function DocumentsSection() {
           <button style={{ padding: '6px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 13 }} onClick={loadHistory}>История</button>
         </Tip>
         <button style={{ padding: '6px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 13 }} onClick={resetToSource}>Сбросить</button>
-        {isSheet && (
-          <Tip id="settings.docs.import-xlsx">
-            <button style={{ padding: '6px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 13 }} onClick={() => xlsxInputRef.current?.click()} disabled={importing}>
-              {importing ? 'Импорт…' : 'Загрузить xlsx'}
-            </button>
-          </Tip>
-        )}
+        <Tip id="settings.docs.import-file">
+          <button style={{ padding: '6px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 13 }} onClick={() => fileInputRef.current?.click()} disabled={importing}>
+            {importing ? 'Импорт…' : 'Загрузить файл'}
+          </button>
+        </Tip>
         {isSheet && (
           <button style={{ padding: '6px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 13 }} onClick={() => importFromXlsx(selCode!, true)} disabled={importing}>
             Вернуть исходный бланк
           </button>
         )}
-        {!isSheet && (
-          <Tip id="settings.docs.import-docx">
-            <button style={{ padding: '6px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, cursor: 'pointer', fontSize: 13 }} onClick={() => docxInputRef.current?.click()} disabled={importing}>
-              {importing ? 'Импорт…' : 'Загрузить Word'}
-            </button>
-          </Tip>
-        )}
       </div>
 
-      {unknownVars.length > 0 && (
-        <div style={{ marginBottom: 12, padding: '8px 12px', background: 'var(--warn-soft, #fef9c3)', border: '1px solid var(--warn, #ca8a04)', borderRadius: 8, fontSize: 12, color: 'var(--warn, #92400e)' }}>
-          Неизвестные переменные в документе: {unknownVars.map(v => <code key={v} style={{ marginRight: 6 }}>{`{{${v}}}`}</code>)}. Эти метки не заменятся при печати.
-          <button onClick={() => setUnknownVars([])} style={{ marginLeft: 8, background: 'none', border: 'none', cursor: 'pointer', fontSize: 11, color: 'inherit', textDecoration: 'underline' }}>Скрыть</button>
+      {importResult && (importResult.warnings.length > 0 || importResult.fields_found.length > 0 || importResult.fields_missing.length > 0 || importResult.fields_unknown.length > 0) && (
+        <div style={{ marginBottom: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {importResult.warnings.map((w, i) => (
+            <div key={i} style={{ padding: '8px 12px', background: 'var(--warn-soft, #fef9c3)', border: '1px solid var(--warn, #ca8a04)', borderRadius: 8, fontSize: 12, color: 'var(--warn, #92400e)' }}>
+              ⚠ {w}
+            </div>
+          ))}
+          {(importResult.fields_found.length > 0 || importResult.fields_missing.length > 0 || importResult.fields_unknown.length > 0) && (
+            <div style={{ padding: '8px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 8, fontSize: 12, color: 'var(--text-2)' }}>
+              {importResult.fields_found.length > 0 && <div>✓ Поля найдены: {importResult.fields_found.map(k => <code key={k} style={{ marginRight: 4 }}>{`{{${k}}}`}</code>)}</div>}
+              {importResult.fields_missing.length > 0 && <div style={{ marginTop: 2, color: 'var(--warning, #ca8a04)' }}>Нет полей: {importResult.fields_missing.map(k => <code key={k} style={{ marginRight: 4 }}>{`{{${k}}}`}</code>)}</div>}
+              {importResult.fields_unknown.length > 0 && <div style={{ marginTop: 2, color: 'var(--danger, #dc2626)' }}>Неизвестные: {importResult.fields_unknown.map(k => <code key={k} style={{ marginRight: 4 }}>{`{{${k}}}`}</code>)}
+                <span style={{ color: 'var(--text-3)' }}> — не заменятся при печати</span></div>}
+            </div>
+          )}
+          <button onClick={() => setImportResult(null)} style={{ alignSelf: 'flex-start', background: 'none', border: 'none', cursor: 'pointer', fontSize: 11, color: 'var(--text-3)', textDecoration: 'underline', padding: 0 }}>Скрыть</button>
         </div>
       )}
 
@@ -8781,8 +8825,8 @@ function DocumentsSection() {
 
       <div style={{ display: 'flex', gap: 16, minHeight: 500, minWidth: 0 }}>
         {/* Editor (left) */}
-        <div style={{ flex: isSheet ? 2 : 1, display: 'flex', flexDirection: 'column', minWidth: 0, overflowX: 'auto' }}>
-          {isSheet ? (
+        <div style={{ flex: effectiveIsSheet ? 2 : 1, display: 'flex', flexDirection: 'column', minWidth: 0, overflowX: 'auto' }}>
+          {effectiveIsSheet ? (
             importing ? (
               <div style={{ padding: 20, color: 'var(--text-3)' }}>Импорт xlsx…</div>
             ) : sheetModel ? (
@@ -8795,7 +8839,7 @@ function DocumentsSection() {
               </Suspense>
             ) : (
               <div style={{ padding: 20, color: 'var(--text-3)' }}>
-                Шаблон не найден. <button style={{ color: 'var(--primary)', background: 'none', border: 'none', cursor: 'pointer' }} onClick={() => xlsxInputRef.current?.click()}>Загрузить xlsx</button> или <button style={{ color: 'var(--primary)', background: 'none', border: 'none', cursor: 'pointer' }} onClick={() => importFromXlsx(selCode!, false)}>Вернуть исходный бланк</button>
+                Шаблон не найден. <button style={{ color: 'var(--primary)', background: 'none', border: 'none', cursor: 'pointer' }} onClick={() => fileInputRef.current?.click()}>Загрузить файл</button> или <button style={{ color: 'var(--primary)', background: 'none', border: 'none', cursor: 'pointer' }} onClick={() => importFromXlsx(selCode!, false)}>Вернуть исходный бланк</button>
               </div>
             )
           ) : (

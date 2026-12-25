@@ -81,6 +81,9 @@
 ## Сделано
 <!-- новые записи сверху -->
 
+### 25.12.2026 · task 221 · tasks-due теперь запускает планировщик сервера
+`src/core/scheduler.ts`: задача `tasks-due` — интервальный слот каждые 15 мин. `runJob('tasks-due', 'cron')` вызывается из cron-эндпоинта и из планировщика.
+
 ### 25.12.2026 · task 217.1 ч.4+6+8 · review UI, файлы в комментарии, copyDocLink замера, тесты
 
 **`kviz/client/src/pages/crm/tasks/CardWindow.tsx`**:

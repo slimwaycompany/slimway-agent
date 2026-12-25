@@ -137,7 +137,7 @@ export default function ReportsPage() {
           <button className="btn btn-secondary" style={{ padding: '8px 18px', fontSize: 14 }} onClick={exportExcel}>⬇ Excel</button>
         </div>
 
-        {loading && <div style={{ color: '#9ca3af', padding: 20 }}>Загрузка…</div>}
+        {loading && <div style={{ color: 'var(--text-3)', padding: 20 }}>Загрузка…</div>}
 
         {!loading && sorted.length === 0 && (
           <div className="empty">Нет замеров по заданным фильтрам</div>
@@ -164,22 +164,22 @@ export default function ReportsPage() {
                 {sorted.map(r => (
                   <tr key={r.id}>
                     <td>
-                      <span style={{ color: '#02BDB6', cursor: 'pointer', fontWeight: 600 }}
+                      <span style={{ color: 'var(--primary)', cursor: 'pointer', fontWeight: 600 }}
                         onClick={() => navigate(`/measure/client/${r.client_id}`)}>
                         {r.body_clients.name}
                       </span>
                     </td>
-                    <td style={{ fontSize: 11, color: '#9ca3af' }}>{shortId(r.client_id)}</td>
+                    <td style={{ fontSize: 11, color: 'var(--text-3)' }}>{shortId(r.client_id)}</td>
                     <td>{r.measure_no}</td>
                     <td>{fmtDate(r.measured_at)}</td>
                     <td style={{ fontSize: 13 }}>{r.consultant}</td>
                     <td>{r.weight != null ? Number(r.weight).toFixed(1) : '—'}</td>
                     {CIRC_KEYS.map(k => <td key={k}>{r[k] != null ? Number(r[k]).toFixed(1) : '—'}</td>)}
                     <td style={{ fontWeight: 600 }}>{Number(r.total_cm).toFixed(1)}</td>
-                    <td style={{ color: ibCounts[r.client_id] ? '#02BDB6' : '#9ca3af', fontWeight: ibCounts[r.client_id] ? 600 : 400 }}>
+                    <td style={{ color: ibCounts[r.client_id] ? 'var(--primary)' : 'var(--text-3)', fontWeight: ibCounts[r.client_id] ? 600 : 400 }}>
                       {ibCounts[r.client_id] ?? '—'}
                     </td>
-                    <td style={{ whiteSpace: 'nowrap', fontSize: 12, color: r.studio_result ? '#047857' : '#9ca3af' }}>
+                    <td style={{ whiteSpace: 'nowrap', fontSize: 12, color: r.studio_result ? 'var(--success)' : 'var(--text-3)' }}>
                       {r.studio_result ? `${Number(r.studio_result.cm_lost).toFixed(0)} см, ${Number(r.studio_result.kg_lost).toFixed(1)} кг (${fmtDate(r.studio_result.sent_at)}, ${r.studio_result.sent_by})` : '—'}
                     </td>
                   </tr>

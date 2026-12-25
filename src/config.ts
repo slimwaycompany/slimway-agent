@@ -51,6 +51,8 @@ const envSchema = z.object({
   SYS_AZ5: z.string().transform(v => v === '1').default('0'),
   SYS_PZ1: z.string().transform(v => v === '1').default('0'),
   AZ5_DRY: z.string().transform(v => v === '1').default('0'),
+  SCHEDULER_OFF: z.string().transform(v => v === '1').default('0'),
+  RENDER: z.string().optional(), // set by Render platform
   WATCH_RULES:                    z.string().default('NEW_LEAD,NEW_LEAD_NO_TASK,UNCONFIRMED_3H,NO_SHOW_UNCONFIRMED,NO_SHOW_NO_MARK,NO_SHOW_MARKED,CONTRACT_ENDING,CONTRACT_ENDED,AGENT_TASK,MANAGER_TASK_MISSED,SHIFT_LATE,SHIFT_NOT_CLOSED'),
   WATCH_NO_SHOW_EXCLUDE_TRAININGS: z.string().default('Аренда'),
   WATCH_EXCLUDE_CLIENT_IDS:        z.string().default('294'),

@@ -101,6 +101,32 @@ export function buildMonitorRouter(): Router {
     res.json({ ok: true });
   });
 
+  // GET /kviz/api/monitor/schedule — last 100 scheduled runs
+  r.get('/kviz/api/monitor/schedule', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requireMonitor(session, res)) return;
+    try {
+      const { data } = await supabase.from('app_scheduled_runs')
+        .select('job,slot,source,status,attempts,started_at,finished_at,result,error')
+        .order('started_at', { ascending: false }).limit(100);
+      res.json({ rows: data ?? [] });
+    } catch { res.json({ rows: [] }); }
+  });
+
+  // POST /kviz/api/monitor/schedule/run — manual trigger (admin only)
+  r.post('/kviz/api/monitor/schedule/run', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'auth' }); return; }
+    if (session.role !== 'admin') { res.status(403).json({ error: 'Только администратор' }); return; }
+    const { job } = req.body as { job?: string };
+    if (!job) { res.status(400).json({ error: 'job required' }); return; }
+    try {
+      const { runJob } = await import('../core/scheduler') as typeof import('../core/scheduler');
+      const { ok: _ok, ...rest } = await runJob(job, 'manual');
+      res.json({ ok: true, ...rest });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
   // POST /kviz/api/monitor/test-alert  — send test email
   r.post('/kviz/api/monitor/test-alert', async (req, res) => {
     const session = await getSessionWithPerms(req);

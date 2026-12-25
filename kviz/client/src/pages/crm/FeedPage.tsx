@@ -412,7 +412,7 @@ export default function FeedPage() {
           gridTemplateColumns: showSides ? 'minmax(0,3fr) minmax(0,4fr) minmax(0,3fr)' : '1fr',
           alignItems: 'start' }}>
           {showSides && (
-            <div style={{ position: 'sticky', top: 0, maxHeight: '100dvh', overflowY: 'auto', scrollbarWidth: 'thin', paddingBottom: 16 }}>
+            <div style={{ position: 'sticky', top: 0, maxHeight: '100dvh', overflowY: 'auto', scrollbarWidth: 'none', paddingBottom: 16 }}>
               <MyDay />
             </div>
           )}
@@ -420,7 +420,7 @@ export default function FeedPage() {
             {CenterContent}
           </div>
           {showSides && (
-            <div style={{ position: 'sticky', top: 0, maxHeight: '100dvh', overflowY: 'auto', scrollbarWidth: 'thin', paddingBottom: 16 }}>
+            <div style={{ position: 'sticky', top: 0, maxHeight: '100dvh', overflowY: 'auto', scrollbarWidth: 'none', paddingBottom: 16 }}>
               <Widgets onScrollToPost={handleScrollToPost} onReload={load} />
             </div>
           )}
@@ -435,7 +435,7 @@ export default function FeedPage() {
             <div style={{ marginBottom: 10 }}><MyDay /></div>
             {CenterContent}
           </div>
-          <div style={{ position: 'sticky', top: 0, maxHeight: '100dvh', overflowY: 'auto', scrollbarWidth: 'thin', paddingBottom: 16 }}>
+          <div style={{ position: 'sticky', top: 0, maxHeight: '100dvh', overflowY: 'auto', scrollbarWidth: 'none', paddingBottom: 16 }}>
             <Widgets onScrollToPost={handleScrollToPost} onReload={load} />
           </div>
         </div>

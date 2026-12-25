@@ -36,7 +36,8 @@ const LOGIN_HTML = `<!DOCTYPE html>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/ui/tokens.css">
 <style>
-*{box-sizing:border-box;margin:0;padding:0}
+*{box-sizing:border-box;margin:0;padding:0;scrollbar-width:none;-ms-overflow-style:none}
+*::-webkit-scrollbar{display:none}
 html{height:100%}
 body{height:100%;display:flex;align-items:center;justify-content:center;padding:16px;
   font-family:'Manrope',system-ui,sans-serif;background:var(--app-bg)}

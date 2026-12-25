@@ -62,6 +62,9 @@
 
 ## Сделано
 
+### 25.12.2026 · task 221 · Документы: effectiveKind, единая загрузка docx/xlsx
+`src/http/docs.ts`: `effectiveKind(code, rec)` — вид формы из сохранённого шаблона (sheet_json/html), иначе KIND_META; заменил прямое чтение KIND_META во всех маршрутах. `detectOfficeType(buf)` — magic bytes OLE2/ZIP+word//xl/. Единый `POST /import` возвращает `{kind, fields_found, fields_missing, fields_unknown, warnings}`; предупреждение при смене вида и для РКО/ПКО с docx. `SettingsPage.tsx`: одна кнопка «Загрузить файл» (.docx/.xlsx), расширенный импорт-результат.
+
 ### 25.12.2026 · task 217.0 · убрана подпись «Метки на ЧЧ:ММ» в Клиентах
 `kviz/client/src/pages/crm/ClientsPage.tsx`: удалён `<div flexDirection=column>` вокруг фильтра «Все метки» и подпись со временем пересчёта. Фильтр теперь в одну линию с остальными.
 

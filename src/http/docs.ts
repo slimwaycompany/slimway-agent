@@ -287,6 +287,33 @@ function wrapPrint(body: string, title: string): string {
   return `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>${htmlEsc(title)}</title><style>@page{size:A4;margin:10mm}body{margin:0;font-family:Arial,sans-serif}@media print{body{margin:0}}</style></head><body>${body}</body></html>`;
 }
 
+/** Determine effective kind from DB content; falls back to KIND_META. */
+export function effectiveKind(code: string, rec: { html: string | null; sheet_json: SheetModel | null } | null): 'html' | 'sheet' {
+  if (rec?.sheet_json) return 'sheet';
+  if (rec?.html) return 'html';
+  return KIND_META[code] ?? 'html';
+}
+
+/** Detect OLE2 vs ZIP (docx/xlsx) from magic bytes. */
+function detectOfficeType(buf: Buffer): 'docx' | 'xlsx' | 'ole2' | 'unknown' {
+  if (buf.length < 4) return 'unknown';
+  if (buf[0] === 0xD0 && buf[1] === 0xCF && buf[2] === 0x11 && buf[3] === 0xE0) return 'ole2';
+  if (!(buf[0] === 0x50 && buf[1] === 0x4B)) return 'unknown';
+  // Scan first 8 KB for ZIP local file headers to find word/ or xl/ entries
+  const scanLen = Math.min(buf.length, 8192);
+  for (let pos = 0; pos + 30 < scanLen; pos++) {
+    if (buf[pos] === 0x50 && buf[pos+1] === 0x4B && buf[pos+2] === 0x03 && buf[pos+3] === 0x04) {
+      const fnLen = buf.readUInt16LE(pos + 26);
+      if (fnLen > 0 && pos + 30 + fnLen <= scanLen) {
+        const fn = buf.slice(pos + 30, pos + 30 + fnLen).toString('ascii');
+        if (fn.startsWith('word/')) return 'docx';
+        if (fn.startsWith('xl/')) return 'xlsx';
+      }
+    }
+  }
+  return 'unknown';
+}
+
 /** Get DB record (html + sheet_json). */
 async function getDbRecord(code: string): Promise<{ html: string | null; sheet_json: SheetModel | null } | null> {
   try {
@@ -310,11 +337,11 @@ async function getTpl(code: string): Promise<string | null> {
 
 /** Unified render: sheet_json → DB html → html file → xlsx fallback */
 export async function renderDoc(code: string, vars: Record<string, string>): Promise<string> {
-  const kind = KIND_META[code] ?? 'html';
   const rec = await getDbRecord(code);
+  const kind = effectiveKind(code, rec);
 
-  // 1. sheet_json (sheet forms only)
-  if (kind === 'sheet' && rec?.sheet_json) {
+  // 1. sheet_json
+  if (rec?.sheet_json) {
     return sheetJsonToPrintHtml(rec.sheet_json, vars);
   }
   // 2. DB HTML override
@@ -535,15 +562,19 @@ export function buildDocsRouter(): Router {
     const session = getSession(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     try {
-      const { data, error } = await supabase.from('crm_doc_templates').select('code,name,version,updated_by,updated_at');
+      const { data, error } = await supabase.from('crm_doc_templates').select('code,name,version,updated_by,updated_at,html,sheet_json');
       if (error) { const tce = tableCheck503(error); if (tce) { res.status(503).json({ error: tce }); return; } }
       const byCode = new Map((data ?? []).map((d: Row) => [d.code as string, d]));
-      res.json(Object.keys(CODE_META).map(code => ({
-        code, name: CODE_META[code],
-        kind: KIND_META[code] ?? 'html',
-        group: GROUP_META[code] ?? 'Прочее',
-        ...(byCode.get(code) ?? {}),
-      })));
+      res.json(Object.keys(CODE_META).map(code => {
+        const row = byCode.get(code);
+        const rec = row ? { html: row.html ? String(row.html) : null, sheet_json: row.sheet_json as SheetModel | null } : null;
+        return {
+          code, name: CODE_META[code],
+          kind: effectiveKind(code, rec),
+          group: GROUP_META[code] ?? 'Прочее',
+          version: row?.version, updated_by: row?.updated_by, updated_at: row?.updated_at,
+        };
+      }));
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -554,8 +585,8 @@ export function buildDocsRouter(): Router {
     const { code } = req.params;
     if (!CODE_META[code]) { res.status(404).json({ error: 'Шаблон не найден' }); return; }
     try {
-      const kind = KIND_META[code] ?? 'html';
       const rec = await getDbRecord(code);
+      const kind = effectiveKind(code, rec);
       const html = rec?.html ?? (kind === 'html' ? (await (async () => {
         const fp = path.join(DOCS_DIR, `${FILE_MAP[code] ?? code}.html`);
         return fs.existsSync(fp) ? fs.readFileSync(fp, 'utf-8') : '';
@@ -573,42 +604,37 @@ export function buildDocsRouter(): Router {
     res.json(FORM_FIELDS[code] ?? []);
   });
 
-  // Save template (admin only) — accepts html (html forms) or sheet_json (sheet forms)
+  // Save template (admin only) — accepts html or sheet_json; kind determined by what is provided
   r.put('/kviz/api/docs/templates/:code', async (req, res) => {
     const session = getSession(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     if (session.role !== 'admin') { res.status(403).json({ error: 'Документы может менять только Разработчик' }); return; }
     const { code } = req.params;
     if (!CODE_META[code]) { res.status(404).json({ error: 'Шаблон не найден' }); return; }
-    const kind = KIND_META[code] ?? 'html';
     const { html, sheet_json } = req.body as { html?: string; sheet_json?: unknown };
-    if (kind === 'sheet') {
-      if (!sheet_json) { res.status(400).json({ error: 'Форма пустая' }); return; }
+    let saveHtml: string | null = null;
+    let saveSheetJson: unknown = null;
+    if (sheet_json) {
+      saveSheetJson = sheet_json;
+    } else if (typeof html === 'string' && html.trim()) {
+      saveHtml = html;
     } else {
-      if (typeof html !== 'string' || !html.trim()) { res.status(400).json({ error: 'Форма пустая' }); return; }
+      res.status(400).json({ error: 'Форма пустая' }); return;
     }
     try {
       const { data: cur } = await supabase.from('crm_doc_templates').select('version').eq('code', code).maybeSingle();
       const nextVer = Number((cur as Row | null)?.version ?? 0) + 1;
-      // Save version record (try sheet_json column; fall back to html as JSON string)
       try {
-        if (kind === 'sheet') {
-          await supabase.from('crm_doc_template_versions').insert({ template_id: code, version: nextVer, sheet_json, created_by: session.display_name });
-        } else {
-          await supabase.from('crm_doc_template_versions').insert({ template_id: code, version: nextVer, html, created_by: session.display_name });
-        }
+        await supabase.from('crm_doc_template_versions').insert({ template_id: code, version: nextVer, html: saveHtml, sheet_json: saveSheetJson, created_by: session.display_name });
       } catch {
-        // Fallback: store JSON in html column if sheet_json column doesn't exist in versions table
-        const fallbackHtml = kind === 'sheet' ? JSON.stringify(sheet_json) : (html ?? '');
+        const fallbackHtml = saveSheetJson ? JSON.stringify(saveSheetJson) : (saveHtml ?? '');
         await supabase.from('crm_doc_template_versions').insert({ template_id: code, version: nextVer, html: fallbackHtml, created_by: session.display_name });
       }
-      const upsertPayload: Row = {
+      const { error } = await supabase.from('crm_doc_templates').upsert({
         code, name: CODE_META[code],
-        html: kind === 'html' ? (html ?? null) : null,
-        sheet_json: kind === 'sheet' ? sheet_json : null,
+        html: saveHtml, sheet_json: saveSheetJson,
         version: nextVer, updated_by: session.display_name, updated_at: new Date().toISOString(),
-      };
-      const { error } = await supabase.from('crm_doc_templates').upsert(upsertPayload, { onConflict: 'code' });
+      } as Row, { onConflict: 'code' });
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json({ ok: true, version: nextVer });
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -627,29 +653,26 @@ export function buildDocsRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
-  // Restore version (admin only)
+  // Restore version (admin only) — restores whichever kind the version had
   r.post('/kviz/api/docs/templates/:code/restore/:version', async (req, res) => {
     const session = getSession(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
     if (session.role !== 'admin') { res.status(403).json({ error: 'Только Разработчик' }); return; }
     const { code, version } = req.params;
-    const kind = KIND_META[code] ?? 'html';
     try {
       const { data: ver } = await supabase.from('crm_doc_template_versions').select('html,sheet_json,version').eq('version', Number(version)).eq('template_id', code).maybeSingle();
       if (!ver) { res.status(404).json({ error: 'Версия не найдена' }); return; }
       const verRow = ver as Row;
       const { data: cur } = await supabase.from('crm_doc_templates').select('version').eq('code', code).maybeSingle();
       const nextVer = Number((cur as Row | null)?.version ?? 0) + 1;
-      // Determine what to restore
+      // Restore the version's own kind (sheet_json or html)
       let restoreHtml: string | null = null;
       let restoreSheetJson: unknown = null;
-      if (kind === 'sheet') {
-        if (verRow.sheet_json) {
-          restoreSheetJson = verRow.sheet_json;
-        } else if (typeof verRow.html === 'string') {
-          // May have been stored as JSON string in html fallback
-          try { restoreSheetJson = JSON.parse(verRow.html); } catch { restoreSheetJson = null; }
-        }
+      if (verRow.sheet_json) {
+        restoreSheetJson = verRow.sheet_json;
+      } else if (typeof verRow.html === 'string' && verRow.html.startsWith('{')) {
+        // Legacy: JSON stored in html fallback column
+        try { restoreSheetJson = JSON.parse(verRow.html); } catch { restoreHtml = verRow.html; }
       } else {
         restoreHtml = typeof verRow.html === 'string' ? verRow.html : null;
       }
@@ -674,6 +697,84 @@ export function buildDocsRouter(): Router {
       await supabase.from('crm_doc_templates').upsert({ code, name: CODE_META[code], html: null, sheet_json: null, version: 0, updated_by: session.display_name, updated_at: new Date().toISOString() }, { onConflict: 'code' });
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // Unified import: accepts .docx or .xlsx for any form (admin only)
+  r.post('/kviz/api/docs/templates/:code/import', upload.single('file'), async (req, res) => {
+    const session = getSession(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin') { res.status(403).json({ error: 'Только Разработчик' }); return; }
+    const { code } = req.params;
+    if (!CODE_META[code]) { res.status(404).json({ error: 'Шаблон не найден' }); return; }
+    if (!req.file) { res.status(400).json({ error: 'Файл не передан' }); return; }
+
+    const buf = req.file.buffer;
+    const name = (req.file.originalname ?? '').toLowerCase();
+    const magic = detectOfficeType(buf);
+
+    if (magic === 'ole2') {
+      if (name.endsWith('.doc')) { res.status(400).json({ error: 'Формат .doc не поддерживается. Сохраните файл как .docx в Word.' }); return; }
+      if (name.endsWith('.xls')) { res.status(400).json({ error: 'Формат .xls не поддерживается. Сохраните файл как .xlsx в Excel.' }); return; }
+      res.status(400).json({ error: 'Старый формат Office не поддерживается. Сохраните файл как .docx или .xlsx.' }); return;
+    }
+
+    // Determine file type: prefer magic bytes, fall back to extension
+    let fileType: 'docx' | 'xlsx';
+    if (magic === 'docx') fileType = 'docx';
+    else if (magic === 'xlsx') fileType = 'xlsx';
+    else if (name.endsWith('.docx')) fileType = 'docx';
+    else if (name.endsWith('.xlsx')) fileType = 'xlsx';
+    else { res.status(400).json({ error: 'Принимаются только файлы .docx и .xlsx' }); return; }
+
+    const rec = await getDbRecord(code);
+    const currentKind = effectiveKind(code, rec);
+    const newKind: 'html' | 'sheet' = fileType === 'docx' ? 'html' : 'sheet';
+    const knownFields = FORM_FIELDS[code] ?? [];
+    const knownKeys = new Set(knownFields.map(f => f.key));
+
+    const warnings: string[] = [];
+    if (newKind !== currentKind) {
+      warnings.push(newKind === 'html' ? 'Форма станет текстовой' : 'Форма станет табличной');
+    }
+    if (fileType === 'docx' && ['rko', 'pko', 'refund_receipt'].includes(code)) {
+      warnings.push('Бланк по клеточкам лучше держать в Excel: в Word могут сместиться отступы и колонтитулы');
+    }
+
+    if (fileType === 'xlsx') {
+      try {
+        const model = await xlsxToSheetJson(buf);
+        if (!model || !model.rows) { res.status(400).json({ error: 'Файл пустой или защищён' }); return; }
+        const foundVars = new Set<string>();
+        for (const rowCells of model.cells ?? []) {
+          for (const cell of rowCells ?? []) {
+            if (!cell) continue;
+            const m = String((cell as { v?: unknown }).v ?? '').match(/\{\{(\w+)\}\}/g);
+            if (m) m.forEach(t => foundVars.add(t.slice(2, -2)));
+          }
+        }
+        const fields_found   = [...foundVars].filter(k => knownKeys.has(k));
+        const fields_unknown = [...foundVars].filter(k => !knownKeys.has(k));
+        const fields_missing = knownFields.map(f => f.key).filter(k => !foundVars.has(k));
+        res.json({ ok: true, kind: 'sheet', model, fields_found, fields_missing, fields_unknown, warnings });
+      } catch (e) { res.status(500).json({ error: 'Не удалось прочитать xlsx: ' + String(e) }); }
+    } else {
+      try {
+        const result = await mammoth.convertToHtml(
+          { buffer: buf },
+          { convertImage: mammoth.images.imgElement(img => img.read('base64').then(d => ({ src: `data:${img.contentType};base64,${d}` }))) }
+        );
+        let html = result.value;
+        html = fixSplitVars(html);
+        html = html.replace(/<script[\s\S]*?<\/script>/gi, '');
+        html = html.replace(/<link\b[^>]*>/gi, '');
+        html = html.replace(/(<img\b[^>]*\ssrc=["'])(?!data:)([^"']*)(["'][^>]*>)/gi, '$1$3');
+        const foundVars = new Set([...html.matchAll(/\{\{(\w+)\}\}/g)].map(m => m[1]));
+        const fields_found   = [...foundVars].filter(k => knownKeys.has(k));
+        const fields_unknown = [...foundVars].filter(k => !knownKeys.has(k));
+        const fields_missing = knownFields.map(f => f.key).filter(k => !foundVars.has(k));
+        res.json({ ok: true, kind: 'html', html, fields_found, fields_missing, fields_unknown, warnings });
+      } catch (e) { res.status(500).json({ error: 'Не удалось прочитать docx: ' + String(e) }); }
+    }
   });
 
   // Import xlsx from user upload → SheetModel JSON (sheet forms only, admin)
@@ -825,12 +926,12 @@ export function buildDocsRouter(): Router {
     const { code } = req.params;
     if (!CODE_META[code]) { res.status(404).send('Шаблон не найден'); return; }
     try {
-      const kind = KIND_META[code] ?? 'html';
       const { data: branchRaw } = await supabase.from('crm_branches').select('legal_name,bin,address,city,work_hours,director_name,chief_accountant_name').eq('id', branchId).single();
       const vars = sampleVars((branchRaw ?? null) as Row | null);
-      // Sheet forms: sheet_json > xlsx
+      const rec = await getDbRecord(code);
+      const kind = effectiveKind(code, rec);
+      // Sheet: sheet_json > xlsx fallback
       if (kind === 'sheet') {
-        const rec = await getDbRecord(code);
         if (rec?.sheet_json) {
           res.set('Content-Type', 'text/html; charset=utf-8');
           res.send(sheetJsonToPrintHtml(rec.sheet_json, vars));
@@ -846,7 +947,7 @@ export function buildDocsRouter(): Router {
         res.status(404).send('Шаблон не найден');
         return;
       }
-      // HTML forms: DB html > file
+      // HTML: DB html > file
       const tpl = await getTpl(code);
       if (tpl) {
         const rendered = subst(tpl, vars);
@@ -865,12 +966,11 @@ export function buildDocsRouter(): Router {
     const branchId = getActiveBranchId(session);
     const { code } = req.params;
     if (!CODE_META[code]) { res.status(404).send('Шаблон не найден'); return; }
-    const kind = KIND_META[code] ?? 'html';
     const { html, sheet_json } = req.body as { html?: string; sheet_json?: unknown };
     try {
       const { data: branchRaw } = await supabase.from('crm_branches').select('legal_name,bin,address,city,work_hours,director_name,chief_accountant_name').eq('id', branchId).single();
       const vars = sampleVars((branchRaw ?? null) as Row | null);
-      if (kind === 'sheet' && sheet_json) {
+      if (sheet_json) {
         res.set('Content-Type', 'text/html; charset=utf-8');
         res.send(sheetJsonToPrintHtml(sheet_json as SheetModel, vars));
         return;
