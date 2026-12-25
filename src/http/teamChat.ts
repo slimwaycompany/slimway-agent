@@ -664,6 +664,23 @@ export function mountTeamChatRoutes(app: Application): void {
     res.json({ ok: true });
   });
 
+  // ── Hide message for self only (Удалить у себя) ───────────────────────────────
+  app.post('/kviz/api/team-chat/chats/:id/messages/:msgId/hide', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql222())) return res.status(503).json({ error: 'SQL-222 не выполнен' });
+    if (!(await isMember(req.params.id, session.id))) return res.status(403).json({ error: 'Нет доступа' });
+
+    const { data: msg } = await supabase.from('team_messages')
+      .select('id').eq('id', req.params.msgId).eq('chat_id', req.params.id).maybeSingle();
+    if (!msg) return res.status(404).json({ error: 'Сообщение не найдено' });
+
+    const { error } = await supabase.from('team_message_hidden')
+      .upsert({ message_id: req.params.msgId, user_id: session.id }, { onConflict: 'message_id,user_id' });
+    if (error) return res.status(500).json({ error: 'Не удалось скрыть сообщение' });
+    res.json({ ok: true });
+  });
+
   // ── Pin message ───────────────────────────────────────────────────────────────
   app.post('/kviz/api/team-chat/chats/:id/messages/:msgId/pin', async (req: Request, res: Response) => {
     const session = await getSessionWithPerms(req);

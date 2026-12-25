@@ -1,0 +1,73 @@
+// Shared types, helpers and small components for team-chat
+
+export type ChatKind = 'dm' | 'group' | 'channel' | 'notes';
+export type MsgKind  = 'text' | 'image' | 'file' | 'voice' | 'system';
+export type MemberRole = 'owner' | 'admin' | 'member';
+
+export interface ChatItem {
+  id: string; kind: ChatKind; display_name: string | null;
+  is_pinned: boolean; unread: number; is_muted?: boolean; is_archived?: boolean;
+  last_message: { body: string | null; kind: MsgKind; sender_name: string; created_at: string } | null;
+  updated_at: string; role: MemberRole; member_count: number;
+}
+
+export interface Message {
+  id: string; chat_id: string; sender_id: string; sender_name: string;
+  kind: MsgKind; body: string | null;
+  reply_to: string | null; reply_to_body?: string | null; reply_to_sender?: string | null;
+  forwarded_from: string | null;
+  file_path: string | null; file_name: string | null; file_size: number | null; file_mime: string | null;
+  is_edited: boolean; is_deleted: boolean; is_pinned: boolean;
+  created_at: string; edited_at: string | null;
+  reactions?: Record<string, { count: number; mine: boolean }>;
+}
+
+export interface Member { user_id: string; display_name: string; role: MemberRole; }
+
+export async function apiFetch(url: string, opts?: RequestInit) {
+  const r = await fetch(url, { credentials: 'include', ...opts });
+  const data = await r.json().catch(() => ({})) as Record<string, unknown>;
+  return { ok: r.ok, status: r.status, data };
+}
+
+export function fmtTime(iso: string): string {
+  const d = new Date(iso), now = new Date(), diff = now.getTime() - d.getTime();
+  if (diff < 60_000) return 'только что';
+  if (diff < 3_600_000) return Math.floor(diff / 60_000) + ' мин';
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' });
+  if (diff < 7 * 86_400_000) return d.toLocaleDateString('ru', { weekday: 'short' });
+  return d.toLocaleDateString('ru', { day: '2-digit', month: '2-digit' });
+}
+
+export function fmtDate(iso: string): string {
+  return new Date(iso).toLocaleDateString('ru', { day: '2-digit', month: 'long', year: 'numeric' });
+}
+
+const AVATAR_COLORS = ['#087078','#263cd9','#9b59b6','#e67e22','#2980b9','#27ae60','#c0392b','#16a085'];
+
+export function nameToColor(name: string): string {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) & 0xffff;
+  return AVATAR_COLORS[h % AVATAR_COLORS.length];
+}
+
+export function nameInitials(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return name.slice(0, 2).toUpperCase();
+}
+
+// Signed URL cache for file/image/voice messages
+const urlCache = new Map<string, { url: string; exp: number }>();
+
+export async function getSignedUrl(chatId: string, filePath: string): Promise<string | null> {
+  const key = `${chatId}/${filePath}`;
+  const cached = urlCache.get(key);
+  if (cached && cached.exp > Date.now()) return cached.url;
+  const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
+  const r = await apiFetch(`/kviz/api/team-chat/chats/${chatId}/files/${encodedPath}`);
+  if (!r.ok) return null;
+  const url = r.data.url as string;
+  urlCache.set(key, { url, exp: Date.now() + 550_000 });
+  return url;
+}
