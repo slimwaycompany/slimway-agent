@@ -24,6 +24,15 @@ async function checkSql206(): Promise<boolean> {
   return !error;
 }
 
+// Lazy check: SQL-222 (client_key on team_messages, last_read_id on members)
+let _sql222: boolean | null = null;
+async function checkSql222(): Promise<boolean> {
+  if (_sql222 === true) return true;
+  const { error } = await supabase.from('team_messages').select('client_key').limit(1);
+  if (!error) _sql222 = true;
+  return !error;
+}
+
 type SessionT = NonNullable<Awaited<ReturnType<typeof getSessionWithPerms>>>;
 
 // Returns true if session user is a member of chatId
@@ -46,26 +55,33 @@ async function getChatUserIds(chatId: string): Promise<string[]> {
   return (data ?? []).map((r: { user_id: string }) => r.user_id);
 }
 
-// Counts unread messages for a user in a specific chat
-async function countUnread(chatId: string, userId: string): Promise<number> {
-  const { data: mb } = await supabase.from('team_chat_members')
-    .select('last_read_at').eq('chat_id', chatId).eq('user_id', userId).maybeSingle();
-  if (!mb) return 0;
-  const lastRead = (mb as { last_read_at: string | null }).last_read_at;
-  let q = supabase.from('team_messages')
-    .select('id', { count: 'exact', head: true })
-    .eq('chat_id', chatId)
-    .eq('is_deleted', false)
-    .neq('sender_id', userId);
-  if (lastRead) q = q.gt('created_at', lastRead);
-  const { count } = await q;
-  return count ?? 0;
+// Get all descendant unit IDs (recursive) including the roots
+async function getDescendantUnitIds(rootIds: string[]): Promise<string[]> {
+  const { data: allUnits } = await supabase.from('app_org_units').select('id, parent_id');
+  const result = new Set(rootIds);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const u of (allUnits ?? []) as { id: string; parent_id: string | null }[]) {
+      if (!result.has(u.id) && u.parent_id && result.has(u.parent_id)) {
+        result.add(u.id);
+        changed = true;
+      }
+    }
+  }
+  return [...result];
 }
 
 export async function getTeamChatInfo(userId: string): Promise<{ unread: number; available: boolean }> {
   const available = await checkSql199();
   if (!available) return { unread: 0, available: false };
-  // Count unread across all chats where user is member
+
+  if (await checkSql222()) {
+    const { data, error } = await (supabase as any).rpc('team_chat_unread', { p_user: userId });
+    if (!error && data !== null) return { unread: (data as number) ?? 0, available: true };
+  }
+
+  // Fallback: count per membership
   const { data: memberships } = await supabase.from('team_chat_members')
     .select('chat_id, last_read_at').eq('user_id', userId);
   if (!memberships?.length) return { unread: 0, available: true };
@@ -85,26 +101,32 @@ export async function getTeamChatInfo(userId: string): Promise<{ unread: number;
 
 type Row = Record<string, unknown>;
 
-// Sync audience-based members: add/remove users based on audience setting
+// Sync audience-based members: add/remove users based on audience setting.
+// On any DB error, returns without removing anyone.
 async function syncAudienceMembers(chatId: string, audience: string, unitIds: string[]): Promise<void> {
-  // Get all active users
-  const { data: activeUsers } = await supabase.from('app_users')
-    .select('id').eq('is_active', true);
-  let targetUserIds: string[] = (activeUsers ?? []).map((u: Row) => u.id as string);
+  let targetUserIds: string[] = [];
 
-  if (audience === 'units' && unitIds.length) {
-    // Get users belonging to those org units (or descendant units)
-    const { data: unitMembers } = await supabase.from('app_users')
-      .select('id').eq('is_active', true).in('unit_id', unitIds);
-    targetUserIds = (unitMembers ?? []).map((u: Row) => u.id as string);
+  if (audience === 'all') {
+    const { data, error } = await supabase.from('app_users').select('id').eq('is_active', true);
+    if (error) return;
+    targetUserIds = (data ?? []).map((u: Row) => u.id as string);
+  } else if (audience === 'units' && unitIds.length) {
+    const allUnitIds = await getDescendantUnitIds(unitIds);
+    const { data, error } = await supabase.from('app_org_unit_members').select('user_id').in('unit_id', allUnitIds);
+    if (error) return;
+    const memberUserIds = [...new Set((data ?? []).map((m: Row) => m.user_id as string))];
+    if (!memberUserIds.length) return;
+    const { data: activeUsers, error: err2 } = await supabase.from('app_users')
+      .select('id').eq('is_active', true).in('id', memberUserIds);
+    if (err2) return;
+    targetUserIds = (activeUsers ?? []).map((u: Row) => u.id as string);
   }
 
-  // Get current members
-  const { data: currentMembers } = await supabase.from('team_chat_members')
+  const { data: currentMembers, error: curErr } = await supabase.from('team_chat_members')
     .select('user_id, role, via').eq('chat_id', chatId);
+  if (curErr) return;
   const current = (currentMembers ?? []) as { user_id: string; role: string; via?: string }[];
 
-  // Add new audience members (not already in chat)
   const currentIds = new Set(current.map(m => m.user_id));
   const toAdd = targetUserIds.filter(id => !currentIds.has(id));
   if (toAdd.length) {
@@ -112,11 +134,8 @@ async function syncAudienceMembers(chatId: string, audience: string, unitIds: st
     await supabase.from('team_chat_members').upsert(rows, { onConflict: 'chat_id,user_id', ignoreDuplicates: true });
   }
 
-  // Remove audience members who are no longer in target (don't remove manual/owner/admin)
   const targetSet = new Set(targetUserIds);
-  const toRemove = current.filter(m =>
-    m.via === 'audience' && m.role === 'member' && !targetSet.has(m.user_id)
-  );
+  const toRemove = current.filter(m => m.via === 'audience' && m.role === 'member' && !targetSet.has(m.user_id));
   for (const m of toRemove) {
     await supabase.from('team_chat_members').delete().eq('chat_id', chatId).eq('user_id', m.user_id);
   }
@@ -135,12 +154,28 @@ export function mountTeamChatRoutes(app: Application): void {
     res.json({ users: data ?? [] });
   });
 
+  // ── Org units for audience picker ────────────────────────────────────────────
+  app.get('/kviz/api/team-chat/org-units', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql199())) return res.json({ units: [] });
+    const { data } = await supabase.from('app_org_units').select('id, name, parent_id').order('name');
+    res.json({ units: data ?? [] });
+  });
+
   // ── Chat list ────────────────────────────────────────────────────────────────
   app.get('/kviz/api/team-chat/chats', async (req: Request, res: Response) => {
     const session = await getSessionWithPerms(req);
     if (!session) return res.status(401).json({ error: 'auth' });
     if (!(await checkSql199())) return res.json({ chats: [], sql: false });
 
+    if (await checkSql222()) {
+      const { data, error } = await (supabase as any).rpc('team_chat_list', { p_user: session.id });
+      if (!error) return res.json({ chats: data ?? [] });
+      // fall through to old method on RPC error
+    }
+
+    // Old method (pre-SQL-222 fallback)
     const { data: memberships } = await supabase.from('team_chat_members')
       .select('chat_id, role, is_pinned, last_read_at')
       .eq('user_id', session.id);
@@ -153,7 +188,6 @@ export function mountTeamChatRoutes(app: Application): void {
       .eq('is_archived', false)
       .order('updated_at', { ascending: false });
 
-    // Get all members for name resolution (dm chats need partner name)
     const { data: allMembers } = await supabase.from('team_chat_members')
       .select('chat_id, user_id').in('chat_id', chatIds);
     const { data: users, error: usersErr } = await supabase.from('app_users')
@@ -165,12 +199,12 @@ export function mountTeamChatRoutes(app: Application): void {
       userMap.set(u.id, u.display_name);
     }
 
-    // Last message per chat
     const { data: lastMsgs } = await supabase.from('team_messages')
       .select('id, chat_id, body, kind, sender_id, created_at, is_deleted')
       .in('chat_id', chatIds)
       .eq('is_deleted', false)
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .limit(1000);
 
     const lastMsgMap = new Map<string, Row>();
     for (const m of (lastMsgs ?? []) as Row[]) {
@@ -186,7 +220,6 @@ export function mountTeamChatRoutes(app: Application): void {
       const mb = membershipMap.get(chatId);
       const chatMembers = (allMembers ?? []).filter((m: Row) => m.chat_id === chatId);
 
-      // For DM chats, resolve name as partner's display_name
       let displayName = chat.name as string | null;
       if (chat.kind === 'dm') {
         const partner = chatMembers.find((m: Row) => m.user_id !== session.id);
@@ -195,7 +228,17 @@ export function mountTeamChatRoutes(app: Application): void {
       if (chat.kind === 'notes') displayName = 'Заметки';
 
       const lastMsg = lastMsgMap.get(chatId);
-      const unread = mb ? await countUnread(chatId, session.id) : 0;
+      // Simple unread count using last_read_at
+      let unread = 0;
+      if (mb) {
+        const lastRead = (mb as { last_read_at: string | null }).last_read_at;
+        let q = supabase.from('team_messages')
+          .select('id', { count: 'exact', head: true })
+          .eq('chat_id', chatId).eq('is_deleted', false).neq('sender_id', session.id);
+        if (lastRead) q = q.gt('created_at', lastRead);
+        const { count } = await q;
+        unread = count ?? 0;
+      }
 
       result.push({
         ...chat,
@@ -215,7 +258,6 @@ export function mountTeamChatRoutes(app: Application): void {
       });
     }
 
-    // Sort: pinned first, then by last message time
     result.sort((a, b) => {
       if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
       const ar = a as unknown as Row; const br = b as unknown as Row;
@@ -241,24 +283,16 @@ export function mountTeamChatRoutes(app: Application): void {
       return res.status(400).json({ error: 'Неверный тип чата' });
     }
 
-    // DM: check if already exists between these two users
     if (kind === 'dm') {
       const partnerId = (member_ids as string[])[0];
       if (!partnerId || partnerId === session.id) {
         return res.status(400).json({ error: 'Укажите получателя' });
       }
-      // Find existing DM chat
-      const { data: existing } = await supabase
-        .from('team_chat_members')
-        .select('chat_id')
-        .eq('user_id', session.id);
+      const { data: existing } = await supabase.from('team_chat_members').select('chat_id').eq('user_id', session.id);
       const myChats = (existing ?? []).map((r: Row) => r.chat_id as string);
       if (myChats.length) {
-        const { data: partnerChats } = await supabase
-          .from('team_chat_members')
-          .select('chat_id')
-          .eq('user_id', partnerId)
-          .in('chat_id', myChats);
+        const { data: partnerChats } = await supabase.from('team_chat_members')
+          .select('chat_id').eq('user_id', partnerId).in('chat_id', myChats);
         for (const pc of (partnerChats ?? []) as Row[]) {
           const { data: c } = await supabase.from('team_chats')
             .select('id,kind').eq('id', pc.chat_id as string).eq('kind', 'dm').maybeSingle();
@@ -267,10 +301,8 @@ export function mountTeamChatRoutes(app: Application): void {
       }
     }
 
-    // Notes: each user has exactly one notes chat
     if (kind === 'notes') {
-      const { data: existing } = await supabase
-        .from('team_chat_members').select('chat_id').eq('user_id', session.id);
+      const { data: existing } = await supabase.from('team_chat_members').select('chat_id').eq('user_id', session.id);
       const myChats = (existing ?? []).map((r: Row) => r.chat_id as string);
       if (myChats.length) {
         const { data: nc } = await supabase.from('team_chats')
@@ -279,7 +311,6 @@ export function mountTeamChatRoutes(app: Application): void {
       }
     }
 
-    // group/channel: need create permission (v3: team_chat.create/channel; legacy: team_chat.create/edit)
     if (kind === 'group' && !allow(session, 'team_chat.create', 'create', 'team_chat.create')) {
       return res.status(403).json({ error: 'Нет права создавать группы' });
     }
@@ -292,7 +323,6 @@ export function mountTeamChatRoutes(app: Application): void {
       .select().single();
     if (error || !chat) return res.status(500).json({ error: 'Не удалось создать чат' });
 
-    // Add creator as owner + other members
     const chatId = (chat as Row).id as string;
     const memberRows = [{ chat_id: chatId, user_id: session.id, role: 'owner' }];
     const otherIds = kind === 'dm' ? [(member_ids as string[])[0]] :
@@ -323,7 +353,7 @@ export function mountTeamChatRoutes(app: Application): void {
       .select('*').eq('id', req.params.id).single();
     if (chatErr || !chat) return res.status(404).json({ error: 'Чат не найден' });
     const { data: members, error: membersErr } = await supabase.from('team_chat_members')
-      .select('user_id, role, joined_at, is_pinned')
+      .select('user_id, role, joined_at, is_pinned, last_read_id, last_read_at')
       .eq('chat_id', req.params.id);
     if (membersErr) return res.status(500).json({ error: 'Ошибка загрузки участников' });
     const memberIds = (members ?? []).map((m: Row) => m.user_id as string);
@@ -346,10 +376,18 @@ export function mountTeamChatRoutes(app: Application): void {
     const memberRole = await getMemberRole(chatId, session.id);
     if (!memberRole) return res.status(403).json({ error: 'Нет доступа' });
 
-    const { name, is_pinned } = req.body as { name?: string; is_pinned?: boolean };
-    if (typeof is_pinned === 'boolean') {
+    const { name, is_pinned, is_archived, is_muted, marked_unread } = req.body as {
+      name?: string; is_pinned?: boolean; is_archived?: boolean; is_muted?: boolean; marked_unread?: boolean;
+    };
+    // Personal settings for this user
+    const memberUpd: Record<string, unknown> = {};
+    if (typeof is_pinned === 'boolean') memberUpd.is_pinned = is_pinned;
+    if (typeof is_archived === 'boolean') memberUpd.is_archived = is_archived;
+    if (typeof is_muted === 'boolean') memberUpd.is_muted = is_muted;
+    if (typeof marked_unread === 'boolean') memberUpd.marked_unread = marked_unread;
+    if (Object.keys(memberUpd).length) {
       await supabase.from('team_chat_members')
-        .update({ is_pinned }).eq('chat_id', chatId).eq('user_id', session.id);
+        .update(memberUpd).eq('chat_id', chatId).eq('user_id', session.id);
     }
     if (name !== undefined && ['owner', 'admin'].includes(memberRole)) {
       await supabase.from('team_chats').update({ name }).eq('id', chatId);
@@ -373,11 +411,10 @@ export function mountTeamChatRoutes(app: Application): void {
     const { user_ids } = req.body as { user_ids: string[] };
     if (!user_ids?.length) return res.status(400).json({ error: 'Укажите пользователей' });
 
-    const rows = user_ids.map(uid => ({ chat_id: chatId, user_id: uid, role: 'member' }));
+    const rows = user_ids.map(uid => ({ chat_id: chatId, user_id: uid, role: 'member', via: 'manual' }));
     const { error } = await supabase.from('team_chat_members').upsert(rows, { onConflict: 'chat_id,user_id', ignoreDuplicates: true });
     if (error) return res.status(500).json({ error: 'Не удалось добавить участников' });
 
-    // System message: кто добавлен
     const { data: addedUsers } = await supabase.from('app_users')
       .select('display_name').in('id', user_ids);
     const names = (addedUsers ?? []).map((u: Row) => u.display_name as string).join(', ');
@@ -454,27 +491,58 @@ export function mountTeamChatRoutes(app: Application): void {
     if (!(await isMember(req.params.id, session.id))) return res.status(403).json({ error: 'Нет доступа' });
 
     const before = req.query.before as string | undefined;
+    const after  = req.query.after  as string | undefined; // for catching up after reconnect
+    const sql222 = await checkSql222();
+
+    const selectFields: string = sql222
+      ? 'id, chat_id, sender_id, kind, body, reply_to, fwd_chat_id, fwd_message_id, file_path, file_name, file_size, file_mime, is_edited, is_deleted, is_pinned, created_at, edited_at, client_key'
+      : 'id, chat_id, sender_id, kind, body, reply_to, forwarded_from, file_path, file_name, file_size, file_mime, is_edited, is_deleted, is_pinned, created_at, edited_at';
+
     let q = supabase.from('team_messages')
-      .select('id, chat_id, sender_id, kind, body, reply_to, forwarded_from, file_path, file_name, file_size, file_mime, is_edited, is_deleted, is_pinned, created_at, edited_at')
+      .select(selectFields)
       .eq('chat_id', req.params.id)
-      .order('created_at', { ascending: false })
+      .order('created_at', { ascending: after ? true : false })
       .limit(50);
     if (before) q = q.lt('created_at', before);
-    const { data: messages, error } = await q;
+    if (after)  q = q.gt('id', after);
+    const { data: rawMessages, error } = await q;
     if (error) return res.status(500).json({ error: error.message });
+    const messages = rawMessages as unknown as Row[] | null;
 
-    // Resolve sender names
     const senderIds = [...new Set((messages ?? []).map((m: Row) => m.sender_id as string).filter(Boolean))];
     const { data: users } = await supabase.from('app_users')
       .select('id, display_name').in('id', senderIds);
     const userMap = new Map((users ?? []).map((u: Row) => [u.id as string, u.display_name as string]));
 
+    // Fetch cited messages for inline reply previews
+    const replyIds = [...new Set(
+      (messages ?? []).filter((m: Row) => m.reply_to).map((m: Row) => m.reply_to as string | number)
+    )];
+    const replyMap = new Map<string | number, { body: string | null; sender_name: string }>();
+    if (replyIds.length) {
+      const { data: replies } = await supabase.from('team_messages')
+        .select('id, body, sender_id, is_deleted').in('id', replyIds as (string | number)[]);
+      for (const r of (replies ?? []) as Row[]) {
+        replyMap.set(r.id as string | number, {
+          body: r.is_deleted ? null : r.body as string | null,
+          sender_name: userMap.get(r.sender_id as string) ?? 'Неизвестно',
+        });
+      }
+    }
+
     const enriched = (messages ?? []).map((m: Row) => ({
       ...m,
+      body: m.is_deleted ? null : m.body,  // Don't expose deleted body to clients
       sender_name: userMap.get(m.sender_id as string) ?? 'Неизвестно',
+      reply_to_body: m.reply_to ? (replyMap.get(m.reply_to as string | number)?.body ?? null) : null,
+      reply_to_sender: m.reply_to ? (replyMap.get(m.reply_to as string | number)?.sender_name ?? null) : null,
     }));
 
-    res.json({ messages: enriched.reverse() }); // oldest first
+    if (after) {
+      res.json({ messages: enriched }); // already ascending
+    } else {
+      res.json({ messages: enriched.reverse() }); // oldest first
+    }
   });
 
   // ── Send message ─────────────────────────────────────────────────────────────
@@ -486,37 +554,57 @@ export function mountTeamChatRoutes(app: Application): void {
     const chatId = req.params.id;
     if (!(await isMember(chatId, session.id))) return res.status(403).json({ error: 'Нет доступа' });
 
-    // Channels: only owner/admin can send
-    const { data: chatRow } = await supabase.from('team_chats').select('kind').eq('id', chatId).single();
-    if ((chatRow as Row | null)?.kind === 'channel') {
+    const { data: chatRow } = await supabase.from('team_chats').select('kind, settings').eq('id', chatId).single();
+    const chatKind = (chatRow as Row | null)?.kind as string | undefined;
+    if (chatKind === 'channel') {
       const role = await getMemberRole(chatId, session.id);
       if (!['owner', 'admin'].includes(role ?? '')) {
         return res.status(403).json({ error: 'В канале могут писать только владелец и администраторы' });
       }
     }
 
-    const { body, kind = 'text', reply_to, forwarded_from, file_path, file_name, file_size, file_mime } =
+    const sql222 = await checkSql222();
+    const { body, kind = 'text', reply_to, fwd_chat_id, fwd_message_id, forwarded_from,
+            file_path, file_name, file_size, file_mime, client_key } =
       req.body as {
-        body?: string; kind?: string; reply_to?: string; forwarded_from?: string;
-        file_path?: string; file_name?: string; file_size?: number; file_mime?: string;
+        body?: string; kind?: string; reply_to?: string | number; fwd_chat_id?: string; fwd_message_id?: string | number;
+        forwarded_from?: string; file_path?: string; file_name?: string; file_size?: number; file_mime?: string;
+        client_key?: string;
       };
     if (kind === 'text' && !body?.trim()) return res.status(400).json({ error: 'Пустое сообщение' });
 
-    const { data: msg, error } = await supabase.from('team_messages')
-      .insert({
-        chat_id: chatId, sender_id: session.id, kind,
-        body: body ?? null, reply_to: reply_to ?? null, forwarded_from: forwarded_from ?? null,
-        file_path: file_path ?? null, file_name: file_name ?? null,
-        file_size: file_size ?? null, file_mime: file_mime ?? null,
-      })
-      .select().single();
+    // Idempotency by client_key (SQL-222 only)
+    if (sql222 && client_key) {
+      const { data: existing } = await supabase.from('team_messages')
+        .select('*').eq('chat_id', chatId).eq('client_key', client_key).maybeSingle();
+      if (existing) {
+        const senderData = await supabase.from('app_users').select('display_name').eq('id', (existing as Row).sender_id as string).single();
+        return res.json({ message: { ...existing as Row, sender_name: (senderData.data as Row | null)?.display_name ?? 'Неизвестно' } });
+      }
+    }
+
+    const insertRow: Record<string, unknown> = {
+      chat_id: chatId, sender_id: session.id, kind,
+      body: body ?? null,
+      file_path: file_path ?? null, file_name: file_name ?? null,
+      file_size: file_size ?? null, file_mime: file_mime ?? null,
+    };
+    if (reply_to) insertRow.reply_to = reply_to;
+    if (sql222) {
+      if (fwd_chat_id) insertRow.fwd_chat_id = fwd_chat_id;
+      if (fwd_message_id) insertRow.fwd_message_id = fwd_message_id;
+      if (client_key) insertRow.client_key = client_key;
+    } else if (forwarded_from) {
+      (insertRow as Record<string, unknown>).forwarded_from = forwarded_from;
+    }
+
+    const { data: msg, error } = await supabase.from('team_messages').insert(insertRow).select().single();
     if (error || !msg) return res.status(500).json({ error: error?.message ?? 'Ошибка' });
 
-    await supabase.from('team_chats').update({ updated_at: new Date().toISOString() }).eq('id', chatId);
-
     const participants = await getChatUserIds(chatId);
-    emitLive({ topic: 'team-chat', action: 'message', by: session.id, users: participants });
-    res.json({ message: msg });
+    const msgWithSender = { ...(msg as Row), sender_name: session.display_name };
+    emitLive({ topic: 'team-chat', action: 'message', by: session.id, users: participants, data: msgWithSender });
+    res.json({ message: msgWithSender });
   });
 
   // ── Edit message ─────────────────────────────────────────────────────────────
@@ -540,7 +628,8 @@ export function mountTeamChatRoutes(app: Application): void {
       .eq('id', req.params.msgId);
 
     const participants = await getChatUserIds(req.params.id);
-    emitLive({ topic: 'team-chat', action: 'message.edited', users: participants });
+    emitLive({ topic: 'team-chat', action: 'message.edited', users: participants,
+      data: { id: req.params.msgId, chat_id: req.params.id, body } });
     res.json({ ok: true });
   });
 
@@ -554,17 +643,24 @@ export function mountTeamChatRoutes(app: Application): void {
     const { data: msg } = await supabase.from('team_messages')
       .select('sender_id').eq('id', req.params.msgId).eq('chat_id', req.params.id).single();
     if (!msg) return res.status(404).json({ error: 'Сообщение не найдено' });
-    if ((msg as Row).sender_id !== session.id && session.role !== 'admin') {
+
+    // Check chat role, not global admin role
+    const myRole = await getMemberRole(req.params.id, session.id);
+    const isMsgMine = (msg as Row).sender_id === session.id;
+    const canDelete = isMsgMine || ['owner', 'admin'].includes(myRole ?? '');
+    if (!canDelete) {
       return res.status(403).json({ error: 'Можно удалять только свои сообщения' });
     }
 
-    // Soft delete: keep record, blank body
-    await supabase.from('team_messages')
-      .update({ is_deleted: true, body: null })
+    // Soft delete: keep body in DB, only flag is_deleted
+    const { error: delErr } = await supabase.from('team_messages')
+      .update({ is_deleted: true, deleted_at: new Date().toISOString(), deleted_by: session.id })
       .eq('id', req.params.msgId);
+    if (delErr) return res.status(500).json({ error: 'Не удалось удалить сообщение' });
 
     const participants = await getChatUserIds(req.params.id);
-    emitLive({ topic: 'team-chat', action: 'message.deleted', users: participants });
+    emitLive({ topic: 'team-chat', action: 'message.deleted', users: participants,
+      data: { id: req.params.msgId, chat_id: req.params.id } });
     res.json({ ok: true });
   });
 
@@ -579,11 +675,43 @@ export function mountTeamChatRoutes(app: Application): void {
       .select('is_pinned').eq('id', req.params.msgId).eq('chat_id', req.params.id).single();
     if (!msg) return res.status(404).json({ error: 'Сообщение не найдено' });
     const newPinned = !((msg as Row).is_pinned as boolean);
-    await supabase.from('team_messages').update({ is_pinned: newPinned }).eq('id', req.params.msgId);
+    await supabase.from('team_messages')
+      .update({ is_pinned: newPinned, pinned_at: newPinned ? new Date().toISOString() : null, pinned_by: newPinned ? session.id : null })
+      .eq('id', req.params.msgId);
 
     const participants = await getChatUserIds(req.params.id);
-    emitLive({ topic: 'team-chat', action: 'message.pinned', users: participants });
+    emitLive({ topic: 'team-chat', action: 'message.pinned', users: participants,
+      data: { id: req.params.msgId, chat_id: req.params.id, is_pinned: newPinned } });
     res.json({ ok: true, is_pinned: newPinned });
+  });
+
+  // ── Reactions ────────────────────────────────────────────────────────────────
+  app.post('/kviz/api/team-chat/chats/:id/messages/:msgId/reactions', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql222())) return res.status(503).json({ error: 'SQL-222 не выполнен' });
+    if (!(await isMember(req.params.id, session.id))) return res.status(403).json({ error: 'Нет доступа' });
+
+    const { emoji } = req.body as { emoji: string };
+    if (!emoji || emoji.length > 16) return res.status(400).json({ error: 'Неверный эмодзи' });
+    const msgId = req.params.msgId;
+
+    // Toggle: delete if exists, insert if not
+    const { data: existing } = await supabase.from('team_message_reactions')
+      .select('message_id').eq('message_id', msgId).eq('user_id', session.id).eq('emoji', emoji).maybeSingle();
+    if (existing) {
+      await supabase.from('team_message_reactions')
+        .delete().eq('message_id', msgId).eq('user_id', session.id).eq('emoji', emoji);
+    } else {
+      const { error } = await supabase.from('team_message_reactions')
+        .insert({ message_id: msgId, user_id: session.id, emoji });
+      if (error) return res.status(500).json({ error: 'Не удалось добавить реакцию' });
+    }
+
+    const participants = await getChatUserIds(req.params.id);
+    emitLive({ topic: 'team-chat', action: 'reaction', users: participants,
+      data: { message_id: msgId, chat_id: req.params.id, user_id: session.id, emoji, removed: !!existing } });
+    res.json({ ok: true, removed: !!existing });
   });
 
   // ── Mark read ────────────────────────────────────────────────────────────────
@@ -593,13 +721,22 @@ export function mountTeamChatRoutes(app: Application): void {
     if (!(await checkSql199())) return res.status(503).json({ error: 'SQL-199 не выполнен' });
     if (!(await isMember(req.params.id, session.id))) return res.status(403).json({ error: 'Нет доступа' });
 
-    await supabase.from('team_chat_members')
-      .update({ last_read_at: new Date().toISOString() })
-      .eq('chat_id', req.params.id).eq('user_id', session.id);
+    const { last_read_id } = req.body as { last_read_id?: number };
+    if ((await checkSql222()) && last_read_id) {
+      // Only advance, never go back
+      await supabase.from('team_chat_members')
+        .update({ last_read_id, last_read_at: new Date().toISOString() })
+        .eq('chat_id', req.params.id).eq('user_id', session.id)
+        .or(`last_read_id.is.null,last_read_id.lt.${last_read_id}`);
+    } else {
+      await supabase.from('team_chat_members')
+        .update({ last_read_at: new Date().toISOString() })
+        .eq('chat_id', req.params.id).eq('user_id', session.id);
+    }
 
-    // Notify others that this user read the chat (optional live event)
     const participants = await getChatUserIds(req.params.id);
-    emitLive({ topic: 'team-chat', action: 'read', by: session.id, users: participants });
+    emitLive({ topic: 'team-chat', action: 'read', by: session.id, users: participants,
+      data: { chat_id: req.params.id, user_id: session.id, last_read_id: last_read_id ?? null } });
     res.json({ ok: true });
   });
 
@@ -610,17 +747,17 @@ export function mountTeamChatRoutes(app: Application): void {
     if (!(await checkSql199())) { res.json({ ok: true }); return; }
     if (!(await isMember(req.params.id, session.id))) { res.json({ ok: true }); return; }
 
+    const { kind: typingKind = 'text' } = req.body as { kind?: string };
     const participants = await getChatUserIds(req.params.id);
-    // Send to everyone in chat except sender
     const others = participants.filter(id => id !== session.id);
     if (others.length) {
-      emitLive({ topic: 'team-chat', action: 'typing', id: req.params.id, by: session.id, users: others });
+      emitLive({ topic: 'team-chat', action: 'typing', id: req.params.id, by: session.id, users: others,
+        data: { chat_id: req.params.id, user_id: session.id, name: session.display_name, kind: typingKind } });
     }
     res.json({ ok: true });
   });
 
   // ── File upload ───────────────────────────────────────────────────────────────
-  // POST /kviz/api/team-chat/upload  — MUST come before /chats/:id routes
   app.post('/kviz/api/team-chat/upload', upload.single('file'), async (req: Request, res: Response) => {
     const session = await getSessionWithPerms(req);
     if (!session) return res.status(401).json({ error: 'auth' });
@@ -633,14 +770,17 @@ export function mountTeamChatRoutes(app: Application): void {
     }
 
     const { buffer, originalname, mimetype, size } = req.file;
-    // Block dangerous types
-    const blocked = ['application/x-msdownload', 'application/x-executable',
-      'text/html', 'application/x-sh', 'application/javascript'];
-    if (blocked.some(t => mimetype.startsWith(t))) {
+
+    // Block dangerous file types by extension and MIME
+    const dangerousExts = ['exe','bat','cmd','js','mjs','cjs','html','htm','svg','msi','ps1','sh','jar','app','dmg','vbs','scr','pif','com'];
+    const ext = (originalname.split('.').pop() ?? '').toLowerCase();
+    if (dangerousExts.includes(ext)) return res.status(400).json({ error: 'Этот тип файла не разрешён' });
+    const blockedMime = ['application/x-msdownload','application/x-executable','text/html','application/x-sh',
+      'application/javascript','image/svg+xml','application/vnd.microsoft.portable-executable'];
+    if (blockedMime.some(t => mimetype.startsWith(t))) {
       return res.status(400).json({ error: 'Этот тип файла не разрешён' });
     }
 
-    const ext = originalname.split('.').pop() ?? '';
     const path = `${chatId}/${session.id}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
     const { error: upErr } = await supabase.storage.from('team-chat').upload(path, buffer, {
       contentType: mimetype, upsert: false,
@@ -656,7 +796,7 @@ export function mountTeamChatRoutes(app: Application): void {
     res.json({ path, kind, file_name: originalname, file_size: size, file_mime: mimetype });
   });
 
-  // ── Chat settings (SQL-206: audience, role) ───────────────────────────────────
+  // ── Chat settings ─────────────────────────────────────────────────────────────
   app.get('/kviz/api/team-chat/chats/:id/settings', async (req: Request, res: Response) => {
     const session = await getSessionWithPerms(req);
     if (!session) return res.status(401).json({ error: 'auth' });
@@ -664,26 +804,11 @@ export function mountTeamChatRoutes(app: Application): void {
     if (!(await isMember(req.params.id, session.id))) return res.status(403).json({ error: 'Нет доступа' });
 
     const { data: chat } = await supabase.from('team_chats')
-      .select('id, name, kind, created_by').eq('id', req.params.id).single();
+      .select('id, name, kind, created_by, audience, audience_unit_ids, settings').eq('id', req.params.id).single();
     if (!chat) return res.status(404).json({ error: 'Чат не найден' });
 
-    const sql206 = await checkSql206();
-    if (sql206) {
-      const { data: fullChat } = await supabase.from('team_chats')
-        .select('id, name, kind, created_by, audience, audience_unit_ids').eq('id', req.params.id).single();
-      const { data: members } = await supabase.from('team_chat_members')
-        .select('user_id, role').eq('chat_id', req.params.id);
-      const memberIds = (members ?? []).map((m: Row) => m.user_id as string);
-      const { data: users } = await supabase.from('app_users')
-        .select('id, display_name').in('id', memberIds);
-      const userMap = new Map((users ?? []).map((u: Row) => [u.id as string, u.display_name as string]));
-      const membersWithName = (members ?? []).map((m: Row) => ({
-        ...m, display_name: userMap.get(m.user_id as string) ?? 'Неизвестно',
-      }));
-      return res.json({ chat: fullChat, members: membersWithName, sql206: true });
-    }
     const { data: members } = await supabase.from('team_chat_members')
-      .select('user_id, role').eq('chat_id', req.params.id);
+      .select('user_id, role, via').eq('chat_id', req.params.id);
     const memberIds = (members ?? []).map((m: Row) => m.user_id as string);
     const { data: users } = await supabase.from('app_users')
       .select('id, display_name').in('id', memberIds);
@@ -691,7 +816,9 @@ export function mountTeamChatRoutes(app: Application): void {
     const membersWithName = (members ?? []).map((m: Row) => ({
       ...m, display_name: userMap.get(m.user_id as string) ?? 'Неизвестно',
     }));
-    res.json({ chat, members: membersWithName, sql206: false });
+    const sql206 = await checkSql206();
+    const sql222 = await checkSql222();
+    res.json({ chat, members: membersWithName, sql206, sql222 });
   });
 
   app.patch('/kviz/api/team-chat/chats/:id/settings', async (req: Request, res: Response) => {
@@ -702,12 +829,12 @@ export function mountTeamChatRoutes(app: Application): void {
     const chatId = req.params.id;
     const myRole = await getMemberRole(chatId, session.id);
     if (!myRole) return res.status(403).json({ error: 'Нет доступа' });
-    if (!['owner', 'admin'].includes(myRole) && session.role !== 'admin') {
+    if (!['owner', 'admin'].includes(myRole)) {
       return res.status(403).json({ error: 'Только владелец или администратор чата' });
     }
 
-    const { name, audience, audience_unit_ids } = req.body as {
-      name?: string; audience?: string; audience_unit_ids?: string[];
+    const { name, audience, audience_unit_ids, settings } = req.body as {
+      name?: string; audience?: string; audience_unit_ids?: string[]; settings?: Record<string, unknown>;
     };
 
     const upd: Record<string, unknown> = {};
@@ -721,21 +848,23 @@ export function mountTeamChatRoutes(app: Application): void {
       upd.audience = audience;
       upd.audience_unit_ids = audience === 'units' ? (audience_unit_ids ?? []) : null;
     }
+    if (settings !== undefined) upd.settings = settings;
 
     if (Object.keys(upd).length) {
       const { error } = await supabase.from('team_chats').update(upd).eq('id', chatId);
       if (error) return res.status(500).json({ error: 'Ошибка обновления настроек' });
     }
 
-    // Sync audience members if audience changed and SQL-206 is available
     if (sql206 && audience !== undefined && audience !== 'members') {
       await syncAudienceMembers(chatId, audience, audience_unit_ids ?? []);
     }
 
+    const participants = await getChatUserIds(chatId);
+    emitLive({ topic: 'team-chat', action: 'chat', users: participants, data: { id: chatId } });
     res.json({ ok: true });
   });
 
-  // Change member role (owner can't be changed this way)
+  // Change member role
   app.patch('/kviz/api/team-chat/chats/:id/members/:userId/role', async (req: Request, res: Response) => {
     const session = await getSessionWithPerms(req);
     if (!session) return res.status(401).json({ error: 'auth' });
@@ -766,10 +895,41 @@ export function mountTeamChatRoutes(app: Application): void {
     if (!(await isMember(req.params.id, session.id))) return res.status(403).json({ error: 'Нет доступа' });
 
     const filePath = req.params[0] as string;
-    // Security: file path starts with chatId — prevents cross-chat access
     if (!filePath.startsWith(req.params.id + '/')) return res.status(403).json({ error: 'Нет доступа' });
     const { data, error } = await supabase.storage.from('team-chat').createSignedUrl(filePath, 600);
     if (error || !data?.signedUrl) return res.status(404).json({ error: 'Файл не найден' });
     res.json({ url: data.signedUrl });
+  });
+
+  // ── Pinned messages ───────────────────────────────────────────────────────────
+  app.get('/kviz/api/team-chat/chats/:id/pinned', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql199())) return res.status(503).json({ error: 'SQL-199 не выполнен' });
+    if (!(await isMember(req.params.id, session.id))) return res.status(403).json({ error: 'Нет доступа' });
+
+    const { data: pinned } = await supabase.from('team_messages')
+      .select('id, body, kind, sender_id, created_at, pinned_at')
+      .eq('chat_id', req.params.id)
+      .eq('is_pinned', true)
+      .eq('is_deleted', false)
+      .order('pinned_at', { ascending: false });
+
+    const senderIds = [...new Set((pinned ?? []).map((m: Row) => m.sender_id as string))];
+    const { data: users } = await supabase.from('app_users').select('id, display_name').in('id', senderIds);
+    const userMap = new Map((users ?? []).map((u: Row) => [u.id as string, u.display_name as string]));
+    const result = (pinned ?? []).map((m: Row) => ({ ...m, sender_name: userMap.get(m.sender_id as string) ?? 'Неизвестно' }));
+    res.json({ messages: result });
+  });
+
+  // ── SQL check status (for admin info) ─────────────────────────────────────────
+  app.get('/kviz/api/team-chat/sql-status', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    res.json({
+      sql199: await checkSql199(),
+      sql206: await checkSql206(),
+      sql222: await checkSql222(),
+    });
   });
 }

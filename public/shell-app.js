@@ -570,6 +570,13 @@
       if (!canTab(etTab)) { showToast('Нет доступа к разделу'); return; }
       openEntity(String(d.kind), String(d.id));
     }
+    if (d.type === 'sw-chat-open') {
+      window.openTeamChat(d.partner_id || null);
+    }
+    if (d.type === 'sw-team-chat-close') {
+      var tcOv = document.getElementById('team-chat-overlay');
+      if (tcOv) tcOv.style.display = 'none';
+    }
 
     if (d.type === 'agent:alerts') {
       agentAlertCount = typeof d.count === 'number' ? d.count : agentAlertCount;
@@ -831,7 +838,7 @@
       es.addEventListener('live', function (ev) {
         try {
           var d = JSON.parse(ev.data);
-          broadcastLive({ type: 'live', topic: d.topic, id: d.id, action: d.action, by: d.by, date: d.date, sound: d.sound });
+          broadcastLive({ type: 'live', topic: d.topic, id: d.id, action: d.action, by: d.by, date: d.date, sound: d.sound, data: d.data });
           if (d.topic === 'announcement.changed') loadAnnouncement();
           if (d.topic === 'chats' || d.topic === 'tasks' || d.topic === 'service' || d.topic === 'team-chat') pollBadges();
           if (d.topic === 'important' && window._impLoad) window._impLoad();
@@ -1083,16 +1090,41 @@
       ideasBtn.addEventListener('click', function (e) { e.stopPropagation(); window.openIdeasPopup(); }, true);
     }
 
-    // Team chat button — sends postMessage to active iframe (opens full overlay)
+    // Team chat overlay — persistent iframe at /kviz/team-chat
+    window.openTeamChat = function (partnerId) {
+      var ov = document.getElementById('team-chat-overlay');
+      if (ov) {
+        ov.style.display = '';
+        if (partnerId) {
+          var fr2 = document.getElementById('team-chat-iframe');
+          if (fr2 && fr2.contentWindow) try { fr2.contentWindow.postMessage({ type: 'sw-chat-open', partner_id: partnerId }, origin); } catch (ee) {}
+        }
+        return;
+      }
+      ov = document.createElement('div');
+      ov.id = 'team-chat-overlay';
+      ov.style.cssText = 'position:fixed;inset:0;z-index:9100;display:flex';
+      var fr = document.createElement('iframe');
+      fr.id = 'team-chat-iframe';
+      fr.src = '/kviz/team-chat';
+      fr.style.cssText = 'width:100%;height:100%;border:none';
+      fr.setAttribute('allow', 'clipboard-write; microphone');
+      fr.className = 'frame';
+      ov.appendChild(fr);
+      document.body.appendChild(ov);
+      if (partnerId) {
+        fr.addEventListener('load', function () {
+          setTimeout(function () {
+            try { fr.contentWindow.postMessage({ type: 'sw-chat-open', partner_id: partnerId }, origin); } catch (ee) {}
+          }, 100);
+        });
+      }
+    };
+
+    // Team chat button
     var tcBtn = $('rail-btn-team-chat');
     if (tcBtn) {
-      tcBtn.addEventListener('click', function (e) {
-        e.stopPropagation();
-        var active = document.querySelector('.pane:not(.hidden) iframe.frame');
-        if (active && active.contentWindow) {
-          try { active.contentWindow.postMessage({ type: 'sw-chat-open' }, origin); } catch (ee) {}
-        }
-      });
+      tcBtn.addEventListener('click', function (e) { e.stopPropagation(); window.openTeamChat(null); });
     }
 
     // Tips for rail buttons
@@ -1236,19 +1268,7 @@
       window.ui && window.ui.tip && window.ui.tip(chatBtn, 'Открыть личный чат с этим сотрудником.');
       chatBtn.onclick = function () {
         document.body.removeChild(ov);
-        // Open DM chat with this person in the active React iframe
-        var active = document.querySelector('.pane:not(.hidden) iframe.frame');
-        if (!active || !active.contentWindow) {
-          // Fallback: switch to feed tab (always React) and open there
-          var feedTab = document.querySelector('[data-tab="feed"]');
-          if (feedTab) feedTab.click();
-          setTimeout(function () {
-            var fr = document.getElementById('feed-iframe');
-            if (fr && fr.contentWindow) fr.contentWindow.postMessage({ type: 'sw-chat-open', partner_id: person.id }, origin);
-          }, 300);
-        } else {
-          active.contentWindow.postMessage({ type: 'sw-chat-open', partner_id: person.id }, origin);
-        }
+        window.openTeamChat(person.id);
       };
       btns.appendChild(profileBtn); btns.appendChild(chatBtn);
     } else {

@@ -211,9 +211,6 @@ function MeasureLandingPage() {
 export default function App() {
   const [checkinOpen, setCheckinOpen] = useState(false);
   const closeCheckin = useCallback(() => setCheckinOpen(false), []);
-  const [teamChatOpen, setTeamChatOpen] = useState(false);
-  const [teamChatPartnerId, setTeamChatPartnerId] = useState<string | null>(null);
-  const closeTeamChat = useCallback(() => { setTeamChatOpen(false); setTeamChatPartnerId(null); }, []);
   const [openSaleId, setOpenSaleId] = useState<string | null>(null);
   const [openEntity, setOpenEntity] = useState<{ kind: string; id: string } | null>(null);
   const closeEntity = useCallback(() => setOpenEntity(null), []);
@@ -258,8 +255,7 @@ export default function App() {
       } else if (e.data.type === 'sw-checkin-open') {
         setCheckinOpen(true);
       } else if (e.data.type === 'sw-chat-open') {
-        setTeamChatPartnerId((e.data.partner_id as string) ?? null);
-        setTeamChatOpen(true);
+        try { window.parent.postMessage(e.data, '*'); } catch {}
       } else if (e.data.type === 'sw-open' && e.data.kind === 'sale' && e.data.id) {
         setOpenSaleId(String(e.data.id));
         try { window.parent.postMessage({ type: 'sw-opened', kind: 'sale', id: e.data.id }, '*'); } catch {}
@@ -337,13 +333,13 @@ export default function App() {
       <Route path="/crm/feed" element={<ErrorBoundary name="feed"><RequireAuth><FeedPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/ideas" element={<ErrorBoundary name="ideas"><RequireAuth><IdeasPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/tasks" element={<ErrorBoundary name="tasks"><RequireAuth><TasksPage /></RequireAuth></ErrorBoundary>} />
+      <Route path="/team-chat" element={<RequireAuth><TeamChatWindow open page onClose={() => { try { window.parent.postMessage({ type: 'sw-team-chat-close' }, '*'); } catch {} }} /></RequireAuth>} />
       <Route path="/crm/profile/:userId" element={<ErrorBoundary name="profile"><RequireAuth><ProfilePage /></RequireAuth></ErrorBoundary>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
     </Suspense>
     <Toaster />
     <Suspense fallback={null}><CheckinModal open={checkinOpen} onClose={closeCheckin} /></Suspense>
-    <Suspense fallback={null}><TeamChatWindow open={teamChatOpen} onClose={closeTeamChat} initialPartnerId={teamChatPartnerId} /></Suspense>
     {openSaleId && <Suspense fallback={null}><SaleViewModal id={openSaleId} onClose={() => setOpenSaleId(null)} /></Suspense>}
     {openEntity && <Suspense fallback={null}><EntityModalRouter kind={openEntity.kind} id={openEntity.id} onClose={closeEntity} onChanged={closeEntity} /></Suspense>}
     </ConfirmProvider>

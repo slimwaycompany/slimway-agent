@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback, useContext } from 'react';
 import { PermContext } from '../../lib/permContext';
 import { getCurrentUser } from '../../lib/currentUser';
 import { showConfirm } from '../../lib/confirm';
+import { toast } from '../../lib/toast';
 import { Tip } from '../../components/Tip';
 import { DocLinkText } from '../../components/DocLinkChip';
 
@@ -31,6 +32,8 @@ interface Message {
   kind: MsgKind;
   body: string | null;
   reply_to: string | null;
+  reply_to_body?: string | null;
+  reply_to_sender?: string | null;
   forwarded_from: string | null;
   file_path: string | null;
   file_name: string | null;
@@ -244,6 +247,12 @@ function MessageBubble({ msg, isMine, chatId, myRole, showName, onReply, onEdit,
           {msg.is_deleted
             ? <span style={{ fontStyle: 'italic', color: 'var(--text-2)', fontSize: 13 }}>Сообщение удалено</span>
             : <>
+                {msg.reply_to_body != null && (
+                  <div style={{ borderLeft: '2px solid var(--accent)', paddingLeft: 8, marginBottom: 6, opacity: .75, overflow: 'hidden' }}>
+                    <div style={{ fontSize: 11, fontWeight: 600, color: isMine ? 'rgba(255,255,255,.85)' : 'var(--accent)', marginBottom: 1 }}>{msg.reply_to_sender}</div>
+                    <div style={{ fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: isMine ? 'rgba(255,255,255,.75)' : 'var(--text-2)' }}>{msg.reply_to_body}</div>
+                  </div>
+                )}
                 {msg.kind === 'text' && (
                   <div style={{ fontSize: 14, lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: isMine ? '#fff' : 'var(--text)' }}>
                     <DocLinkText text={msg.body ?? ''} />
@@ -596,9 +605,9 @@ function SettingsPanel({ chatId, myRole, onClose, onUpdated }: {
 
 // ── Main TeamChatWindow component ─────────────────────────────────────────────
 
-interface Props { open: boolean; onClose: () => void; initialPartnerId?: string | null; }
+interface Props { open: boolean; onClose: () => void; initialPartnerId?: string | null; page?: boolean; }
 
-export default function TeamChatWindow({ open, onClose, initialPartnerId }: Props) {
+export default function TeamChatWindow({ open, onClose, initialPartnerId, page }: Props) {
   const { userId: ctxUserId } = useContext(PermContext);
   const userId = ctxUserId || getCurrentUser();
   const [chats, setChats] = useState<ChatItem[]>([]);
@@ -625,7 +634,8 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId }: Prop
   const msgsEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const typingTimerRef = useRef<ReturnType<typeof setTimeout>>();
+  const typingSignalRef = useRef<ReturnType<typeof setTimeout>>();
+  const typingDisplayRef = useRef<ReturnType<typeof setTimeout>>();
 
   const selectedChat = chats.find(c => c.id === selectedId) ?? null;
   const myRole: MemberRole = selectedChat?.role ?? 'member';
@@ -648,25 +658,39 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId }: Prop
     setChats((data.chats as ChatItem[]) ?? []);
   }, []);
 
-  useEffect(() => { if (open) loadChats(); }, [open, loadChats]);
+  useEffect(() => { if (open || page) loadChats(); }, [open, page, loadChats]);
 
-  // Auto-open or create DM when triggered from "Написать" button in staff card
+  // Create or open existing DM with a partner
+  async function createDm(pid: string) {
+    const { ok, data } = await apiFetch('/kviz/api/team-chat/chats', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'dm', member_ids: [pid] }),
+    });
+    if (ok && data.chat) {
+      const chat = data.chat as ChatItem;
+      setChats(cs => cs.find(c => c.id === chat.id) ? cs : [chat, ...cs]);
+      setSelectedId(chat.id);
+      if (isPhone) setMobileView('chat');
+    }
+  }
+
+  // Auto-open DM from initialPartnerId prop (modal mode)
   useEffect(() => {
     if (!open || !initialPartnerId || loadingChats) return;
-    // Create DM — server returns existing chat if one already exists with this partner
-    apiFetch('/kviz/api/team-chat/chats', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kind: 'dm', member_ids: [initialPartnerId] }),
-    }).then(({ ok, data }) => {
-      if (ok && data.chat) {
-        const chat = data.chat as ChatItem;
-        setChats(cs => cs.find(c => c.id === chat.id) ? cs : [chat, ...cs]);
-        setSelectedId(chat.id);
-        if (isPhone) setMobileView('chat');
-      }
-    });
+    void createDm(initialPartnerId);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialPartnerId, loadingChats]);
+
+  // Auto-open DM from sw-chat-open postMessage (page mode)
+  useEffect(() => {
+    if (!page) return;
+    function onMsg(e: MessageEvent) {
+      if (e.data?.type === 'sw-chat-open' && e.data.partner_id) void createDm(e.data.partner_id as string);
+    }
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page]);
 
   // ── Load messages ───────────────────────────────────────────────────────────
 
@@ -708,16 +732,30 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId }: Prop
   // ── SSE live updates ────────────────────────────────────────────────────────
 
   useEffect(() => {
-    if (!open) return;
+    if (!open && !page) return;
     function onMsg(e: MessageEvent) {
       if (!e.data || e.data.type !== 'live' || e.data.topic !== 'team-chat') return;
-      if (e.data.action === 'typing') {
-        const chatId = e.data.id as string;
+      const action = e.data.action as string | undefined;
+      const chatId = e.data.id as string | undefined;
+      const data = e.data.data as Record<string, unknown> | undefined;
+      if (action === 'typing') {
         if (chatId === selectedId) {
-          setTypingText('печатает…');
-          clearTimeout(typingTimerRef.current);
-          typingTimerRef.current = setTimeout(() => setTypingText(''), 3000);
+          const name = (data?.name as string) || '';
+          setTypingText(name ? name + ' печатает…' : 'печатает…');
+          clearTimeout(typingDisplayRef.current);
+          typingDisplayRef.current = setTimeout(() => setTypingText(''), 5000);
         }
+      } else if (action === 'message' && data) {
+        if (chatId === selectedId && data.id) {
+          setMessages(prev => prev.find(m => String(m.id) === String(data.id)) ? prev : [...prev, data as unknown as Message]);
+          setTimeout(() => msgsEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 50);
+          markRead(chatId);
+        }
+        loadChats();
+      } else if (action === 'edit' && data && chatId === selectedId) {
+        setMessages(prev => prev.map(m => String(m.id) === String(data.id) ? { ...m, ...(data as Partial<Message>) } : m));
+      } else if (action === 'delete' && data && chatId === selectedId) {
+        setMessages(prev => prev.map(m => String(m.id) === String(data.id) ? { ...m, is_deleted: true, body: null } : m));
       } else {
         loadChats();
         if (selectedId) loadMessages(selectedId);
@@ -725,15 +763,15 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId }: Prop
     }
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
-  }, [open, selectedId, loadChats, loadMessages]);
+  }, [open, page, selectedId, loadChats, loadMessages]);
 
   // ── Typing signal ───────────────────────────────────────────────────────────
 
   function onInputChange(val: string) {
     setInputText(val);
     if (!selectedId || editMsg) return;
-    clearTimeout(typingTimerRef.current);
-    typingTimerRef.current = setTimeout(() => {
+    clearTimeout(typingSignalRef.current);
+    typingSignalRef.current = setTimeout(() => {
       apiFetch(`/kviz/api/team-chat/chats/${selectedId}/typing`, { method: 'POST' }).catch(() => {});
     }, 400);
   }
@@ -782,7 +820,7 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId }: Prop
     fd.append('file', new File([file], name, { type: mime }), name);
     fd.append('chatId', chatId);
     const r = await fetch('/kviz/api/team-chat/upload', { method: 'POST', credentials: 'include', body: fd });
-    if (!r.ok) return;
+    if (!r.ok) { toast.error('Не удалось загрузить файл'); return; }
     const up = await r.json() as { path: string; kind: string; file_name: string; file_size: number; file_mime: string };
     await apiFetch(`/kviz/api/team-chat/chats/${chatId}/messages`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -872,18 +910,19 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId }: Prop
     return (c.display_name ?? '').toLowerCase().includes(q) || (c.last_message?.body ?? '').toLowerCase().includes(q);
   });
 
-  if (!open) return null;
+  if (!open && !page) return null;
 
   return (
     <>
-      {/* Backdrop */}
-      <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', zIndex: 9200 }} onClick={onClose} />
+      {!page && <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', zIndex: 9200 }} onClick={onClose} />}
 
       {/* Window */}
       <div
-        style={{ position: 'fixed', top: '2.5%', left: '2.5%', width: '95%', height: '95%',
-          background: 'var(--surface)', borderRadius: 12, zIndex: 9201, display: 'flex',
-          flexDirection: 'column', overflow: 'hidden', boxShadow: '0 20px 60px rgba(0,0,0,.35)' }}
+        style={page
+          ? { position: 'fixed', inset: 0, background: 'var(--surface)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }
+          : { position: 'fixed', top: '2.5%', left: '2.5%', width: '95%', height: '95%',
+              background: 'var(--surface)', borderRadius: 12, zIndex: 9201, display: 'flex',
+              flexDirection: 'column', overflow: 'hidden', boxShadow: '0 20px 60px rgba(0,0,0,.35)' }}
         onDrop={onDrop} onDragOver={e => e.preventDefault()}>
 
         {/* Top bar */}
@@ -896,7 +935,7 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId }: Prop
             </button>
           )}
           <span style={{ fontSize: 16, fontWeight: 700, color: 'var(--text)', flex: 1 }}>
-            {mobileView === 'chat' && selectedChat ? (selectedChat.display_name ?? 'Чат') : 'Чат сотрудников'}
+            {(!isPhone || mobileView === 'chat') && selectedChat ? (selectedChat.display_name ?? 'Чат') : 'Чат сотрудников'}
           </span>
           {selectedChat && mobileView === 'chat' && <>
             <Tip id="team-chat.pin-chat">
