@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { useClientSearch, ClientSearchResult } from '../../lib/useClientSearch';
 
 interface CrmClient {
   id: string; full_name: string; phone: string | null; status: string;
@@ -11,13 +12,21 @@ interface Props {
 }
 
 export default function ClientPickerModal({ initialPhone, onSelect, onClose }: Props) {
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState<CrmClient[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [fullResults, setFullResults] = useState<CrmClient[]>([]);
   const [phoneMatch, setPhoneMatch] = useState<CrmClient | null>(null);
-  const debRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const isMobile = typeof window !== 'undefined' && window.innerWidth <= 640;
+
+  const fetchFn = useCallback(async (q: string, signal: AbortSignal): Promise<ClientSearchResult[]> => {
+    const res = await fetch(`/kviz/api/crm/clients?search=${encodeURIComponent(q)}&limit=10`, { credentials: 'include', signal });
+    if (!res.ok) throw new Error('http ' + res.status);
+    const d = await res.json() as { items?: CrmClient[] };
+    const items = d.items ?? [];
+    setFullResults(items);
+    return items as unknown as ClientSearchResult[];
+  }, []);
+
+  const { query, setQuery, loading, clear } = useClientSearch(fetchFn);
 
   // On open: try to find phone match
   useEffect(() => {
@@ -32,23 +41,6 @@ export default function ClientPickerModal({ initialPhone, onSelect, onClose }: P
       })
       .catch(() => {});
   }, [initialPhone]);
-
-  function search(q: string) {
-    setQuery(q);
-    if (debRef.current) clearTimeout(debRef.current);
-    if (!q.trim()) { setResults([]); setLoading(false); return; }
-    setLoading(true);
-    debRef.current = setTimeout(() => {
-      fetch(`/kviz/api/crm/clients?search=${encodeURIComponent(q)}&limit=10`, { credentials: 'include' })
-        .then(r => r.json())
-        .then((d: { items?: CrmClient[] } | CrmClient[]) => {
-          const items = Array.isArray(d) ? d : (d as { items?: CrmClient[] }).items ?? [];
-          setResults(items.slice(0, 10));
-          setLoading(false);
-        })
-        .catch(() => setLoading(false));
-    }, 250);
-  }
 
   const STATUS_LABEL: Record<string, string> = { active: 'Активен', archived: 'Архив', inactive: 'Неактивен' };
 
@@ -78,7 +70,7 @@ export default function ClientPickerModal({ initialPhone, onSelect, onClose }: P
           <input
             ref={inputRef}
             value={query}
-            onChange={e => search(e.target.value)}
+            onChange={e => { setQuery(e.target.value); if (!e.target.value) setFullResults([]); }}
             placeholder="ФИО или телефон..."
             style={{ width: '100%', padding: '8px 10px', border: '1.5px solid var(--input-border)', borderRadius: 8, fontSize: 16, fontFamily: 'inherit', boxSizing: 'border-box', background: 'var(--surface)', color: 'var(--text)' }}
           />
@@ -93,10 +85,10 @@ export default function ClientPickerModal({ initialPhone, onSelect, onClose }: P
             </div>
           )}
           {loading && <div style={{ padding: 16, fontSize: 13, color: 'var(--text-3)', textAlign: 'center' }}>Поиск...</div>}
-          {!loading && query && results.length === 0 && (
+          {!loading && query && fullResults.length === 0 && (
             <div style={{ padding: 16, fontSize: 13, color: 'var(--text-3)', textAlign: 'center' }}>Не найдено</div>
           )}
-          {!loading && results.map(c => <ClientRow key={c.id} c={c} />)}
+          {!loading && fullResults.map(c => <ClientRow key={c.id} c={c} />)}
           {!query && !phoneMatch && (
             <div style={{ padding: 16, fontSize: 13, color: 'var(--text-3)', textAlign: 'center' }}>Введите ФИО или телефон</div>
           )}

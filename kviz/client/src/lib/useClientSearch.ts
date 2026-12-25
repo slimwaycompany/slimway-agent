@@ -80,6 +80,7 @@ export async function fetchMeasureClients(q: string, signal: AbortSignal): Promi
 export async function fetchCrmClients(q: string, signal: AbortSignal): Promise<ClientSearchResult[]> {
   const res = await fetch(`/kviz/api/crm/clients?search=${encodeURIComponent(q)}&limit=20`, { credentials: 'include', signal });
   if (!res.ok) throw new Error('http ' + res.status);
-  const data = await res.json() as { id: string; full_name: string; phone: string | null }[];
-  return data.map(c => ({ id: c.id, name: c.full_name, phone: c.phone }));
+  const raw = await res.json() as { items?: Array<{ id: string; full_name: string; phone: string | null }> } | Array<{ id: string; full_name: string; phone: string | null }>;
+  const items = Array.isArray(raw) ? raw : (raw.items ?? []);
+  return items.map(c => ({ id: c.id, name: c.full_name, phone: c.phone }));
 }

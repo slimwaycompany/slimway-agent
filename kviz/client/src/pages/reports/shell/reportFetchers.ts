@@ -235,8 +235,9 @@ interface SalesResp {
   ops: Array<{
     id: string; number: string; pay_ts: string; amount: number; is_refund: boolean;
     cashier: string; manager: string; client: string; client_id: string | null;
-    items: string; branch_name: string; payment_type: string;
+    items: string; branch_name: string; branch_id: string | null; payment_type: string;
     sale_id?: string | null; pay_mode?: string | null;
+    paid_amount: number | null; debt_amount: number | null;
   }>;
   truncated?: boolean;
 }
@@ -260,15 +261,23 @@ export async function fetchSales(settings: ReportSettingsValue): Promise<ReportD
       branch: op.branch_name ?? '',
       pay_method: op.payment_type ?? '',
       total: op.is_refund ? -op.amount : op.amount,
-      paid: op.is_refund ? -op.amount : op.amount,
-      debt: 0,
+      paid: op.is_refund ? -op.amount : (op.paid_amount ?? null),
+      debt: op.is_refund ? null : (op.debt_amount ?? null),
       status: op.is_refund ? 'Возврат' : 'Продажа',
     },
-    // values: raw ids for server-side filter support
-    values: op.client_id ? { client: op.client_id } : undefined,
+    values: {
+      client: op.client_id ?? undefined,
+      branch: op.branch_id ?? undefined,
+      cashier: op.cashier || undefined,  // name only — no ID in crm_sales
+      manager: op.manager || undefined,  // name only — no ID in crm_sales
+      pay_method: op.payment_type || undefined,  // name only
+    },
   }));
-  const gt = rows.reduce((s, r) => s + Number(r.cells.total), 0);
-  rows.push({ _key: '_gt', _kind: 'grand-total', _level: 0, _parents: [], cells: { number: '', ts: '', client: '', items: '', manager: '', cashier: '', branch: '', pay_method: '', total: gt, paid: gt, debt: 0, status: '' } });
+  const dataRows = rows.filter(r => r._kind === 'data');
+  const gtTotal = dataRows.reduce((s, r) => s + Number(r.cells.total ?? 0), 0);
+  const gtPaid  = dataRows.reduce((s, r) => s + Number(r.cells.paid  ?? 0), 0);
+  const gtDebt  = dataRows.reduce((s, r) => s + Number(r.cells.debt  ?? 0), 0);
+  rows.push({ _key: '_gt', _kind: 'grand-total', _level: 0, _parents: [], cells: { number: '', ts: '', client: '', items: '', manager: '', cashier: '', branch: '', pay_method: '', total: gtTotal, paid: gtPaid, debt: gtDebt, status: '' } });
   return { rows, truncated: data.truncated };
 }
 
@@ -304,6 +313,7 @@ export async function fetchRefunds(settings: ReportSettingsValue): Promise<Repor
       author: r.created_by_name ?? '',
       status: STATUS[r.status] ?? r.status,
     },
+    values: { status: r.status },
   }));
   rows.push({ _key: '_gt', _kind: 'grand-total', _level: 0, _parents: [], cells: { ts: '', client: '', sale_no: '', paid: 0, proposed: rows.reduce((s, r) => s + Number(r.cells.proposed), 0), returned: rows.filter(r => r._kind === 'data').reduce((s, r) => s + Number(r.cells.returned), 0), payment: '', reason: '', author: '', status: '' } });
   return { rows };
@@ -399,6 +409,7 @@ async function fetchCashDocs(kind: 'rko' | 'pko', settings: ReportSettingsValue)
       status: STATUS[d.status] ?? d.status,
       author: d.created_by ?? d.posted_by ?? '',
     },
+    values: { status: d.status },
   }));
   const gt = docs.reduce((s, d) => s + Number(d.amount), 0);
   rows.push({ _key: '_gt', _kind: 'grand-total', _level: 0, _parents: [], cells: { ts: '', number: '', basis: '', amount: gt, status: '', author: '' } });

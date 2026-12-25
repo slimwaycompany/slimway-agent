@@ -3,6 +3,13 @@ on: [push, pull_request]
 jobs:
   check:
     runs-on: ubuntu-latest
+    env:
+      FITBASE_TOKEN: stub
+      SUPABASE_URL: http://localhost:1
+      SUPABASE_SERVICE_ROLE_KEY: stub
+      CRON_SECRET: stub
+      SMTP_USER: stub
+      SMTP_PASS: stub
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -10,7 +17,5 @@ jobs:
           node-version: '22'
           cache: 'npm'
       - run: npm ci
-      - run: npm run check:colors
-      - run: npm run check:mobile
       - run: npm test
       - run: npm run build

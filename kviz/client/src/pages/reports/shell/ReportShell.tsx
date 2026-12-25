@@ -50,14 +50,14 @@ export function ReportShell({ config, onFetch, onPrint, onExcel, renderData, ext
   const [colFilters, setColFilters]     = useState<ColFilter[]>([]);
   const printFrameRef                   = useRef<HTMLIFrameElement>(null);
 
-  const run = useCallback(async (s: ReportSettingsValue) => {
+  const run = useCallback(async (s: ReportSettingsValue, keepColFilters?: ColFilter[]) => {
     setSettings(s);
     setApplied(s);
     setDirty(false);
     saveToLS(config.id, s);
     setLoading(true);
     setError(null);
-    setColFilters([]);
+    setColFilters(keepColFilters ?? []);
     try {
       setData(await onFetch(s));
     } catch (e: any) {
@@ -72,6 +72,37 @@ export function ReportShell({ config, onFetch, onPrint, onExcel, renderData, ext
     setSettings(s);
     if (applied !== null) setDirty(true);
   }, [applied]);
+
+  // Structural filter kinds that the server processes — column filter on these triggers a re-fetch
+  const SPATIAL_KINDS = new Set(['city', 'branch', 'account', 'warehouse']);
+
+  const handleFiltersChange = useCallback((newFilters: ColFilter[]) => {
+    if (!applied) { setColFilters(newFilters); return; }
+    const spatialDefs = config.filters.filter(fd => SPATIAL_KINDS.has(fd.kind));
+    const spatialFields = new Set(spatialDefs.map(fd => fd.field));
+    const toServer = newFilters.filter(f => spatialFields.has(f.col.key));
+    if (toServer.length === 0) { setColFilters(newFilters); return; }
+
+    // Merge spatial col-filters into settings.filters and re-run
+    const clientFilters = newFilters.filter(f => !spatialFields.has(f.col.key));
+    let mergedActive = [...applied.filters];
+    for (const sf of toServer) {
+      const idx = mergedActive.findIndex(af => af.field === sf.col.key);
+      if (idx >= 0) {
+        const af = mergedActive[idx];
+        if (sf.mode === 'eq') {
+          mergedActive[idx] = { ...af, enabled: true, op: 'eq', values: [sf.value], labels: sf.displayValue ? [sf.displayValue] : undefined };
+        } else {
+          const prevVals = af.op === 'not_in' && af.enabled ? af.values : [];
+          const prevLabs = af.op === 'not_in' && af.enabled ? (af.labels ?? []) : [];
+          mergedActive[idx] = { ...af, enabled: true, op: 'not_in', values: [...prevVals, sf.value], labels: sf.displayValue ? [...prevLabs, sf.displayValue] : undefined };
+        }
+      } else {
+        mergedActive.push({ field: sf.col.key, enabled: true, op: sf.mode === 'not_in' ? 'not_in' : 'eq', values: [sf.value], labels: sf.displayValue ? [sf.displayValue] : undefined });
+      }
+    }
+    run({ ...applied, filters: mergedActive }, clientFilters);
+  }, [applied, config.filters, run]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handlePrint = useCallback(() => {
     if (!data || !applied) return;
@@ -181,7 +212,7 @@ export function ReportShell({ config, onFetch, onPrint, onExcel, renderData, ext
           {data && !loading && (
             renderData
               ? renderData(data, applied ?? settings, dirty)
-              : <ReportTable columns={config.columns} data={data} faded={dirty} onEntityClick={handleEntityClick} externalFilters={colFilters} onFiltersChange={setColFilters} />
+              : <ReportTable columns={config.columns} data={data} faded={dirty} onEntityClick={handleEntityClick} externalFilters={colFilters} onFiltersChange={handleFiltersChange} />
           )}
         </div>
       </Card>

@@ -129,7 +129,8 @@ function getDayInfo(
 
 // ── Main function ─────────────────────────────────────────────────────────────
 
-export async function getBranchControl(branchIds: string[], now: Date): Promise<BranchControlResult> {
+// shortcut: db param for test injection; production always passes supabase
+export async function getBranchControl(branchIds: string[], now: Date, db = supabase): Promise<BranchControlResult> {
   if (!branchIds.length) return { cash_not_closed: [], shift_not_accepted: [], cash_diff: [], no_schedule: [] };
 
   const todayStr = dateStr(now);
@@ -149,13 +150,13 @@ export async function getBranchControl(branchIds: string[], now: Date): Promise<
 
   const [hoursRes, excRes, shiftsRes, bpRes] = await Promise.all([
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    supabase.from('crm_branch_hours').select('branch_id,weekday,is_open,open_time,close_time').in('branch_id', branchIds) as any,
+    db.from('crm_branch_hours').select('branch_id,weekday,is_open,open_time,close_time').in('branch_id', branchIds) as any,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    supabase.from('crm_branch_hours_exceptions').select('branch_id,day,is_open,note').in('branch_id', branchIds).gte('day', minDate) as any,
+    db.from('crm_branch_hours_exceptions').select('branch_id,day,is_open,note').in('branch_id', branchIds).gte('day', minDate) as any,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    supabase.from('crm_cash_shifts').select('id,branch_id,shift_date,number,closing_no,opened_by,opened_at,status,expected_cash,counted_cash,difference').in('branch_id', branchIds).gte('shift_date', minDate) as any,
+    db.from('crm_cash_shifts').select('id,branch_id,shift_date,number,closing_no,opened_by,opened_at,status,expected_cash,counted_cash,difference').in('branch_id', branchIds).gte('shift_date', minDate) as any,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    supabase.from('bp_cards').select('id,branch_id,process,stage,card_date,has_discrepancy,cash_shift_id,author_name,is_deleted').in('branch_id', branchIds).gte('card_date', minDate).eq('is_deleted', false) as any,
+    db.from('bp_cards').select('id,branch_id,process,stage,card_date,has_discrepancy,cash_shift_id,author_name,is_deleted').in('branch_id', branchIds).gte('card_date', minDate).eq('is_deleted', false) as any,
   ]);
 
   const hours: BranchHour[] = hoursRes.data || [];

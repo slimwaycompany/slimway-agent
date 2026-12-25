@@ -196,7 +196,7 @@ export function buildCashRouter(): Router {
 
       // Load sales with payments — paginate to avoid 1000-row default limit
       let salesQ = supabase.from('crm_sales')
-        .select('id, number, branch_id, client_id, pay_mode, cashier, manager, total, paid_at, created_at, source, fitbase_order_id, crm_clients(full_name), crm_sale_items(item_type, name), crm_sale_payments(payment_method_id, amount)')
+        .select('id, number, branch_id, client_id, pay_mode, cashier, manager, total, paid_amount, debt_amount, paid_at, created_at, source, fitbase_order_id, crm_clients(full_name), crm_sale_items(item_type, name), crm_sale_payments(payment_method_id, amount)')
         .gte('paid_at', fromUtc).lte('paid_at', toUtc)
         .in('status', ['completed', 'refunded', 'partially_refunded'])
         .order('paid_at', { ascending: true });
@@ -232,8 +232,9 @@ export function buildCashRouter(): Router {
       type OpRow = {
         id: string; number: string; pay_ts: string; amount: number; is_refund: boolean; op_type: string;
         payment_type: string; item_type: string; items: string; cashier: string; manager: string;
-        client: string; client_id: string | null; branch_name: string; source: string;
+        client: string; client_id: string | null; branch_name: string; branch_id: string | null; source: string;
         sale_id: string | null; pay_mode: string | null; has_plan: boolean;
+        paid_amount: number | null; debt_amount: number | null;
       };
       const ops: OpRow[] = [];
 
@@ -278,7 +279,10 @@ export function buildCashRouter(): Router {
           client_id: (sale.client_id as string | null) ?? null,
           pay_mode: (sale.pay_mode as string | null) ?? null,
           branch_name: branchNameById.get(sale.branch_id as string) ?? '',
+          branch_id: (sale.branch_id as string | null) ?? null,
           has_plan: saleItems.some(it => it.item_type === 'plan'),
+          paid_amount: sale.paid_amount != null ? Number(sale.paid_amount) : null,
+          debt_amount: sale.debt_amount != null ? Number(sale.debt_amount) : null,
         });
       }
 
@@ -312,7 +316,9 @@ export function buildCashRouter(): Router {
           sale_id: (refund.sale_id as string | null) ?? null,
           client_id: null, pay_mode: null,
           branch_name: branchNameById.get(refund.branch_id as string) ?? '',
+          branch_id: (refund.branch_id as string | null) ?? null,
           has_plan: false,
+          paid_amount: null, debt_amount: null,
         });
       }
 

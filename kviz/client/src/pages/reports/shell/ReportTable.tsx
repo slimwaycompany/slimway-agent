@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { ColDef } from './reportConfigs';
+import { useRowSelect } from '../../../lib/useRowSelect';
 
 export type ReportRowKind = 'group' | 'data' | 'grand-total';
 
@@ -135,8 +136,7 @@ export function ReportTable({ columns, data, onEntityClick, faded, externalFilte
   const [scrollTop, setScrollTop] = useState(0);
 
   // 1C-style selection
-  const [selRow, setSelRow] = useState<string | null>(null);
-  const [selCell, setSelCell] = useState<string | null>(null);
+  const { selRow, setSelRow, selCell, setSelCell, reset: resetSel } = useRowSelect();
 
   // Column filters — controlled if externalFilters prop provided
   const [internalFilters, setInternalFilters] = useState<ColFilter[]>([]);
@@ -162,10 +162,8 @@ export function ReportTable({ columns, data, onEntityClick, faded, externalFilte
 
   // Keep selection when data refreshes after entity modal onChanged
   useEffect(() => {
-    if (selRow && !data.rows.some(r => r._key === selRow)) {
-      setSelRow(null); setSelCell(null);
-    }
-  }, [data, selRow]);
+    if (selRow && !data.rows.some(r => r._key === selRow)) resetSel();
+  }, [data, selRow, resetSel]);
 
   const visible = useMemo(
     () => data.rows.filter(r => r._parents.every(p => !collapsed.has(p))),
@@ -238,7 +236,7 @@ export function ReportTable({ columns, data, onEntityClick, faded, externalFilte
   }, []);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') { setSelRow(null); setSelCell(null); setCtxMenu(null); return; }
+    if (e.key === 'Escape') { resetSel(); setCtxMenu(null); return; }
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
       const idx  = selRow ? dataRowKeys.indexOf(selRow) : -1;
@@ -253,7 +251,7 @@ export function ReportTable({ columns, data, onEntityClick, faded, externalFilte
       const row = data.rows.find(r => r._key === selRow);
       if (row?._entityId && row?._entityKind && onEntityClick) onEntityClick(row._entityKind, row._entityId);
     }
-  }, [selRow, dataRowKeys, data.rows, onEntityClick]);
+  }, [selRow, dataRowKeys, data.rows, onEntityClick, resetSel]);
 
   const handleSelectCell = useCallback((rowKey: string, cellKey: string) => {
     setSelRow(rowKey); setSelCell(cellKey); setCtxMenu(null);
