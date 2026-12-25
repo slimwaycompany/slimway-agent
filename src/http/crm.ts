@@ -4640,18 +4640,18 @@ export function buildCrmRouter(): Router {
       }
 
       // Load firing device labels (guarded — absent before SQL-188)
-      const labelsByDevice = new Map<string, Array<{id: string; color: string; name: string}>>();
+      const labelsByDevice = new Map<string, Array<{id: string; color: string; name: string; emoji: string | null}>>();
       if (await checkSql188()) {
         const realDeviceIds = Object.values(realByType).flat().map(d => d.id);
         if (realDeviceIds.length) {
           const { data: firingLabels } = await (supabase as any).from('crm_device_labels')
-            .select('id,device_id,crm_device_label_types(name,color,is_active)')
+            .select('id,device_id,crm_device_label_types(name,color,emoji,is_active)')
             .in('device_id', realDeviceIds).not('due_since', 'is', null);
           for (const l of firingLabels ?? []) {
             const lt = l.crm_device_label_types as any;
             if (!lt?.is_active) continue;
             if (!labelsByDevice.has(l.device_id)) labelsByDevice.set(l.device_id, []);
-            labelsByDevice.get(l.device_id)!.push({ id: l.id, color: lt.color, name: lt.name });
+            labelsByDevice.get(l.device_id)!.push({ id: l.id, color: lt.color, name: lt.name, emoji: lt.emoji ?? null });
           }
         }
         triggerEvaluate(branchId);

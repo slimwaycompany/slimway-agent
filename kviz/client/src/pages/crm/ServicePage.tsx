@@ -16,6 +16,7 @@ interface DeviceLabel {
   label_type_id: string;
   type_name: string;
   color: string;
+  emoji: string | null;
   due_since: string | null;
   snoozed_until: string | null;
   counted_from: string | null;
@@ -45,6 +46,8 @@ interface DevicePassport extends Device {
   notes: string | null;
   passport_extra: { label: string; value: string }[];
   type_name: string;
+  photo_url: string | null;
+  photo_path: string | null;
 }
 
 interface LogEntry {
@@ -119,6 +122,41 @@ function warrantyDaysLeft(w: string | null): number | null {
   return Math.ceil((new Date(w).getTime() - Date.now()) / 86400000);
 }
 
+function labelDueText(l: DeviceLabel): string {
+  if (l.sessions_total != null) {
+    const left = l.sessions_total - (l.days_elapsed ?? 0);
+    if (left <= 0) return 'просрочено';
+    return `осталось ${left} сеансов`;
+  }
+  if (l.days_total != null) {
+    const left = l.days_total - (l.days_elapsed ?? 0);
+    if (left < 0) return `просрочено на ${Math.abs(left)} дн.`;
+    if (left === 0) return 'сегодня';
+    return `через ${left} дн.`;
+  }
+  return '';
+}
+
+// ── DeviceLabelBadge ──────────────────────────────────────────────────────────
+
+function DeviceLabelBadge({ label, size = 'sm' }: { label: DeviceLabel; size?: 'sm' | 'md' }) {
+  const burning = labelIsBurning(label);
+  const blocking = labelIsBlocking(label);
+  const bg = blocking ? 'var(--danger-soft)' : burning ? 'var(--warning-soft)' : 'var(--surface-2)';
+  const border = blocking ? 'var(--danger)' : burning ? 'var(--warning)' : 'var(--border)';
+  const textColor = blocking ? 'var(--danger)' : burning ? 'var(--warning)' : 'var(--text)';
+  const p = size === 'md' ? '4px 10px' : '2px 7px';
+  const fs = size === 'md' ? 13 : 12;
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: bg, border: `1px solid ${border}`, borderRadius: 8, padding: p, fontSize: fs, color: textColor, whiteSpace: 'nowrap' }}>
+      {label.emoji
+        ? <span style={{ lineHeight: 1 }}>{label.emoji}</span>
+        : <span style={{ width: 8, height: 8, borderRadius: '50%', background: label.color, flexShrink: 0, display: 'inline-block' }} />}
+      {label.type_name}
+    </span>
+  );
+}
+
 // ── Done Modal (выполнено + файлы) ────────────────────────────────────────────
 
 function DoneModal({ labelId, onDone, onClose }: { labelId: string; onDone: () => void; onClose: () => void }) {
@@ -159,7 +197,7 @@ function DoneModal({ labelId, onDone, onClose }: { labelId: string; onDone: () =
           style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1.5px solid var(--border)', fontFamily: 'inherit', fontSize: 14, resize: 'vertical', background: 'var(--input-bg)', color: 'var(--text)' }} />
         <div>
           <Tip id="service.label.done">
-            <button className="btn-secondary" onClick={() => fileRef.current?.click()} style={{ fontSize: 13 }}>
+            <button className="ui-btn ui-btn-secondary" onClick={() => fileRef.current?.click()} style={{ fontSize: 13 }}>
               + Файл / фото ({files.length}/10)
             </button>
           </Tip>
@@ -176,8 +214,8 @@ function DoneModal({ labelId, onDone, onClose }: { labelId: string; onDone: () =
           )}
         </div>
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 4 }}>
-          <button className="btn-secondary" onClick={onClose} disabled={loading}>Отмена</button>
-          <button className="btn-primary" onClick={submit} disabled={loading}>{loading ? 'Сохранение…' : 'Выполнено'}</button>
+          <button className="ui-btn ui-btn-secondary" onClick={onClose} disabled={loading}>Отмена</button>
+          <button className="ui-btn ui-btn-primary" onClick={submit} disabled={loading}>{loading ? 'Сохранение…' : 'Выполнено'}</button>
         </div>
       </div>
     </Modal>
@@ -209,8 +247,8 @@ function UnblockModal({ labelId, onDone, onClose }: { labelId: string; onDone: (
             style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1.5px solid var(--border)', fontFamily: 'inherit', fontSize: 14, resize: 'vertical', background: 'var(--input-bg)', color: 'var(--text)' }} />
         </Tip>
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-          <button className="btn-secondary" onClick={onClose} disabled={loading}>Отмена</button>
-          <button className="btn-primary" onClick={submit} disabled={loading}>{loading ? '…' : 'Снять'}</button>
+          <button className="ui-btn ui-btn-secondary" onClick={onClose} disabled={loading}>Отмена</button>
+          <button className="ui-btn ui-btn-primary" onClick={submit} disabled={loading}>{loading ? '…' : 'Снять'}</button>
         </div>
       </div>
     </Modal>
@@ -242,8 +280,8 @@ function AddWorkModal({ deviceId, onDone, onClose }: { deviceId: string; onDone:
             style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1.5px solid var(--border)', fontFamily: 'inherit', fontSize: 14, resize: 'vertical', background: 'var(--input-bg)', color: 'var(--text)' }} />
         </Tip>
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-          <button className="btn-secondary" onClick={onClose} disabled={loading}>Отмена</button>
-          <button className="btn-primary" onClick={submit} disabled={loading}>{loading ? '…' : 'Добавить'}</button>
+          <button className="ui-btn ui-btn-secondary" onClick={onClose} disabled={loading}>Отмена</button>
+          <button className="ui-btn ui-btn-primary" onClick={submit} disabled={loading}>{loading ? '…' : 'Добавить'}</button>
         </div>
       </div>
     </Modal>
@@ -324,38 +362,75 @@ function LabelSettingsBlock({ deviceId, canEdit }: { deviceId: string; canEdit: 
   );
 }
 
-// ── Passport Modal (device detail) ────────────────────────────────────────────
+// ── Passport Modal (device detail — 5 tabs) ───────────────────────────────────
 
-function PassportModal({ deviceId, canEdit, onClose }: { deviceId: string; canEdit: boolean; onClose: () => void }) {
+type PassportTab = 'passport' | 'labels' | 'log' | 'sessions' | 'files';
+
+function PassportModal({ deviceId, canEdit, onClose, initialTab = 'passport' }: {
+  deviceId: string; canEdit: boolean; onClose: () => void; initialTab?: PassportTab;
+}) {
+  const [tab, setTab] = useState<PassportTab>(initialTab);
   const [passport, setPassport] = useState<DevicePassport | null>(null);
-  const [log, setLog] = useState<LogEntry[]>([]);
-  const [logLoading, setLogLoading] = useState(true);
+  const [passportLoading, setPassportLoading] = useState(true);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<Partial<DevicePassport>>({});
   const [saving, setSaving] = useState(false);
+  const [photoRef] = useState(() => ({ current: null as HTMLInputElement | null }));
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [log, setLog] = useState<LogEntry[]>([]);
+  const [logLoading, setLogLoading] = useState(false);
   const [showAddWork, setShowAddWork] = useState(false);
   const [doneLabelId, setDoneLabelId] = useState<string | null>(null);
   const [unblockLabelId, setUnblockLabelId] = useState<string | null>(null);
+  const [sessionsData, setSessionsData] = useState<{ total: number; days: { date: string; count: number }[] } | null>(null);
+  const [sessionsDays, setSessionsDays] = useState<7 | 30 | 90>(30);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const [passportFiles, setPassportFiles] = useState<{ id: string; name: string; url: string; mime: string }[]>([]);
+  const [filesLoading, setFilesLoading] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
 
-  const load = useCallback(async () => {
+  const loadPassport = useCallback(async () => {
+    setPassportLoading(true);
     try {
-      const [pd, ld, fd] = await Promise.all([
-        apiGet(`/kviz/api/service/devices/${deviceId}`),
-        apiGet(`/kviz/api/service/devices/${deviceId}/log`),
-        apiGet(`/kviz/api/service/devices/${deviceId}/files`),
-      ]);
+      const pd = await apiGet(`/kviz/api/service/devices/${deviceId}`);
       setPassport(pd as DevicePassport);
       setForm(pd as DevicePassport);
-      setLog(Array.isArray(ld) ? ld as LogEntry[] : []);
-      setPassportFiles(Array.isArray(fd) ? fd as any[] : []);
     } catch (e: any) { toast.error(e?.message || 'Ошибка загрузки'); }
+    setPassportLoading(false);
+  }, [deviceId]);
+
+  const loadLog = useCallback(async () => {
+    setLogLoading(true);
+    try {
+      const ld = await apiGet(`/kviz/api/service/devices/${deviceId}/log`);
+      setLog(Array.isArray(ld) ? ld as LogEntry[] : []);
+    } catch { /* show empty */ }
     setLogLoading(false);
   }, [deviceId]);
 
-  useEffect(() => { load(); }, [load]);
+  const loadSessions = useCallback(async (days: number) => {
+    setSessionsLoading(true);
+    try {
+      const sd = await apiGet<{ total: number; days: { date: string; count: number }[] }>(`/kviz/api/service/devices/${deviceId}/sessions?days=${days}`);
+      setSessionsData(sd);
+    } catch { /* show empty */ }
+    setSessionsLoading(false);
+  }, [deviceId]);
+
+  const loadFiles = useCallback(async () => {
+    setFilesLoading(true);
+    try {
+      const fd = await apiGet(`/kviz/api/service/devices/${deviceId}/files`);
+      setPassportFiles(Array.isArray(fd) ? fd as any[] : []);
+    } catch { /* show empty */ }
+    setFilesLoading(false);
+  }, [deviceId]);
+
+  useEffect(() => { loadPassport(); }, [loadPassport]);
+  useEffect(() => { if (tab === 'log') loadLog(); }, [tab, loadLog]);
+  useEffect(() => { if (tab === 'sessions') loadSessions(sessionsDays); }, [tab, sessionsDays, loadSessions]);
+  useEffect(() => { if (tab === 'files') loadFiles(); }, [tab, loadFiles]);
 
   async function save() {
     setSaving(true);
@@ -368,7 +443,7 @@ function PassportModal({ deviceId, canEdit, onClose }: { deviceId: string; canEd
       });
       toast.success('Сохранено');
       setEditing(false);
-      await load();
+      await loadPassport();
     } catch (e: any) { toast.error(e?.message || 'Ошибка'); }
     setSaving(false);
   }
@@ -376,22 +451,34 @@ function PassportModal({ deviceId, canEdit, onClose }: { deviceId: string; canEd
   function addExtraField() {
     setForm(f => ({ ...f, passport_extra: [...(f.passport_extra ?? []), { label: '', value: '' }] }));
   }
-
   function updateExtra(i: number, key: 'label' | 'value', val: string) {
-    setForm(f => {
-      const ex = [...(f.passport_extra ?? [])];
-      ex[i] = { ...ex[i], [key]: val };
-      return { ...f, passport_extra: ex };
-    });
+    setForm(f => { const ex = [...(f.passport_extra ?? [])]; ex[i] = { ...ex[i], [key]: val }; return { ...f, passport_extra: ex }; });
   }
-
   function removeExtra(i: number) {
     setForm(f => ({ ...f, passport_extra: (f.passport_extra ?? []).filter((_, j) => j !== i) }));
   }
 
+  async function uploadPhoto(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]; if (!file) return;
+    setUploadingPhoto(true);
+    const compressed = await compressImage(file, 'photo');
+    const fd = new FormData(); fd.append('photo', compressed, file.name);
+    const r = await fetch(`/kviz/api/service/devices/${deviceId}/photo`, { method: 'POST', credentials: 'include', body: fd });
+    if (r.ok) { toast.success('Фото обновлено'); await loadPassport(); }
+    else { toast.error('Ошибка загрузки фото'); }
+    setUploadingPhoto(false);
+    e.target.value = '';
+  }
+
+  async function removePhoto() {
+    if (!await showConfirm('Убрать фото аппарата?')) return;
+    const r = await fetch(`/kviz/api/service/devices/${deviceId}/photo`, { method: 'DELETE', credentials: 'include' });
+    if (r.ok) { toast.success('Фото убрано'); await loadPassport(); }
+    else { toast.error('Ошибка'); }
+  }
+
   async function uploadPassportFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const file = e.target.files?.[0]; if (!file) return;
     setUploadingFile(true);
     const compressed = file.type.startsWith('image/') ? await compressImage(file, 'medium') : file;
     const fd = new FormData(); fd.append('file', compressed, file.name);
@@ -409,69 +496,87 @@ function PassportModal({ deviceId, canEdit, onClose }: { deviceId: string; canEd
     else { toast.error('Ошибка'); }
   }
 
-  if (!passport) return <Modal title="Паспорт аппарата" onClose={onClose}><div style={{ padding: 32, textAlign: 'center', color: 'var(--text-2)' }}>Загрузка…</div></Modal>;
+  const TABS: { key: PassportTab; label: string }[] = [
+    { key: 'passport', label: 'Паспорт' },
+    { key: 'labels', label: 'Метки и сроки' },
+    { key: 'log', label: 'Журнал работ' },
+    { key: 'sessions', label: 'Сеансы' },
+    { key: 'files', label: 'Файлы' },
+  ];
 
-  const wd = warrantyDaysLeft(passport.warranty_until);
-  const warrantyOk = wd !== null && wd > 30;
-  const warrantyWarn = wd !== null && wd >= 0 && wd <= 30;
-  const warrantyExp = wd !== null && wd < 0;
+  const title = passport ? `${passport.type_name} №${passport.number}` : 'Аппарат';
 
   return (
-    <Modal title={`Паспорт: ${passport.type_name} ${passport.number}`} onClose={onClose} wide>
-      {doneLabelId && <DoneModal labelId={doneLabelId} onDone={() => { setDoneLabelId(null); load(); }} onClose={() => setDoneLabelId(null)} />}
-      {unblockLabelId && <UnblockModal labelId={unblockLabelId} onDone={() => { setUnblockLabelId(null); load(); }} onClose={() => setUnblockLabelId(null)} />}
-      {showAddWork && <AddWorkModal deviceId={deviceId} onDone={() => { setShowAddWork(false); load(); }} onClose={() => setShowAddWork(false)} />}
+    <Modal title={title} onClose={onClose} wide>
+      {doneLabelId && <DoneModal labelId={doneLabelId} onDone={() => { setDoneLabelId(null); loadPassport(); }} onClose={() => setDoneLabelId(null)} />}
+      {unblockLabelId && <UnblockModal labelId={unblockLabelId} onDone={() => { setUnblockLabelId(null); loadPassport(); }} onClose={() => setUnblockLabelId(null)} />}
+      {showAddWork && <AddWorkModal deviceId={deviceId} onDone={() => { setShowAddWork(false); loadLog(); }} onClose={() => setShowAddWork(false)} />}
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-
-        {/* Active labels */}
-        {passport.labels.length > 0 && (
-          <div>
-            <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 8, color: 'var(--text-2)' }}>Метки обслуживания</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {passport.labels.map(l => {
-                const burning = labelIsBurning(l);
-                const blocking = labelIsBlocking(l);
-                return (
-                  <div key={l.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', borderRadius: 10, background: blocking ? 'var(--red-10)' : burning ? 'var(--warn-10)' : 'var(--surface-2)', border: `1px solid ${blocking ? 'var(--red)' : burning ? 'var(--warn)' : 'var(--border)'}` }}>
-                    <span style={{ width: 10, height: 10, borderRadius: '50%', background: l.color, flexShrink: 0 }} />
-                    <span style={{ flex: 1, fontSize: 13 }}>{l.type_name}
-                      {l.days_total != null && <span style={{ color: 'var(--text-2)', marginLeft: 6 }}>{l.days_elapsed}/{l.days_total} дн.</span>}
-                      {blocking && <span style={{ color: 'var(--red)', marginLeft: 8, fontWeight: 600 }}>Блокировка</span>}
-                      {burning && !blocking && <span style={{ color: 'var(--warn)', marginLeft: 8 }}>Требует ТО</span>}
-                    </span>
-                    {canEdit && (
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <Tip id="service.label.done">
-                          <button className="btn-secondary btn-sm" onClick={() => setDoneLabelId(l.id)} style={{ fontSize: 12 }}>Выполнено</button>
-                        </Tip>
-                        {blocking && (
-                          <Tip id="service.label.unblock">
-                            <button className="btn-secondary btn-sm" onClick={() => setUnblockLabelId(l.id)} style={{ fontSize: 12 }}>Снять на сутки</button>
-                          </Tip>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Passport fields */}
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-            <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--text-2)' }}>Паспортные данные</span>
-            {canEdit && !editing && <button className="btn-secondary btn-sm" onClick={() => setEditing(true)}>Изменить</button>}
-            {canEdit && editing && (
-              <div style={{ display: 'flex', gap: 6 }}>
-                <button className="btn-secondary btn-sm" onClick={() => { setEditing(false); setForm(passport); }}>Отмена</button>
-                <button className="btn-primary btn-sm" onClick={save} disabled={saving}>{saving ? '…' : 'Сохранить'}</button>
+      {/* Header: photo + title + status + burning labels */}
+      {passport && (
+        <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start', padding: '0 0 12px', borderBottom: '1px solid var(--border)', marginBottom: 12 }}>
+          {/* Photo */}
+          <div style={{ position: 'relative', flexShrink: 0 }}>
+            {passport.photo_url
+              ? <img src={passport.photo_url} alt="" style={{ width: 72, height: 72, borderRadius: 10, objectFit: 'cover', border: '1px solid var(--border)' }} />
+              : <div style={{ width: 72, height: 72, borderRadius: 10, background: 'var(--surface-2)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, color: 'var(--text-3)' }}>⚙️</div>}
+            {canEdit && (
+              <div style={{ position: 'absolute', bottom: 0, right: 0, display: 'flex', gap: 2 }}>
+                <button onClick={() => document.getElementById(`photo-input-${deviceId}`)?.click()} disabled={uploadingPhoto}
+                  style={{ background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: '0 0 10px 0', cursor: 'pointer', fontSize: 11, padding: '2px 5px' }} title="Загрузить фото">
+                  {uploadingPhoto ? '…' : '📷'}
+                </button>
+                <input id={`photo-input-${deviceId}`} type="file" accept="image/*" style={{ display: 'none' }} onChange={uploadPhoto} />
               </div>
             )}
           </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontWeight: 700, fontSize: 17 }}>{passport.type_name} №{passport.number}</span>
+              {passport.blocked_at && <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--danger)', background: 'var(--danger-soft)', borderRadius: 6, padding: '2px 7px' }}>Заблокирован</span>}
+              {passport.status === 'repair' && <span style={{ fontSize: 11, color: 'var(--warning)', background: 'var(--warning-soft)', borderRadius: 6, padding: '2px 7px' }}>Ремонт</span>}
+              {canEdit && passport.photo_url && (
+                <button onClick={removePhoto} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 11, color: 'var(--text-3)' }} title="Убрать фото">✕ фото</button>
+              )}
+            </div>
+            {passport.model && <div style={{ fontSize: 13, color: 'var(--text-2)', marginTop: 2 }}>{passport.model}</div>}
+            {passport.labels.filter(l => labelIsBurning(l)).length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
+                {passport.labels.filter(l => labelIsBurning(l)).map(l => <DeviceLabelBadge key={l.id} label={l} />)}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
+      {/* Tab bar */}
+      <div style={{ display: 'flex', gap: 2, borderBottom: '1px solid var(--border)', marginBottom: 16, overflowX: 'auto' }}>
+        {TABS.map(t => (
+          <button key={t.key} onClick={() => setTab(t.key)}
+            style={{ padding: '8px 14px', border: 'none', background: 'none', cursor: 'pointer', fontSize: 13, fontFamily: 'inherit', fontWeight: tab === t.key ? 700 : 500,
+              color: tab === t.key ? 'var(--primary)' : 'var(--text-2)', borderBottom: tab === t.key ? '2px solid var(--primary)' : '2px solid transparent',
+              whiteSpace: 'nowrap', marginBottom: -1 }}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Loading state */}
+      {passportLoading && tab === 'passport' && <div style={{ padding: 32, textAlign: 'center', color: 'var(--text-2)' }}>Загрузка…</div>}
+
+      {/* ── Tab: Паспорт ── */}
+      {!passportLoading && tab === 'passport' && passport && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+            <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--text-2)' }}>Паспортные данные</span>
+            {canEdit && !editing && <button className="ui-btn ui-btn-secondary" onClick={() => setEditing(true)}>Изменить</button>}
+            {canEdit && editing && (
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button className="ui-btn ui-btn-secondary" onClick={() => { setEditing(false); setForm(passport); }}>Отмена</button>
+                <button className="ui-btn ui-btn-primary" onClick={save} disabled={saving}>{saving ? '…' : 'Сохранить'}</button>
+              </div>
+            )}
+          </div>
           {editing ? (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(220px,1fr))', gap: 10 }}>
               {(['serial_number', 'model', 'supplier'] as const).map(k => (
@@ -493,7 +598,6 @@ function PassportModal({ deviceId, canEdit, onClose }: { deviceId: string; canEd
                 <textarea value={form.notes ?? ''} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} rows={2}
                   style={{ padding: '7px 10px', borderRadius: 8, border: '1.5px solid var(--border)', fontSize: 13, resize: 'vertical', background: 'var(--input-bg)', color: 'var(--text)' }} />
               </label>
-              {/* Extra fields */}
               {(form.passport_extra ?? []).map((ef, i) => (
                 <div key={i} style={{ gridColumn: '1/-1', display: 'grid', gridTemplateColumns: '1fr 2fr auto', gap: 6, alignItems: 'center' }}>
                   <input placeholder="Поле" value={ef.label} maxLength={60} onChange={e => updateExtra(i, 'label', e.target.value)}
@@ -505,29 +609,34 @@ function PassportModal({ deviceId, canEdit, onClose }: { deviceId: string; canEd
               ))}
               {(form.passport_extra ?? []).length < 30 && (
                 <Tip id="service.passport.field">
-                  <button className="btn-secondary btn-sm" onClick={addExtraField} style={{ gridColumn: '1/-1' }}>+ поле</button>
+                  <button className="ui-btn ui-btn-secondary" onClick={addExtraField} style={{ gridColumn: '1/-1' }}>+ поле</button>
                 </Tip>
               )}
             </div>
           ) : (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(200px,1fr))', gap: '6px 16px' }}>
-              {[
-                ['Серийный номер', passport.serial_number],
-                ['Модель', passport.model],
-                ['Поставщик', passport.supplier],
-                ['Куплено', fmtDate(passport.purchased_at)],
-                ['Установлено', fmtDate(passport.installed_at)],
-                ['Гарантия до', passport.warranty_until ? (
-                  <span style={{ color: warrantyExp ? 'var(--red)' : warrantyWarn ? 'var(--warn)' : 'inherit' }}>
-                    {fmtDate(passport.warranty_until)}{wd !== null ? ` (${wd > 0 ? `ещё ${wd} дн.` : 'истекла'})` : ''}
-                  </span>
-                ) : '—'],
-              ].map(([label, value]) => (
-                <div key={String(label)}>
-                  <div style={{ fontSize: 11, color: 'var(--text-2)', textTransform: 'uppercase', letterSpacing: .5, marginBottom: 2 }}>{label}</div>
-                  <div style={{ fontSize: 14 }}>{value || '—'}</div>
-                </div>
-              ))}
+              {(() => {
+                const wd = warrantyDaysLeft(passport.warranty_until);
+                const warrantyExp = wd !== null && wd < 0;
+                const warrantyWarn = wd !== null && wd >= 0 && wd <= 30;
+                return [
+                  ['Серийный номер', passport.serial_number],
+                  ['Модель', passport.model],
+                  ['Поставщик', passport.supplier],
+                  ['Куплено', fmtDate(passport.purchased_at)],
+                  ['Установлено', fmtDate(passport.installed_at)],
+                  ['Гарантия до', passport.warranty_until ? (
+                    <span style={{ color: warrantyExp ? 'var(--danger)' : warrantyWarn ? 'var(--warning)' : 'inherit' }}>
+                      {fmtDate(passport.warranty_until)}{wd !== null ? ` (${wd > 0 ? `ещё ${wd} дн.` : 'истекла'})` : ''}
+                    </span>
+                  ) : '—'],
+                ].map(([label, value]) => (
+                  <div key={String(label)}>
+                    <div style={{ fontSize: 11, color: 'var(--text-2)', textTransform: 'uppercase', letterSpacing: .5, marginBottom: 2 }}>{label}</div>
+                    <div style={{ fontSize: 14 }}>{value || '—'}</div>
+                  </div>
+                ));
+              })()}
               {passport.notes && (
                 <div style={{ gridColumn: '1/-1' }}>
                   <div style={{ fontSize: 11, color: 'var(--text-2)', textTransform: 'uppercase', letterSpacing: .5, marginBottom: 2 }}>Заметки</div>
@@ -543,81 +652,166 @@ function PassportModal({ deviceId, canEdit, onClose }: { deviceId: string; canEd
             </div>
           )}
         </div>
+      )}
 
-        {/* Passport files */}
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-            <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--text-2)' }}>Файлы паспорта</span>
+      {/* ── Tab: Метки и сроки ── */}
+      {tab === 'labels' && passport && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {passport.labels.length === 0
+            ? <div style={{ fontSize: 13, color: 'var(--text-2)', padding: 16, textAlign: 'center' }}>Нет активных меток</div>
+            : passport.labels.map(l => {
+                const burning = labelIsBurning(l);
+                const blocking = labelIsBlocking(l);
+                const dueText = labelDueText(l);
+                const pct = l.days_total ? Math.min(100, Math.round(l.days_elapsed / l.days_total * 100)) : null;
+                return (
+                  <div key={l.id} style={{ padding: '10px 14px', borderRadius: 10, background: blocking ? 'var(--danger-soft)' : burning ? 'var(--warning-soft)' : 'var(--surface-2)', border: `1px solid ${blocking ? 'var(--danger)' : burning ? 'var(--warning)' : 'var(--border)'}` }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <DeviceLabelBadge label={l} size="md" />
+                      <span style={{ flex: 1, fontSize: 13, color: blocking ? 'var(--danger)' : burning ? 'var(--warning)' : 'var(--text-2)' }}>{dueText}</span>
+                      {canEdit && (
+                        <div style={{ display: 'flex', gap: 5 }}>
+                          <Tip id="service.label.done">
+                            <button className="ui-btn ui-btn-secondary" onClick={() => setDoneLabelId(l.id)} style={{ fontSize: 12, padding: '4px 10px' }}>Выполнено</button>
+                          </Tip>
+                          {blocking && (
+                            <Tip id="service.label.unblock">
+                              <button className="ui-btn ui-btn-secondary" onClick={() => setUnblockLabelId(l.id)} style={{ fontSize: 12, padding: '4px 10px' }}>Снять на сутки</button>
+                            </Tip>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    {pct !== null && (
+                      <div style={{ marginTop: 8, height: 4, borderRadius: 4, background: 'var(--border)', overflow: 'hidden' }}>
+                        <div style={{ height: '100%', width: `${pct}%`, background: blocking ? 'var(--danger)' : burning ? 'var(--warning)' : 'var(--primary)', borderRadius: 4 }} />
+                      </div>
+                    )}
+                    {l.counted_from && <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 4 }}>С {fmtDate(l.counted_from)}</div>}
+                  </div>
+                );
+              })}
+          <LabelSettingsBlock deviceId={deviceId} canEdit={canEdit} />
+        </div>
+      )}
+
+      {/* ── Tab: Журнал работ ── */}
+      {tab === 'log' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            {canEdit && (
+              <Tip id="service.log.add">
+                <button className="ui-btn ui-btn-secondary" onClick={() => setShowAddWork(true)}>+ Работа</button>
+              </Tip>
+            )}
+          </div>
+          {logLoading ? <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-2)' }}>Загрузка…</div>
+            : log.length === 0 ? <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-2)', fontSize: 14 }}>Журнал пуст</div>
+            : log.map(e => (
+              <div key={e.id} style={{ padding: '10px 14px', borderRadius: 10, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: e.note || e.files.length ? 6 : 0 }}>
+                  <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary)' }}>{KIND_LABEL[e.kind] ?? e.kind}</span>
+                  <span style={{ fontSize: 12, color: 'var(--text-2)' }}>{e.actor} · {fmtDateTime(e.created_at)}</span>
+                  {e.sessions_count != null && e.sessions_count > 0 && (
+                    <span style={{ fontSize: 11, color: 'var(--text-2)', marginLeft: 'auto' }}>{e.sessions_count} сессий</span>
+                  )}
+                </div>
+                {e.note && <div style={{ fontSize: 13, whiteSpace: 'pre-wrap' }}>{e.note}</div>}
+                {e.files.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                    {e.files.map(f => (
+                      <a key={f.id} href={f.url} target="_blank" rel="noopener noreferrer"
+                        style={{ fontSize: 12, color: 'var(--primary)', background: 'var(--surface-3)', borderRadius: 6, padding: '2px 8px', textDecoration: 'none' }}>
+                        {f.name}
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+        </div>
+      )}
+
+      {/* ── Tab: Сеансы ── */}
+      {tab === 'sessions' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontWeight: 600, fontSize: 14 }}>Итого: {sessionsData?.total ?? '—'}</span>
+            <div style={{ display: 'inline-flex', background: 'var(--surface-muted)', border: '1px solid var(--border)', borderRadius: 10, padding: 2, gap: 2 }}>
+              {([7, 30, 90] as const).map(d => (
+                <button key={d} onClick={() => setSessionsDays(d)}
+                  style={{ background: sessionsDays === d ? 'var(--seg-on-bg)' : 'transparent', color: sessionsDays === d ? 'var(--seg-on-text)' : 'var(--text-2)', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontWeight: 600, fontSize: 12, height: 28, padding: '0 10px', borderRadius: 8 }}>
+                  {d} дн.
+                </button>
+              ))}
+            </div>
+          </div>
+          {sessionsLoading ? <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-2)' }}>Загрузка…</div>
+            : !sessionsData || sessionsData.days.length === 0
+              ? <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-2)', fontSize: 14 }}>Нет данных</div>
+              : (
+                <>
+                  {/* Bar chart */}
+                  <div style={{ display: 'flex', alignItems: 'flex-end', gap: 2, height: 80, overflowX: 'auto', paddingBottom: 4 }}>
+                    {(() => {
+                      const max = Math.max(...sessionsData.days.map(d => d.count), 1);
+                      return sessionsData.days.map(d => (
+                        <div key={d.date} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', flex: '0 0 auto', minWidth: 20 }} title={`${d.date}: ${d.count}`}>
+                          <div style={{ width: 14, background: 'var(--primary)', borderRadius: '3px 3px 0 0', height: `${Math.round(d.count / max * 70)}px` }} />
+                          <div style={{ fontSize: 9, color: 'var(--text-3)', marginTop: 2, transform: 'rotate(-45deg)', transformOrigin: 'top left', whiteSpace: 'nowrap' }}>
+                            {d.date.slice(5)}
+                          </div>
+                        </div>
+                      ));
+                    })()}
+                  </div>
+                  {/* Table */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    {sessionsData.days.slice().reverse().map(d => (
+                      <div key={d.date} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '4px 8px', borderRadius: 6, fontSize: 13 }}>
+                        <span style={{ color: 'var(--text-2)', minWidth: 80 }}>{fmtDate(d.date + 'T00:00:00')}</span>
+                        <span style={{ fontWeight: 600 }}>{d.count}</span>
+                        <div style={{ flex: 1, height: 6, background: 'var(--border)', borderRadius: 4 }}>
+                          <div style={{ height: '100%', width: `${Math.round(d.count / Math.max(...sessionsData.days.map(x => x.count), 1) * 100)}%`, background: 'var(--primary)', borderRadius: 4 }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+        </div>
+      )}
+
+      {/* ── Tab: Файлы ── */}
+      {tab === 'files' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
             {canEdit && (
               <>
                 <input ref={fileRef} type="file" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx" style={{ display: 'none' }} onChange={uploadPassportFile} />
-                <button className="btn-secondary btn-sm" onClick={() => fileRef.current?.click()} disabled={uploadingFile}>
+                <button className="ui-btn ui-btn-secondary" onClick={() => fileRef.current?.click()} disabled={uploadingFile}>
                   {uploadingFile ? 'Загрузка…' : '+ Файл'}
                 </button>
               </>
             )}
           </div>
-          {passportFiles.length === 0 ? (
-            <div style={{ fontSize: 13, color: 'var(--text-2)' }}>Нет файлов</div>
-          ) : (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              {passportFiles.map(f => (
-                <div key={f.id} style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'var(--surface-2)', borderRadius: 8, padding: '5px 10px', fontSize: 13 }}>
-                  <a href={f.url} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--primary)', textDecoration: 'none' }}>{f.name}</a>
-                  {canEdit && (
-                    <button onClick={() => deletePassportFile(f.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-2)', fontSize: 14 }}>✕</button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Per-device label settings */}
-        <LabelSettingsBlock deviceId={deviceId} canEdit={canEdit} />
-
-        {/* Service log */}
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-            <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--text-2)' }}>Журнал обслуживания</span>
-            {canEdit && (
-              <Tip id="service.log.add">
-                <button className="btn-secondary btn-sm" onClick={() => setShowAddWork(true)}>+ Добавить работу</button>
-              </Tip>
-            )}
-          </div>
-          {logLoading ? (
-            <div style={{ fontSize: 13, color: 'var(--text-2)' }}>Загрузка…</div>
-          ) : log.length === 0 ? (
-            <div style={{ fontSize: 13, color: 'var(--text-2)' }}>Журнал пуст</div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {log.map(e => (
-                <div key={e.id} style={{ padding: '10px 14px', borderRadius: 10, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: e.note || e.files.length ? 6 : 0 }}>
-                    <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary)' }}>{KIND_LABEL[e.kind] ?? e.kind}</span>
-                    <span style={{ fontSize: 12, color: 'var(--text-2)' }}>{e.actor} · {fmtDateTime(e.created_at)}</span>
-                    {e.sessions_count != null && e.sessions_count > 0 && (
-                      <span style={{ fontSize: 11, color: 'var(--text-2)', marginLeft: 'auto' }}>{e.sessions_count} сессий</span>
-                    )}
-                  </div>
-                  {e.note && <div style={{ fontSize: 13, whiteSpace: 'pre-wrap' }}>{e.note}</div>}
-                  {e.files.length > 0 && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
-                      {e.files.map(f => (
-                        <a key={f.id} href={f.url} target="_blank" rel="noopener noreferrer"
-                          style={{ fontSize: 12, color: 'var(--primary)', background: 'var(--surface-3)', borderRadius: 6, padding: '2px 8px', textDecoration: 'none' }}>
-                          {f.name}
-                        </a>
-                      ))}
+          {filesLoading ? <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-2)' }}>Загрузка…</div>
+            : passportFiles.length === 0
+              ? <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-2)', fontSize: 14 }}>Нет файлов</div>
+              : (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {passportFiles.map(f => (
+                    <div key={f.id} style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'var(--surface-2)', borderRadius: 8, padding: '5px 10px', fontSize: 13 }}>
+                      <a href={f.url} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--primary)', textDecoration: 'none' }}>{f.name}</a>
+                      {canEdit && (
+                        <button onClick={() => deletePassportFile(f.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-2)', fontSize: 14 }}>✕</button>
+                      )}
                     </div>
-                  )}
+                  ))}
                 </div>
-              ))}
-            </div>
-          )}
+              )}
         </div>
-      </div>
+      )}
     </Modal>
   );
 }
@@ -679,10 +873,10 @@ function ReportTab({ devices }: { devices: Device[] }) {
               {devices.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
           </label>
-          <button className="btn-primary" onClick={load} disabled={loading} style={{ alignSelf: 'flex-end' }}>
+          <button className="ui-btn ui-btn-primary" onClick={load} disabled={loading} style={{ alignSelf: 'flex-end' }}>
             {loading ? '…' : 'Показать'}
           </button>
-          <button className="btn-secondary" onClick={downloadXlsx} style={{ alignSelf: 'flex-end' }}>xlsx</button>
+          <button className="ui-btn ui-btn-secondary" onClick={downloadXlsx} style={{ alignSelf: 'flex-end' }}>xlsx</button>
         </div>
       </Card>
       {/* Table */}
@@ -852,38 +1046,35 @@ export default function ServicePage() {
             {sortedDevices.length === 0 ? (
               <Card><div style={{ padding: 24, textAlign: 'center', color: 'var(--text-2)', fontSize: 14 }}>Нет аппаратов</div></Card>
             ) : (
-              sortedDevices.map(d => {
-                const anyBurning = d.labels.some(l => labelIsBurning(l));
-                const burningLabels = d.labels.filter(l => labelIsBurning(l));
-                return (
-                  <Card key={d.id}>
-                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: burningLabels.length ? 6 : 0, flexWrap: 'wrap' }}>
-                          <span style={{ fontWeight: 600, fontSize: 15 }}>{d.name}</span>
-                          {d.blocked_at && <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--red)', background: 'var(--red-10)', borderRadius: 6, padding: '2px 7px' }}>Заблокирован</span>}
-                          {anyBurning && !d.blocked_at && <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--warn)', background: 'var(--warn-10)', borderRadius: 6, padding: '2px 7px' }}>ТО</span>}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(280px,1fr))', gap: 10 }}>
+                {sortedDevices.map(d => {
+                  const anyBurning = d.labels.some(l => labelIsBurning(l));
+                  const burningLabels = d.labels.filter(l => labelIsBurning(l));
+                  return (
+                    <Card key={d.id}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span style={{ fontWeight: 600, fontSize: 15, flex: 1, minWidth: 0 }}>{d.name}</span>
+                          {d.blocked_at && <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--danger)', background: 'var(--danger-soft)', borderRadius: 6, padding: '2px 7px' }}>Заблокирован</span>}
                           <span style={{ fontSize: 12, color: 'var(--text-2)' }}>{d.status === 'working' ? 'Работает' : d.status === 'repair' ? 'Ремонт' : d.status === 'broken' ? 'Сломан' : d.status}</span>
                         </div>
                         {burningLabels.length > 0 && (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                             {burningLabels.map(l => {
                               const isBlocking = labelIsBlocking(l);
+                              const dueText = labelDueText(l);
                               return (
-                                <div key={l.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-                                  <span style={{ width: 8, height: 8, borderRadius: '50%', background: l.color, flexShrink: 0 }} />
-                                  <span style={{ flex: 1 }}>{l.type_name}
-                                    {l.days_total != null && <span style={{ color: 'var(--text-2)', marginLeft: 4 }}>{l.days_elapsed}/{l.days_total} дн.</span>}
-                                    {isBlocking && <span style={{ color: 'var(--red)', marginLeft: 6, fontWeight: 600 }}>→ блокировка</span>}
-                                  </span>
+                                <div key={l.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                  <DeviceLabelBadge label={l} />
+                                  <span style={{ flex: 1, fontSize: 12, color: isBlocking ? 'var(--danger)' : 'var(--text-2)' }}>{dueText}</span>
                                   {(canEdit || canLabels) && (
-                                    <div style={{ display: 'flex', gap: 5 }}>
+                                    <div style={{ display: 'flex', gap: 4 }}>
                                       <Tip id="service.label.done">
-                                        <button className="btn-secondary btn-sm" onClick={() => setDoneLabelId(l.id)} style={{ fontSize: 12 }}>Выполнено</button>
+                                        <button className="ui-btn ui-btn-secondary" onClick={() => setDoneLabelId(l.id)} style={{ fontSize: 11, padding: '3px 8px' }}>✓</button>
                                       </Tip>
                                       {isBlocking && (
                                         <Tip id="service.label.unblock">
-                                          <button className="btn-secondary btn-sm" onClick={() => setUnblockLabelId(l.id)} style={{ fontSize: 12 }}>↑ Сутки</button>
+                                          <button className="ui-btn ui-btn-secondary" onClick={() => setUnblockLabelId(l.id)} style={{ fontSize: 11, padding: '3px 8px' }}>↑</button>
                                         </Tip>
                                       )}
                                     </div>
@@ -894,20 +1085,20 @@ export default function ServicePage() {
                           </div>
                         )}
                         {!anyBurning && d.labels.length > 0 && (
-                          <div style={{ display: 'flex', gap: 4, marginTop: 4 }}>
-                            {d.labels.map(l => (
-                              <span key={l.id} title={l.type_name} style={{ width: 8, height: 8, borderRadius: '50%', background: l.color, display: 'inline-block' }} />
-                            ))}
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                            {d.labels.map(l => <DeviceLabelBadge key={l.id} label={l} />)}
                           </div>
                         )}
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 4 }}>
+                          <Tip id="service.passport.print">
+                            <button className="ui-btn ui-btn-secondary" onClick={() => setPassportDeviceId(d.id)}>Паспорт</button>
+                          </Tip>
+                        </div>
                       </div>
-                      <Tip id="service.passport.print">
-                        <button className="btn-secondary btn-sm" onClick={() => setPassportDeviceId(d.id)} style={{ flexShrink: 0 }}>Паспорт</button>
-                      </Tip>
-                    </div>
-                  </Card>
-                );
-              })
+                    </Card>
+                  );
+                })}
+              </div>
             )}
           </>
         )}

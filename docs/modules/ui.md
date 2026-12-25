@@ -190,6 +190,10 @@
 
 ## Сделано
 
+### 25.12.2026 · task 220 · Глобальное скрытие полос прокрутки, новые токены
+
+`kviz/client/src/index.css` — `scrollbar-width: none; -ms-overflow-style: none; *::-webkit-scrollbar { display: none }` глобально; `.body-callout`, `.zone-panel`, `.client-mini-nav` переведены на CSS-токены; добавлен `.ui-btn-primary`. `public/ui/tokens.css` — новые токены: `--chart-circ-*` (обхваты, 5 зон), `--overlay-bg`, `--on-dark`, `--camera-bg`, `--brand-tint`, `--brand-border`, `--brand-row`; dark-overrides для всех новых токенов. `kviz/client/src/pages/measure/ClientPage.tsx` — 19 нарушений `check:colors` заменены на var().
+
 ### 25.12.2026 · task 223 · полоса объявлений в оболочке
 - `src/http/shell.ts`: `#ann-bar` (28px, тона info/warn/urgent), CSS `--ann-h`, API GET/PUT `/kviz/api/announcement`; `#work-area` учитывает `--ann-h`.
 - `public/shell-app.js`: `loadAnnouncement()` при старте и при SSE `announcement.changed`; авто-скрытие по `until`.

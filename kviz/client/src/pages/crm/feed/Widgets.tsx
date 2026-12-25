@@ -1,17 +1,31 @@
 import { useState, useEffect, useCallback } from 'react';
+import React from 'react';
 import { useLive } from '../../../lib/live';
 import { usePerm, useUserId } from '../../../lib/permContext';
 import { dcGet, dcSet } from '../../../lib/dataCache';
 import { Tip } from '../../../components/Tip';
+import Modal from '../../../components/ui/Modal';
 import { EventModal, EventDetailModal } from './EventModal';
 
 interface OnShift    { working: number; finished: number; people: { id: string; name: string; photo_url?: string | null }[] }
-interface Event      { id: string; title: string; starts_at: string | null; ends_at: string | null; place: string; description: string; created_by: string; created_by_name: string }
-interface Birthday   { id: string; name: string; date_in_days: number }
-interface Anniv      { id: string; name: string; date_in_days: number; years: number }
-interface Holiday    { code: string; name: string; date_in_days: number }
+interface Event      { id: string; title: string; starts_at: string | null; ends_at: string | null; place?: string | null; description?: string | null; created_by?: string; created_by_name?: string; post_id?: string | null }
+interface Birthday   { id: string; name: string; date_in_days: number; date?: string }
+interface Anniv      { id: string; name: string; date_in_days: number; years: number; date?: string }
+interface Holiday    { code: string; name: string; date_in_days: number; text?: string; date?: string; event_id?: string; description?: string | null; place?: string | null; post_id?: string | null; created_by?: string; created_by_name?: string; all_day?: boolean }
 interface BpData     { waiting: number; mine: number }
 interface PopularPost { post_id: string; author_name: string; title: string; score: number }
+
+function firstNonFlagEmoji(text: string): string | null {
+  // Emoji regex: match emoji sequences, skip regional indicator pairs (flags like 🇰🇿)
+  const re = /\p{Emoji_Presentation}(\p{Emoji_Modifier}|️⃣?|[\u{1F3FB}-\u{1F3FF}])?/gu;
+  for (const m of text.matchAll(re)) {
+    const cp = m[0].codePointAt(0) ?? 0;
+    // Regional indicators are U+1F1E0–U+1F1FF (flags)
+    if (cp >= 0x1F1E0 && cp <= 0x1F1FF) continue;
+    return m[0];
+  }
+  return null;
+}
 
 interface WidgetData {
   on_shift: OnShift;
@@ -71,7 +85,7 @@ function AvatarList({ people, max = 5 }: { people: { id: string; name: string; p
         <div key={p.id} style={{ width: 28, height: 28, borderRadius: '50%', marginLeft: i > 0 ? -8 : 0, border: '2px solid var(--surface)', zIndex: shown.length - i, position: 'relative', overflow: 'hidden', flexShrink: 0 } as React.CSSProperties} title={p.name}>
           {p.photo_url
             ? <img src={p.photo_url} alt={p.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-            : <div style={{ width: '100%', height: '100%', background: avatarColor(p.id), display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: '#fff', fontWeight: 700 }}>
+            : <div style={{ width: '100%', height: '100%', background: avatarColor(p.id), display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: 'white', fontWeight: 700 }}>
                 {p.name.split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase()}
               </div>
           }
@@ -128,7 +142,11 @@ export function Widgets({ onScrollToPost, onReload }: { onScrollToPost?: (postId
   const [data,        setData]        = useState<WidgetData | null>(null);
   const [addOpen,     setAddOpen]     = useState(false);
   const [detailEvent, setDetailEvent] = useState<Event | null>(null);
+  const [detailHol,   setDetailHol]   = useState<Holiday | null>(null);
+  const [detailBd,    setDetailBd]    = useState<Birthday | null>(null);
+  const [detailAnn,   setDetailAnn]   = useState<Anniv | null>(null);
   const [eventsExpanded, setEventsExpanded] = useState(false);
+  const canFeedEdit = usePerm('feed.main', 'edit');
 
   const load = useCallback(async () => {
     // Show stale cached data while loading
@@ -164,8 +182,74 @@ export function Widgets({ onScrollToPost, onReload }: { onScrollToPost?: (postId
     </Tip>
   );
 
+  function congratulate(text: string) {
+    window.top?.postMessage({ type: 'open-composer', prefill: text }, location.origin);
+  }
+
+  function fmtDaysFromNow(d: number): string {
+    if (d === 0) return 'сегодня';
+    if (d === 1) return 'завтра';
+    return `через ${d} дн.`;
+  }
+
   return (
     <>
+      {/* Holiday detail modal */}
+      {detailHol && (
+        <Modal title={detailHol.name} onClose={() => setDetailHol(null)}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 14 }}>
+            {detailHol.date && <div style={{ color: 'var(--accent)', fontWeight: 600 }}>{new Date(detailHol.date + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })} · {fmtDaysFromNow(detailHol.date_in_days)}</div>}
+            {detailHol.text && <div style={{ lineHeight: 1.6 }}>{detailHol.text}</div>}
+            {detailHol.place && <div style={{ color: 'var(--text-2)' }}>📍 {detailHol.place}</div>}
+            {detailHol.description && <div>{detailHol.description}</div>}
+            {canFeedEdit && (
+              <button onClick={() => { congratulate(detailHol.text || `${detailHol.name}! 🎉`); setDetailHol(null); }}
+                style={{ marginTop: 4, padding: '7px 14px', background: 'var(--primary-soft)', border: '1px solid var(--primary)', borderRadius: 'var(--r-sm)', color: 'var(--primary)', cursor: 'pointer', fontSize: 13, fontFamily: 'inherit', fontWeight: 600 }}>
+                Поздравить в ленте
+              </button>
+            )}
+          </div>
+        </Modal>
+      )}
+      {/* Birthday detail modal */}
+      {detailBd && (
+        <Modal title={`День рождения: ${detailBd.name}`} onClose={() => setDetailBd(null)}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 14 }}>
+            {detailBd.date && <div style={{ color: 'var(--accent)', fontWeight: 600 }}>{new Date(detailBd.date + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })} · {fmtDaysFromNow(detailBd.date_in_days)}</div>}
+            <button onClick={() => window.top?.postMessage({ type: 'open-profile', id: detailBd.id }, location.origin)}
+              style={{ padding: '6px 12px', background: 'none', border: '1px solid var(--border)', borderRadius: 'var(--r-sm)', cursor: 'pointer', fontSize: 13, fontFamily: 'inherit' }}>
+              Открыть профиль
+            </button>
+            {canFeedEdit && (
+              <button onClick={() => { congratulate(`🎂 Поздравляем ${detailBd.name} с Днём рождения! Желаем здоровья, сил и успехов!`); setDetailBd(null); }}
+                style={{ padding: '7px 14px', background: 'var(--primary-soft)', border: '1px solid var(--primary)', borderRadius: 'var(--r-sm)', color: 'var(--primary)', cursor: 'pointer', fontSize: 13, fontFamily: 'inherit', fontWeight: 600 }}>
+                Поздравить в ленте
+              </button>
+            )}
+          </div>
+        </Modal>
+      )}
+      {/* Anniversary detail modal */}
+      {detailAnn && (() => {
+        const yLabel = detailAnn.years === 1 ? '1 год' : detailAnn.years < 5 ? `${detailAnn.years} года` : `${detailAnn.years} лет`;
+        return (
+          <Modal title={`${yLabel} в студии: ${detailAnn.name}`} onClose={() => setDetailAnn(null)}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 14 }}>
+              {detailAnn.date && <div style={{ color: 'var(--accent)', fontWeight: 600 }}>{new Date(detailAnn.date + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })} · {fmtDaysFromNow(detailAnn.date_in_days)}</div>}
+              <button onClick={() => window.top?.postMessage({ type: 'open-profile', id: detailAnn.id }, location.origin)}
+                style={{ padding: '6px 12px', background: 'none', border: '1px solid var(--border)', borderRadius: 'var(--r-sm)', cursor: 'pointer', fontSize: 13, fontFamily: 'inherit' }}>
+                Открыть профиль
+              </button>
+              {canFeedEdit && (
+                <button onClick={() => { congratulate(`🎉 Поздравляем ${detailAnn.name} с ${yLabel} в студии! Спасибо за преданность и профессионализм!`); setDetailAnn(null); }}
+                  style={{ padding: '7px 14px', background: 'var(--primary-soft)', border: '1px solid var(--primary)', borderRadius: 'var(--r-sm)', color: 'var(--primary)', cursor: 'pointer', fontSize: 13, fontFamily: 'inherit', fontWeight: 600 }}>
+                  Поздравить в ленте
+                </button>
+              )}
+            </div>
+          </Modal>
+        );
+      })()}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {/* На смене сейчас */}
         <WidgetCard title="На смене сейчас" color="var(--primary)">
@@ -248,59 +332,70 @@ export function Widgets({ onScrollToPost, onReload }: { onScrollToPost?: (postId
               rows.push(<div key={`g-${g}`} style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.05em', marginTop: rows.length ? 8 : 0, marginBottom: 2 }}>{g}</div>);
               lastGroup = g;
             }
+            const DAYS = ['вс','пн','вт','ср','чт','пт','сб'];
+            function dateSquare(dateStr: string | null | undefined, bgColor: string, accentColor: string) {
+              if (!dateStr) return <div style={{ width: 32, flexShrink: 0, background: bgColor, borderRadius: 'var(--r-sm)', textAlign: 'center', padding: '5px 2px', fontSize: 15 }}>📅</div>;
+              const d = new Date(dateStr + (dateStr.length === 10 ? 'T12:00:00' : ''));
+              return (
+                <div style={{ width: 32, flexShrink: 0, background: bgColor, borderRadius: 'var(--r-sm)', textAlign: 'center', padding: '3px 2px' }}>
+                  <div style={{ fontSize: 8, fontWeight: 700, color: accentColor, textTransform: 'uppercase' }}>{DAYS[d.getDay()]}</div>
+                  <div style={{ fontSize: 15, fontWeight: 800, color: 'var(--text)', lineHeight: 1 }}>{d.getDate()}</div>
+                </div>
+              );
+            }
             if (item.type === 'event') {
               const ev = item.ev;
-              const starts = ev.starts_at ? new Date(ev.starts_at) : null;
               rows.push(
                 <button key={item.key} onClick={() => setDetailEvent(ev)}
-                  style={{ display: 'flex', gap: 8, alignItems: 'flex-start', background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', padding: '2px 0', width: '100%' }}>
-                  <div style={{ width: 32, flexShrink: 0, background: 'var(--accent-soft)', borderRadius: 'var(--r-sm)', textAlign: 'center', padding: '3px 2px' }}>
-                    {starts ? <>
-                      <div style={{ fontSize: 8, fontWeight: 700, color: 'var(--accent)', textTransform: 'uppercase' }}>{['вс','пн','вт','ср','чт','пт','сб'][starts.getDay()]}</div>
-                      <div style={{ fontSize: 15, fontWeight: 800, color: 'var(--text)', lineHeight: 1 }}>{starts.getDate()}</div>
-                    </> : <div style={{ fontSize: 15, lineHeight: 1.4 }}>📅</div>}
-                  </div>
+                  style={{ display: 'flex', gap: 8, alignItems: 'center', background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', padding: '2px 0', width: '100%' }}>
+                  {dateSquare(ev.starts_at, 'var(--accent-soft)', 'var(--accent)')}
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ev.title}</div>
-                    <div style={{ fontSize: 11, color: 'var(--text-2)' }}>{fmtEventTime(ev.starts_at, ev.ends_at)}{ev.place ? ` · ${ev.place}` : ''}</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-2)' }}>Событие · {fmtDaysFromNow(item.daysFromNow)}{ev.place ? ` · ${ev.place}` : ''}</div>
                   </div>
+                  <div style={{ fontSize: 15, flexShrink: 0 }}>📅</div>
                 </button>
               );
             } else if (item.type === 'birthday') {
               const bd = item.bd;
               rows.push(
-                <button key={item.key} onClick={() => openProfile(bd.id)}
+                <button key={item.key} onClick={() => setDetailBd(bd)}
                   style={{ display: 'flex', gap: 8, alignItems: 'center', background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', padding: '2px 0', width: '100%' }}>
-                  <div style={{ width: 32, flexShrink: 0, background: 'var(--primary-soft)', borderRadius: 'var(--r-sm)', textAlign: 'center', padding: '5px 2px', fontSize: 15 }}>🎂</div>
+                  {dateSquare(bd.date, 'var(--primary-soft)', 'var(--primary)')}
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{bd.name}</div>
-                    <div style={{ fontSize: 11, color: 'var(--text-2)' }}>День рождения</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-2)' }}>День рождения · {fmtDaysFromNow(bd.date_in_days)}</div>
                   </div>
+                  <div style={{ fontSize: 15, flexShrink: 0 }}>🎂</div>
                 </button>
               );
             } else if (item.type === 'anniversary') {
               const ann = item.ann;
               const yLabel = ann.years === 1 ? '1 год' : ann.years < 5 ? `${ann.years} года` : `${ann.years} лет`;
               rows.push(
-                <button key={item.key} onClick={() => openProfile(ann.id)}
+                <button key={item.key} onClick={() => setDetailAnn(ann)}
                   style={{ display: 'flex', gap: 8, alignItems: 'center', background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', padding: '2px 0', width: '100%' }}>
-                  <div style={{ width: 32, flexShrink: 0, background: 'var(--success-soft)', borderRadius: 'var(--r-sm)', textAlign: 'center', padding: '5px 2px', fontSize: 15 }}>🎉</div>
+                  {dateSquare(ann.date, 'var(--success-soft)', 'var(--success)')}
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ann.name}</div>
-                    <div style={{ fontSize: 11, color: 'var(--text-2)' }}>{yLabel} в студии</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-2)' }}>{yLabel} в студии · {fmtDaysFromNow(ann.date_in_days)}</div>
                   </div>
+                  <div style={{ fontSize: 15, flexShrink: 0 }}>🎉</div>
                 </button>
               );
             } else {
               const hol = item.hol;
+              const holIcon = hol.text ? (firstNonFlagEmoji(hol.text) ?? '📅') : '📅';
               rows.push(
-                <div key={item.key} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '2px 0' }}>
-                  <div style={{ width: 32, flexShrink: 0, background: 'var(--warning-soft, var(--accent-soft))', borderRadius: 'var(--r-sm)', textAlign: 'center', padding: '5px 2px', fontSize: 15 }}>🇰🇿</div>
+                <button key={item.key} onClick={() => setDetailHol(hol)}
+                  style={{ display: 'flex', gap: 8, alignItems: 'center', background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', padding: '2px 0', width: '100%' }}>
+                  {dateSquare(hol.date, 'var(--warning-soft,var(--accent-soft))', 'var(--warning)')}
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{hol.name}</div>
-                    <div style={{ fontSize: 11, color: 'var(--text-2)' }}>Праздник</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-2)' }}>Праздник · {hol.all_day ? 'весь день' : fmtDaysFromNow(hol.date_in_days)}</div>
                   </div>
-                </div>
+                  <div style={{ fontSize: 15, flexShrink: 0 }}>{holIcon}</div>
+                </button>
               );
             }
           }
@@ -360,7 +455,7 @@ export function Widgets({ onScrollToPost, onReload }: { onScrollToPost?: (postId
               {data.popular.map((p, i) => (
                 <button key={p.post_id} onClick={() => onScrollToPost?.(p.post_id)}
                   style={{ display: 'flex', alignItems: 'flex-start', gap: 8, background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', padding: '2px 0', fontFamily: 'inherit' }}>
-                  <div style={{ width: 28, height: 28, borderRadius: '50%', background: avatarColor(p.post_id), display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: '#fff', fontWeight: 700, flexShrink: 0 }}>
+                  <div style={{ width: 28, height: 28, borderRadius: '50%', background: avatarColor(p.post_id), display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: 'white', fontWeight: 700, flexShrink: 0 }}>
                     {i + 1}
                   </div>
                   <div>
@@ -383,8 +478,10 @@ export function Widgets({ onScrollToPost, onReload }: { onScrollToPost?: (postId
           event={detailEvent}
           myId={myId}
           isMod={isMod}
+          canFeedEdit={canFeedEdit}
           onClose={() => setDetailEvent(null)}
           onChanged={() => { load(); onReload?.(); }}
+          onCongratulateFeed={congratulate}
         />
       )}
     </>

@@ -30,16 +30,16 @@ const BODY_POINTS: { key: CircKey; label: string; x: number; y: number }[] = [
 const ALL_ZONES: { key: string; label: string; color: string; isWeight?: boolean }[] = [
   { key: 'total_cm', label: 'Сумма',   color: 'var(--primary)' },
   { key: 'neck',     label: 'Шея',     color: 'var(--warning)' },
-  { key: 'chest',    label: 'Грудь',   color: '#ec4899' },
+  { key: 'chest',    label: 'Грудь',   color: 'var(--chart-circ-chest)' },
   { key: 'arm_l',    label: 'Л.рука',  color: 'var(--accent)' },
-  { key: 'arm_r',    label: 'П.рука',  color: '#06b6d4' },
+  { key: 'arm_r',    label: 'П.рука',  color: 'var(--chart-water)' },
   { key: 'waist',    label: 'Талия',   color: 'var(--danger)' },
-  { key: 'belly',    label: 'Живот',   color: '#f97316' },
-  { key: 'glutes',   label: 'Ягодицы', color: '#84cc16' },
-  { key: 'thigh_l',  label: 'Л.бедро', color: '#14b8a6' },
-  { key: 'thigh_r',  label: 'П.бедро', color: '#a855f7' },
+  { key: 'belly',    label: 'Живот',   color: 'var(--chart-fat)' },
+  { key: 'glutes',   label: 'Ягодицы', color: 'var(--chart-circ-glutes)' },
+  { key: 'thigh_l',  label: 'Л.бедро', color: 'var(--chart-circ-thigh-l)' },
+  { key: 'thigh_r',  label: 'П.бедро', color: 'var(--chart-circ-thigh-r)' },
   { key: 'shin_l',   label: 'Л.голень',color: 'var(--text-2)' },
-  { key: 'shin_r',   label: 'П.голень',color: '#78716c' },
+  { key: 'shin_r',   label: 'П.голень',color: 'var(--chart-circ-shin-r)' },
 ];
 const DEFAULT_ZONES = ['total_cm'];
 const LS_KEY = 'mz_zones';
@@ -118,7 +118,7 @@ function BodyFigure({ m, prev, activeZones, activeZone, onZoneClick }: {
     <div className={`figure-canvas${activeZone ? ' figure-blurred' : ''}`}>
       <img className="body-silhouette" src="/kviz/img/body.png" alt="Силуэт фигуры" />
       <svg className="figure-leaders" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-        {BODY_POINTS.map(pt => <line key={pt.key} x1={15 + pt.x * .7} y1={pt.y} x2={sideByKey.get(pt.key) === 'left' ? 27 : 73} y2={rowY.get(pt.key)} stroke="#91a0b7" strokeWidth=".35" />)}
+        {BODY_POINTS.map(pt => <line key={pt.key} x1={15 + pt.x * .7} y1={pt.y} x2={sideByKey.get(pt.key) === 'left' ? 27 : 73} y2={rowY.get(pt.key)} stroke="var(--border)" strokeWidth=".35" />)}
       </svg>
       {BODY_POINTS.map((pt, idx) => {
         const val = m?.[pt.key] != null ? Number(m![pt.key]) : null;
@@ -354,7 +354,7 @@ function MultiLineChart({ ms, zones, selectedId, onSelect }: {
       {/* Hover cursor + tooltip */}
       {hi != null && (
         <>
-          <line x1={tx(hi)} x2={tx(hi)} y1={PT} y2={PT + iH} stroke="#334155" strokeWidth={1} opacity={0.4} />
+          <line x1={tx(hi)} x2={tx(hi)} y1={PT} y2={PT + iH} stroke="var(--chart-cursor)" strokeWidth={1} opacity={0.4} />
           {(() => {
             const m = ms[hi];
             const prev = hi > 0 ? ms[hi - 1] : null;
@@ -375,14 +375,14 @@ function MultiLineChart({ ms, zones, selectedId, onSelect }: {
             const tipY = Math.max(PT, PT + iH / 2 - tipH / 2);
             return (
               <g>
-                <rect x={tipX} y={tipY} width={tipW} height={tipH} rx={6} fill="rgba(30,41,59,0.92)" />
-                <text x={tipX + 8} y={tipY + 12} fontSize={9} fontWeight="700" fill="#e2e8f0">
+                <rect x={tipX} y={tipY} width={tipW} height={tipH} rx={6} fill="var(--chart-tip-bg)" />
+                <text x={tipX + 8} y={tipY + 12} fontSize={9} fontWeight="700" fill="var(--chart-tip-text)">
                   №{m.measure_no} · {fmtDate(m.measured_at)}
                 </text>
                 {tipLines.map((l, i) => (
                   <g key={i}>
                     <circle cx={tipX + 12} cy={tipY + 18 + i * lineH + 3} r={3} fill={l.color} />
-                    <text x={tipX + 20} y={tipY + 22 + i * lineH} fontSize={9} fill="#e2e8f0">{l.label}: {l.val}</text>
+                    <text x={tipX + 20} y={tipY + 22 + i * lineH} fontSize={9} fill="var(--chart-tip-text)">{l.label}: {l.val}</text>
                   </g>
                 ))}
               </g>
@@ -557,7 +557,7 @@ function PrintDialog({ ms, clientId, onClose }: {
     </div>
   );
 }
-const overlayS: React.CSSProperties = { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 };
+const overlayS: React.CSSProperties = { position: 'fixed', inset: 0, background: 'var(--overlay-bg)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 };
 const modalS:   React.CSSProperties = { background: 'var(--surface)', borderRadius: 14, padding: '20px 22px', width: 'min(400px,94vw)', maxHeight: '90vh', overflow: 'auto' };
 const inputS:   React.CSSProperties = { width: '100%', padding: '9px 12px', border: '1.5px solid var(--input-border)', borderRadius: 8, fontSize: 14, fontFamily: 'inherit', boxSizing: 'border-box' };
 const selS:     React.CSSProperties = { width: '100%', padding: '8px 10px', border: '1.5px solid var(--input-border)', borderRadius: 8, fontSize: 14, fontFamily: 'inherit', marginTop: 4 };
@@ -744,10 +744,10 @@ function InBodyDialog({ clientId, onDone, onClose, isAdmin }: {
             )}
 
             {/* Camera video — always in DOM so videoRef is never null */}
-            <div style={{ position: 'relative', marginBottom: cameraActive ? 12 : 0, borderRadius: 8, overflow: 'hidden', background: '#000', display: cameraActive ? 'block' : 'none' }}>
+            <div style={{ position: 'relative', marginBottom: cameraActive ? 12 : 0, borderRadius: 8, overflow: 'hidden', background: 'var(--camera-bg)', display: cameraActive ? 'block' : 'none' }}>
               <video ref={videoRef} style={{ width: '100%', display: 'block' }} muted playsInline />
               <div style={{ position: 'absolute', inset: 0, border: '2px solid var(--primary)', borderRadius: 8, pointerEvents: 'none' }} />
-              <div style={{ position: 'absolute', bottom: 10, left: 0, right: 0, textAlign: 'center', fontSize: 11, color: 'rgba(255,255,255,0.75)', pointerEvents: 'none' }}>
+              <div style={{ position: 'absolute', bottom: 10, left: 0, right: 0, textAlign: 'center', fontSize: 11, color: 'var(--on-dark)', pointerEvents: 'none' }}>
                 Наведите на QR в углу листа
               </div>
             </div>
@@ -1080,8 +1080,8 @@ const IB_CHART_LINES: { key: IBChartKey; label: string; color: string; dashed?: 
   { key: 'weight',       label: 'Вес кг',      color: 'var(--accent)', dashed: true },
   { key: 'smm',          label: 'Мышцы кг',    color: 'var(--primary)' },
   { key: 'bfm',          label: 'Жир кг',      color: 'var(--danger)' },
-  { key: 'pbf',          label: '% жира',      color: '#f97316' },
-  { key: 'tbw',          label: 'Вода л',      color: '#06b6d4', dataKey: 'tbw' },
+  { key: 'pbf',          label: '% жира',      color: 'var(--chart-fat)' },
+  { key: 'tbw',          label: 'Вода л',      color: 'var(--chart-water)', dataKey: 'tbw' },
   { key: 'inbody_score', label: 'Оценка',      color: 'var(--accent)' },
 ];
 
@@ -1105,7 +1105,7 @@ function NormBar({ val, lo, hi, goodDir, unit = '' }: { val: number | null; lo: 
     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
       <div style={{ flex: 1, height: 8, background: 'var(--surface-2)', borderRadius: 4, position: 'relative', overflow: 'visible' }}>
         <div style={{ position: 'absolute', left: '25%', right: '25%', height: '100%', background: 'var(--success-soft)', borderRadius: 2 }} />
-        <div style={{ position: 'absolute', left: `${pct}%`, top: -2, width: 12, height: 12, background: color, borderRadius: '50%', transform: 'translateX(-50%)', border: '2px solid #fff', boxShadow: '0 1px 3px rgba(0,0,0,.2)' }} />
+        <div style={{ position: 'absolute', left: `${pct}%`, top: -2, width: 12, height: 12, background: color, borderRadius: '50%', transform: 'translateX(-50%)', border: '2px solid var(--surface)', boxShadow: 'var(--sh-1)' }} />
       </div>
       <span style={{ fontSize: 12, fontWeight: 700, color, minWidth: 40, textAlign: 'right' }}>{val.toFixed(1)}{unit}</span>
     </div>
@@ -1185,7 +1185,7 @@ function InBodyFullSheet({ tests, firstTest, onClose }: { tests: InBodyTest[]; f
         <td style={{ padding: '3px 6px', fontSize: 12, fontWeight: 600, color: 'var(--primary)' }}>
           {ffmV != null ? ffmV.toFixed(2) : '—'}{compare && ffmF != null && ffmV != null ? <span style={{ fontSize: 10, color: diffColor2(ffmF, ffmV, 'high'), marginLeft: 3 }}>{diff(ffmF, ffmV)}</span> : null}
         </td>
-        <td style={{ padding: '3px 6px', fontSize: 12, fontWeight: 600, color: '#f97316' }}>
+        <td style={{ padding: '3px 6px', fontSize: 12, fontWeight: 600, color: 'var(--chart-fat)' }}>
           {bfmV != null ? bfmV.toFixed(2) : '—'}{compare && bfmF != null && bfmV != null ? <span style={{ fontSize: 10, color: diffColor2(bfmF, bfmV, 'low'), marginLeft: 3 }}>{diff(bfmF, bfmV)}</span> : null}
         </td>
       </tr>
@@ -1193,7 +1193,7 @@ function InBodyFullSheet({ tests, firstTest, onClose }: { tests: InBodyTest[]; f
   }
 
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', backdropFilter: 'blur(4px)' }} onClick={onClose}>
+    <div style={{ position: 'fixed', inset: 0, background: 'var(--overlay-bg)', zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', backdropFilter: 'blur(4px)' }} onClick={onClose}>
       <div style={{ background: 'var(--surface)', borderRadius: 14, width: 'min(860px,96vw)', maxHeight: '92vh', overflow: 'auto', boxShadow: '0 12px 48px rgba(0,0,0,.3)' }} onClick={e => e.stopPropagation()}>
         {/* Header */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '14px 18px', borderBottom: '1px solid var(--border)', position: 'sticky', top: 0, background: 'var(--surface)', zIndex: 1 }}>
@@ -1276,7 +1276,7 @@ function InBodyFullSheet({ tests, firstTest, onClose }: { tests: InBodyTest[]; f
                 <thead><tr>
                   <th style={{ padding: '3px 6px', fontSize: 11, color: 'var(--text-3)', textAlign: 'left', fontWeight: 400 }}>Зона</th>
                   <th style={{ padding: '3px 6px', fontSize: 11, color: 'var(--primary)', textAlign: 'left', fontWeight: 600 }}>Безжир.</th>
-                  <th style={{ padding: '3px 6px', fontSize: 11, color: '#f97316', textAlign: 'left', fontWeight: 600 }}>Жир</th>
+                  <th style={{ padding: '3px 6px', fontSize: 11, color: 'var(--chart-fat)', textAlign: 'left', fontWeight: 600 }}>Жир</th>
                 </tr></thead>
                 <tbody>
                   <SegRow label="Правая рука" ffm="ffm_ra" bfm="bfm_ra" />
@@ -1338,7 +1338,7 @@ function InBodyFullSheet({ tests, firstTest, onClose }: { tests: InBodyTest[]; f
               </table>
             </div>
 
-            <div style={{ background: 'rgba(2,189,182,.06)', border: '1px solid rgba(2,189,182,.2)', borderRadius: 10, padding: '12px 14px' }}>
+            <div style={{ background: 'var(--brand-tint)', border: '1px solid var(--brand-border)', borderRadius: 10, padding: '12px 14px' }}>
               <div style={{ fontWeight: 700, fontSize: 13, color: 'var(--text)', marginBottom: 8 }}>Обмен веществ</div>
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <tbody>
@@ -1861,7 +1861,7 @@ export default function ClientPage() {
         </div>
 
         {/* Client info */}
-        <div style={{ background: 'rgba(2,189,182,0.06)', border: '1px solid rgba(2,189,182,0.3)', borderRadius: 12, padding: '10px 16px', marginBottom: 16, display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div style={{ background: 'var(--brand-tint)', border: '1px solid var(--brand-border)', borderRadius: 12, padding: '10px 16px', marginBottom: 16, display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
           {client.phone && <span style={{ fontSize: 13, color: 'var(--text-2)' }}>{fmtPhone(client.phone)}</span>}
           <span style={{ fontSize: 13, color: 'var(--text-2)' }}>ID: {shortId(client.id)}</span>
           <span style={{ fontSize: 13, color: 'var(--text-2)' }}>Замеров: {ms.length}</span>
@@ -1914,8 +1914,8 @@ export default function ClientPage() {
                 {sendingResult ? 'Отправка…' : studioResult ? 'Обновить результат студии' : 'Отправить в результаты студии'}
               </button>
               {!canSendResult && <span style={{ marginLeft: 10, fontSize: 12, color: 'var(--text-2)' }}>Кнопка активна при снижении обхватов, веса InBody или жира InBody</span>}
-              {resultError && <div style={{ color: '#b91c1c', fontSize: 12, marginTop: 8 }}>{resultError}</div>}
-              {studioResult && <div style={{ color: '#047857', fontSize: 12, marginTop: 8 }}>
+              {resultError && <div style={{ color: 'var(--danger)', fontSize: 12, marginTop: 8 }}>{resultError}</div>}
+              {studioResult && <div style={{ color: 'var(--success)', fontSize: 12, marginTop: 8 }}>
                 В результатах студии: {Number(studioResult.cm_lost).toFixed(0)} см, {Number(studioResult.kg_lost).toFixed(1)} кг ({new Date(studioResult.sent_at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })}, {studioResult.sent_by})
               </div>}
             </div>
@@ -2010,7 +2010,7 @@ export default function ClientPage() {
                   const ds = i > 0 ? Number(m.total_cm) - Number(ms[0].total_cm) : null;
                   const fbAt = fbOverrides[m.id] ?? m.fitbase_comment_at;
                   return (
-                    <tr key={m.id} style={{ background: m.id === selectedMId ? 'rgba(2,189,182,0.05)' : undefined }}
+                    <tr key={m.id} style={{ background: m.id === selectedMId ? 'var(--brand-row)' : undefined }}
                       onClick={() => setSelectedMId(m.id)}>
                       <td>{m.measure_no}</td>
                       <td>{fmtDate(m.measured_at)}</td>

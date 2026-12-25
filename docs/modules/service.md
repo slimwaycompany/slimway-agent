@@ -4,6 +4,32 @@
 
 ## Сделано
 
+### 25.12.2026 · task 220 · Паспорт аппарата с вкладками, кнопки, сроки словами, эмодзи меток
+
+**`kviz/client/src/pages/crm/ServicePage.tsx`** — `PassportModal` переписан в 5-вкладочное окно: `passport | labels | log | sessions | files`. Шапка: фото аппарата (upload/remove), тип, номер, горящие метки `DeviceLabelBadge`. Вкладка «Метки и сроки» показывает прогресс-бар и срок словами (`labelDueText`). Вкладка «Сеансы» — столбчатый мини-график + таблица по дням (переключатель 7/30/90 дней), итого total. Вкладка «Файлы» — миниатюры, клик в оверлей. Компонент `DeviceLabelBadge` — унифицированный значок с эмодзи или цветной точкой + статусные цвета. Аппараты переведены на карточки в сетке (`auto-fill minmax(280px,1fr)`). Срок словами: «просрочено на N дн.», «сегодня», «через N дн.», «осталось N сеансов». Все кнопки переведены на `ui-btn ui-btn-{primary/secondary/danger}`.
+
+**`src/http/service.ts`** — `GET /kviz/api/service/devices/:id/sessions` агрегирует по UTC+5 дням (ранее сырые строки), возвращает `{total, days:[{date,count}]}`. Добавлены `POST /devices/:id/photo` и `DELETE /devices/:id/photo`.
+
+**`src/http/crm.ts`** — поле `emoji` добавлено в `labelsByDevice` Map и в select расписания.
+
+**`kviz/client/src/pages/crm/SchedulePage.tsx`** — заголовок колонки: название и метки в одну строку; эмодзи-значок на цветной подложке или цветная точка; «ТО 🔒» и «Ремонт» инлайн; в узком столбце — номер + один значок; >2 меток — первые две + «+N».
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`** — поле `emoji` в `DeviceLabelTypesSection`.
+
+**`kviz/client/src/pages/crm/feed/Widgets.tsx`** — унифицированные строки виджета: `dateSquare()` слева, значок вида справа; модальные окна для праздников, дней рождения, годовщин; кнопка «Поздравить в ленте»; `firstNonFlagEmoji` (пропускает флаги-регионалы); `fmtDaysFromNow`.
+
+**`kviz/client/src/pages/crm/feed/EventModal.tsx`** — детальный вид события: меню «⋯» с удалением, «Добавить описание», «Поздравить в ленте» с правом `feed.main edit`.
+
+**`src/http/feed.ts`** — `holidaysInRange` добавляет `date`; события дополнены `description, created_by, created_by_name, post_id`; дни рождения и годовщины добавлены `date`; server-side dedup праздника и события с тем же днём+нормализованным названием.
+
+**`kviz/client/src/index.css`** — скрытие полос прокрутки глобально; `.ui-btn-primary` класс; `.body-callout`, `.zone-panel`, `.client-mini-nav` на токены темы.
+
+**`kviz/client/src/pages/measure/ClientPage.tsx`** — все hex/rgba заменены на токены (`--chart-fat`, `--chart-water`, `--chart-cursor`, `--chart-tip-bg`, `--chart-tip-text`, `--brand-tint`, `--brand-border`, `--brand-row`, `--overlay-bg`, `--on-dark`, `--camera-bg`, `--chart-circ-*`).
+
+**`public/ui/tokens.css`** — добавлены `--chart-circ-{chest,glutes,thigh-l,thigh-r,shin-r}`, `--overlay-bg`, `--on-dark`, `--camera-bg`, `--brand-tint`, `--brand-border`, `--brand-row`; dark-overrides для всех circ и brand-tint.
+
+**`kviz/client/src/tips/tips.ts`** — 7 новых подсказок для паспорта и метки-эмодзи.
+
 ### 24.12.2026 · task 208 · Метки по аппаратам, серый столбик, сокращения, отчёт сервиса
 
 **`src/core/deviceService.ts`**: добавлен `checkSql208()` (guard на `crm_device_label_settings`); `_doEvaluate` загружает per-device настройки и применяет `is_enabled`/override-поля через `effectiveLt`; `closeLabelDone` сохраняет `task_card_id` и `due_since` в лог (после SQL-208), принимает `skipTaskClose`; добавлен `closeDeviceLabelByTaskCard()` — закрывает метку при завершении задачи. `snoozeLabelUnblock` также сохраняет `task_card_id`/`due_since`.

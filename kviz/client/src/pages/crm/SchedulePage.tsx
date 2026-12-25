@@ -2156,28 +2156,43 @@ export default function SchedulePage() {
                             color: (isRepair || isBlocked) ? 'var(--text-3)' : 'var(--text)',
                             borderRight: cellBorder,
                             borderBottom: '1px solid var(--border)',
-                            flexDirection: 'column', gap: 1,
+                            gap: 2, overflow: 'hidden',
                           }}>
                             {isVirt
                               ? (isDynamic && !devBookings.length)
                                 ? <span style={{ fontWeight: 700, fontSize: 9 }}>{dev.number}</span>
-                                : <><span style={{ fontWeight: 700 }}>Доп. {dev.number}</span><span style={{ fontSize: 9, fontWeight: 400, color: 'var(--text-3)' }}>сверх</span></>
+                                : <><span style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Доп. {dev.number}</span><span style={{ fontSize: 9, fontWeight: 400, color: 'var(--text-3)', flexShrink: 0 }}>сверх</span></>
                               : (isDynamic && !colNeedsWidth)
-                                ? <span style={{ fontWeight: 700, fontSize: 9 }} title={`${block.name} ${dev.number}`}>{dev.number}</span>
-                                : <><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }} title={`${block.name} ${dev.number}`}>{block.short_name || block.type_code.toLowerCase()} {dev.number}</span>
-                                    {isRepair && !dev.blocked_at && <span style={{ fontSize: 9, fontWeight: 400 }}>Ремонт</span>}
-                                    {dev.blocked_at && <Tip id="schedule.device.lock"><span style={{ fontSize: 9, fontWeight: 600, color: 'var(--error,#e53e3e)', cursor: 'pointer' }} onClick={e => { e.stopPropagation(); if (canServiceView) setDeviceLabelModal(dev.id); }}>🔒 ТО</span></Tip>}</>
+                                ? <>
+                                    <span style={{ fontWeight: 700, fontSize: 9, flexShrink: 0 }} title={`${block.name} ${dev.number}`}>{dev.number}</span>
+                                    {!isVirt && canServiceView && (dev.labels ?? []).length > 0 && (
+                                      <span style={{ cursor: 'pointer', flexShrink: 0 }} onClick={e => { e.stopPropagation(); setDeviceLabelModal(dev.id); }} title={(dev.labels ?? []).map((lb: any) => lb.name).join(', ')}>
+                                        {(dev.labels as any[])[0]?.emoji
+                                          ? <span style={{ fontSize: 10, background: (dev.labels as any[])[0].color + '33', borderRadius: 3, padding: '0 1px' }}>{(dev.labels as any[])[0].emoji}</span>
+                                          : <span style={{ width: 8, height: 8, borderRadius: '50%', background: (dev.labels as any[])[0].color, display: 'inline-block' }} />}
+                                      </span>
+                                    )}
+                                  </>
+                                : <>
+                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }} title={`${block.name} ${dev.number}`}>{block.short_name || block.type_code.toLowerCase()} {dev.number}</span>
+                                    {isRepair && !dev.blocked_at && <span style={{ fontSize: 9, fontWeight: 400, flexShrink: 0 }}>Ремонт</span>}
+                                    {dev.blocked_at && <Tip id="schedule.device.lock"><span style={{ fontSize: 9, fontWeight: 600, color: 'var(--danger)', flexShrink: 0, cursor: 'pointer' }} onClick={e => { e.stopPropagation(); if (canServiceView) setDeviceLabelModal(dev.id); }}>🔒 ТО</span></Tip>}
+                                    {!isVirt && canServiceView && (dev.labels ?? []).length > 0 && (
+                                      <span style={{ display: 'flex', gap: 2, flexShrink: 0, cursor: 'pointer' }}
+                                        onClick={e => { e.stopPropagation(); setDeviceLabelModal(dev.id); }}
+                                        title={(dev.labels ?? []).map((lb: any) => lb.name).join(', ')}>
+                                        {(dev.labels as any[]).slice(0, 2).map((lb: any) => (
+                                          <Tip key={lb.id} id="schedule.device.label-dot">
+                                            {lb.emoji
+                                              ? <span style={{ fontSize: 11, background: lb.color + '33', borderRadius: 3, padding: '0 2px' }}>{lb.emoji}</span>
+                                              : <span style={{ width: 8, height: 8, borderRadius: '50%', background: lb.color, display: 'inline-block' }} />}
+                                          </Tip>
+                                        ))}
+                                        {(dev.labels as any[]).length > 2 && <span style={{ fontSize: 9, color: 'var(--text-3)' }}>+{(dev.labels as any[]).length - 2}</span>}
+                                      </span>
+                                    )}
+                                  </>
                             }
-                            {!isVirt && canServiceView && (dev.labels ?? []).length > 0 && (
-                              <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap', justifyContent: 'center', padding: '2px 0', minHeight: 16, cursor: 'pointer' }}
-                                onClick={e => { e.stopPropagation(); setDeviceLabelModal(dev.id); }}>
-                                {(dev.labels ?? []).map(lb => (
-                                  <Tip key={lb.id} id="schedule.device.label-dot">
-                                    <div style={{ width: 10, height: 10, borderRadius: '50%', background: lb.color, flexShrink: 0 }} title={lb.name} />
-                                  </Tip>
-                                ))}
-                              </div>
-                            )}
                           </div>
 
                           {/* Slot click rows (includes extra time marks for non-grid bookings) */}

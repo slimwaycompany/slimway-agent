@@ -2,6 +2,12 @@
 
 Чат в claude.ai: «Замеры» · Файл: `docs/modules/zamery.md`
 
+## Сделано
+
+### 25.12.2026 · task 220 · InBody токены цветов, ReportsPage токены
+
+`ClientPage.tsx` — все hex/rgba заменены на CSS-токены: `--chart-fat/water` для показателей, `--chart-circ-*` для обхватов, `--overlay-bg/on-dark/camera-bg` для оверлеев, `--brand-tint/border/row` для блоков на основе бренда, `--chart-cursor/tip-bg/tip-text` для графика, `--danger/success` для расхождений. `measure/ReportsPage.tsx` — `--text-3`/`--primary`/`--success`/`--text-3` вместо захардкоженных hex.
+
 ## Назначение
 Замеры тела клиентов, InBody-тесты (CSV и скан QR с листа InBody 270), скрытый отчёт клиента с фигурой (карточка клиента), ссылка для клиента `/r/:token`. Результаты студии и ТВ — см. [tv.md](tv.md).
 

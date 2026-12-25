@@ -7,6 +7,17 @@ import ExcelJS from 'exceljs';
 import { checkSql188, checkSql189, checkSql208, evaluateDevices, closeLabelDone, snoozeLabelUnblock, EvalStats } from '../core/deviceService';
 import { writeAuditLog } from '../core/audit';
 
+// Lazy check for SQL-220.1 (crm_device_label_types.emoji column)
+let _sql2201: boolean | null = null;
+async function checkSql2201(): Promise<boolean> {
+  if (_sql2201 !== null) return _sql2201;
+  try {
+    const { error } = await (supabase as any).from('crm_device_label_types').select('emoji').limit(1);
+    _sql2201 = !error;
+  } catch { _sql2201 = false; }
+  return _sql2201!;
+}
+
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
 const ALLOWED_MIMES = new Set(['image/jpeg','image/png','image/webp','image/gif','application/pdf','application/msword',
@@ -85,9 +96,11 @@ export function buildServiceRouter(): Router {
       const typeNames = new Map((deviceTypes ?? []).map((t: any) => [t.code, t.name]));
 
       const deviceIds = devices.map((d: any) => d.id);
-      const { data: labels } = await (supabase as any).from('crm_device_labels')
-        .select('id,device_id,label_type_id,counted_from,due_since,snoozed_until,task_card_id,crm_device_label_types(id,name,color,by_days,by_sessions,block_after_hours,is_active)')
-        .in('device_id', deviceIds);
+      const hasEmoji2 = await checkSql2201();
+      const labelSel = hasEmoji2
+        ? 'id,device_id,label_type_id,counted_from,due_since,snoozed_until,task_card_id,crm_device_label_types(id,name,color,emoji,by_days,by_sessions,block_after_hours,is_active)'
+        : 'id,device_id,label_type_id,counted_from,due_since,snoozed_until,task_card_id,crm_device_label_types(id,name,color,by_days,by_sessions,block_after_hours,is_active)';
+      const { data: labels } = await (supabase as any).from('crm_device_labels').select(labelSel).in('device_id', deviceIds);
 
       const now = Date.now();
 
@@ -112,6 +125,7 @@ export function buildServiceRouter(): Router {
                 label_type_id: lt?.id,
                 type_name: lt?.name ?? '',
                 color: lt?.color ?? '#ccc',
+                emoji: lt?.emoji ?? null,
                 due_since: l.due_since ?? null,
                 snoozed_until: l.snoozed_until ?? null,
                 counted_from: l.counted_from,
@@ -180,9 +194,11 @@ export function buildServiceRouter(): Router {
     if (session.role !== 'admin') { res.status(403).json({ error: 'Только для администратора' }); return; }
     if (!(await checkSql188())) { res.status(503).json({ error: 'Выполните SQL-188' }); return; }
     try {
-      const { data } = await (supabase as any).from('crm_device_label_types')
-        .select('id,code,name,color,device_types,by_days,by_sessions,block_after_hours,sort,is_active')
-        .order('sort');
+      const hasEmoji = await checkSql2201();
+      const sel = hasEmoji
+        ? 'id,code,name,color,emoji,device_types,by_days,by_sessions,block_after_hours,sort,is_active'
+        : 'id,code,name,color,device_types,by_days,by_sessions,block_after_hours,sort,is_active';
+      const { data } = await (supabase as any).from('crm_device_label_types').select(sel).order('sort');
       res.json(data ?? []);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
@@ -211,6 +227,7 @@ export function buildServiceRouter(): Router {
         sort: Number(b.sort ?? 0),
         is_active: b.is_active !== false,
       };
+      if ((await checkSql2201()) && 'emoji' in b) row.emoji = b.emoji ? String(b.emoji).trim() || null : null;
       const { data, error } = await (supabase as any).from('crm_device_label_types').insert(row).select().single();
       if (error) { res.status(400).json({ error: 'Не удалось сохранить' }); return; }
       await writeAuditLog({ entity_type: 'device_label_type', entity_id: data.id, action: 'create', actor: session.display_name });
@@ -231,6 +248,7 @@ export function buildServiceRouter(): Router {
       const upd: Record<string, unknown> = {};
       if (b.name         !== undefined) upd.name           = String(b.name);
       if (b.color        !== undefined) upd.color          = String(b.color);
+      if (b.emoji        !== undefined && (await checkSql2201())) upd.emoji = b.emoji ? String(b.emoji).trim() || null : null;
       if (b.device_types !== undefined) upd.device_types   = Array.isArray(b.device_types) ? b.device_types : [];
       if (b.by_days !== undefined) {
         const v = b.by_days !== '' && b.by_days != null ? Number(b.by_days) : null;
@@ -303,12 +321,17 @@ export function buildServiceRouter(): Router {
     if (!(await checkSql189())) { res.status(503).json({ error: 'Выполните SQL-189' }); return; }
     try {
       const { data: device } = await (supabase as any).from('crm_devices')
-        .select('id,type_code,number,status,branch_id,serial_number,model,supplier,purchased_at,installed_at,warranty_until,passport_extra,notes,blocked_at')
+        .select('id,type_code,number,status,branch_id,serial_number,model,supplier,purchased_at,installed_at,warranty_until,passport_extra,notes,blocked_at,photo_path')
         .eq('id', req.params.id).single();
       if (!device) { res.status(404).json({ error: 'Аппарат не найден' }); return; }
       if (!(await canPassport(session, 'view', device.branch_id))) { res.status(403).json({ error: 'Нет доступа' }); return; }
       const { data: deviceType } = await supabase.from('crm_device_types').select('code,name').eq('code', device.type_code).maybeSingle();
-      res.json({ ...device, type_name: (deviceType as any)?.name ?? device.type_code, labels: [] });
+      let photoUrl: string | null = null;
+      if (device.photo_path) {
+        const { data: su } = await supabase.storage.from('device-files').createSignedUrl(String(device.photo_path), 3600);
+        photoUrl = su?.signedUrl ?? null;
+      }
+      res.json({ ...device, type_name: (deviceType as any)?.name ?? device.type_code, labels: [], photo_url: photoUrl });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -438,6 +461,49 @@ export function buildServiceRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
+  // ── POST /kviz/api/service/devices/:id/photo — upload device photo ───────────
+
+  r.post('/kviz/api/service/devices/:id/photo', upload.single('file'), async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!req.file) { res.status(400).json({ error: 'Файл не передан' }); return; }
+    if (!req.file.mimetype.startsWith('image/')) { res.status(400).json({ error: 'Только изображения' }); return; }
+    try {
+      const { data: device } = await (supabase as any).from('crm_devices').select('id,branch_id,photo_path').eq('id', req.params.id).single();
+      if (!device) { res.status(404).json({ error: 'Аппарат не найден' }); return; }
+      if (!(await canPassport(session, 'edit', device.branch_id))) { res.status(403).json({ error: 'Нет доступа' }); return; }
+      const ext = req.file.originalname.split('.').pop() ?? 'jpg';
+      const path = `service/${req.params.id}/photo/${Date.now()}.${ext}`;
+      if (device.photo_path) {
+        await supabase.storage.from('device-files').remove([String(device.photo_path)]);
+      }
+      const { error: upErr } = await supabase.storage.from('device-files').upload(path, req.file.buffer, { contentType: req.file.mimetype, upsert: true });
+      if (upErr) { res.status(500).json({ error: 'Ошибка загрузки фото' }); return; }
+      await (supabase as any).from('crm_devices').update({ photo_path: path }).eq('id', req.params.id);
+      const { data: su } = await supabase.storage.from('device-files').createSignedUrl(path, 3600);
+      await writeAuditLog({ entity_type: 'device', entity_id: req.params.id, action: 'photo_upload', actor: session.display_name });
+      res.json({ ok: true, photo_url: su?.signedUrl ?? '' });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── DELETE /kviz/api/service/devices/:id/photo — remove device photo ──────────
+
+  r.delete('/kviz/api/service/devices/:id/photo', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    try {
+      const { data: device } = await (supabase as any).from('crm_devices').select('id,branch_id,photo_path').eq('id', req.params.id).single();
+      if (!device) { res.status(404).json({ error: 'Аппарат не найден' }); return; }
+      if (!(await canPassport(session, 'edit', device.branch_id))) { res.status(403).json({ error: 'Нет доступа' }); return; }
+      if (device.photo_path) {
+        await supabase.storage.from('device-files').remove([String(device.photo_path)]);
+        await (supabase as any).from('crm_devices').update({ photo_path: null }).eq('id', req.params.id);
+      }
+      await writeAuditLog({ entity_type: 'device', entity_id: req.params.id, action: 'photo_delete', actor: session.display_name });
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
   // ── POST /kviz/api/service/devices/:id/files — upload passport file ──────────
 
   r.post('/kviz/api/service/devices/:id/files', upload.single('file'), async (req, res) => {
@@ -513,12 +579,21 @@ export function buildServiceRouter(): Router {
       const { data: device } = await (supabase as any).from('crm_devices').select('id,branch_id').eq('id', req.params.id).single();
       if (!device) { res.status(404).json({ error: 'Аппарат не найден' }); return; }
       if (!(await canPassport(session, 'view', device.branch_id))) { res.status(403).json({ error: 'Нет доступа' }); return; }
-      const from = req.query.from ? String(req.query.from) : undefined;
-      let q = supabase.from('crm_bookings').select('id,starts_at,client_id,crm_clients(full_name)', { count: 'exact' } as any)
-        .eq('device_id', req.params.id).eq('status', 'attended').order('starts_at', { ascending: false }).limit(500);
-      if (from) q = (q as any).gte('starts_at', from);
-      const { data } = await q;
-      res.json(data ?? []);
+      const days = Number(req.query.days ?? 90);
+      const cutoff = new Date(Date.now() - days * 86400_000).toISOString();
+      const { data, count } = await (supabase as any).from('crm_bookings')
+        .select('starts_at', { count: 'exact' } as any)
+        .eq('device_id', req.params.id).eq('status', 'attended')
+        .gte('starts_at', cutoff).order('starts_at');
+      const TZ_OFFSET = 5 * 60; // UTC+5 in minutes
+      const byDay = new Map<string, number>();
+      for (const r of data ?? []) {
+        const d = new Date(new Date(r.starts_at).getTime() + TZ_OFFSET * 60_000);
+        const key = d.toISOString().slice(0, 10);
+        byDay.set(key, (byDay.get(key) ?? 0) + 1);
+      }
+      const result = Array.from(byDay.entries()).sort((a, b) => a[0].localeCompare(b[0])).map(([date, cnt]) => ({ date, count: cnt }));
+      res.json({ total: count ?? 0, days: result });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

@@ -72,6 +72,36 @@
   --chart-5: #ef4444;
   --chart-6: #8b5cf6;
 
+  /* InBody chart series colors */
+  --chart-fat:     #f97316;
+  --chart-water:   #06b6d4;
+  --chart-muscle:  #16a34a;
+  --chart-bones:   #8b5cf6;
+  --chart-weight:  #02BDB6;
+  --chart-other:   #64748b;
+
+  /* Circumference chart series */
+  --chart-circ-chest:   #ec4899;
+  --chart-circ-glutes:  #84cc16;
+  --chart-circ-thigh-l: #14b8a6;
+  --chart-circ-thigh-r: #a855f7;
+  --chart-circ-shin-r:  #78716c;
+
+  /* Chart tooltip */
+  --chart-tip-bg:   rgba(30,41,59,0.92);
+  --chart-tip-text: #e2e8f0;
+  --chart-cursor:   #334155;
+
+  /* Overlays & fixed-dark elements (no dark override — always black) */
+  --overlay-bg: rgba(0,0,0,0.5);
+  --on-dark:    rgba(255,255,255,0.75);
+  --camera-bg:  #000;
+
+  /* Brand-tinted surfaces */
+  --brand-tint:   rgba(2,189,182,0.06);
+  --brand-border: rgba(2,189,182,0.2);
+  --brand-row:    rgba(2,189,182,0.05);
+
   /* Typography */
   --font: 'Manrope', system-ui, sans-serif;
   --fs-xs: 12px;
@@ -228,6 +258,27 @@
   --soft: rgba(70,210,205,.13);
   --pin: #3b3112;
   --on-pin: #ffe9a6;
+
+  /* InBody dark theme — brighter chart colors */
+  --chart-fat:     #fb923c;
+  --chart-water:   #22d3ee;
+  --chart-muscle:  #4ade80;
+  --chart-bones:   #a78bfa;
+  --chart-weight:  #2bd0c9;
+  --chart-other:   #94a3b8;
+  --chart-cursor:  #94a3b8;
+
+  /* Circumference chart series — brighter for dark */
+  --chart-circ-chest:   #f472b6;
+  --chart-circ-glutes:  #a3e635;
+  --chart-circ-thigh-l: #2dd4bf;
+  --chart-circ-thigh-r: #c084fc;
+  --chart-circ-shin-r:  #a8a29e;
+
+  /* Brand-tinted surfaces — dark */
+  --brand-tint:   rgba(43,208,201,0.08);
+  --brand-border: rgba(43,208,201,0.22);
+  --brand-row:    rgba(43,208,201,0.06);
 
   /* Plan battery stage colors — dark theme */
   --stage-1-bg: #2D1F4E; --stage-1-sat: #A78BFA;

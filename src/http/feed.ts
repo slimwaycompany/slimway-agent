@@ -41,21 +41,25 @@ async function getHolidays(branchId: string): Promise<HolidayEntry[]> {
   try { return (data as Row).value as HolidayEntry[]; } catch { return DEFAULT_HOLIDAYS; }
 }
 
-function holidaysInRange(holidays: HolidayEntry[], todayMs: number, rangeDays: number, yyyy: number): { code: string; name: string; date_in_days: number }[] {
-  const result: { code: string; name: string; date_in_days: number }[] = [];
+function holidaysInRange(holidays: HolidayEntry[], todayMs: number, rangeDays: number, yyyy: number): { code: string; name: string; text: string; date: string; date_in_days: number }[] {
+  const result: { code: string; name: string; text: string; date: string; date_in_days: number }[] = [];
   for (const h of holidays) {
     if (!h.enabled) continue;
     if (h.yearly) {
       const [hm, hd] = h.date.split('-').map(Number);
       let ms = Date.UTC(yyyy, hm - 1, hd);
+      let yr = yyyy;
       let diff = Math.round((ms - todayMs) / 86400000);
-      if (diff < 0) { ms = Date.UTC(yyyy + 1, hm - 1, hd); diff = Math.round((ms - todayMs) / 86400000); }
-      if (diff >= 0 && diff <= rangeDays) result.push({ code: h.code, name: h.name, date_in_days: diff });
+      if (diff < 0) { yr = yyyy + 1; ms = Date.UTC(yr, hm - 1, hd); diff = Math.round((ms - todayMs) / 86400000); }
+      if (diff >= 0 && diff <= rangeDays) {
+        const dateStr = `${yr}-${String(hm).padStart(2,'0')}-${String(hd).padStart(2,'0')}`;
+        result.push({ code: h.code, name: h.name, text: h.text, date: dateStr, date_in_days: diff });
+      }
     } else {
       const [hy, hmo, hdd] = h.date.split('-').map(Number);
       const ms = Date.UTC(hy, hmo - 1, hdd);
       const diff = Math.round((ms - todayMs) / 86400000);
-      if (diff >= 0 && diff <= rangeDays) result.push({ code: h.code, name: h.name, date_in_days: diff });
+      if (diff >= 0 && diff <= rangeDays) result.push({ code: h.code, name: h.name, text: h.text, date: h.date, date_in_days: diff });
     }
   }
   return result;
@@ -1031,7 +1035,7 @@ export function mountFeedRoutes(app: Application): void {
     // Upcoming events (next 90 days)
     const ninetyDaysEnd = new Date(Date.now() + 90 * 86400000).toISOString();
     const { data: events } = await supabase.from('staff_events')
-      .select('id, title, starts_at, ends_at, place')
+      .select('id, title, description, place, starts_at, ends_at, post_id, created_by, created_by_name')
       .eq('is_deleted', false)
       .gte('starts_at', todayStart)
       .lte('starts_at', ninetyDaysEnd)
@@ -1044,8 +1048,8 @@ export function mountFeedRoutes(app: Application): void {
     const todayMs = Date.UTC(bdYear, bdMon - 1, bdD);
     const isLeapYear = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
     const { data: bdRows } = await supabase.from('app_users').select('id, display_name, birth_date, hired_on').eq('is_active', true).is('fired_at', null);
-    const widgetBirthdays: { id: string; name: string; date_in_days: number }[] = [];
-    const widgetAnniversaries: { id: string; name: string; date_in_days: number; years: number }[] = [];
+    const widgetBirthdays: { id: string; name: string; date_in_days: number; date: string }[] = [];
+    const widgetAnniversaries: { id: string; name: string; date_in_days: number; years: number; date: string }[] = [];
     for (const u of (bdRows || []) as Row[]) {
       if (u.birth_date) {
         const bd = u.birth_date as string;
@@ -1060,7 +1064,11 @@ export function mountFeedRoutes(app: Application): void {
             ms = Date.UTC(ny, bm - 1, effD2);
             diff = Math.round((ms - todayMs) / 86400000);
           }
-          if (diff >= 0 && diff <= 90) widgetBirthdays.push({ id: u.id as string, name: (u.display_name as string) || '', date_in_days: diff });
+          if (diff >= 0 && diff <= 90) {
+            const yr2 = diff < 0 ? bdYear + 1 : bdYear;
+            const dateStr = `${yr2}-${String(bm).padStart(2,'0')}-${String(effD).padStart(2,'0')}`;
+            widgetBirthdays.push({ id: u.id as string, name: (u.display_name as string) || '', date_in_days: diff, date: dateStr });
+          }
         }
       }
       if (u.hired_on) {
@@ -1079,7 +1087,10 @@ export function mountFeedRoutes(app: Application): void {
             diff = Math.round((ms - todayMs) / 86400000);
           }
           const years = annYear - hYear;
-          if (diff >= 0 && diff <= 90 && years > 0) widgetAnniversaries.push({ id: u.id as string, name: (u.display_name as string) || '', date_in_days: diff, years });
+          if (diff >= 0 && diff <= 90 && years > 0) {
+            const annDateStr = `${annYear}-${String(hm).padStart(2,'0')}-${String(effD).padStart(2,'0')}`;
+            widgetAnniversaries.push({ id: u.id as string, name: (u.display_name as string) || '', date_in_days: diff, years, date: annDateStr });
+          }
         }
       }
     }
@@ -1088,7 +1099,33 @@ export function mountFeedRoutes(app: Application): void {
 
     // Holidays next 90 days
     const holidays = await getHolidays(activeBranchId);
-    const widgetHolidays = holidaysInRange(holidays, todayMs, 90, bdYear);
+    let widgetHolidays = holidaysInRange(holidays, todayMs, 90, bdYear);
+
+    // Dedup: merge event into holiday if same UTC+5 day and names match after normalization
+    function normName(s: string) {
+      return s.toLowerCase()
+        .replace(/\b(день|мейрамы|праздник|православное|международный|международного|международная)\b/g, '')
+        .replace(/[^a-zа-яё0-9\s]/g, '').replace(/\s+/g, ' ').trim();
+    }
+    const TZ5 = 5 * 3600_000;
+    const dedupedEvents: typeof events = [];
+    for (const ev of (events ?? []) as Row[]) {
+      const evDate = new Date(new Date(ev.starts_at as string).getTime() + TZ5).toISOString().slice(0, 10);
+      const evNorm = normName(ev.title as string);
+      let merged = false;
+      widgetHolidays = widgetHolidays.map(h => {
+        if (h.date === evDate) {
+          const hNorm = normName(h.name);
+          if (hNorm.includes(evNorm) || evNorm.includes(hNorm)) {
+            merged = true;
+            return { ...h, event_id: ev.id, description: ev.description, place: ev.place, post_id: ev.post_id, created_by: ev.created_by, created_by_name: ev.created_by_name, all_day: true } as any;
+          }
+        }
+        return h;
+      });
+      if (!merged) (dedupedEvents as any[]).push(ev);
+    }
+    const finalEvents = dedupedEvents;
 
     // BP: waiting (I'm approver) + mine (open cards I created)
     let bp: { waiting: number; mine: number } | null = null;
@@ -1175,7 +1212,7 @@ export function mountFeedRoutes(app: Application): void {
     const result = {
       on_shift: onShift,
       online: { count: onlineUserIds.length, people: onlineUsers },
-      events: events || [],
+      events: finalEvents || [],
       birthdays: widgetBirthdays,
       anniversaries: widgetAnniversaries,
       holidays: widgetHolidays,

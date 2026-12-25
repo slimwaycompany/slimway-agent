@@ -314,7 +314,7 @@ function DevicesSection() {
 // ── Device Label Types (Метки обслуживания) ───────────────────────────────────
 
 type LabelType = {
-  id: string; code: string; name: string; color: string;
+  id: string; code: string; name: string; color: string; emoji?: string | null;
   device_types: string[]; by_days: number | null; by_sessions: number | null;
   block_after_hours: number; sort: number; is_active: boolean;
 };
@@ -348,6 +348,7 @@ function LabelTypeRow({ lt, deviceTypes, onSaved }: {
   const [open, setOpen] = useState(isNew);
   const [name, setName] = useState(lt.name ?? '');
   const [color, setColor] = useState(lt.color ?? '#02BDB6');
+  const [emoji, setEmoji] = useState(lt.emoji ?? '');
   const [byDays, setByDays] = useState(lt.by_days != null ? String(lt.by_days) : '');
   const [bySessions, setBySessions] = useState(lt.by_sessions != null ? String(lt.by_sessions) : '');
   const [blockHours, setBlockHours] = useState(lt.block_after_hours != null ? String(lt.block_after_hours) : '24');
@@ -373,7 +374,7 @@ function LabelTypeRow({ lt, deviceTypes, onSaved }: {
     const method = isExisting ? 'PATCH' : 'POST';
     const url = isExisting ? `/kviz/api/service/label-types/${(lt as LabelType).id}` : '/kviz/api/service/label-types';
     const body: Record<string, unknown> = {
-      name: name.trim(), color, by_days: byDaysVal, by_sessions: bySessionsVal,
+      name: name.trim(), color, emoji: emoji.trim() || null, by_days: byDaysVal, by_sessions: bySessionsVal,
       block_after_hours: blockHoursVal, device_types: selTypes, sort: Number(sort) || 0, is_active: isActive,
     };
     if (!isExisting) body.code = toCode(name.trim());
@@ -433,6 +434,10 @@ function LabelTypeRow({ lt, deviceTypes, onSaved }: {
             <div style={{ minWidth: 60 }}>
               <label style={S.label}>Цвет <Tip id="settings.service.labels.color" /></label>
               <input type="color" value={color} onChange={e => setColor(e.target.value)} style={{ width: 44, height: 38, padding: 2, border: '1.5px solid var(--input-border)', borderRadius: 8, cursor: 'pointer' }} />
+            </div>
+            <div style={{ minWidth: 70 }}>
+              <label style={S.label}>Эмодзи <Tip id="settings.service.labels.emoji" /></label>
+              <input style={{ ...S.inp, width: 60, textAlign: 'center', fontSize: 20 }} value={emoji} onChange={e => setEmoji(e.target.value)} placeholder="—" maxLength={2} />
             </div>
           </div>
           <div style={{ background: 'var(--soft,var(--surface-2))', borderRadius: 8, padding: '8px 10px', fontSize: 12, color: 'var(--text-2)' }}>
