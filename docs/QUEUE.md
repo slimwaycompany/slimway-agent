@@ -47,7 +47,7 @@
 | 223 | crm-kassa (bp, ui, protect) | Незакрытая смена прошлого дня блокирует кассу, объявление для всех сверху (после 217.1, до 220, без SQL) | `docs/tasks/223-shift-past-day-announcement.md` | ✅ готово |
 | 224 | logins (protect, infra) | Почта сотрудника, сброс пароля по ссылке, конец показа паролей (после 222.1, SQL-224-A до, SQL-224-B после проверки) | `docs/tasks/224-email-password-reset.md` | ✅ готово (ждёт SQL-224-A) |
 | 225 | infra (protect, reports) | Независимый мониторинг, проверки GitHub, staging, копии и откат (после 224, SQL-225) | `docs/tasks/225-staging-monitoring-backups.md` | ✅ готово (см. Журнал infra.md) |
-| 230 | ui (team-chat, reports, crm-kassa, bp, logins, infra) | Быстрые фиксы 1: чат, видимые ошибки, РКО и ПКО, сессии Сейфа (после 225, без SQL) | `docs/tasks/230-fast-fixes-chat-kassa-errors.md` | ⏳ ждёт |
+| 230 | ui (team-chat, reports, crm-kassa, bp, logins, infra) | Быстрые фиксы 1: чат, видимые ошибки, РКО и ПКО, сессии Сейфа (после 225, без SQL) | `docs/tasks/230-fast-fixes-chat-kassa-errors.md` | 🔧 в работе (Claude Code, 25.12.2026) |
 | 231 | crm-schedule (service, crm-core, zamery, tasks, feed) | Быстрые фиксы 2: расписание, метки аппаратов, состав абонемента, дата замера, формы, ссылки (после 230, SQL-231) | `docs/tasks/231-fast-fixes-schedule-plans-docs.md` | ⏳ ждёт |
 | 232 | logins (tasks, service, crm-kassa, crm-core, crm-schedule, feed, reports, protect) | Структура компании: все функции видны и настраиваются (после 231, без SQL) | `docs/tasks/232-access-catalog.md` | ⏳ ждёт |
 | 233 | crm-core (bp, crm-kassa, crm-schedule, crm-leads) | Заморозка всех абонементов, передача, остаток, пауза, удержание в возврате (после 232, SQL-233) | `docs/tasks/233-plans-freeze-transfer-refund.md` | ⏳ ждёт |
