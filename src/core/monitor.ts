@@ -246,6 +246,7 @@ async function hourlyCleanup() {
   const cut24h = new Date(now.getTime() - 24 * 3600_000).toISOString();
   const cut30d = new Date(now.getTime() - 30 * 86400_000).toISOString();
   const cut90d = new Date(now.getTime() - 90 * 86400_000).toISOString();
+  const cut60d = new Date(now.getTime() - 60 * 86400_000).toISOString();
   const tasks = [
     () => supabase.from('app_idempotency_keys').delete().lt('created_at', cut24h),
     () => supabase.from('app_api_errors').delete().lt('at', cut30d),
@@ -253,6 +254,8 @@ async function hourlyCleanup() {
     () => supabase.from('app_client_perf').delete().lt('at', cut30d),
     () => supabase.from('app_metrics_5m').delete().lt('bucket_at', cut90d),
     () => supabase.from('app_auth_codes').delete().lt('created_at', cut90d),
+    () => supabase.from('app_client_errors').delete().lt('day', cut60d.slice(0, 10)),
+    () => supabase.from('app_uptime_events').delete().lt('started_at', cut60d),
   ];
   for (const t of tasks) {
     try { await t(); }

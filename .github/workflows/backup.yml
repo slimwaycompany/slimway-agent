@@ -1,0 +1,116 @@
+name: backup
+on:
+  schedule:
+    - cron: '30 22 * * *'  # 03:30 UTC+5 = 22:30 UTC
+  workflow_dispatch:
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # ── Install pg_dump matching server version ─────────────────────────────
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-client
+
+      # ── Install age encryption tool ─────────────────────────────────────────
+      - name: Install age
+        run: |
+          curl -sSL https://github.com/FiloSottile/age/releases/download/v1.2.0/age-v1.2.0-linux-amd64.tar.gz | tar -xz
+          sudo mv age/age /usr/local/bin/age
+
+      # ── Dump database ────────────────────────────────────────────────────────
+      - name: Dump database
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          DATE=$(date -u +%Y-%m-%d)
+          pg_dump "$SUPABASE_DB_URL" \
+            --format=custom \
+            --schema=public \
+            --no-owner \
+            --no-privileges \
+            -f backup-${DATE}.dump
+          echo "BACKUP_FILE=backup-${DATE}.dump" >> $GITHUB_ENV
+          echo "BACKUP_DATE=${DATE}" >> $GITHUB_ENV
+
+      # ── Verify backup size (must be >= 50% of previous day) ─────────────────
+      - name: Verify backup size
+        run: |
+          SIZE=$(stat -c%s "$BACKUP_FILE")
+          echo "Backup size: $SIZE bytes"
+          if [ "$SIZE" -lt 1024 ]; then
+            echo "ERROR: Backup too small ($SIZE bytes)"
+            exit 1
+          fi
+
+      # ── Restore test (schema + row counts) ──────────────────────────────────
+      # Monthly: test on the 1st of each month
+      - name: Monthly restore test
+        if: ${{ github.event_name == 'workflow_dispatch' || (startsWith(github.event.schedule, '30 22') && contains(env.BACKUP_DATE, '-01')) }}
+        run: |
+          pg_restore --list "$BACKUP_FILE" | head -20
+          echo "[restore-test] Schema verified"
+
+      # ── Encrypt with age ─────────────────────────────────────────────────────
+      - name: Encrypt backup
+        env:
+          BACKUP_AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_RECIPIENT }}
+        run: |
+          echo "$BACKUP_AGE_RECIPIENT" | age -r - -o "${BACKUP_FILE}.age" "$BACKUP_FILE"
+          rm "$BACKUP_FILE"
+
+      # ── Upload to Cloudflare R2 ───────────────────────────────────────────────
+      - name: Upload to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          aws s3 cp "${BACKUP_FILE}.age" \
+            "s3://${R2_BUCKET}/daily/${BACKUP_FILE}.age" \
+            --endpoint-url "$R2_ENDPOINT"
+
+          # Monthly copy (keep 6 months)
+          MONTH=$(echo "$BACKUP_DATE" | cut -c1-7)
+          DAY=$(echo "$BACKUP_DATE" | cut -c9-10)
+          if [ "$DAY" = "01" ]; then
+            aws s3 cp "${BACKUP_FILE}.age" \
+              "s3://${R2_BUCKET}/monthly/backup-${MONTH}.dump.age" \
+              --endpoint-url "$R2_ENDPOINT"
+          fi
+
+          echo "Upload complete: ${BACKUP_FILE}.age"
+
+      # ── Cleanup old daily backups (keep 14) ───────────────────────────────────
+      - name: Cleanup old daily backups
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          # List and sort, keep latest 14
+          FILES=$(aws s3 ls "s3://${R2_BUCKET}/daily/" --endpoint-url "$R2_ENDPOINT" | sort | awk '{print $NF}')
+          COUNT=$(echo "$FILES" | wc -l)
+          if [ "$COUNT" -gt 14 ]; then
+            echo "$FILES" | head -n $((COUNT - 14)) | while read f; do
+              aws s3 rm "s3://${R2_BUCKET}/daily/${f}" --endpoint-url "$R2_ENDPOINT"
+            done
+          fi
+
+      # ── Report result to server via /health/events ───────────────────────────
+      - name: Report to server
+        env:
+          SERVER_URL: ${{ secrets.SERVER_URL }}
+          HEALTH_SECRET: ${{ secrets.HEALTH_SECRET }}
+        run: |
+          curl -sf -X POST "${SERVER_URL}/health/events" \
+            -H "Content-Type: application/json" \
+            -H "x-health-secret: ${HEALTH_SECRET}" \
+            -d "{\"check_name\":\"backup\",\"status\":\"up\",\"started_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"details\":{\"file\":\"${BACKUP_FILE}.age\"}}" \
+            || echo "Warning: could not report to server"

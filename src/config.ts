@@ -54,6 +54,11 @@ const envSchema = z.object({
   AZ5_DRY: z.string().transform(v => v === '1').default('0'),
   SCHEDULER_OFF: z.string().transform(v => v === '1').default('0'),
   RENDER: z.string().optional(), // set by Render platform
+  HEALTH_SECRET: z.string().optional(),         // for GET /health/deep and POST /health/events
+  APP_ENV: z.enum(['production', 'staging']).default('production'),
+  PROD_SUPABASE_REF: z.string().optional(),     // staging guard: refuse to start if DB matches prod
+  STAGING_MAIL_TO: z.string().optional(),       // staging: redirect all mail here
+  SMOKE_URL: z.string().optional(),             // smoke-staging.ts target URL
   WATCH_RULES:                    z.string().default('NEW_LEAD,NEW_LEAD_NO_TASK,UNCONFIRMED_3H,NO_SHOW_UNCONFIRMED,NO_SHOW_NO_MARK,NO_SHOW_MARKED,CONTRACT_ENDING,CONTRACT_ENDED,AGENT_TASK,MANAGER_TASK_MISSED,SHIFT_LATE,SHIFT_NOT_CLOSED'),
   WATCH_NO_SHOW_EXCLUDE_TRAININGS: z.string().default('Аренда'),
   WATCH_EXCLUDE_CLIENT_IDS:        z.string().default('294'),

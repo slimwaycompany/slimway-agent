@@ -1,6 +1,7 @@
 import nodemailer from 'nodemailer';
 import { env } from '../config';
 import { supabase } from '../db/supabase';
+import { isStaging } from './appEnv';
 
 const COOLDOWN_MS = 2 * 3600 * 1000; // max 1 alert per type per 2 hours
 
@@ -27,14 +28,10 @@ async function markSent(alertType: string): Promise<void> {
 }
 
 async function send(subject: string, body: string): Promise<void> {
-  if (!env.ALERT_EMAIL) return;
+  const to = isStaging ? (env.STAGING_MAIL_TO || null) : env.ALERT_EMAIL;
+  if (!to) return;
   try {
-    await transporter.sendMail({
-      from: env.SMTP_USER,
-      to:   env.ALERT_EMAIL,
-      subject,
-      text: body,
-    });
+    await transporter.sendMail({ from: env.SMTP_USER, to, subject, text: body });
     console.log('[mail] sent:', subject);
   } catch (e) {
     console.error('[mail] sendMail error:', (e as Error).message);

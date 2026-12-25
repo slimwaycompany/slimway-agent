@@ -51,7 +51,8 @@ import { seedKb } from './http/kb';
 import { isFitbaseDisabled } from './core/featureFlags';
 import { mirrorFitbaseOpsToCrm } from './jobs/fitbaseSalesMirror';
 import { runFitbaseToCrm, mirrorSalesLinks } from './jobs/fitbaseToCrm';
-import { mountVaultRoutes, buildMaintenanceMiddleware, buildPz1Middleware } from './http/vault';
+import { mountVaultRoutes, buildMaintenanceMiddleware, buildPz1Middleware, isMaintenance } from './http/vault';
+import { checkStagingGuard } from './core/appEnv';
 import { mountFeedRoutes, runFeedAuto } from './http/feed';
 import { mountTasksRoutes } from './http/tasks';
 import { mountLinksRoutes } from './http/links';
@@ -72,6 +73,8 @@ const PROCESS_STARTED_AT = new Date().toISOString();
 // Patch Express Layer to auto-catch async handler rejections (before ANY route/app is created)
 patchExpressAsync();
 
+checkStagingGuard();
+
 const app = express();
 
 const JOBS: Record<string, () => Promise<unknown>> = {
@@ -91,6 +94,82 @@ function checkSecret(req: express.Request): boolean {
 
 app.get('/health', (_req, res) => {
   res.json({ ok: true, time: new Date().toISOString() });
+});
+
+// ── /health/deep — secured deep health check ──────────────────────────────────
+{
+  import('crypto').then(({ timingSafeEqual } ) => { /* noop — ensure crypto loaded */ });
+  let deepCache: { body: string; at: number } | null = null;
+  const DEEP_TTL = 20_000;
+
+  app.get('/health/deep', async (req, res) => {
+    const secret = env.HEALTH_SECRET;
+    const hdr = req.headers['x-health-secret'];
+    if (!secret || typeof hdr !== 'string') { res.status(404).end(); return; }
+    try {
+      const { timingSafeEqual } = await import('crypto');
+      const a = Buffer.from(hdr, 'utf8');
+      const b = Buffer.from(secret, 'utf8');
+      if (a.length !== b.length || !timingSafeEqual(a, b)) { res.status(404).end(); return; }
+    } catch { res.status(404).end(); return; }
+
+    if (deepCache && Date.now() - deepCache.at < DEEP_TTL) {
+      res.setHeader('Content-Type', 'application/json');
+      res.send(deepCache.body); return;
+    }
+
+    const maintenance = isMaintenance();
+    const startupS = Math.round((Date.now() - new Date(PROCESS_STARTED_AT).getTime()) / 1000);
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const bi = (() => { try { return require('./buildInfo.json') as { commit?: string; number?: number }; } catch { return {}; } })();
+    const version = `${bi.number ?? '?'}@${bi.commit ?? 'dev'}`;
+
+    async function withTimeout<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
+      return Promise.race([fn(), new Promise<T>(r => setTimeout(() => r(fallback), 4000))]);
+    }
+
+    const [db, storage, errors] = await Promise.all([
+      withTimeout(async () => {
+        const t0 = Date.now();
+        const { error } = await supabase.from('crm_settings').select('key').limit(1);
+        return { ok: !error, ms: Date.now() - t0 };
+      }, { ok: false, ms: 4000 }),
+      withTimeout(async () => {
+        const t0 = Date.now();
+        const { error } = await supabase.storage.from('bp-files').list('', { limit: 1 });
+        return { ok: !error, ms: Date.now() - t0 };
+      }, { ok: false, ms: 4000 }),
+      withTimeout(async () => {
+        const since = new Date(Date.now() - 10 * 60_000).toISOString();
+        const { count, error } = await supabase.from('app_api_errors').select('id', { count: 'exact', head: true }).gt('at', since);
+        return { ok: !error, last10m: count ?? 0 };
+      }, { ok: false, last10m: -1 }),
+    ]);
+
+    const allOk = db.ok && storage.ok && errors.ok;
+    const body = JSON.stringify({
+      ok: allOk, version, uptime_s: startupS, maintenance,
+      checks: { db, storage, errors },
+    });
+    deepCache = { body, at: Date.now() };
+    res.status(allOk ? 200 : 503).setHeader('Content-Type', 'application/json').send(body);
+  });
+}
+
+// ── POST /health/events — from Cloudflare monitor Worker ──────────────────────
+app.post('/health/events', async (req, res) => {
+  const secret = env.HEALTH_SECRET;
+  const hdr = req.headers['x-health-secret'];
+  if (!secret || hdr !== secret) { res.status(404).end(); return; }
+  const { check_name, status, started_at, ended_at, duration_s, details } = req.body as Record<string, unknown>;
+  if (!check_name || !status || !started_at) { res.status(400).json({ error: 'check_name, status, started_at required' }); return; }
+  try {
+    await supabase.from('app_uptime_events').upsert({
+      check_name, status, started_at, ended_at: ended_at ?? null,
+      duration_s: duration_s ?? null, details: details ?? null,
+    }, { onConflict: 'check_name,started_at' });
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: String(e) }); }
 });
 
 // Vault live link + vault API (before maintenance/PZ1 middleware)

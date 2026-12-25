@@ -41,6 +41,38 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 25.12.2026 · task 225 · Мониторинг, CI/staging/бэкапы
+
+**`src/core/appEnv.ts`** (новый): `isStaging`, `isProduction`, `checkStagingGuard()` — сервер не стартует если staging подключён к боевой базе (сравнивает `PROD_SUPABASE_REF` с `SUPABASE_URL`). `isExternalDisabled()` — возвращает `true` в staging.
+
+**`src/index.ts`**: вызов `checkStagingGuard()` при старте; `GET /health/deep` (кэш 20 с, `x-health-secret` через `timingSafeEqual`, проверяет db/storage/errors с 4 с таймаутом, возвращает `{ok, version, uptime_s, checks}`); `POST /health/events` — хранит события аптайма от Cloudflare Worker. Версия из `src/buildInfo.json`.
+
+**`src/http/vault.ts`**: `/health/deep` добавлен в список путей, которые не блокируются режимами обслуживания/АЗ5.
+
+**`src/config.ts`**: добавлены `HEALTH_SECRET`, `APP_ENV`, `PROD_SUPABASE_REF`, `STAGING_MAIL_TO`, `SMOKE_URL`.
+
+**`src/core/featureFlags.ts`**: `isFitbaseDisabled()` возвращает `true` в staging — все внешние каналы отключены.
+
+**`src/core/mail.ts`**: почта в staging уходит только на `STAGING_MAIL_TO`, не на `ALERT_EMAIL`.
+
+**`src/http/shell.ts`**: объявление `ТЕСТОВЫЙ СЕРВЕР — данные не настоящие` из `GET /kviz/api/announcement` в staging.
+
+**`src/http/monitor.ts`**: новые эндпоинты `POST /kviz/api/monitor/client-error` (rate-limit, PII-санитизация), `GET /kviz/api/monitor/client-errors`, `GET /kviz/api/monitor/uptime`, `GET /kviz/api/monitor/backup`. **`src/core/monitor.ts`**: `hourlyCleanup` чистит `app_client_errors` и `app_uptime_events` (60 дней).
+
+**`kviz/client/src/lib/clientErrors.ts`** (новый): перехват `window.error`/`unhandledrejection`, дедупликация (1/60с на fingerprint, max 10/мин), PII-санитизация, POST на `/kviz/api/monitor/client-error`. Подключён в `kviz/client/src/main.tsx` через `installClientErrorHandlers()`. Аналогичный блок добавлен в `public/shell-app.js`.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`** (`MonitorSection`): 3 новые карточки — «Сбои сервера», «Ошибки на экранах», «Копии базы». **`kviz/client/src/tips/tips.ts`**: 3 новых tip-ключа (`settings-monitoring-uptime`, `settings-monitoring-client-errors`, `settings-monitoring-backup`).
+
+**`monitor/`** (новый): `worker.js` — Cloudflare Worker; cron каждые 2 мин, 3 проверки (`/health`, `/health/deep`, `/login`), 2 неудачи → тревога, 3 × SLOW_MS → «медленно», напоминание раз в 30 мин, восстановление с длительностью сбоя; KV только при смене состояния; `GET /` статус, `GET /test?key=...` тест-письмо. `wrangler.toml` с KV binding STATE. `monitor/worker.test.js` — 7 тестов.
+
+**`.github/workflows/check.yml`** (новый): Node 22, `npm ci`, `check:colors`, `check:mobile`, `npm test`, `npm run build`. **`.github/workflows/backup.yml`** (новый): ежедневно 03:30 UTC+5 — `pg_dump`, шифрование `age`, загрузка в Cloudflare R2, хранение 14 дн / 6 мес, тест-восстановление 1-го числа, POST `/health/events` с результатом.
+
+**`scripts/seed-staging.ts`** (новый): заполняет staging-базу тестовыми данными (200 клиентов, товары, пользователь admin). **`scripts/smoke-staging.ts`** (новый): базовые проверки staging (health, login, список клиентов).
+
+**`docs/STAGING.md`**, **`docs/RESTORE.md`**, **`docs/SETUP-225.md`** — новые инструкции. **`package.json`**: `npm test` добавлены 4 ранее пропускавшихся теста + `node monitor/worker.test.js`.
+
+**Таблицы** (SQL-225): `app_client_errors` (fingerprint+day дедуп через RPC `app_client_error_hit`), `app_uptime_events`.
+
 ### 25.12.2026 · task 224 · Почта сотрудника и сброс пароля по ссылке (инфра-часть)
 
 **`src/core/mail.ts`**: `sendAuthMail(to, subject, html, text)` — SMTP через nodemailer; при ошибке пробует запасной путь: POST на `MAIL_RELAY_URL` с `{ secret, to, subject, html, text }`. `docs/reference/mail-relay.gs` — Google Apps Script для того же ящика (секрет в Script Properties). **`src/config.ts`**: добавлены `MAIL_RELAY_URL`, `MAIL_RELAY_SECRET` (опциональные); удалены `STAFF_PWD_KEY`, `MASS_RESET_PASSWORD`. **`src/http/shell.ts`**: `/reset` страница + `POST /api/reset/check` + `POST /api/reset` + `POST /api/forgot-password`.
@@ -415,7 +447,7 @@
 - **48 ошибок `tsc --noEmit`** в несвязанных модулях (выявлено хотфикс 89b-1, 24.11.2026): `App.tsx`, `kviz/client/src/components/tv/` (ImageBox, TvBackground, TvScreen, TvScreenEditor, tvScreenLayout.ts), `src/pages/ResultsPage.tsx`, `SummaryPage.tsx`, `src/pages/crm/FunnelPage.tsx`, `StagePopup.tsx`, `src/pages/manager/ManagerPage.tsx`, `src/pages/crm/ClientPage.tsx` (если есть), `src/pages/measure/NewMeasurePage.tsx`, `src/pages/reports/ReportsPage.tsx`, `src/utils/inbody.ts`, `parseLookinBodyCSV.ts`. Не добавлять `tsc --noEmit` в `npm run build` — слишком много, в чужих модулях. Чинить по одному при работе с соответствующим модулем.
 
 ## Следующее
-- **25.12.2026, 34 правки Сергея** (`docs/plan-2026-12-25-2-tz.md`), ТЗ собраны, после 228: 235 (единые имена событий, задания по расписанию), 230 (проверка имён в сборке).
+- **25.12.2026, 34 правки Сергея** (`docs/plan-2026-12-25-2-tz.md`), ТЗ собраны, порядок в `docs/QUEUE.md`: 235 (единые имена событий, задания по расписанию), 230 (проверка имён в сборке).
 - **25.12.2026, список Сергея (7 пунктов), записано, ТЗ не собирать до «собирай».** п.5 объявление над вкладками → ТЗ 223; п.1 staging, копии, независимый мониторинг → ТЗ 225. План и вопросы: `docs/plan-2026-12-25-tz.md`.
 - **24.12.2026, 22:03, список Сергея (11 пунктов), ТЗ 217–221 собраны (`docs/tasks`).** ТЗ 221: п.8 ежедневные задачи внутри сервера с догоном при старте. П.4 Graphify: предложено после 217. Причины и решения: `docs/plan-2026-12-24-4-tz.md`.
 - **24.12.2026, список Сергея (42 пункта).** ТЗ 202 (собрано): сервер завершается на unhandledRejection, async-маршруты без обёртки; падение пишется как чистая остановка. Причины и решения: `docs/plan-2026-12-24-tz.md`.

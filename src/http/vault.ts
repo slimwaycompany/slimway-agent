@@ -281,7 +281,7 @@ export function buildMaintenanceMiddleware(): express.RequestHandler {
   return (req, res, next) => {
     if (!_maintenance) return next();
     const p = req.path;
-    if (p === '/health') return next();
+    if (p === '/health' || p === '/health/deep') return next();
     if (env.VAULT_PATH && p === `/${env.VAULT_PATH}`) return next();
     if (p.startsWith('/kviz/api/vault')) return next();
     if (p.startsWith('/run/')) { res.json({ status: 'skipped', skipped: 'maintenance' }); return; }

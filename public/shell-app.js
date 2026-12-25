@@ -4474,4 +4474,30 @@
     // renderSectionBar() will be triggered by the setInterval above on first tab show
   }());
 
+  // ── Client-side error reporting ───────────────────────────────────────────
+  (function () {
+    var _errPerMin = 0; var _errMinTs = Date.now();
+    var _sentFps = {};
+    function sanitize(s) {
+      if (typeof s !== 'string') return '';
+      return s.replace(/[?&][^=&\s]*=([^&\s]+)/g, function (m, v) { return m.replace(v, '***'); })
+              .replace(/\b7\d{10}\b/g, '***phone***')
+              .replace(/[\w.+-]+@[\w-]+\.\w+/g, '***email***')
+              .slice(0, 2000);
+    }
+    function sendErr(message, stack) {
+      var now = Date.now();
+      if (now - _errMinTs > 60000) { _errPerMin = 0; _errMinTs = now; }
+      if (_errPerMin >= 10) return;
+      var fp = (message || '').slice(0, 100) + '|' + (stack || '').slice(0, 60);
+      if (_sentFps[fp] && now - _sentFps[fp] < 60000) return;
+      _sentFps[fp] = now;
+      _errPerMin++;
+      var body = JSON.stringify({ fingerprint: fp, message: sanitize(message), stack: sanitize(stack), page: sanitize(location.pathname), user_agent: navigator.userAgent.slice(0, 300) });
+      fetch('/kviz/api/monitor/client-error', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: body }).catch(function () {});
+    }
+    window.addEventListener('error', function (e) { sendErr(e.message || 'Unknown error', e.error && e.error.stack ? e.error.stack : (e.filename + ':' + e.lineno)); });
+    window.addEventListener('unhandledrejection', function (e) { var r = e.reason; var msg = r instanceof Error ? r.message : String(r || 'Unhandled rejection'); var stk = r instanceof Error && r.stack ? r.stack : ''; sendErr(msg, stk); });
+  }());
+
 })();

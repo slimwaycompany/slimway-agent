@@ -7635,6 +7635,9 @@ function SparkLine({ data, color = 'var(--primary)' }: { data: number[]; color?:
 }
 
 interface SchedRow { job: string; slot: string; source: string; status: string; attempts: number; started_at: string; finished_at?: string | null; result?: unknown; error?: string | null }
+interface UptimeRow { id: string; check_name: string; status: string; started_at: string; ended_at?: string | null; duration_s?: number | null; details?: unknown }
+interface ClientErrRow { id: string; fingerprint: string; day: string; message: string; page: string; app_version?: string; hits: number; first_at: string; last_at: string }
+interface BackupRow { status: string; started_at: string; ended_at?: string | null; duration_s?: number | null; details?: unknown }
 const JOB_LABELS: Record<string, string> = { 'feed-auto': 'Автопосты', 'tasks-due': 'Задачи', 'device-maintenance': 'Аппараты' };
 const SOURCE_LABELS: Record<string, string> = { server: 'Сервер', cron: 'Планировщик', manual: 'Вручную' };
 
@@ -7654,6 +7657,9 @@ function MonitorSection() {
   const [swSaving, setSwSaving]   = useState(false);
   const [schedRows, setSchedRows] = useState<SchedRow[]>([]);
   const [runningJob, setRunningJob] = useState('');
+  const [uptimeRows, setUptimeRows] = useState<UptimeRow[]>([]);
+  const [clientErrRows, setClientErrRows] = useState<ClientErrRow[]>([]);
+  const [backupRows, setBackupRows] = useState<BackupRow[]>([]);
 
   function load() {
     api('GET', `/kviz/api/monitor/summary?hours=${hours}`).then(({ data }) => {
@@ -7672,6 +7678,9 @@ function MonitorSection() {
     api('GET', '/kviz/api/monitor/schedule').then(({ data }) => {
       setSchedRows((data as { rows: SchedRow[] }).rows ?? []);
     });
+    api('GET', '/kviz/api/monitor/uptime').then(({ data }) => setUptimeRows((data as { rows: UptimeRow[] }).rows ?? []));
+    api('GET', '/kviz/api/monitor/client-errors').then(({ data }) => setClientErrRows((data as { rows: ClientErrRow[] }).rows ?? []));
+    api('GET', '/kviz/api/monitor/backup').then(({ data }) => setBackupRows((data as { rows: BackupRow[] }).rows ?? []));
   }
   useEffect(() => { load(); }, [hours]);
 
@@ -7866,6 +7875,63 @@ function MonitorSection() {
           </div>
         );
       })}
+
+      {/* ── Uptime events ─────────────────────────────────────────────────────── */}
+      <Tip id="settings-monitoring-uptime">Сбои сервера — данные пишет независимый мониторинг (Cloudflare Worker) через POST /health/events.</Tip>
+      <h3 style={{ margin: '24px 0 10px', fontSize: 15, fontWeight: 700 }}>Сбои сервера</h3>
+      {uptimeRows.length === 0 ? (
+        <div style={{ fontSize: 13, color: 'var(--text-3)', marginBottom: 12 }}>Сбоев нет</div>
+      ) : uptimeRows.slice(0, 20).map(r => (
+        <div key={r.id} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '7px 12px', marginBottom: 4, background: 'var(--surface-2)', borderRadius: 10, flexWrap: 'wrap', fontSize: 13 }}>
+          <span style={{ fontWeight: 600, minWidth: 60, color: r.status === 'down' ? 'var(--danger)' : r.status === 'slow' ? 'var(--warning, #f59e0b)' : 'var(--success, #10b981)' }}>
+            {r.status === 'down' ? '↓ Сбой' : r.status === 'slow' ? '⚠ Медленно' : '↑ Норма'}
+          </span>
+          <span style={{ color: 'var(--text-2)' }}>{r.check_name}</span>
+          <span style={{ color: 'var(--text-3)' }}>{new Date(r.started_at).toLocaleString('ru-RU')}</span>
+          {r.duration_s != null && <span style={{ color: 'var(--text-2)' }}>{r.duration_s < 60 ? `${r.duration_s}с` : `${Math.round(r.duration_s / 60)}м`}</span>}
+        </div>
+      ))}
+
+      {/* ── Client errors ─────────────────────────────────────────────────────── */}
+      <Tip id="settings-monitoring-client-errors">JS-ошибки браузера — собираются автоматически с вошедших пользователей, дедуплицированы по отпечатку за день.</Tip>
+      <h3 style={{ margin: '24px 0 10px', fontSize: 15, fontWeight: 700 }}>Ошибки на экранах</h3>
+      {clientErrRows.length === 0 ? (
+        <div style={{ fontSize: 13, color: 'var(--text-3)', marginBottom: 12 }}>Ошибок нет</div>
+      ) : (
+        <div style={{ overflowX: 'auto', marginBottom: 12 }}>
+          <table style={{ borderCollapse: 'collapse', fontSize: 12, width: '100%' }}>
+            <thead>
+              <tr>{['Текст', 'Страница', 'Версия', 'Раз', 'Последний'].map(h => (
+                <th key={h} style={{ textAlign: 'left', padding: '5px 8px', color: 'var(--text-2)', fontWeight: 600, borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap' }}>{h}</th>
+              ))}</tr>
+            </thead>
+            <tbody>
+              {clientErrRows.slice(0, 30).map(r => (
+                <tr key={r.id} style={{ borderBottom: '1px solid var(--border)' }}>
+                  <td style={{ padding: '5px 8px', color: 'var(--text)', maxWidth: 300 }} title={r.message}>{r.message.slice(0, 60)}{r.message.length > 60 ? '…' : ''}</td>
+                  <td style={{ padding: '5px 8px', color: 'var(--text-2)', maxWidth: 160, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.page}</td>
+                  <td style={{ padding: '5px 8px', color: 'var(--text-3)', whiteSpace: 'nowrap' }}>{r.app_version ?? '—'}</td>
+                  <td style={{ padding: '5px 8px', color: r.hits > 10 ? 'var(--danger)' : 'var(--text)', fontWeight: r.hits > 10 ? 700 : 400 }}>{r.hits}</td>
+                  <td style={{ padding: '5px 8px', color: 'var(--text-3)', whiteSpace: 'nowrap' }}>{new Date(r.last_at).toLocaleDateString('ru-RU')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* ── Backup status ────────────────────────────────────────────────────── */}
+      <Tip id="settings-monitoring-backup">Резервные копии базы создаются ночью через GitHub Actions и хранятся в Cloudflare R2.</Tip>
+      <h3 style={{ margin: '24px 0 10px', fontSize: 15, fontWeight: 700 }}>Копии базы</h3>
+      {backupRows.length === 0 ? (
+        <div style={{ fontSize: 13, color: 'var(--text-3)', marginBottom: 12 }}>Нет данных о копиях</div>
+      ) : backupRows.slice(0, 5).map((r, i) => (
+        <div key={i} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '7px 12px', marginBottom: 4, background: 'var(--surface-2)', borderRadius: 10, flexWrap: 'wrap', fontSize: 13 }}>
+          <span style={{ fontWeight: 600, color: r.status === 'up' ? 'var(--success, #10b981)' : 'var(--danger)' }}>{r.status === 'up' ? '✓ Успех' : '✗ Ошибка'}</span>
+          <span style={{ color: 'var(--text-3)' }}>{new Date(r.started_at).toLocaleString('ru-RU')}</span>
+          {r.duration_s != null && <span style={{ color: 'var(--text-2)' }}>{r.duration_s < 60 ? `${r.duration_s}с` : `${Math.round(r.duration_s / 60)}м`}</span>}
+        </div>
+      ))}
     </div>
   );
 }

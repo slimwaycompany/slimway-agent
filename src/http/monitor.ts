@@ -139,5 +139,88 @@ export function buildMonitorRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
+  // POST /kviz/api/monitor/client-error — client-side JS error report
+  const clientErrBuckets = new Map<string, { count: number; ts: number }>(); // per-fingerprint rate limit
+  r.post('/kviz/api/monitor/client-error', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'auth' }); return; }
+    const { fingerprint, message, stack, page, app_version, user_agent } = req.body as Record<string, unknown>;
+    if (!fingerprint || typeof fingerprint !== 'string') { res.json({ ok: true }); return; }
+
+    // per-fingerprint: allow once per 60s
+    const now = Date.now();
+    const bucket = clientErrBuckets.get(fingerprint);
+    if (bucket && now - bucket.ts < 60_000) { res.json({ ok: true }); return; }
+    clientErrBuckets.set(fingerprint, { count: (bucket?.count ?? 0) + 1, ts: now });
+    if (clientErrBuckets.size > 2000) { // prevent memory leak
+      const oldest = [...clientErrBuckets.entries()].sort((a, b) => a[1].ts - b[1].ts).slice(0, 500);
+      for (const [k] of oldest) clientErrBuckets.delete(k);
+    }
+
+    function sanitize(s: unknown): string {
+      if (typeof s !== 'string') return '';
+      return s.replace(/[?&][^=&]*=([^&]+)/g, (m, v) => m.replace(v, '***'))
+              .replace(/\b7\d{10}\b/g, '***phone***')
+              .replace(/[\w.+-]+@[\w-]+\.\w+/g, '***email***')
+              .slice(0, 2000);
+    }
+
+    try {
+      await supabase.rpc('app_client_error_hit', {
+        p: {
+          fingerprint: String(fingerprint).slice(0, 100),
+          message: sanitize(message),
+          stack: sanitize(stack),
+          page: sanitize(page),
+          app_version: typeof app_version === 'string' ? app_version.slice(0, 50) : null,
+          user_agent: typeof user_agent === 'string' ? user_agent.slice(0, 300) : null,
+          user_id: session.id,
+        },
+      });
+    } catch {} // table may not exist yet
+    res.json({ ok: true });
+  });
+
+  // GET /kviz/api/monitor/client-errors
+  r.get('/kviz/api/monitor/client-errors', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requireMonitor(session, res)) return;
+    const days = Math.min(30, Number(req.query.days ?? 7));
+    const since = new Date(Date.now() - days * 86400_000).toISOString().slice(0, 10);
+    try {
+      const { data } = await supabase.from('app_client_errors')
+        .select('id,fingerprint,day,message,page,app_version,hits,first_at,last_at')
+        .gte('day', since).order('hits', { ascending: false }).limit(100);
+      res.json({ rows: data ?? [] });
+    } catch { res.json({ rows: [] }); }
+  });
+
+  // GET /kviz/api/monitor/uptime
+  r.get('/kviz/api/monitor/uptime', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requireMonitor(session, res)) return;
+    const days = Math.min(60, Number(req.query.days ?? 14));
+    const since = new Date(Date.now() - days * 86400_000).toISOString();
+    try {
+      const { data } = await supabase.from('app_uptime_events')
+        .select('id,check_name,status,started_at,ended_at,duration_s,details')
+        .gte('started_at', since).order('started_at', { ascending: false }).limit(200);
+      res.json({ rows: data ?? [] });
+    } catch { res.json({ rows: [] }); }
+  });
+
+  // GET /kviz/api/monitor/backup  — last backup event per check_name=backup
+  r.get('/kviz/api/monitor/backup', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requireMonitor(session, res)) return;
+    try {
+      const { data } = await supabase.from('app_uptime_events')
+        .select('status,started_at,ended_at,duration_s,details')
+        .eq('check_name', 'backup')
+        .order('started_at', { ascending: false }).limit(10);
+      res.json({ rows: data ?? [] });
+    } catch { res.json({ rows: [] }); }
+  });
+
   return r;
 }

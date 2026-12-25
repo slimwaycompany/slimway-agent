@@ -8,6 +8,7 @@ import { PERM_CATALOG, ACCESS_CATALOG } from '../core/permissions';
 import { KVIZ_TAB_VISIBLE } from '../core/featureFlags';
 import { getActiveBranchId, getAllowedBranches } from '../core/branch';
 import { encryptTotp, decryptTotp } from './vault';
+import { isStaging } from '../core/appEnv';
 import { getShellPhotoUrl } from './profile';
 import { emitLive } from '../core/liveBus';
 import { writeAuditLog } from '../core/audit';
@@ -1859,6 +1860,10 @@ export function mountShellRoutes(app: Application): void {
   app.get('/kviz/api/announcement', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (isStaging) {
+      res.json({ on: true, text: 'ТЕСТОВЫЙ СЕРВЕР — данные не настоящие', tone: 'warn', until: null });
+      return;
+    }
     const { data } = await supabase.from('app_system_flags')
       .select('value').eq('key', 'ui.announcement').maybeSingle();
     if (!data) { res.json(null); return; }

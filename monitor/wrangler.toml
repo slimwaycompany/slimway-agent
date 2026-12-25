@@ -1,0 +1,11 @@
+name = "slimway-monitor"
+main = "worker.js"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+
+[triggers]
+crons = ["*/2 * * * *"]
+
+[[kv_namespaces]]
+binding = "STATE"
+id = ""  # fill in after: wrangler kv:namespace create STATE
