@@ -4,6 +4,10 @@
 
 ## Сделано
 
+### 26.12.2026 · task 234 · ежедневное обновление меток клиентов
+
+**`src/core/scheduler.ts`**: новый ежедневный слот `client-labels-morning` — запускается при `utcHours >= 4` (09:00 UTC+5), итерирует все активные `crm_branches`, для каждой вызывает `refreshLabelCacheFull(branchId)`.
+
 ### 26.12.2026 · task 233 · runFreezeTick в планировщике
 
 - `src/core/scheduler.ts`: добавлен ежечасный слот `intervalSlot(now, 60)` → `runFreezeTick()` из `src/core/freeze.ts`. Активирует запланированные заморозки и завершает истёкшие. Также вызывается в ежедневном проходе.

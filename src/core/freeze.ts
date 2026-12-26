@@ -3,6 +3,7 @@ import { runAutomation } from './automation/engine';
 import { emitLive } from './liveBus';
 import { refreshMainPlan } from './mainPlan';
 import { FIRST_BRANCH_ID } from './branch';
+import { refreshLabelCacheForClient } from './clientAutoLabels';
 
 type Row = Record<string, unknown>;
 
@@ -60,6 +61,7 @@ async function applyFreezeEffects(clientId: string, branchId: string, reason: st
   }
   runAutomation({ clientIds: [clientId] }).catch(console.error);
   refreshMainPlan(clientId, by).catch(() => {});
+  refreshLabelCacheForClient(clientId, branchId).catch(() => {});
   emitLive({ topic: 'clients', id: clientId });
   emitLive({ topic: 'schedule' });
   emitLive({ topic: 'funnel' });
@@ -82,6 +84,7 @@ async function applyUnfreezeEffects(clientId: string, branchId: string, reason: 
   }
   runAutomation({ clientIds: [clientId] }).catch(console.error);
   refreshMainPlan(clientId, by).catch(() => {});
+  refreshLabelCacheForClient(clientId, branchId).catch(() => {});
   emitLive({ topic: 'clients', id: clientId });
   emitLive({ topic: 'schedule' });
   emitLive({ topic: 'funnel' });

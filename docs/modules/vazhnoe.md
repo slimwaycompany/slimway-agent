@@ -46,6 +46,15 @@
 ## Сделано
 <!-- новые записи сверху -->
 
+### 26.12.2026 · task 234 · новые метки клиентов в «Важном» и «Клиентах»
+
+Три новых метки появляются в «Клиентах» и могут попасть в «Важное» через блок меток:
+- `no_plan` — последний абонемент закончился, клиент ещё в «окне» (до `reactivation_from`).
+- `reactivation` — клиент давно не занимается (прошёл `reactivation_from`).
+- `has_result` — зафиксировано снижение веса (кг) или объёмов (см).
+
+Параметры `no_plan` (`hour`, `months`) и `has_result` (`kg`, `cm`, `mode`, `base`) настраиваются в «Настройки → Метки». Подсказки: `labels.no_plan`, `labels.reactivation`, `labels.has_result` добавлены в `tips.ts`.
+
 ### 24.12.2026 · task 219.1 · Сводка грузится, ошибки сервера видны
 **`src/http/kviz.ts`**: плохой `.catch` на supabase upsert заменён async IIFE с try/catch+лог; per-block 8-sec timeout через `_blockRun = Promise.race(work, timeout8s)`; `ctrlPromise` тоже 8 с; не класть в `_summaryCache` если хоть один блок вернул `{error:true}`. `/kviz/api` error handler — `next(err)` в центральный обработчик вместо self-handle.
 

@@ -5,6 +5,7 @@ import { evaluateDevices, checkSql188 } from './deviceService';
 import { runScheduledTeamChat } from '../http/teamChat';
 import { isMaintenance, isAz5Mode } from '../http/vault';
 import { runFreezeTick } from './freeze';
+import { refreshLabelCacheFull } from './clientAutoLabels';
 import { env } from '../config';
 
 type JobResult = Record<string, unknown>;
@@ -61,6 +62,17 @@ const JOBS: JobDef[] = [
     slot: (now) => intervalSlot(now, 60),
     shouldRun: () => true,
     run: async () => { const r = await runFreezeTick(); return r as JobResult; },
+  },
+  {
+    name: 'client-labels-morning',
+    slot: (now) => dateSlot(now),
+    shouldRun: (now) => now.getUTCHours() >= 4, // 09:00 UTC+5
+    run: async () => {
+      const { data: branches } = await (supabase as any).from('crm_branches').select('id').eq('is_archived', false);
+      const branchIds = (branches ?? []).map((b: any) => b.id as string).filter(Boolean);
+      await Promise.all(branchIds.map((id: string) => refreshLabelCacheFull(id)));
+      return { branches: branchIds.length };
+    },
   },
   {
     name: 'device-maintenance',

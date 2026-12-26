@@ -62,6 +62,29 @@
 
 ## Сделано
 
+### 26.12.2026 · task 234 · Метки только действующим, Нет абонемента, Реактивация, Есть результат
+
+**`src/core/clientAutoLabels.ts`**:
+- Новые хелперы: `GATED_CODES` (12 кодов, которые требуют живого/недавно-закончившегося плана), `computePlanDates(endedAt, hour, months)` — вычисляет `no_plan_from` / `reactivation_from` с учётом UTC+5, `canHaveGatedLabel(state, reactivationFrom, nowIso)`.
+- Импорт `getPlanBalances` из `planBalance.ts`; `plan_ending` и `renewal_talk` теперь берут `sessions_left` из `planBalMap` (не из `crm_client_plans.sessions_left`, который null у новых CRM-абонементов).
+- `batchAutoLabelsForDay`: Round 1 +10-й запрос `crm_clients_plan_state`; Round 2 +`getPlanBalances` и `body_measurements` +`total_cm`; per-booking: `state/planDates/gated/planBal`; новые метки no_plan/reactivation/has_result; post-filter выбрасывает gated-метки для клиентов без живого/свежезакончившегося плана.
+- `batchAutoLabelsToday processChunk`: аналогично — Round B +`crm_clients_plan_state`; Round C +`getPlanBalances` / +`total_cm`; per-client: gating + no_plan/reactivation/has_result; post-filter.
+- `refreshLabelCacheFull`: теперь читает клиентов через `fetchAllPages` (ранее лимит 1000 строк).
+
+**`src/core/freeze.ts`**: `applyFreezeEffects`/`applyUnfreezeEffects` — `refreshLabelCacheForClient(clientId, branchId).catch(()=>{})`.
+
+**`src/core/scheduler.ts`**: новый job `client-labels-morning` — ежедневно после 09:00 UTC+5 (`getUTCHours()>=4`) пересчитывает метки всех клиентов всех филиалов через `refreshLabelCacheFull`.
+
+**`src/http/crm.ts`**: `refreshLabelCacheForClient` вызывается после возврата (refund RPC), после смены статуса бронирования (attended/no_show) и после проведения refund-request.
+
+**`src/http/measure.ts`**: после вставки нового замера — `refreshLabelCacheForClient(crmClientId, branchId)`.
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`**: `AL_PARAM_DEFS` +no_plan (hour, months) +has_result (kg, cm, mode, base).
+
+**`kviz/client/src/tips/tips.ts`**: +labels.no_plan, labels.reactivation, labels.has_result, labels.params.
+
+**`src/core/clientAutoLabels.test.ts`**: +28 тестов (computePlanDates/canHaveGatedLabel, no_plan/reactivation временны́е границы, has_result режимы any/all/base, renewalFromBalance).
+
 ### 26.12.2026 · task 233 · Заморозка всех, передача через RPC, остаток из состава, удержание в возврате
 
 **`src/core/planBalance.ts`** (новый): `getPlanBalances(ids)` — батчевый вызов RPC `crm_plan_balance`, возвращает `Map<planId, {sessions_total, sessions_left, sessions_used, is_unlimited, from_items}>`. Порциями по 200.

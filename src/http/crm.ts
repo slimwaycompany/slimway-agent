@@ -3294,6 +3294,7 @@ export function buildCrmRouter(): Router {
           if (cid) {
             runAutomation({ clientIds: [cid] }).catch(console.error);
             refreshMainPlan(cid, session.display_name).catch(() => {});
+            refreshLabelCacheForClient(cid, branchId).catch(() => {});
           }
         }, () => {});
       }
@@ -5389,11 +5390,14 @@ export function buildCrmRouter(): Router {
       for (const id of (ids ?? [req.params.id])) {
         await writeAudit('booking', id, `status:${b.status}`, session.display_name);
       }
+      const bookingStatusBranchId = getActiveBranchId(session);
       supabase.from('crm_bookings').select('id, client_id, starts_at, device_id').in('id', (ids ?? [req.params.id])).then(r => {
         const rows = (r.data || []) as Record<string,unknown>[];
         const cids = [...new Set(rows.map(row => row.client_id as string).filter(Boolean))];
         if (cids.length && ['attended','no_show'].includes(b.status as string)) runAutomation({ clientIds: cids }).catch(console.error);
         for (const cid of cids) refreshMainPlan(cid, session.display_name).catch(() => {});
+        if (['attended','no_show'].includes(b.status as string))
+          for (const cid of cids) refreshLabelCacheForClient(cid, bookingStatusBranchId).catch(() => {});
         const dates = [...new Set(rows.map(row => String(row.starts_at ?? '').slice(0, 10)).filter(d => d.length === 10))];
         for (const date of dates) emitLive({ topic: 'schedule', date });
         // After attended: re-evaluate device labels without throttle (counts new session)
@@ -7430,7 +7434,10 @@ export function buildCrmRouter(): Router {
           }).eq('id', req.params.id);
         }
       }
-      if ((rq as any).client_id) runAutomation({ clientIds: [String((rq as any).client_id)] }).catch(console.error);
+      if ((rq as any).client_id) {
+        runAutomation({ clientIds: [String((rq as any).client_id)] }).catch(console.error);
+        refreshLabelCacheForClient(String((rq as any).client_id), branchId).catch(() => {});
+      }
       res.json({ ok: true, refund_id });
     } catch (e) {
       if (e instanceof ShiftError) { res.status(e.status).json(e.body); return; }

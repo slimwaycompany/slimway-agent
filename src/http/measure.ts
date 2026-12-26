@@ -6,6 +6,7 @@ import { tvNotify } from './tv';
 import { addClientNote, paginateGet, rawGet, FITBASE_PAGE_SIZE } from './fitbase';
 import { fetchAll } from './metrics';
 import { FIRST_BRANCH_ID, getActiveBranchId, checkSql176, checkSql178 } from '../core/branch';
+import { refreshLabelCacheForClient } from '../core/clientAutoLabels';
 import { buildOrParts } from '../lib/phoneSearch';
 
 const CIRC_FIELDS = ['neck','chest','arm_l','arm_r','waist','belly','glutes','thigh_l','thigh_r','shin_l','shin_r'] as const;
@@ -688,7 +689,7 @@ export function buildMeasureRouter(): Router {
       }
     }
 
-    const { data: client } = await supabase.from('body_clients').select('id, fitbase_client_id').eq('id', client_id).single();
+    const { data: client } = await supabase.from('body_clients').select('id, fitbase_client_id, crm_client_id').eq('id', client_id).single();
     if (!client) { res.status(404).json({ error: 'Клиент не найден' }); return; }
 
     const sql176 = await checkSql176();
@@ -698,6 +699,9 @@ export function buildMeasureRouter(): Router {
       .insert({ client_id, consultant, measured_at, ...val.data, ...extraFields })
       .select('*').single();
     if (error) { res.status(500).json({ error: error.message }); return; }
+
+    const crmClientId = (client as Record<string,unknown>).crm_client_id as string | null;
+    if (crmClientId) refreshLabelCacheForClient(crmClientId, branchId).catch(() => {});
 
     const sr = await recalcStudioResultForClient(client_id, consultant, branchId);
     res.json({ ...(m as Record<string, unknown>), ...(sr.error ? { studioWarning: sr.error } : {}) });

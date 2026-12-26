@@ -2720,6 +2720,16 @@ const AL_PARAM_DEFS: Record<string, Array<{ key: string; label: string; type: 'n
   body_due:     [{ key: 'days', label: 'Интервал (дней)', type: 'number' }],
   rare_visits:  [{ key: 'per_week', label: 'Порог визитов/нед', type: 'number' }],
   review_ask:   [{ key: 'mode', label: 'На каком сеансе', type: 'select', opts: [['penultimate', 'Предпоследнем'], ['last', 'Последнем']] }],
+  no_plan: [
+    { key: 'hour',   label: 'Час появления (UTC+5)',         type: 'number' },
+    { key: 'months', label: 'Месяцев до «Реактивации»',      type: 'number' },
+  ],
+  has_result: [
+    { key: 'kg',   label: 'Снижение веса (кг)',   type: 'number' },
+    { key: 'cm',   label: 'Снижение объёмов (см)', type: 'number' },
+    { key: 'mode', label: 'Условие',  type: 'select', opts: [['any', 'Хватает одного'], ['all', 'Нужны оба']] },
+    { key: 'base', label: 'База',     type: 'select', opts: [['first', 'Первый и последний замер'], ['prev', 'Два последних']] },
+  ],
 };
 
 function LabelsSection() {
