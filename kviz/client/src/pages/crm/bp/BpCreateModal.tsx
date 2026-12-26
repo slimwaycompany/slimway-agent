@@ -5,6 +5,7 @@ import { toast } from '../../../lib/toast';
 import { PermContext } from '../../../lib/permContext';
 import { type BpProcessConfig, DENOMINATIONS, formatMoney } from './BpConfig';
 import { compressImage, fmtBytes } from '../../../lib/compressImage';
+import { Tip } from '../../../components/Tip';
 
 type Shift = Record<string, unknown>;
 
@@ -434,7 +435,9 @@ function ExpenseForm({ onSubmit, sending }: { onSubmit: SubmitFn; sending: boole
 const STATEMENT_TYPES = ['Возврат средств', 'Передача абонемента', 'Заморозка', 'Жалоба', 'Другое'];
 
 type CrmClient = { id: string; full_name: string; phone?: string | null };
-type ClientPlan = { id: string; name: string; status?: string; sessions_left: number | null; sessions_total: number | null; plan?: { name: string } | null };
+type PlanItem = { id: string; device_type_code?: string | null; sessions_left?: number | null; sessions_total?: number | null; is_unlimited?: boolean };
+type ClientPlan = { id: string; name: string; status?: string; sessions_left: number | null; sessions_total: number | null; price?: number | null; plan?: { name: string } | null; crm_client_plan_items?: PlanItem[] };
+type RefundPreview = { fee_amount: number; visits_amount: number; calc_amount: number; visits_used: number; sessions_total: number; paid_amount: number };
 
 function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sending: boolean }) {
   const [stType, setStType] = useState('');
@@ -450,13 +453,20 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
   const [planId, setPlanId] = useState('');
   const { query: recipientSearch, setQuery: setRecipientSearch, results: recipientResults } = useClientSearch(fetchCrmClients);
   const [selectedRecipient, setSelectedRecipient] = useState<CrmClient | null>(null);
-  const [recipientManual, setRecipientManual] = useState('');
-  const [transferAll, setTransferAll] = useState(true);
-  const [transferSessions, setTransferSessions] = useState('');
+  const [transferMode, setTransferMode] = useState<'all' | 'partial'>('all');
+  const [transferItemSessions, setTransferItemSessions] = useState<Record<string, string>>({});
   const [transferReason, setTransferReason] = useState('');
 
   // Возврат средств
   const [refundAmount, setRefundAmount] = useState('');
+  const [feeOn, setFeeOn] = useState(true);
+  const [feePercent, setFeePercent] = useState('30');
+  const [recountVisits, setRecountVisits] = useState(true);
+  const [fullRefund, setFullRefund] = useState(false);
+  const [extraAmount, setExtraAmount] = useState('');
+  const [extraDirection, setExtraDirection] = useState<'deduct' | 'add'>('deduct');
+  const [extraComment, setExtraComment] = useState('');
+  const [preview, setPreview] = useState<RefundPreview | null>(null);
 
   // Заморозка
   const [freezeFrom, setFreezeFrom] = useState(yekToday());
@@ -468,6 +478,38 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
       if (Array.isArray(r)) setPlans((r as ClientPlan[]).filter(p => ['active', 'not_activated', 'frozen'].includes(p.status ?? '')));
     });
   }, [selectedClient, stType]);
+
+  // Pre-fill transfer item sessions when plan is selected
+  useEffect(() => {
+    if (stType !== 'Передача абонемента' || !planId) return;
+    const sel = plans.find(p => p.id === planId);
+    if (!sel?.crm_client_plan_items?.length) return;
+    const defaults: Record<string, string> = {};
+    for (const item of sel.crm_client_plan_items) {
+      defaults[item.id] = item.is_unlimited ? '' : String(item.sessions_left ?? '');
+    }
+    setTransferItemSessions(defaults);
+  }, [planId, plans, stType]);
+
+  // Live refund preview
+  useEffect(() => {
+    if (stType !== 'Возврат средств' || !planId) { setPreview(null); return; }
+    const sel = plans.find(p => p.id === planId);
+    const paidAmount = sel?.price ?? 0;
+    const extraAmt = extraDirection === 'deduct' ? (Number(extraAmount) || 0) : -(Number(extraAmount) || 0);
+    const tid = setTimeout(() => {
+      apiPost('/api/crm/refund-requests/preview', {
+        client_plan_id: planId,
+        paid_amount: paidAmount,
+        fee_on: feeOn,
+        fee_percent: Number(feePercent) || 30,
+        recount_visits: recountVisits,
+        full_refund: fullRefund,
+        extra_amount: extraAmt,
+      }).then(r => setPreview(r as RefundPreview)).catch(() => {});
+    }, 300);
+    return () => clearTimeout(tid);
+  }, [stType, planId, plans, feeOn, feePercent, recountVisits, fullRefund, extraAmount, extraDirection]);
 
   const clientName = selectedClient ? selectedClient.full_name : clientManual.trim();
 
@@ -481,6 +523,7 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
     if (stType === 'Передача абонемента' && !planId && plans.length > 0) { toast.error('Выберите абонемент'); return; }
     if (stType === 'Возврат средств' && !planId && plans.length > 0) { toast.error('Выберите абонемент для возврата'); return; }
     if (stType === 'Возврат средств' && !planId && !Number(refundAmount)) { toast.error('Укажите абонемент или сумму возврата'); return; }
+    if (stType === 'Возврат средств' && Number(extraAmount) > 0 && !extraComment.trim()) { toast.error('Укажите комментарий к дополнительной сумме'); return; }
     const selectedPlan = plans.find(p => p.id === planId);
     const recipientName = selectedRecipient?.full_name ?? null;
     const title = `${stType}: ${clientName}`;
@@ -497,14 +540,22 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
           client_plan_name: selectedPlan?.name ?? null,
           recipient_client_id: selectedRecipient?.id ?? null,
           recipient_name: recipientName || null,
-          transfer_all: transferAll,
-          transfer_sessions: transferAll ? null : (Number(transferSessions) || null),
+          transfer_all: transferMode === 'all',
+          transfer_items: transferMode === 'partial'
+            ? Object.entries(transferItemSessions).map(([item_id, s]) => ({ item_id, sessions: Number(s) || 0 })).filter(x => x.sessions > 0)
+            : null,
           transfer_reason: transferReason.trim() || null,
         } : {}),
         ...(stType === 'Возврат средств' ? {
           client_plan_id: planId || null,
           client_plan_name: selectedPlan?.plan?.name ?? selectedPlan?.name ?? null,
           refund_amount: Number(refundAmount) || null,
+          fee_on: feeOn,
+          fee_percent: Number(feePercent) || 30,
+          recount_visits: recountVisits,
+          full_refund: fullRefund,
+          extra_amount: extraDirection === 'deduct' ? (Number(extraAmount) || 0) : -(Number(extraAmount) || 0),
+          extra_comment: extraComment.trim() || null,
         } : {}),
         ...(stType === 'Заморозка' ? {
           freeze_from: freezeFrom,
@@ -559,9 +610,15 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
       {/* Передача абонемента */}
       {stType === 'Передача абонемента' && (<>
         <FormField label="Абонемент">
-          <select value={planId} onChange={e => setPlanId(e.target.value)} style={inputStyle}>
+          <select value={planId} onChange={e => { setPlanId(e.target.value); setTransferMode('all'); }} style={inputStyle}>
             <option value="">— выберите —</option>
-            {plans.map(p => <option key={p.id} value={p.id}>{p.plan?.name ?? p.name ?? '—'}{p.sessions_left != null ? ` (осталось ${p.sessions_left})` : ''}</option>)}
+            {plans.map(p => {
+              const items = p.crm_client_plan_items ?? [];
+              const left = items.reduce((s, i) => s + (i.sessions_left ?? 0), 0);
+              const isUnlim = items.some(i => i.is_unlimited);
+              const suffix = isUnlim ? ' (безлимит)' : (items.length ? ` (ост. ${left})` : '');
+              return <option key={p.id} value={p.id}>{p.plan?.name ?? p.name ?? '—'}{suffix}</option>;
+            })}
           </select>
           {selectedClient && plans.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 4 }}>Нет активных абонементов</div>}
           {!selectedClient && <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 4 }}>Выберите клиента для списка абонементов</div>}
@@ -590,23 +647,36 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
             </div>
           )}
         </FormField>
-        <FormField label="Что передаём">
-          <div style={{ display: 'flex', gap: 8 }}>
-            {(['all', 'partial'] as const).map(v => (
-              <button key={v} type="button" onClick={() => setTransferAll(v === 'all')} style={{
-                flex: 1, padding: '7px', fontSize: 13, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer', borderRadius: 8, border: '2px solid',
-                background: (v === 'all') === transferAll ? 'var(--primary)' : 'var(--surface)',
-                color: (v === 'all') === transferAll ? '#fff' : 'var(--text)',
-                borderColor: (v === 'all') === transferAll ? 'var(--primary)' : 'var(--border)',
-              }}>{v === 'all' ? 'Весь остаток' : 'N сеансов'}</button>
+        {planId && (() => {
+          const sel = plans.find(p => p.id === planId);
+          const items = sel?.crm_client_plan_items ?? [];
+          return (<>
+            <FormField label={<>Что передаём <Tip id="transfer.items" /></>}>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {(['all', 'partial'] as const).map(v => (
+                  <button key={v} type="button" onClick={() => setTransferMode(v)} style={{
+                    flex: 1, padding: '7px', fontSize: 13, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer', borderRadius: 8, border: '2px solid',
+                    background: transferMode === v ? 'var(--primary)' : 'var(--surface)',
+                    color: transferMode === v ? '#fff' : 'var(--text)',
+                    borderColor: transferMode === v ? 'var(--primary)' : 'var(--border)',
+                  }}>{v === 'all' ? 'Весь остаток' : 'Частично'}</button>
+                ))}
+              </div>
+            </FormField>
+            {transferMode === 'partial' && items.map(item => (
+              <FormField key={item.id} label={item.device_type_code ?? `Строка ${item.id.slice(-4)}`}>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <input type="number" min={1} max={item.sessions_left ?? undefined}
+                    value={transferItemSessions[item.id] ?? ''}
+                    onChange={e => setTransferItemSessions(prev => ({ ...prev, [item.id]: e.target.value }))}
+                    placeholder={item.is_unlimited ? 'безлимит' : `до ${item.sessions_left ?? '?'}`}
+                    style={{ ...inputStyle, width: 100 }} />
+                  {!item.is_unlimited && <span style={{ fontSize: 12, color: 'var(--text-2)' }}>из {item.sessions_left ?? '?'}</span>}
+                </div>
+              </FormField>
             ))}
-          </div>
-        </FormField>
-        {!transferAll && (
-          <FormField label="Количество сеансов" required>
-            <input type="number" min={1} value={transferSessions} onChange={e => setTransferSessions(e.target.value)} style={inputStyle} />
-          </FormField>
-        )}
+          </>);
+        })()}
         <FormField label="Причина передачи">
           <input value={transferReason} onChange={e => setTransferReason(e.target.value)} style={inputStyle} />
         </FormField>
@@ -627,7 +697,7 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
         <FormField label="Абонемент">
           <select value={planId} onChange={e => setPlanId(e.target.value)} style={inputStyle}>
             <option value="">— выберите —</option>
-            {plans.map(p => <option key={p.id} value={p.id}>{p.plan?.name ?? p.name ?? '—'}{p.sessions_left != null ? ` (осталось ${p.sessions_left})` : ''}</option>)}
+            {plans.map(p => <option key={p.id} value={p.id}>{p.plan?.name ?? p.name ?? '—'}</option>)}
           </select>
           {selectedClient && plans.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 4 }}>Нет активных абонементов</div>}
           {!selectedClient && <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 4 }}>Выберите клиента для списка абонементов</div>}
@@ -636,6 +706,55 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
           <input type="number" min={0} value={refundAmount} onChange={e => setRefundAmount(e.target.value)}
             placeholder="Если клиент просит конкретную сумму" style={inputStyle} />
         </FormField>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 12px', background: 'var(--bg)', borderRadius: 8, border: '1px solid var(--border)' }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}>
+            <input type="checkbox" checked={fullRefund} onChange={e => setFullRefund(e.target.checked)} />
+            <span style={{ fontWeight: 600 }}>Полный возврат</span>
+            <span style={{ color: 'var(--text-2)', fontWeight: 400 }}>(без удержаний)</span>
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: fullRefund ? 'default' : 'pointer', fontSize: 13, opacity: fullRefund ? 0.5 : 1 }}>
+            <input type="checkbox" checked={feeOn && !fullRefund} disabled={fullRefund} onChange={e => setFeeOn(e.target.checked)} />
+            <span style={{ fontWeight: 600 }}>Удержать <Tip id="refund.fee" /></span>
+          </label>
+          {feeOn && !fullRefund && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 24, fontSize: 13 }}>
+              <input type="number" min={0} max={100} value={feePercent} onChange={e => setFeePercent(e.target.value)}
+                style={{ ...inputStyle, width: 70 }} />
+              <span>%</span>
+            </div>
+          )}
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: fullRefund ? 'default' : 'pointer', fontSize: 13, opacity: fullRefund ? 0.5 : 1 }}>
+            <input type="checkbox" checked={recountVisits && !fullRefund} disabled={fullRefund} onChange={e => setRecountVisits(e.target.checked)} />
+            <span>Вычесть использованные занятия</span>
+          </label>
+        </div>
+        <FormField label={<>Дополнительная сумма <Tip id="refund.extra" /></>}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+            <input type="number" min={0} value={extraAmount} onChange={e => setExtraAmount(e.target.value)}
+              placeholder="0" style={{ ...inputStyle, width: 100 }} />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {(['deduct', 'add'] as const).map(v => (
+                <label key={v} style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer', fontSize: 13 }}>
+                  <input type="radio" checked={extraDirection === v} onChange={() => setExtraDirection(v)} />
+                  {v === 'deduct' ? 'удержать' : 'доплатить'}
+                </label>
+              ))}
+            </div>
+          </div>
+        </FormField>
+        {Number(extraAmount) > 0 && (
+          <FormField label="Комментарий к доп. сумме *" required>
+            <input value={extraComment} onChange={e => setExtraComment(e.target.value)} style={inputStyle} />
+          </FormField>
+        )}
+        {preview && planId && (
+          <div style={{ padding: 10, borderRadius: 8, background: 'var(--success-soft)', fontSize: 13, lineHeight: 1.6 }}>
+            <div>Оплачено: <strong>{formatMoney(preview.paid_amount)}</strong></div>
+            {preview.fee_amount > 0 && <div>Удержание: <strong>−{formatMoney(preview.fee_amount)}</strong></div>}
+            {preview.visits_amount > 0 && <div>Занятий {preview.visits_used}/{preview.sessions_total}: <strong>−{formatMoney(preview.visits_amount)}</strong></div>}
+            <div style={{ marginTop: 4, fontWeight: 700 }}>К возврату: {formatMoney(preview.calc_amount)}</div>
+          </div>
+        )}
       </>)}
 
       <FormField label="Примечание">
@@ -657,7 +776,7 @@ const inputStyle: React.CSSProperties = {
   fontSize: 14, background: 'var(--surface)', color: 'var(--text)', fontFamily: 'inherit', boxSizing: 'border-box',
 };
 
-function FormField({ label, required, children }: { label: string; required?: boolean; children: React.ReactNode }) {
+function FormField({ label, required, children }: { label: React.ReactNode; required?: boolean; children: React.ReactNode }) {
   return (
     <div>
       <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)', display: 'block', marginBottom: 4 }}>

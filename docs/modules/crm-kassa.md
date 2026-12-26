@@ -27,6 +27,11 @@
 
 ## Сделано
 
+### 26.12.2026 · task 233 · sessions_left из состава, новые поля возврата
+
+- `src/http/crm.ts`: кассовый список абонементов клиента и возвраты переведены на `getPlanBalances` (остаток читается из `crm_client_plan_items`, не из `crm_client_plans.sessions_left`). Новые эндпоинты `POST /refund-requests/preview` и `PATCH /refund-requests/:id/terms`.
+- `crm_refund_requests` — новые поля: `extra_amount numeric`, `extra_comment text` (нужен SQL-233).
+
 ### 26.12.2026 · task 230-3 · РКО в минус только с правом, useClientSearch в КассаPage
 
 - `kviz/client/src/pages/finance/CashDocsJournal.tsx`: `canNeg = useAllow('kassa.refund_minus','create')`. При INSUFFICIENT_CASH: без права → `toast.error` и выход; с правом — confirm «Провести в минус» как прежде.

@@ -11,6 +11,8 @@ import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
 import { resolveBranches, parseReportSettings } from '../core/reportFilter';
 import { idempotent } from '../core/idempotency';
 import { renderDoc } from './docs';
+import { freezeClient } from '../core/freeze';
+import { getPlanBalances } from '../core/planBalance';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
@@ -723,55 +725,43 @@ export function buildBpRouter(): Router {
           try {
             if (stType === 'Заморозка') {
               const days = Number(cardData.freeze_days ?? 0);
-              const freezeFrom = String(cardData.freeze_from ?? yekToday());
+              const freezeFrom = typeof cardData.freeze_from === 'string' ? cardData.freeze_from : undefined;
               if (!days || days < 1) throw new Error('Укажите количество дней заморозки');
               if (!clientId) throw new Error('Не указан клиент');
-              const { data: activePlans } = await supabase.from('crm_client_plans')
-                .select('id').eq('client_id', clientId).in('status', ['active', 'not_activated']);
-              if (!activePlans?.length) throw new Error('Нет активных абонементов для заморозки');
-              const errors: string[] = [];
-              for (const cp of activePlans as Row[]) {
-                const { error: fzErr } = await supabase.rpc('crm_plan_freeze', { p_plan_id: cp.id, p_days: days });
-                if (fzErr) { console.error('[bp freeze]', fzErr.message); errors.push(fzErr.message); }
-              }
-              if (errors.length === activePlans.length) throw new Error(errors[0]);
-              const freezeUntil = new Date(new Date(freezeFrom).getTime() + days * 86400_000).toISOString().slice(0, 10);
-              await supabase.from('crm_clients').update({ freeze_until: freezeUntil }).eq('id', clientId);
+              await freezeClient(clientId, branchId, { days, from: freezeFrom, reason: String(cardData.note ?? 'Заявление клиента'), by: session.display_name, bpCardId: req.params.id });
 
             } else if (stType === 'Передача абонемента') {
               const planId = String(cardData.client_plan_id ?? '');
               const recipientId = String(cardData.recipient_client_id ?? '');
               if (!planId) throw new Error('Не указан абонемент для передачи');
               if (!recipientId) throw new Error('Не указан получатель');
-              const transferAll = Boolean(cardData.transfer_all);
-              const transferSessions = Number(cardData.transfer_sessions ?? 0);
 
-              const { data: srcPlan } = await supabase.from('crm_client_plans')
-                .select('id,sessions_left,sessions_total,plan_id,valid_until,name').eq('id', planId).single();
-              if (!srcPlan) throw new Error('Абонемент не найден');
-              const sp = srcPlan as Row;
-              const sessionsLeft = Number(sp.sessions_left ?? 0);
-              const sessionsToTransfer = transferAll ? sessionsLeft : Math.min(transferSessions, sessionsLeft);
-              if (sessionsToTransfer <= 0) throw new Error('Нет сеансов для передачи');
+              let transferItems = cardData.transfer_items as { item_id: string; sessions: number }[] | undefined;
+              if (!transferItems || !transferItems.length) {
+                // Backward compat: old format with transfer_sessions
+                const { data: items } = await supabase.from('crm_client_plan_items').select('id').eq('client_plan_id', planId);
+                if (!items?.length) throw new Error('Нет состава абонемента');
+                if (items.length > 1) throw new Error('У абонемента несколько видов занятий — выберите состав в форме заявления');
+                const sessions = Number(cardData.transfer_sessions ?? 0);
+                if (!sessions) throw new Error('Укажите количество сеансов для передачи');
+                transferItems = [{ item_id: String((items[0] as Row).id), sessions }];
+              }
 
-              // Deduct from source
-              const { error: upd1 } = await supabase.from('crm_client_plans')
-                .update({ sessions_left: sessionsLeft - sessionsToTransfer })
-                .eq('id', planId);
-              if (upd1) throw new Error(upd1.message);
-
-              // Create new plan for recipient (source='manual' until 'transfer' added to check constraint)
-              const { data: newPlan, error: newPlanErr } = await supabase.from('crm_client_plans').insert({
-                branch_id: branchId, client_id: recipientId, plan_id: sp.plan_id,
-                name: String(sp.name ?? ''), sessions_total: sessionsToTransfer, sessions_left: sessionsToTransfer,
-                valid_until: sp.valid_until, source: 'manual',
-                transferred_from_plan_id: planId,
-                created_by: session.display_name,
-              }).select().single();
-              if (newPlanErr) throw new Error(newPlanErr.message);
-
-              // Update source plan with the actual new plan id
-              await supabase.from('crm_client_plans').update({ transferred_to_plan_id: (newPlan as Row).id }).eq('id', planId);
+              const { error: trErr } = await supabase.rpc('crm_plan_transfer', {
+                p_plan_id: planId, p_to_client: recipientId,
+                p_items: transferItems, p_by: session.display_name,
+              });
+              if (trErr) {
+                const msg = trErr.message;
+                if (msg.includes('PLAN_FROZEN')) throw new Error('Сначала разморозьте абонемент');
+                if (msg.includes('NOT_ENOUGH_SESSIONS')) throw new Error('Недостаточно сеансов');
+                if (msg.includes('NO_SESSIONS')) throw new Error('Нет сеансов для передачи');
+                if (msg.includes('UNLIMITED_ONLY_WHOLE')) throw new Error('Безлимит передаётся только целиком');
+                if (msg.includes('SAME_CLIENT')) throw new Error('Нельзя передать самому себе');
+                if (msg.includes('RECIPIENT_NOT_FOUND')) throw new Error('Получатель не найден');
+                if (msg.includes('PLAN_INACTIVE')) throw new Error('Абонемент не активен');
+                throw new Error(msg);
+              }
 
             } else if (stType === 'Возврат средств') {
               if (!clientId) throw new Error('Не указан клиент');
@@ -789,12 +779,14 @@ export function buildBpRouter(): Router {
               let sessionsTotal = 0;
               if (clientPlanId) {
                 const { data: cp } = await supabase.from('crm_client_plans')
-                  .select('sale_id,sale_item_id,sessions_total,sessions_left').eq('id', clientPlanId).maybeSingle();
+                  .select('sale_id,sale_item_id,sessions_total').eq('id', clientPlanId).maybeSingle();
                 if (cp) {
                   saleId = (cp as Row).sale_id as string | null ?? null;
                   saleItemId = (cp as Row).sale_item_id as string | null ?? null;
                   sessionsTotal = Number((cp as Row).sessions_total ?? 0);
-                  visitsUsed = sessionsTotal - Number((cp as Row).sessions_left ?? 0);
+                  const bal = (await getPlanBalances([clientPlanId])).get(clientPlanId);
+                  visitsUsed = bal ? bal.sessions_used : 0;
+                  if (bal) sessionsTotal = bal.sessions_total;
                 }
                 if (saleItemId) {
                   const { data: si } = await supabase.from('crm_sale_items')
@@ -802,11 +794,17 @@ export function buildBpRouter(): Router {
                   if (si) paidAmount = Number((si as Row).total ?? 0);
                 }
               }
-              // calcRefund: fee_on=true, fee_percent=30, recount_visits=true, full_refund=false
-              const feeAmount = paidAmount > 0 ? Math.round(paidAmount * 30 / 100) : 0;
-              const visitsAmount = (paidAmount > 0 && sessionsTotal > 0)
+              // Read fee settings from card data; fall back to defaults for old cards
+              const feeOn = cardData.fee_on !== undefined ? Boolean(cardData.fee_on) : true;
+              const feePercent = cardData.fee_percent !== undefined ? Number(cardData.fee_percent) : 30;
+              const recountVisits = cardData.recount_visits !== undefined ? Boolean(cardData.recount_visits) : true;
+              const fullRefund = Boolean(cardData.full_refund);
+              const extraAmount = Number(cardData.extra_amount ?? 0);
+              const extraComment = cardData.extra_comment ? String(cardData.extra_comment) : null;
+              const feeAmount = (!fullRefund && feeOn) ? Math.round(paidAmount * feePercent / 100) : 0;
+              const visitsAmount = (!fullRefund && recountVisits && sessionsTotal > 0)
                 ? Math.round(paidAmount * visitsUsed / sessionsTotal) : 0;
-              const calcAmount = Math.max(0, paidAmount - feeAmount - visitsAmount);
+              const calcAmount = Math.max(0, paidAmount - feeAmount - visitsAmount - extraAmount);
               const approvedAmount = reqAmount > 0 ? reqAmount : calcAmount;
               const reason = String(cardData.note ?? '').trim() || `Заявление клиента №${req.params.id}`;
               const { data: refReq, error: refErr } = await supabase.from('crm_refund_requests').insert({
@@ -815,7 +813,8 @@ export function buildBpRouter(): Router {
                 sale_id: saleId,
                 sale_item_id: saleItemId,
                 status: 'new',
-                fee_on: true, fee_percent: 30, recount_visits: true, full_refund: false,
+                fee_on: feeOn, fee_percent: feePercent, recount_visits: recountVisits, full_refund: fullRefund,
+                extra_amount: extraAmount || null, extra_comment: extraComment,
                 paid_amount: paidAmount,
                 fee_amount: feeAmount,
                 visits_used: visitsUsed,

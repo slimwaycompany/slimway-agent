@@ -122,7 +122,8 @@ interface ClientPlan {
   id: string; plan_id: string | null; source?: string; name?: string | null; status: string;
   purchased_at: string; activated_at: string | null; valid_until: string | null;
   sessions_total?: number | null; sessions_left?: number | null; needs_split?: boolean;
-  freeze_days_used?: number | null; paused_by_main?: boolean;
+  freeze_days_used?: number | null; paused_by_main?: boolean; paused_at?: string | null; paused_days_total?: number | null;
+  frozen_until?: string | null;
   allowed_weekdays?: number[] | null; time_from?: string | null; time_to?: string | null;
   price?: number | null; sale_id?: string | null; sold_by?: string | null;
   plan: { id: string; name: string; kind: string; freeze_days?: number | null; extra_days?: number | null } | null;
@@ -1250,21 +1251,27 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
                     const st = PLAN_STATUS[cp.status] ?? { text: cp.status, color: 'var(--text-2)', bg: 'var(--surface-2)' };
                     const isMain = client.main_client_plan_id === cp.id || (activePlans.length === 1 && !client.main_client_plan_id);
                     return (
-                      <div key={cp.id} className="cp-window" style={{ cursor: 'pointer', marginTop: 0 }}
+                      <div key={cp.id} className="cp-window" style={{ cursor: 'pointer', marginTop: 0, opacity: cp.paused_by_main ? 0.75 : 1 }}
                         onClick={() => setPlanDetailId(cp.id)}>
                         <div className="cp-window-body">
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                             <span style={{ fontWeight: 600, fontSize: 14 }}>{cp.plan?.name ?? cp.name ?? '—'}</span>
                             <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexShrink: 0 }}>
                               {isMain && activePlans.length > 1 && <span style={{ fontSize: 11, background: 'var(--primary-soft,#e0fdf4)', color: 'var(--primary,#02BDB6)', padding: '1px 7px', borderRadius: 10, fontWeight: 600 }}>Основной</span>}
-                              {!isMain && activePlans.length > 1 && (
+                              {!isMain && activePlans.length > 1 && cp.status !== 'frozen' && (
                                 <button style={{ fontSize: 11, background: 'none', border: '1px solid var(--border)', borderRadius: 10, padding: '1px 7px', cursor: 'pointer', color: 'var(--text-2)', fontFamily: 'inherit' }}
                                   onClick={e => { e.stopPropagation(); void setMainPlan(cp.id); }}>Сделать основным</button>
                               )}
-                              {cp.paused_by_main && <span style={{ fontSize: 11, background: 'var(--warning-soft)', color: 'var(--warning)', padding: '1px 7px', borderRadius: 10, fontWeight: 600 }}>⏸ Пауза</span>}
-                              <span className="cp-plan-status" style={{ background: st.bg, color: st.color }}>{st.text}</span>
+                              {cp.status === 'frozen'
+                                ? <span style={{ fontSize: 11, background: 'var(--accent)', color: '#fff', padding: '1px 7px', borderRadius: 10, fontWeight: 600 }}>❄️ до {cp.frozen_until ? fmtDate(cp.frozen_until) : '?'}</span>
+                                : cp.paused_by_main
+                                  ? <span style={{ fontSize: 11, background: 'var(--warning-soft)', color: 'var(--warning)', padding: '1px 7px', borderRadius: 10, fontWeight: 600 }}>⏸ с {cp.paused_at ? fmtDate(cp.paused_at.slice(0,10)) : '?'}</span>
+                                  : <span className="cp-plan-status" style={{ background: st.bg, color: st.color }}>{st.text}</span>
+                              }
                             </div>
                           </div>
+                          {cp.paused_by_main && (() => { const main = activePlans.find(p => client?.main_client_plan_id === p.id); return main ? <div style={{ fontSize: 12, color: 'var(--warning)', marginTop: 2 }}>Основной: {main.plan?.name ?? main.name}. Срок сдвинут на {cp.paused_days_total ?? 0} дн.</div> : null; })()}
+                          {cp.status === 'not_activated' && client?.main_client_plan_id && client.main_client_plan_id !== cp.id && (() => { const main = activePlans.find(p => p.id === client.main_client_plan_id); return main ? <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>Ждёт: сначала {main.plan?.name ?? main.name}</div> : null; })()}
                           {cp.valid_until && <div style={{ fontSize: 13, color: 'var(--text-2)', marginTop: 2 }}>До: {fmtDate(cp.valid_until)}</div>}
                           {cp.price != null && <div style={{ fontSize: 13, color: 'var(--text-2)' }}>{cp.price.toLocaleString('ru-RU')} ₸{cp.sold_by ? ` · ${cp.sold_by}` : ''}</div>}
                           {(cp.crm_client_plan_items ?? []).length > 0 && (
@@ -1947,6 +1954,8 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
       {planDetailId && (() => {
         const cp = (plans ?? []).find(p => p.id === planDetailId);
         if (!cp) return null;
+        const mainPlan = client?.main_client_plan_id ? (plans ?? []).find(p => p.id === client!.main_client_plan_id) : null;
+        const isNotMain = client?.main_client_plan_id && client.main_client_plan_id !== cp.id && (plans ?? []).length > 1;
         return (
           <PlanWindow
             mode="client"
@@ -1957,6 +1966,8 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
             onUnfreeze={() => {}}
             onSplit={() => setSplitPlan(cp)}
             onClose={() => setPlanDetailId(null)}
+            onSetMain={isNotMain ? () => { void setMainPlan(cp.id); setPlanDetailId(null); } : undefined}
+            mainPlanName={cp.paused_by_main && mainPlan ? (mainPlan.plan?.name ?? mainPlan.name ?? null) : null}
           />
         );
       })()}

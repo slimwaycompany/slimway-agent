@@ -4,6 +4,7 @@ import { runTasksDue } from '../http/tasksDue';
 import { evaluateDevices, checkSql188 } from './deviceService';
 import { runScheduledTeamChat } from '../http/teamChat';
 import { isMaintenance, isAz5Mode } from '../http/vault';
+import { runFreezeTick } from './freeze';
 import { env } from '../config';
 
 type JobResult = Record<string, unknown>;
@@ -54,6 +55,12 @@ const JOBS: JobDef[] = [
     slot: (now) => intervalSlot(now, 1),
     shouldRun: () => true,
     run: async () => { const r = await runScheduledTeamChat(); return r as JobResult; },
+  },
+  {
+    name: 'freeze-tick',
+    slot: (now) => intervalSlot(now, 60),
+    shouldRun: () => true,
+    run: async () => { const r = await runFreezeTick(); return r as JobResult; },
   },
   {
     name: 'device-maintenance',

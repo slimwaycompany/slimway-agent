@@ -36,6 +36,9 @@ export interface CPlan {
   sale_id?: string | null;
   sold_by?: string | null;
   paused_by_main?: boolean;
+  paused_at?: string | null;
+  paused_days_total?: number | null;
+  frozen_until?: string | null;
   plan: { id: string; name: string; kind: string; freeze_days?: number | null; extra_days?: number | null } | null;
   crm_client_plan_items: ClientPlanItem[];
 }
@@ -219,9 +222,10 @@ function VisitsContent({ detail }: { detail: PlanDetail | null }) {
 
 // ── ClientPlanWindow ──────────────────────────────────────────────────────────
 
-function ClientPlanWindow({ plan, dtNameMap, canEdit, onClose, onFreeze, onUnfreeze, onSplit }: {
+function ClientPlanWindow({ plan, dtNameMap, canEdit, onClose, onFreeze, onUnfreeze, onSplit, onSetMain, mainPlanName }: {
   plan: CPlan; dtNameMap: Record<string, string>; canEdit: boolean;
   onClose: () => void; onFreeze: () => void; onUnfreeze: () => void; onSplit: () => void;
+  onSetMain?: () => void; mainPlanName?: string | null;
 }) {
   const [detail, setDetail] = useState<PlanDetail | null>(null);
 
@@ -256,7 +260,18 @@ function ClientPlanWindow({ plan, dtNameMap, canEdit, onClose, onFreeze, onUnfre
           {/* Status + Fitbase */}
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <span className={`pw-comp-badge ${st.cls}`} style={{ padding: '3px 10px', borderRadius: 20, fontSize: 13 }}>{st.text}</span>
-            {plan.paused_by_main && <span style={{ fontSize: 11, background: 'var(--warning-soft)', color: 'var(--warning)', padding: '2px 7px', borderRadius: 10, fontWeight: 600 }}>⏸ Пауза</span>}
+            {plan.status === 'frozen' && plan.frozen_until && (
+              <span style={{ fontSize: 13, background: 'var(--accent)', color: '#fff', padding: '3px 10px', borderRadius: 20, fontWeight: 600 }}>❄️ до {fmtDate(plan.frozen_until)}</span>
+            )}
+            {plan.paused_by_main && (
+              <span style={{ fontSize: 13, background: 'var(--warning-soft)', color: 'var(--warning)', padding: '3px 10px', borderRadius: 20, fontWeight: 600 }}>
+                ⏸ На паузе с {plan.paused_at ? fmtDate(plan.paused_at.slice(0,10)) : '?'}{mainPlanName ? `. Основной: ${mainPlanName}. Срок сдвинут на ${plan.paused_days_total ?? 0} дн.` : ''}
+              </span>
+            )}
+            {onSetMain && canEdit && !plan.paused_by_main && plan.status !== 'frozen' && (
+              <button style={{ fontSize: 12, background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 10, padding: '3px 10px', cursor: 'pointer', fontFamily: 'inherit' }}
+                onClick={onSetMain}>Сделать основным</button>
+            )}
             {plan.source === 'fitbase' && (
               <span style={{ fontSize: 11, color: 'var(--accent)', background: 'var(--accent-soft)', padding: '2px 7px', borderRadius: 20 }}>Fitbase</span>
             )}
@@ -480,7 +495,7 @@ function TemplatePlanWindow({ plan, dtNameMap, canEdit, onEdit, onClose }: {
 // ── Main export ────────────────────────────────────────────────────────────────
 
 export type PlanWindowProps =
-  | { mode: 'client'; plan: CPlan; dtNameMap: Record<string, string>; canEdit: boolean; onClose: () => void; onFreeze: () => void; onUnfreeze: () => void; onSplit: () => void; }
+  | { mode: 'client'; plan: CPlan; dtNameMap: Record<string, string>; canEdit: boolean; onClose: () => void; onFreeze: () => void; onUnfreeze: () => void; onSplit: () => void; onSetMain?: () => void; mainPlanName?: string | null; }
   | { mode: 'template'; plan: TPlan; dtNameMap: Record<string, string>; canEdit: boolean; onEdit: () => void; onClose: () => void; };
 
 export default function PlanWindow(props: PlanWindowProps) {

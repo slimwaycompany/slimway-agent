@@ -7,6 +7,10 @@
 
 ## Сделано
 
+### 26.12.2026 · task 233 · Перенос карточки воронки при заморозке
+
+- `src/core/freeze.ts`: при заморозке клиента карточка воронки переходит на этап `freeze.stage_id` из `crm_settings`; прежний этап сохраняется в `crm_leads.frozen_prev_funnel_id` / `frozen_prev_stage_id`. При разморозке — возврат на прежний этап (если не переносили вручную). Поле `crm_leads.frozen_prev_funnel_id` и `frozen_prev_stage_id` — нужен SQL-233.
+
 ### 24.12.2026 · task 212 · Сверка с Fitbase, дубли по телефону, произвольные поля
 
 **`src/http/crmLeads.ts`** — 10 новых эндпоинтов:

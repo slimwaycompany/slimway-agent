@@ -29,6 +29,7 @@ import { buildCashReportsRouter } from './cashReports';
 import { buildDocsRouter } from './docs';
 import { buildReportVariantsRouter } from './reportVariants';
 import { getBuildInfo, getStartedAt } from '../core/serverBoots';
+import { getPlanBalances } from '../core/planBalance';
 import { buildImportantRouter, invalidateImportantCache } from './important';
 import * as presence from '../core/presence';
 import { buildProfileRouter } from './profile';
@@ -838,12 +839,14 @@ function buildRouter(): Router {
             .gte('valid_until', todayStr).lte('valid_until', in7)
             .order('valid_until').limit(10);
           if (error) { blocks[code] = { error: true }; return; }
-          const items = (data || []) as Record<string, unknown>[];
+          const kItems = (data || []) as Record<string, unknown>[];
+          const kBalMap = kItems.length ? await getPlanBalances(kItems.map(p => p.id as string)) : new Map();
           blocks[code] = {
-            count: items.length,
-            items: items.slice(0, 5).map(p => ({
-              id: p.id, client_id: p.client_id, client_name: (p.crm_clients as Record<string,unknown>)?.full_name, valid_until: p.valid_until, sessions_left: p.sessions_left,
-            })),
+            count: kItems.length,
+            items: kItems.slice(0, 5).map(p => {
+              const bal = kBalMap.get(p.id as string);
+              return { id: p.id, client_id: p.client_id, client_name: (p.crm_clients as Record<string,unknown>)?.full_name, valid_until: p.valid_until, sessions_left: bal ? bal.sessions_left : (p.sessions_left as number | null) };
+            }),
           };
         }
         else if (code === 'cash_not_closed' && (session.role === 'admin' || can(session, 'kassa.closings') || can(session, 'bp.z_report_approve'))) {

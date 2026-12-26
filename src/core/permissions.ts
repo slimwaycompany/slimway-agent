@@ -859,6 +859,7 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'kviz.history':      { label: 'Квалификация (история)',      block: 'other', actions: { view: 'Видеть' } },
   'shell.important':   { label: 'Панель «Важное»',             block: 'other', actions: { view: 'Видеть' } },
   'shell.summary':     { label: 'Сводка',                      block: 'other', actions: { view: 'Видеть' } },
+  'bp.refund_terms':   { label: 'Менять удержание в возврате',  block: 'bp',    actions: { edit: 'Изменить условия до одобрения' } },
 };
 
 // Generate BP process items + stage sub-items

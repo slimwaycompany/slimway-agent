@@ -4,6 +4,7 @@ import { getSessionWithPerms, can, scopeOfAction, isV3User } from './auth';
 import { almatyNow } from '../core/almatyNow';
 import { getActiveBranchId, FIRST_BRANCH_ID } from '../core/branch';
 import { checkSql188 } from '../core/deviceService';
+import { getPlanBalances } from '../core/planBalance';
 
 // 15s per-user cache
 const _cache = new Map<string, { ts: number; data: unknown }>();
@@ -300,13 +301,17 @@ export function buildImportantRouter(): Router {
             .eq('branch_id', branchId).eq('status', 'active')
             .gte('valid_until', todayStr).lte('valid_until', in7)
             .order('valid_until').limit(50);
-          for (const p of (plans || []) as Record<string, unknown>[]) {
+          const planRows = (plans || []) as Record<string, unknown>[];
+          const impBalMap = planRows.length ? await getPlanBalances(planRows.map(p => p.id as string)) : new Map();
+          for (const p of planRows) {
             const clientName = (p.crm_clients as Record<string,unknown> | null)?.full_name ?? 'Клиент';
+            const bal = impBalMap.get(p.id as string);
+            const sessLeft = bal ? bal.sessions_left : (p.sessions_left as number | null);
             items.push({
               id: `plan_${p.id}`,
               kind: 'plan_ending',
               title: String(clientName),
-              subtitle: `Абонемент истекает ${p.valid_until}${p.sessions_left ? `, осталось ${p.sessions_left} сес.` : ''}`,
+              subtitle: `Абонемент истекает ${p.valid_until}${sessLeft ? `, осталось ${sessLeft} сес.` : ''}`,
               at: p.valid_until as string,
               overdue: false,
               link: { section: 'clients', params: { client_id: p.client_id } },

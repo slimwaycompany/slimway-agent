@@ -68,6 +68,10 @@
 - `kviz/client/src/pages/crm/OrgStructurePage.tsx`: поиск по названию пункта; сворачиваемый сайдбар (◀/▶); счётчик «N/M» у блока (выдано в этом узле / всего в блоке); ключ пункта только в тултипе; кнопка «Проверить как сотрудник» — модальное окно с эффективными правами по блокам; метка «новое» у пунктов без правил ни в одном узле.
 - `kviz/client/src/tips/tips.ts`, `public/ui/tips.js`: 4 подсказки — `org.block_count`, `org.preview_user`, `org.scope`, `org.new_item`.
 
+### 26.12.2026 · task 233 · bp.refund_terms в каталоге доступов
+
+- `src/core/permissions.ts`: добавлен `bp.refund_terms` («Менять удержание в возврате», action edit) в блоке «Бизнес-процессы».
+
 ### 26.12.2026 · task 230-3 · Сейф: группировка сессий, устройство, online, «Завершить все»
 
 - `src/core/parseUserAgent.ts` (новый): `parseUserAgent(ua)` — OS + браузер из UA; `escapeHtml(s)` — экранирование HTML. Тест: `src/core/parseUserAgent.test.ts`.

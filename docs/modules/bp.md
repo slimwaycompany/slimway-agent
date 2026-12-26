@@ -58,7 +58,19 @@
 ## Возвраты (task 121)
 Процесс «Возвраты» (`bp.refunds`) управляется из того же `BpPage.tsx` в отдельном пункте навигации. API — в `src/http/crm.ts` (`/kviz/api/crm/refund-requests`). Это отдельный механизм (не через `bp_cards`), использует таблицы `crm_refund_requests`, `crm_refund_request_items`.
 
+Новые поля `crm_refund_requests` (task 233): `extra_amount numeric`, `extra_comment text` — дополнительные удержания/доплаты.
+Новые права: `bp.refund_terms` (edit) — изменение условий удержания до одобрения.
+Новый эндпоинт: `POST /kviz/api/crm/refund-requests/preview` — расчёт без сохранения; `PATCH /refund-requests/:id/terms` — правка удержания.
+
 ## Сделано
+
+### 26.12.2026 · task 233 · Заморозка всех, передача через RPC, остаток, удержание в возврате
+
+**`src/http/bp.ts`**: «Заморозка» → `freezeClient`, «Передача» → RPC `crm_plan_transfer` с `p_items`, backward-compat для старых карточек. Возврат: `getPlanBalances` + fee/extra из cardData.
+
+**`kviz/client/src/pages/crm/bp/BpCreateModal.tsx`**: форма передачи — toggle «Весь остаток» / «Частично» с отдельными полями по каждой строке состава (`crm_client_plan_items`); форма возврата — удержание %, пересчёт занятий, полный возврат, доп. сумма с направлением (удержать/доплатить), live preview через `/refund-requests/preview`.
+
+**`src/core/permissions.ts`**: добавлен `bp.refund_terms`.
 
 ### 25.12.2026 · task 230 · видимые ошибки в BpBoard/BpCardModal/BpCreateModal, доступ к статьям расходов
 

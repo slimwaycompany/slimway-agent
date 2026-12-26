@@ -62,6 +62,28 @@
 
 ## Сделано
 
+### 26.12.2026 · task 233 · Заморозка всех, передача через RPC, остаток из состава, удержание в возврате
+
+**`src/core/planBalance.ts`** (новый): `getPlanBalances(ids)` — батчевый вызов RPC `crm_plan_balance`, возвращает `Map<planId, {sessions_total, sessions_left, sessions_used, is_unlimited, from_items}>`. Порциями по 200.
+
+**`src/core/freeze.ts`** (новый): `freezeClient(clientId, branchId, opts)` — вызов RPC `crm_client_freeze`; затем тег «Заморожен» (ищет по `%заморо%`, создаёт с ❄️ если нет), комментарий, воронка на этап freeze.stage_id, refreshMainPlan, emitLive. `unfreezeClient` — зеркально. `runFreezeTick()` — `crm_freezes_tick`, обрабатывает started/finished элементы. Переводы ошибок: ALREADY_FROZEN, NO_PLANS_TO_FREEZE, NOT_FROZEN, BAD_DAYS.
+
+**`src/http/crm.ts`**: все `clients/:id/freeze`, `clients/:id/unfreeze`, `client-plans/:id/freeze`, `client-plans/:id/unfreeze` заменены тонкими обёртками над `freezeClient`/`unfreezeClient`. Список клиентов (`getPlanBalances` 6-й параллельный вызов), сводка, `GET /bp/sale/:id/items`, `GET /plans` — все переведены на `getPlanBalances`. Добавлены `POST /refund-requests/preview` и `PATCH /refund-requests/:id/terms`. В create-возврата `calcRefund` исправлен (`!full_refund` guard), читает fee-поля из тела.
+
+**`src/http/bp.ts`**: «Заморозка» → `freezeClient`; «Передача абонемента» → RPC `crm_plan_transfer` с `p_items: [{item_id, sessions}]`, backward-compat для старых карточек с одной строкой; «Возврат» → `getPlanBalances` + fee/extra из cardData.
+
+**`src/core/scheduler.ts`**: добавлен ежечасный `runFreezeTick()`.
+
+**`src/core/permissions.ts`**: добавлен `bp.refund_terms` (edit).
+
+**`kviz/client/src/pages/crm/ClientsPage.tsx`**: статус абонемента — «⏸ На паузе с ДД.ММ», «❄️ до ДД.ММ», «Ждёт: сначала X».
+
+**`kviz/client/src/pages/crm/PlanWindow.tsx`**: плашка заморозки/паузы + кнопка «Сделать основным».
+
+**`kviz/client/src/pages/crm/bp/BpCreateModal.tsx`**: форма передачи — режимы «Весь остаток» / «Частично» с picker по строкам состава (`crm_client_plan_items`); форма возврата — удержание, пересчёт занятий, полный возврат, доп. сумма с направлением, live preview через `/refund-requests/preview`.
+
+**`kviz/client/src/tips/tips.ts`**: добавлены plan.paused, plan.frozen, freeze.all_plans, transfer.items, refund.fee, refund.extra.
+
 ### 25.12.2026 · task 231 · Состав абонемента: delete-first, time_to включительно, reload, xlsx без чертежей
 
 **`src/http/crm.ts`**:
