@@ -7,6 +7,8 @@ interface Props {
   messages: Message[];
   loadingMsgs: boolean;
   hasMore: boolean;
+  msgsError?: string | null;
+  onRetry?(): void;
   chatId: string;
   chatKind: ChatKind;
   myRole: MemberRole;
@@ -34,7 +36,7 @@ interface Props {
 const GROUP_GAP_MS = 10 * 60 * 1000;
 
 export function Conversation({
-  messages, loadingMsgs, hasMore, chatId, chatKind, myRole, userId, typingText, lastReadId,
+  messages, loadingMsgs, hasMore, msgsError, onRetry, chatId, chatKind, myRole, userId, typingText, lastReadId,
   msgsEndRef, topics, selectedTopic, onTopicSelect, onScrollMessages, onLoadMore,
   onReply, onEdit, onDelete, onPin, onForward, onReact, onImageClick,
   onComment, onPollChanged, onRemind,
@@ -92,7 +94,13 @@ export function Conversation({
         <TopicsBar topics={topics} selectedTopic={selectedTopic ?? null} onSelect={onTopicSelect} />
       )}
       <div className="tc-msgs" onScroll={onScrollMessages}>
-        {loadingMsgs && !messages.length && (
+        {msgsError && (
+          <div style={{ padding: '24px 16px', textAlign: 'center', color: 'var(--err, #ef4444)' }}>
+            {msgsError}
+            {onRetry && <button className="tc-day" style={{ marginLeft: 8, cursor: 'pointer', background: 'var(--pop)' }} onClick={onRetry}>Повторить</button>}
+          </div>
+        )}
+        {loadingMsgs && !messages.length && !msgsError && (
           <div className="tc-th">
             {[0,1,2,3].map(i => <div key={i} className="tc-skel-msg" />)}
           </div>

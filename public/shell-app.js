@@ -1112,9 +1112,10 @@
     window.openTeamChat = function (partnerId, opts) {
       var ov = document.getElementById('team-chat-overlay');
       if (ov) {
-        ov.style.display = '';
+        ov.style.display = 'flex';
         var fr2 = document.getElementById('team-chat-iframe');
         if (fr2 && fr2.contentWindow) {
+          try { fr2.contentWindow.postMessage({ type: 'sw-chat-visible', visible: true }, origin); } catch (ee) {}
           if (partnerId) try { fr2.contentWindow.postMessage({ type: 'sw-chat-open', partner_id: partnerId }, origin); } catch (ee) {}
           else if (opts && opts.chatId) try { fr2.contentWindow.postMessage({ type: 'sw-chat-open', chat_id: opts.chatId }, origin); } catch (ee) {}
         }
@@ -1125,9 +1126,21 @@
       // backdrop — click to close; on mobile (≤700px) fill full screen
       var isMob = window.innerWidth <= 700;
       ov.style.cssText = 'position:fixed;inset:0;z-index:9100;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45)';
-      ov.addEventListener('click', function (e) { if (e.target === ov) ov.style.display = 'none'; });
+      ov.addEventListener('click', function (e) {
+        if (e.target === ov) {
+          ov.style.display = 'none';
+          var fr3 = document.getElementById('team-chat-iframe');
+          if (fr3 && fr3.contentWindow) try { fr3.contentWindow.postMessage({ type: 'sw-chat-visible', visible: false }, origin); } catch (ee) {}
+        }
+      });
       // Esc closes from shell level
-      var escHandler = function (e) { if (e.key === 'Escape' && ov.style.display !== 'none') ov.style.display = 'none'; };
+      var escHandler = function (e) {
+        if (e.key === 'Escape' && ov.style.display !== 'none') {
+          ov.style.display = 'none';
+          var fr4 = document.getElementById('team-chat-iframe');
+          if (fr4 && fr4.contentWindow) try { fr4.contentWindow.postMessage({ type: 'sw-chat-visible', visible: false }, origin); } catch (ee) {}
+        }
+      };
       document.addEventListener('keydown', escHandler);
       var fr = document.createElement('iframe');
       fr.id = 'team-chat-iframe';
@@ -1151,14 +1164,13 @@
           }
         } catch (ee) {}
       }, 10000);
-      fr.addEventListener('load', function () { clearTimeout(fallbackTimer); });
-      if (partnerId) {
-        fr.addEventListener('load', function () {
-          setTimeout(function () {
-            try { fr.contentWindow.postMessage({ type: 'sw-chat-open', partner_id: partnerId }, origin); } catch (ee) {}
-          }, 100);
-        });
-      }
+      fr.addEventListener('load', function () {
+        clearTimeout(fallbackTimer);
+        setTimeout(function () {
+          try { fr.contentWindow.postMessage({ type: 'sw-chat-visible', visible: true }, origin); } catch (ee) {}
+          if (partnerId) try { fr.contentWindow.postMessage({ type: 'sw-chat-open', partner_id: partnerId }, origin); } catch (ee) {}
+        }, 100);
+      });
     };
 
     // Team chat button

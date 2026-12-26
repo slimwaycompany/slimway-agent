@@ -80,7 +80,7 @@ export function MessageBubble({ msg, isMine, isFirst, isLast, chatId, chatKind, 
     <div className={cls}
       onContextMenu={e => { const tag = (e.target as HTMLElement).tagName; if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement).isContentEditable) return; e.preventDefault(); openMenu(e.clientX, e.clientY); }}
       onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd}>
-      <ChatAvatar name={msg.sender_name} size={32} className="tc-av" />
+      {!isMine && chatKind === 'group' && <ChatAvatar name={msg.sender_name} size={32} className="tc-av" />}
       <div className="tc-b">
         {!isMine && isFirst && (
           <div className="tc-who" style={{ color: `color-mix(in srgb,${nameToColor(msg.sender_name)} 72%,var(--ink))` }}>
@@ -101,7 +101,7 @@ export function MessageBubble({ msg, isMine, isFirst, isLast, chatId, chatKind, 
                 <span className="tc-tx"><DocLinkText text={msg.body ?? ''} /></span>
               )}
               {(msg.kind === 'image' || msg.kind === 'file' || msg.kind === 'voice') && msg.file_path && (
-                <SignedMedia chatId={chatId} filePath={msg.file_path} mime={msg.file_mime}
+                <SignedMedia chatId={msg.chat_id || chatId} filePath={msg.file_path} mime={msg.file_mime}
                   fileName={msg.file_name} onImageClick={onImageClick} />
               )}
               {msg.kind === 'poll' && msg.poll && (

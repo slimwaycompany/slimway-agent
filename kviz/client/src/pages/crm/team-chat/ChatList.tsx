@@ -26,10 +26,11 @@ interface Props {
   onPin(chat: ChatItem): void;
   onLeave(chatId: string): void;
   onReload(): void;
+  onClose?(): void;
 }
 
 export function ChatList({ chats, selectedId, search, tab, loadingChats, sqlMissing,
-  onSearch, onTabChange, onSelect, onNew, onPin, onLeave, onReload }: Props) {
+  onSearch, onTabChange, onSelect, onNew, onPin, onLeave, onReload, onClose }: Props) {
 
   async function patchChat(chatId: string, body: Record<string, unknown>) {
     await apiFetch(`/kviz/api/team-chat/chats/${chatId}`, {
@@ -49,6 +50,11 @@ export function ChatList({ chats, selectedId, search, tab, loadingChats, sqlMiss
   return (
     <>
       <div className="tc-lh">
+        {onClose && (
+          <button className="tc-ic" aria-label="Закрыть" onClick={onClose}>
+            <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        )}
         <label className="tc-find">
           <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
           <input value={search} onChange={e => onSearch(e.target.value)}
@@ -61,7 +67,9 @@ export function ChatList({ chats, selectedId, search, tab, loadingChats, sqlMiss
 
       <nav className="tc-tabs">
         {TABS.map(t => {
-          const count = t.key === 'all' ? chats.length : chats.filter(c => c.kind === t.key).length;
+          const count = t.key === 'all'
+            ? chats.filter(c => c.unread > 0).length
+            : chats.filter(c => c.kind === t.key && c.unread > 0).length;
           return (
             <button key={t.key} className={tab === t.key ? 'tc-on' : ''} onClick={() => onTabChange(t.key)}>
               {t.label}{count > 0 ? <i>{count}</i> : null}

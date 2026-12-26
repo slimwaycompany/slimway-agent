@@ -49,6 +49,9 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
   const msgsEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // true when overlay is shown or page mode is active; markRead is skipped when false
+  const chatVisibleRef = useRef<boolean>(!!page);
+  const [msgsError, setMsgsError] = useState<string | null>(null);
 
   const selectedChat = chats.find(c => c.id === selectedId) ?? null;
   const myRole: MemberRole = selectedChat?.role ?? 'member';
@@ -113,6 +116,14 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
   useEffect(() => {
     if (!page) return;
     function onMsg(e: MessageEvent) {
+      if (e.data?.type === 'sw-chat-visible') {
+        chatVisibleRef.current = !!e.data.visible;
+        if (e.data.visible && selectedIdRef.current) {
+          loadMessages(selectedIdRef.current);
+          markRead(selectedIdRef.current);
+        }
+        return;
+      }
       if (e.data?.type === 'sw-chat-open') {
         if (e.data.chat_id) {
           setSelectedId(e.data.chat_id as string);
@@ -142,13 +153,18 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
     const url = `/kviz/api/team-chat/chats/${chatId}/messages` + (params.length ? '?' + params.join('&') : '');
     const { ok, data } = await apiFetch(url);
     setLoadingMsgs(false);
-    if (!ok) return;
+    if (!ok) {
+      if (!before) setMsgsError((data as { error?: string }).error ?? 'Ошибка загрузки сообщений');
+      return;
+    }
+    setMsgsError(null);
     const msgs = (data.messages as Message[]) ?? [];
     if (before) setMessages(prev => [...msgs, ...prev]);
     else {
       setMessages(msgs);
       setTimeout(() => msgsEndRef.current?.scrollIntoView({ behavior: 'instant' as ScrollBehavior }), 50);
-      if (msgs.length) markRead(chatId, msgs[msgs.length - 1].id as number);
+      if (msgs.length && chatVisibleRef.current && document.visibilityState !== 'hidden')
+        markRead(chatId, msgs[msgs.length - 1].id as number);
     }
     setHasMore(msgs.length >= 50);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -197,7 +213,8 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
         if (chatId === curId && data.id) {
           setMessages(prev => prev.find(m => String(m.id) === String(data.id)) ? prev : [...prev, data as unknown as Message]);
           setTimeout(() => msgsEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 50);
-          markRead(chatId, Number(data.id));
+          if (chatVisibleRef.current && document.visibilityState !== 'hidden')
+            markRead(chatId, Number(data.id));
         }
         loadChats();
         return;
@@ -256,10 +273,12 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
     if (editMsg) {
       if (!text) return;
       setSending(true);
-      await apiFetch(`/kviz/api/team-chat/chats/${selectedId}/messages/${editMsg.id}`, {
+      const { ok, data } = await apiFetch(`/kviz/api/team-chat/chats/${selectedId}/messages/${editMsg.id}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body: text }),
       });
-      setSending(false); setEditMsg(null); setInputText('');
+      setSending(false);
+      if (!ok) { toast.error((data as { error?: string }).error ?? 'Не удалось сохранить'); return; }
+      setEditMsg(null); setInputText('');
       loadMessages(selectedId); return;
     }
     if (!text && !pendingVoice) return;
@@ -270,7 +289,7 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
       setPendingVoice(null); setPendingVoiceUrl(null);
     }
     if (text) {
-      await apiFetch(`/kviz/api/team-chat/chats/${selectedId}/messages`, {
+      const { ok, data } = await apiFetch(`/kviz/api/team-chat/chats/${selectedId}/messages`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           body: text, kind: 'text', reply_to: replyTo?.id ?? undefined,
@@ -278,8 +297,12 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
           is_silent: opts?.isSilent ? true : undefined,
         }),
       });
+      setSending(false);
+      if (!ok) { toast.error((data as { error?: string }).error ?? 'Не удалось отправить'); return; }
+    } else {
+      setSending(false);
     }
-    setSending(false); setInputText(''); setReplyTo(null);
+    setInputText(''); setReplyTo(null);
     if (textareaRef.current) textareaRef.current.style.height = 'auto';
     loadMessages(selectedId); markRead(selectedId);
   }
@@ -306,22 +329,26 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
 
   async function deleteMessage(id: number, forAll: boolean) {
     if (!selectedId) return;
-    if (forAll) await apiFetch(`/kviz/api/team-chat/chats/${selectedId}/messages/${id}`, { method: 'DELETE' });
-    else await apiFetch(`/kviz/api/team-chat/chats/${selectedId}/messages/${id}/hide`, { method: 'POST' });
+    const { ok, data } = forAll
+      ? await apiFetch(`/kviz/api/team-chat/chats/${selectedId}/messages/${id}`, { method: 'DELETE' })
+      : await apiFetch(`/kviz/api/team-chat/chats/${selectedId}/messages/${id}/hide`, { method: 'POST' });
+    if (!ok) { toast.error((data as { error?: string }).error ?? 'Не удалось удалить'); return; }
     loadMessages(selectedId);
   }
 
   async function pinMessage(msg: Message) {
     if (!selectedId) return;
-    await apiFetch(`/kviz/api/team-chat/chats/${selectedId}/messages/${msg.id}/pin`, { method: 'POST' });
+    const { ok, data } = await apiFetch(`/kviz/api/team-chat/chats/${selectedId}/messages/${msg.id}/pin`, { method: 'POST' });
+    if (!ok) { toast.error((data as { error?: string }).error ?? 'Не удалось закрепить'); return; }
     loadMessages(selectedId);
   }
 
   async function reactToMessage(chatId: string, msgId: number, emoji: string) {
-    await apiFetch(`/kviz/api/team-chat/chats/${chatId}/messages/${msgId}/reactions`, {
+    const { ok, data } = await apiFetch(`/kviz/api/team-chat/chats/${chatId}/messages/${msgId}/reactions`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ emoji }),
     });
+    if (!ok) { toast.error((data as { error?: string }).error ?? 'Не удалось добавить реакцию'); return; }
     loadMessages(chatId);
   }
 
@@ -354,7 +381,7 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
     lightboxUrl, setLightboxUrl, typingText,
     sending, pendingVoice, pendingVoiceUrl, setPendingVoice, setPendingVoiceUrl,
     showInfo, setShowInfo, mobileView, setMobileView, isPhone,
-    msgsEndRef, textareaRef, fileInputRef,
+    msgsEndRef, textareaRef, fileInputRef, msgsError,
     topics, selectedTopic, setSelectedTopic, loadTopics,
     loadChats, loadMessages, markRead, sendMessage, uploadAndSend, handleFiles,
     deleteMessage, pinMessage, reactToMessage, pinChat, leaveChat, onScrollMessages,

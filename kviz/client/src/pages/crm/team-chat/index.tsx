@@ -43,7 +43,7 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
     lightboxUrl, setLightboxUrl, typingText,
     sending, pendingVoice, pendingVoiceUrl, setPendingVoice, setPendingVoiceUrl,
     showInfo, setShowInfo, mobileView, setMobileView, isPhone,
-    msgsEndRef, textareaRef, fileInputRef,
+    msgsEndRef, textareaRef, fileInputRef, msgsError,
     topics, selectedTopic, setSelectedTopic, loadChats, loadMessages, sendMessage, handleFiles,
     deleteMessage, pinMessage, reactToMessage, pinChat, leaveChat, onScrollMessages,
   } = tc;
@@ -83,6 +83,7 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
               onSearch={setSearch} onTabChange={setTab}
               onSelect={handleSelect} onNew={() => setShowCreate(true)}
               onPin={pinChat} onLeave={leaveChat} onReload={loadChats}
+              onClose={isPhone ? onClose : undefined}
             />
           </aside>
         )}
@@ -97,15 +98,17 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
                 </button>
               )}
               {selectedChat ? (
-                <button className="tc-t" onClick={() => setShowInfo(v => !v)}>
+                <>
                   <ChatAvatar name={selectedChat.display_name ?? selectedChat.kind} size={38}
                     className={`tc-av${rightPanel === 'info' ? ' tc-on' : ''}`} />
-                  <b>{selectedChat.display_name ?? '—'}</b>
-                  {typingText
-                    ? <small className="tc-a">{typingText}</small>
-                    : <small>{selectedChat.member_count > 0 ? `${selectedChat.member_count} участников` : ''}</small>
-                  }
-                </button>
+                  <button className="tc-t" onClick={() => setShowInfo(v => !v)}>
+                    <b>{selectedChat.display_name ?? '—'}</b>
+                    {typingText
+                      ? <small className="tc-a">{typingText}</small>
+                      : <small>{selectedChat.member_count > 0 ? `${selectedChat.member_count} участников` : ''}</small>
+                    }
+                  </button>
+                </>
               ) : (
                 <button className="tc-t" style={{ cursor: 'default' }}>
                   <b>Чат сотрудников</b>
@@ -134,6 +137,9 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
                 onClick={() => { setCommentPost(null); setShowInfo(v => !v); }}>
                 <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
               </button>
+              <button className="tc-ic" aria-label="Закрыть" onClick={onClose}>
+                <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
             </header>
 
             {!selectedId ? (
@@ -142,6 +148,7 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
               <>
                 <Conversation
                   messages={messages} loadingMsgs={loadingMsgs} hasMore={hasMore}
+                  msgsError={msgsError} onRetry={() => void loadMessages(selectedId)}
                   chatId={selectedId} chatKind={selectedChat?.kind ?? 'dm'} myRole={myRole}
                   userId={userId} typingText={typingText} lastReadId={lastReadId}
                   msgsEndRef={msgsEndRef} onScrollMessages={onScrollMessages}
