@@ -411,7 +411,20 @@ export function mountTeamChatRoutes(app: Application): void {
     const { data: statuses } = await supabase.from('team_user_status')
       .select('user_id, status_text').in('user_id', memberIds);
     const statusMap = new Map((statuses ?? []).map((s: Row) => [s.user_id as string, s.status_text as string | null]));
-    const membersOut = membersWithName.map((m: Row) => ({ ...m, status_text: statusMap.get(m.user_id as string) ?? null }));
+    // last_seen_at from app_sessions — no FK join; query separately
+    const { data: sessions } = await supabase.from('app_sessions')
+      .select('user_id, last_seen_at')
+      .in('user_id', memberIds)
+      .order('last_seen_at', { ascending: false });
+    const seenMap = new Map<string, string>();
+    for (const s of (sessions ?? []) as Row[]) {
+      if (!seenMap.has(s.user_id as string)) seenMap.set(s.user_id as string, s.last_seen_at as string);
+    }
+    const membersOut = membersWithName.map((m: Row) => ({
+      ...m,
+      status_text: statusMap.get(m.user_id as string) ?? null,
+      last_seen_at: seenMap.get(m.user_id as string) ?? null,
+    }));
     res.json({ chat, members: membersOut });
   });
 

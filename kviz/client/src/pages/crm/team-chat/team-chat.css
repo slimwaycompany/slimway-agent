@@ -1,0 +1,179 @@
+/* Чат сотрудников. Перенесено 1 в 1 из docs/reference/maket-team-chat/index.html (ТЗ 230.2).
+   Все классы с приставкой tc-, корень окна: <div class="tc tc-win">. Меню: <div class="tc tc-menu">. */
+.tc {
+  color-scheme: light;
+  --panel: var(--surface); --panel2: #f4f7fa; --conv: #dfe8ef; --dot: #c9d6e1; --line: #dbe2ea;
+  --ink: var(--text); --ink2: var(--text-2); --ink3: #596980;
+  --pri: var(--primary); --onpri: var(--on-primary); --soft: #e3f2f3;
+  --mine: #d3f1ea; --mineink: #0f1f33; --minemeta: #2c6d66; --in: #ffffff; --bad: #b91c1c;
+  --sh: 0 1px 2px rgba(15,31,51,.14); --pop: 0 14px 44px rgba(15,31,51,.28);
+  font: 14px/1.42 var(--font); color: var(--ink);
+}
+[data-theme="dark"] .tc {
+  color-scheme: dark;
+  --panel: #111b2c; --panel2: #162234; --conv: #0b1422; --dot: #14202f; --line: #27374f;
+  --ink: #eaf1f8; --ink2: #c0cddc; --ink3: #93a4b9; --soft: #12343b;
+  --mine: #125055; --mineink: #eaf1f8; --minemeta: #9bdcd6; --in: #1b293e; --bad: #fca5a5;
+  --sh: 0 1px 2px rgba(0,0,0,.4); --pop: 0 14px 44px rgba(0,0,0,.6);
+}
+.tc * { box-sizing:border-box; min-width:0; scrollbar-width:none }
+.tc *::-webkit-scrollbar { display:none }
+.tc button,.tc input,.tc textarea { font:inherit; color:inherit }
+.tc button { background:none; border:0; cursor:pointer; padding:0 }
+.tc button:focus-visible,.tc input:focus-visible,.tc textarea:focus-visible { outline:2px solid var(--pri); outline-offset:1px }
+.tc svg { display:block; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+.tc-win { position:relative; flex:1; display:grid; grid-template-columns:320px minmax(0,1fr) 300px; background:var(--panel); border-radius:18px; overflow:hidden; box-shadow:0 20px 60px rgba(15,31,51,.24); min-height:0 }
+.tc-win.tc-noinfo { grid-template-columns:320px minmax(0,1fr) }
+.tc-win.tc-noinfo .tc-info { display:none }
+.tc .tc-list { display:flex; flex-direction:column; border-right:1px solid var(--line); min-height:0 }
+.tc .tc-lh { display:flex; gap:8px; padding:10px 10px 8px; align-items:center }
+.tc .tc-find { flex:1; display:flex; align-items:center; gap:8px; background:var(--panel2); border-radius:12px; padding:0 11px; height:38px; color:var(--ink3) }
+.tc .tc-find input { border:0; background:none; width:100%; outline:0; font-size:14px }
+.tc .tc-ic { width:38px; height:38px; border-radius:12px; display:grid; place-items:center; color:var(--ink2); flex:none }
+.tc .tc-ic:hover { background:var(--panel2) }
+.tc .tc-ic.tc-on { color:var(--pri); background:var(--soft) }
+.tc .tc-ic.tc-p { background:var(--pri); color:var(--onpri) }
+.tc .tc-tabs { display:flex; gap:2px; padding:0 10px; border-bottom:1px solid var(--line); overflow-x:auto }
+.tc .tc-tabs button { padding:7px 9px 9px; font-weight:700; font-size:13px; color:var(--ink3); white-space:nowrap; border-bottom:2px solid transparent }
+.tc .tc-tabs .tc-on { color:var(--pri); border-color:var(--pri) }
+.tc .tc-tabs i { font-style:normal; background:var(--pri); color:var(--onpri); border-radius:9px; padding:0 6px; font-size:11px; margin-left:4px }
+.tc .tc-rows { flex:1; overflow-y:auto; padding:6px }
+.tc .tc-row { display:grid; grid-template-columns:46px minmax(0,1fr) auto; gap:0 10px; width:100%; text-align:left; padding:7px 9px; border-radius:12px; align-items:center }
+.tc .tc-row:hover { background:var(--panel2) }
+.tc .tc-row.tc-on { background:var(--soft) }
+.tc .tc-row .tc-n { font-weight:700; display:flex; gap:5px; align-items:center; white-space:nowrap; overflow:hidden }
+.tc .tc-row .tc-n s { text-decoration:none; overflow:hidden; text-overflow:ellipsis }
+.tc .tc-row .tc-n svg { flex:none; color:var(--ink3) }
+.tc .tc-row .tc-p { color:var(--ink3); font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.tc .tc-row .tc-p b { color:var(--ink2); font-weight:600 }
+.tc .tc-row .tc-p em { font-style:normal; color:var(--pri); font-weight:600 }
+.tc .tc-row .tc-r { display:flex; flex-direction:column; align-items:flex-end; gap:4px; font-size:12px; color:var(--ink3) }
+.tc .tc-row .tc-r span { display:flex; align-items:center; gap:3px; height:16px }
+.tc .tc-cnt { background:var(--pri); color:var(--onpri); border-radius:10px; min-width:20px; height:20px!important; padding:0 6px; font-weight:800; justify-content:center; font-size:12px }
+.tc .tc-cnt.tc-m { background:var(--ink3); color:var(--panel) }
+.tc .tc-av { position:relative; border-radius:50%; display:grid; place-items:center; color:#fff; font-weight:800; flex:none }
+.tc .tc-av.tc-on::after { content:""; position:absolute; right:1px; bottom:1px; width:11px; height:11px; border-radius:50%; background:#22a565; border:2px solid var(--panel) }
+.tc .tc-conv { display:flex; flex-direction:column; min-height:0; background-color:var(--conv); background-image:radial-gradient(var(--dot) 1.2px,transparent 1.3px); background-size:18px 18px; position:relative }
+.tc .tc-ch { display:flex; align-items:center; gap:10px; background:var(--panel); padding:7px 10px 7px 14px; border-bottom:1px solid var(--line) }
+.tc .tc-ch .tc-t { flex:1; text-align:left }
+.tc .tc-ch .tc-t b { display:block; font-size:15px; font-weight:800; line-height:1.25; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.tc .tc-ch .tc-t small { font-size:12.5px; color:var(--ink3) }
+.tc .tc-ch .tc-t small.tc-a { color:var(--pri); font-weight:600 }
+.tc .tc-back { display:none }
+.tc .tc-pin { display:flex; align-items:center; gap:10px; background:var(--panel); padding:6px 14px; border-bottom:1px solid var(--line); width:100%; text-align:left }
+.tc .tc-pin i { width:3px; height:32px; border-radius:3px; background:linear-gradient(var(--pri) 48%,var(--line) 48%) }
+.tc .tc-pin div { flex:1 }
+.tc .tc-pin b { display:block; color:var(--pri); font-size:12.5px }
+.tc .tc-pin div span { display:block; font-size:13px; color:var(--ink2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.tc .tc-top { display:flex; gap:6px; padding:7px 12px; background:var(--panel); border-bottom:1px solid var(--line); overflow-x:auto }
+.tc .tc-top button { white-space:nowrap; padding:5px 11px; border-radius:9px; font-weight:700; font-size:13px; color:var(--ink2); background:var(--panel2) }
+.tc .tc-top .tc-on { background:var(--soft); color:var(--pri) }
+.tc .tc-msgs { flex:1; overflow-y:auto; padding:10px 0 }
+.tc .tc-th { max-width:800px; margin:0 auto; padding:0 14px; display:flex; flex-direction:column; gap:3px }
+.tc .tc-day { align-self:center; background:color-mix(in srgb,var(--panel) 82%,transparent); color:var(--ink2); border-radius:12px; padding:3px 12px; font-size:12.5px; font-weight:700; margin:8px 0 }
+.tc .tc-new { align-self:stretch; text-align:center; background:color-mix(in srgb,var(--panel) 70%,transparent); color:var(--pri); font-weight:700; font-size:13px; margin:8px -14px; padding:3px }
+.tc .tc-m { display:flex; gap:8px; align-items:flex-end; max-width:min(88%,600px) }
+.tc .tc-m.tc-f { margin-top:6px }
+.tc .tc-m.tc-me { align-self:flex-end }
+.tc .tc-m .tc-av { visibility:hidden }
+.tc .tc-m.tc-l .tc-av { visibility:visible }
+.tc .tc-b { background:var(--in); border-radius:14px; padding:6px 10px 5px; box-shadow:var(--sh); position:relative }
+.tc .tc-m.tc-l .tc-b { border-bottom-left-radius:4px }
+.tc .tc-me .tc-b { background:var(--mine); color:var(--mineink) }
+.tc .tc-me.tc-l .tc-b { border-bottom-left-radius:14px; border-bottom-right-radius:4px }
+.tc .tc-b .tc-who { font-weight:800; font-size:13px; display:flex; gap:10px; justify-content:space-between }
+.tc .tc-b .tc-who small { font-weight:500; color:var(--ink3) }
+.tc .tc-q { border-left:3px solid var(--pri); background:color-mix(in srgb,var(--pri) 10%,transparent); border-radius:6px; padding:3px 9px; margin:2px 0 4px; font-size:13px }
+.tc .tc-q b { display:block; color:var(--pri) }
+.tc .tc-q span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.tc .tc-tx { white-space:pre-wrap; overflow-wrap:anywhere }
+.tc .tc-tx a { color:var(--pri); font-weight:600; text-decoration:none }
+.tc .tc-me .tc-tx a { text-decoration:underline }
+.tc .tc-mt { float:right; display:inline-flex; gap:3px; align-items:center; font-size:11.5px; color:var(--ink3); margin:6px 0 0 10px; line-height:1 }
+.tc .tc-me .tc-mt { color:var(--minemeta) }
+.tc .tc-rx { display:flex; flex-wrap:wrap; gap:4px; margin-top:5px }
+.tc .tc-rx button { background:color-mix(in srgb,var(--pri) 13%,transparent); border-radius:12px; padding:2px 8px; font-size:13px; font-weight:700 }
+.tc .tc-rx .tc-on { background:var(--pri); color:var(--onpri) }
+.tc .tc-file { display:flex; gap:10px; align-items:center; padding:3px 0 }
+.tc .tc-file i { width:40px; height:40px; border-radius:11px; background:var(--pri); color:var(--onpri); display:grid; place-items:center; font-style:normal; font-weight:800; font-size:12px }
+.tc .tc-file small { color:var(--ink3); display:block }
+.tc .tc-voice { display:flex; align-items:center; gap:10px }
+.tc .tc-voice>button { width:38px; height:38px; border-radius:50%; background:var(--pri); color:var(--onpri); display:grid; place-items:center }
+.tc .tc-wave { display:flex; gap:2px; align-items:center; height:26px }
+.tc .tc-wave i { width:3px; border-radius:2px; background:color-mix(in srgb,var(--pri) 45%,transparent) }
+.tc .tc-wave i.tc-d { background:var(--pri) }
+.tc .tc-photo { display:block; width:min(420px,100%); border-radius:10px; margin:2px 0 5px }
+.tc .tc-poll button { display:block; width:100%; text-align:left; padding:5px 0; font-size:13.5px }
+.tc .tc-poll u { display:block; height:5px; border-radius:3px; background:var(--pri); margin-top:3px }
+.tc .tc-poll s { text-decoration:none; font-weight:800; display:inline-block; width:42px }
+.tc .tc-poll small { color:var(--ink3) }
+.tc .tc-cm { display:flex; align-items:center; gap:8px; border-top:1px solid var(--line); margin:7px -10px -5px; padding:8px 10px; color:var(--pri); font-weight:700; width:calc(100% + 20px); font-size:13.5px }
+.tc .tc-typing { height:0; position:relative }
+.tc .tc-comp { background:var(--panel); border-top:1px solid var(--line); padding:7px 10px }
+.tc .tc-comp .tc-in { display:flex; align-items:flex-end; gap:4px }
+.tc .tc-comp textarea { flex:1; border:0; background:none; resize:none; outline:0; padding:9px 6px; font-size:16px; line-height:20px; max-height:140px }
+.tc .tc-rep { display:flex; align-items:center; gap:10px; padding:2px 6px 6px }
+.tc .tc-rep .tc-q { flex:1; margin:0 }
+.tc .tc-sel { display:flex; gap:8px; align-items:center; padding:4px }
+.tc .tc-sel b { flex:1 }
+.tc .tc-sel button { padding:8px 13px; border-radius:10px; background:var(--panel2); font-weight:700 }
+.tc .tc-ro { padding:11px; text-align:center; font-weight:700; color:var(--pri); background:var(--panel); border-top:1px solid var(--line); width:100% }
+.tc .tc-down { position:absolute; right:16px; bottom:70px; width:42px; height:42px; border-radius:50%; background:var(--panel); box-shadow:var(--pop); display:grid; place-items:center; color:var(--ink2) }
+.tc .tc-down i { position:absolute; top:-7px; background:var(--pri); color:var(--onpri); border-radius:10px; font:800 11px/18px var(--font); padding:0 6px }
+.tc .tc-info { border-left:1px solid var(--line); overflow-y:auto; min-height:0 }
+.tc .tc-ih { display:flex; align-items:center; padding:7px 8px 7px 14px; height:53px; border-bottom:1px solid var(--line); font-weight:800; font-size:15px }
+.tc .tc-ih span { flex:1 }
+.tc .tc-prof { display:flex; gap:12px; align-items:center; padding:12px 14px }
+.tc .tc-prof b { display:block; font-size:16px; line-height:1.25 }
+.tc .tc-prof small { color:var(--ink3); font-size:13px }
+.tc .tc-act { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:6px; padding:0 12px 10px }
+.tc .tc-act button { background:var(--panel2); border-radius:11px; padding:8px 2px 6px; font-size:12px; font-weight:700; color:var(--pri); display:grid; justify-items:center; gap:3px }
+.tc .tc-kv { padding:3px 14px }
+.tc .tc-kv small { display:block; color:var(--ink3); font-size:12.5px }
+.tc .tc-sep { height:8px; background:var(--panel2); margin:9px 0 0 }
+.tc .tc-media { display:grid; grid-template-columns:repeat(3,1fr); gap:3px; padding:8px }
+.tc .tc-media svg { width:100%; height:auto; aspect-ratio:1; border-radius:6px }
+.tc .tc-pr { display:flex; align-items:center; gap:10px; padding:5px 14px }
+.tc .tc-pr div { flex:1 }
+.tc .tc-pr b { display:block; line-height:1.25; font-weight:700 }
+.tc .tc-pr small { color:var(--ink3) }
+.tc .tc-pr small.tc-a { color:var(--pri) }
+.tc .tc-pr em { font-style:normal; font-size:12px; color:var(--pri); font-weight:700 }
+.tc .tc-st { display:flex; align-items:center; gap:12px; padding:9px 14px; width:100%; text-align:left }
+.tc .tc-st:hover { background:var(--panel2) }
+.tc .tc-st svg { color:var(--ink3); flex:none }
+.tc .tc-st span { flex:1; font-weight:600 }
+.tc .tc-st small { color:var(--pri); font-weight:700 }
+.tc .tc-st.tc-bad,.tc .tc-st.tc-bad svg { color:var(--bad) }
+.tc-menu { position:fixed; z-index:9; background:var(--panel); border-radius:14px; box-shadow:var(--pop); padding:5px; width:228px; border:1px solid var(--line) }
+.tc-menu .tc-e { display:flex; justify-content:space-between; padding:3px 4px 6px; border-bottom:1px solid var(--line); margin-bottom:4px }
+.tc-menu .tc-e button { font-size:21px; width:34px; height:34px; border-radius:50% }
+.tc-menu .tc-e button:hover { background:var(--panel2) }
+.tc-menu .tc-i { display:flex; gap:11px; align-items:center; width:100%; padding:7px 10px; border-radius:9px; font-weight:600; text-align:left }
+.tc-menu .tc-i:hover { background:var(--panel2) }
+.tc-menu .tc-i svg { color:var(--ink3) }
+.tc-menu .tc-bad,.tc-menu .tc-bad svg { color:var(--bad) }
+@media(max-width:1180px) {
+  .tc-win,.tc-win.tc-noinfo { grid-template-columns:290px minmax(0,1fr) }
+  .tc .tc-info { display:none }
+  .tc-win.tc-over .tc-info { display:block; position:absolute; right:0; top:0; bottom:0; z-index:4; width:300px; background:var(--panel); border-radius:0 18px 18px 0; box-shadow:var(--pop) }
+}
+@media(max-width:700px) {
+  .tc-win,.tc-win.tc-noinfo { grid-template-columns:minmax(0,1fr); border-radius:0 }
+  .tc .tc-conv { display:none }
+  .tc-win.tc-chat .tc-list { display:none }
+  .tc-win.tc-chat .tc-conv { display:flex }
+  .tc .tc-back { display:grid }
+  .tc .tc-m { max-width:92% }
+  .tc .tc-ch .tc-h { display:none }
+  .tc-win.tc-over .tc-info { inset:0; width:auto; border-radius:0 }
+}
+
+/* ── Дополнительные стили для экранов без макета ── */
+.tc .tc-loading-row { height:52px; display:flex; gap:10px; align-items:center; padding:0 10px; margin-bottom:4px }
+.tc .tc-loading-row .tc-skel { background:color-mix(in srgb,var(--ink) 8%,transparent); border-radius:8px; flex:1 }
+.tc .tc-loading-row .tc-skel-av { width:46px; height:46px; border-radius:50%; flex:none; background:color-mix(in srgb,var(--ink) 8%,transparent) }
+.tc .tc-skel-msg { height:60px; background:color-mix(in srgb,var(--ink) 6%,transparent); border-radius:14px; margin:4px 0 }
+.tc .tc-empty { flex:1; display:flex; align-items:center; justify-content:center; color:var(--ink3); font-size:15px }
+.tc .tc-ro-ch { padding:11px; text-align:center; font-weight:700; color:var(--ink3); background:var(--panel); border-top:1px solid var(--line); font-size:13px }
+.tc .tc-pin-ic { flex:none; color:var(--pri) }

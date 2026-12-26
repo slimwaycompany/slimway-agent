@@ -1,7 +1,17 @@
 import { useState, useEffect } from 'react';
 import { nameToColor, nameInitials, getSignedUrl } from './helpers';
 
-export function ChatAvatar({ name, size = 36 }: { name: string; size?: number }) {
+export function ChatAvatar({ name, size = 36, className, online = false }: {
+  name: string; size?: number; className?: string; online?: boolean;
+}) {
+  if (className) {
+    return (
+      <span className={online ? `${className} tc-on` : className}
+        style={{ width: size, height: size, background: nameToColor(name), fontSize: size * 0.36 }}>
+        {nameInitials(name)}
+      </span>
+    );
+  }
   return (
     <div style={{ width: size, height: size, borderRadius: '50%', background: nameToColor(name),
       flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',

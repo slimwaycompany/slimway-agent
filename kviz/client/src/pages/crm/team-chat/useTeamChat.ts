@@ -33,7 +33,7 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
   const [sending, setSending] = useState(false);
   const [pendingVoice, setPendingVoice] = useState<Blob | null>(null);
   const [pendingVoiceUrl, setPendingVoiceUrl] = useState<string | null>(null);
-  const [showInfo, setShowInfo] = useState(false);
+  const [showInfo, setShowInfo] = useState(() => typeof window !== 'undefined' && window.innerWidth > 1180);
   const [mobileView, setMobileView] = useState<'list' | 'chat'>('list');
   const [topics, setTopics] = useState<Topic[]>([]);
   const [selectedTopic, setSelectedTopicState] = useState<string | null>(null);

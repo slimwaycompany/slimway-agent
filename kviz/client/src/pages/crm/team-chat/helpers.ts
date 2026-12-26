@@ -95,7 +95,7 @@ export interface Message {
   comment_count?: number;
 }
 
-export interface Member { user_id: string; display_name: string; role: MemberRole; status_text?: string | null; }
+export interface Member { user_id: string; display_name: string; role: MemberRole; status_text?: string | null; last_seen_at?: string | null; }
 
 export async function apiFetch(url: string, opts?: RequestInit) {
   const r = await fetch(url, { credentials: 'include', ...opts });
@@ -105,15 +105,24 @@ export async function apiFetch(url: string, opts?: RequestInit) {
 
 export function fmtTime(iso: string): string {
   const d = new Date(iso), now = new Date(), diff = now.getTime() - d.getTime();
-  if (diff < 60_000) return 'только что';
-  if (diff < 3_600_000) return Math.floor(diff / 60_000) + ' мин';
   if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' });
+  const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1);
+  if (d.toDateString() === yesterday.toDateString()) return 'Вчера';
   if (diff < 7 * 86_400_000) return d.toLocaleDateString('ru', { weekday: 'short' });
   return d.toLocaleDateString('ru', { day: '2-digit', month: '2-digit' });
 }
 
+/** Всегда возвращает ЧЧ:ММ — для времени внутри сообщения */
+export function fmtMsgTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' });
+}
+
 export function fmtDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('ru', { day: '2-digit', month: 'long', year: 'numeric' });
+  const d = new Date(iso), now = new Date();
+  if (d.toDateString() === now.toDateString()) return 'Сегодня';
+  const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1);
+  if (d.toDateString() === yesterday.toDateString()) return 'Вчера';
+  return d.toLocaleDateString('ru', { day: 'numeric', month: 'long' });
 }
 
 const AVATAR_COLORS = ['#087078','#263cd9','#9b59b6','#e67e22','#2980b9','#27ae60','#c0392b','#16a085'];
@@ -128,6 +137,20 @@ export function nameInitials(name: string): string {
   const parts = name.trim().split(/\s+/);
   if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
   return name.slice(0, 2).toUpperCase();
+}
+
+const ONLINE_MS = 5 * 60 * 1000;
+
+export function isOnlineAt(lastSeenAt: string | null | undefined): boolean {
+  if (!lastSeenAt) return false;
+  return Date.now() - new Date(lastSeenAt).getTime() < ONLINE_MS;
+}
+
+export function presenceText(lastSeenAt: string | null | undefined): string {
+  if (!lastSeenAt) return '';
+  if (isOnlineAt(lastSeenAt)) return 'в сети';
+  const d = new Date(lastSeenAt);
+  return 'был в ' + d.toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' });
 }
 
 // Signed URL cache for file/image/voice messages

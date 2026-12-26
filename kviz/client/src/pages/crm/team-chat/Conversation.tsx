@@ -12,6 +12,7 @@ interface Props {
   myRole: MemberRole;
   userId: string;
   typingText: string;
+  lastReadId: number;
   msgsEndRef: React.RefObject<HTMLDivElement>;
   topics?: Topic[];
   selectedTopic?: string | null;
@@ -30,29 +31,55 @@ interface Props {
   onRemind?(msgId: string): void;
 }
 
+const GROUP_GAP_MS = 10 * 60 * 1000;
+
 export function Conversation({
-  messages, loadingMsgs, hasMore, chatId, chatKind, myRole, userId, typingText,
+  messages, loadingMsgs, hasMore, chatId, chatKind, myRole, userId, typingText, lastReadId,
   msgsEndRef, topics, selectedTopic, onTopicSelect, onScrollMessages, onLoadMore,
   onReply, onEdit, onDelete, onPin, onForward, onReact, onImageClick,
   onComment, onPollChanged, onRemind,
 }: Props) {
   const showName = chatKind === 'group' || chatKind === 'channel';
 
+  // Build grouped message nodes
   const nodes: React.ReactNode[] = [];
   let lastDate = '';
-  for (const msg of messages) {
+  let newDividerShown = false;
+
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i];
+    const prev = messages[i - 1];
+    const next = messages[i + 1];
+
+    // Date divider
     const d = fmtDate(msg.created_at);
     if (d !== lastDate) {
       lastDate = d;
-      nodes.push(
-        <div key={'sep-' + d + msg.id} style={{ textAlign: 'center', margin: '10px 0' }}>
-          <span style={{ background: 'var(--border)', color: 'var(--text-2)', borderRadius: 12, padding: '3px 12px', fontSize: 11 }}>{d}</span>
-        </div>,
-      );
+      nodes.push(<span key={'day-' + d + msg.id} className="tc-day">{d}</span>);
     }
+
+    // "New messages" divider: first unread message after last-read
+    if (!newDividerShown && lastReadId > 0 && msg.sender_id !== userId && msg.id > lastReadId) {
+      newDividerShown = true;
+      nodes.push(<span key="tc-new" className="tc-new">Новые сообщения</span>);
+    }
+
+    // Grouping: same sender, same minute-block (within GROUP_GAP_MS)
+    const sameAsPrev = prev && prev.kind !== 'system' && msg.kind !== 'system'
+      && prev.sender_id === msg.sender_id
+      && new Date(msg.created_at).getTime() - new Date(prev.created_at).getTime() < GROUP_GAP_MS;
+    const sameAsNext = next && next.kind !== 'system' && msg.kind !== 'system'
+      && next.sender_id === msg.sender_id
+      && new Date(next.created_at).getTime() - new Date(msg.created_at).getTime() < GROUP_GAP_MS;
+
+    const isFirst = !sameAsPrev;
+    const isLast = !sameAsNext;
+
     nodes.push(
-      <MessageBubble key={msg.id} msg={msg} isMine={msg.sender_id === userId}
-        chatId={chatId} chatKind={chatKind} myRole={myRole} showName={showName} userId={userId}
+      <MessageBubble key={msg.id} msg={msg}
+        isMine={msg.sender_id === userId}
+        isFirst={isFirst} isLast={isLast}
+        chatId={chatId} chatKind={chatKind} myRole={myRole} userId={userId}
         onReply={onReply} onEdit={onEdit} onDelete={onDelete}
         onPin={onPin} onForward={onForward} onReact={onReact} onImageClick={onImageClick}
         onComment={onComment} onPollChanged={onPollChanged} onRemind={onRemind} />,
@@ -64,27 +91,24 @@ export function Conversation({
       {topics && onTopicSelect && (
         <TopicsBar topics={topics} selectedTopic={selectedTopic ?? null} onSelect={onTopicSelect} />
       )}
-      <div style={{ flex: 1, overflowY: 'auto', position: 'relative',
-        backgroundImage: 'radial-gradient(var(--border) 1.2px, transparent 1.3px)',
-        backgroundSize: '18px 18px' }}
-        onScroll={onScrollMessages}>
+      <div className="tc-msgs" onScroll={onScrollMessages}>
         {loadingMsgs && !messages.length && (
-          <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-2)', fontSize: 13 }}>Загрузка…</div>
+          <div className="tc-th">
+            {[0,1,2,3].map(i => <div key={i} className="tc-skel-msg" />)}
+          </div>
         )}
         {hasMore && (
           <div style={{ textAlign: 'center', padding: '8px 0' }}>
-            <button onClick={onLoadMore}
-              style={{ background: 'var(--border)', border: 'none', borderRadius: 20, padding: '5px 16px',
-                fontSize: 12, cursor: 'pointer', color: 'var(--text-2)' }}>
+            <button onClick={onLoadMore} className="tc-day" style={{ cursor: 'pointer', background: 'var(--pop)' }}>
               Загрузить ранее
             </button>
           </div>
         )}
-        <div style={{ maxWidth: 800, margin: '0 auto', padding: '8px 0' }}>
+        <div className="tc-th">
           {nodes}
         </div>
         {typingText && (
-          <div style={{ maxWidth: 800, margin: '0 auto', padding: '2px 16px', fontSize: 12, color: 'var(--text-2)', fontStyle: 'italic' }}>
+          <div style={{ padding: '2px 16px', fontSize: 12, color: 'var(--ink3)', fontStyle: 'italic' }}>
             {typingText}
           </div>
         )}

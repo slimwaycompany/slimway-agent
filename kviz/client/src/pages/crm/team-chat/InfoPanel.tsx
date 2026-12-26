@@ -1,10 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
-import { apiFetch, getSignedUrl, fmtTime } from './helpers';
+import { apiFetch, getSignedUrl, fmtTime, isOnlineAt, presenceText } from './helpers';
 import { ChatAvatar } from './ui';
 import { toast } from '../../../lib/toast';
 import type { ChatItem, Member } from './helpers';
 
-type InfoTab = 'members' | 'media' | 'files' | 'voice' | 'stats';
+type InfoTab = 'media' | 'files' | 'voice' | 'stats';
 
 interface StatPost {
   id: string | number; body: string | null; kind: string; created_at: string;
@@ -13,13 +13,9 @@ interface StatPost {
 }
 
 type MediaMsg = {
-  id: string | number;
-  kind: string;
-  file_path: string | null;
-  file_name: string | null;
-  file_size: number | null;
-  sender_name: string;
-  created_at: string;
+  id: string | number; kind: string;
+  file_path: string | null; file_name: string | null; file_size: number | null;
+  sender_name: string; created_at: string;
 };
 
 interface Props {
@@ -27,6 +23,7 @@ interface Props {
   myRole: 'owner' | 'admin' | 'member';
   userId: string;
   onClose(): void;
+  onLeave?(): void;
 }
 
 function fmtSize(b: number): string {
@@ -39,45 +36,22 @@ function MediaThumb({ chatId, filePath }: { chatId: string; filePath: string }) 
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => { getSignedUrl(chatId, filePath).then(setUrl); }, [chatId, filePath]);
   return (
-    <div style={{ aspectRatio: '1', background: 'var(--border)', borderRadius: 4, overflow: 'hidden' }}>
-      {url && <img src={url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
-    </div>
+    <img src={url ?? undefined} alt=""
+      style={{ width: '100%', aspectRatio: '1', objectFit: 'cover', borderRadius: 6 }} />
   );
 }
 
-function VoiceItem({ chatId, m }: { chatId: string; m: MediaMsg }) {
-  const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => { if (m.file_path) getSignedUrl(chatId, m.file_path).then(setUrl); }, [chatId, m.file_path]);
-  return (
-    <div style={{ padding: '8px 0', borderBottom: '1px solid color-mix(in srgb, var(--border) 50%, transparent)' }}>
-      <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 4 }}>
-        {m.sender_name} · {fmtTime(m.created_at)}
-      </div>
-      {url
-        ? <audio src={url} controls style={{ width: '100%', height: 32 }} />
-        : <div style={{ height: 32, background: 'var(--border)', borderRadius: 4 }} />}
-    </div>
-  );
-}
-
-export function InfoPanel({ chat, myRole, userId, onClose }: Props) {
+export function InfoPanel({ chat, myRole, userId, onClose, onLeave }: Props) {
   const [members, setMembers] = useState<Member[]>([]);
   const [mediaMessages, setMediaMessages] = useState<MediaMsg[]>([]);
   const [loadingMedia, setLoadingMedia] = useState(false);
-
-  const isGroupLike = chat.kind === 'group' || chat.kind === 'channel';
-  const isChannelAdmin = chat.kind === 'channel' && (myRole === 'owner' || myRole === 'admin');
-  const tabs: { key: InfoTab; label: string }[] = [
-    ...(isGroupLike ? [{ key: 'members' as InfoTab, label: 'Участники' }] : []),
-    { key: 'media' as InfoTab, label: 'Медиа' },
-    { key: 'files' as InfoTab, label: 'Файлы' },
-    { key: 'voice' as InfoTab, label: 'Голосовые' },
-    ...(isChannelAdmin ? [{ key: 'stats' as InfoTab, label: 'Статистика' }] : []),
-  ];
-  const [activeTab, setActiveTab] = useState<InfoTab>(isGroupLike ? 'members' : 'media');
+  const [activeTab, setActiveTab] = useState<InfoTab>('media');
   const [stats, setStats] = useState<StatPost[]>([]);
   const [loadingStats, setLoadingStats] = useState(false);
   const [reminding, setReminding] = useState<string | null>(null);
+
+  const isGroupLike = chat.kind === 'group' || chat.kind === 'channel';
+  const isChannelAdmin = chat.kind === 'channel' && (myRole === 'owner' || myRole === 'admin');
 
   const load = useCallback(() => {
     apiFetch(`/kviz/api/team-chat/chats/${chat.id}`)
@@ -86,7 +60,7 @@ export function InfoPanel({ chat, myRole, userId, onClose }: Props) {
   useEffect(() => { load(); }, [load]);
 
   useEffect(() => {
-    if (activeTab === 'members' || activeTab === 'stats') return;
+    if (activeTab === 'stats') return;
     const kind = activeTab === 'media' ? 'image' : activeTab === 'files' ? 'file' : 'voice';
     setLoadingMedia(true);
     setMediaMessages([]);
@@ -110,145 +84,194 @@ export function InfoPanel({ chat, myRole, userId, onClose }: Props) {
   }
 
   const partner = chat.kind === 'dm' ? members.find(m => m.user_id !== userId) : null;
+  const onlineCount = members.filter(m => isOnlineAt(m.last_seen_at)).length;
+
+  const infoTitle = chat.kind === 'channel' ? 'О канале'
+    : chat.kind === 'group' ? 'О группе'
+    : chat.kind === 'notes' ? 'Заметки'
+    : 'О сотруднике';
+
+  const subtitle = isGroupLike
+    ? `${members.length} участников${onlineCount ? `, ${onlineCount} в сети` : ''}`
+    : partner
+      ? [partner.status_text, presenceText(partner.last_seen_at)].filter(Boolean).join(', ')
+      : '';
+
+  const TABS: { key: InfoTab; label: string }[] = [
+    { key: 'media', label: 'Медиа' },
+    { key: 'files', label: 'Файлы' },
+    { key: 'voice', label: 'Голосовые' },
+    ...(isChannelAdmin ? [{ key: 'stats' as InfoTab, label: 'Статистика' }] : []),
+  ];
+
+  const showMembers = isGroupLike;
+  const memberLabel = chat.kind === 'channel' ? 'Администраторы' : 'Участники';
+  const displayedMembers = chat.kind === 'channel' ? members.filter(m => m.role !== 'member') : members;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%',
-      borderLeft: '1px solid var(--border)', background: 'var(--surface)', overflow: 'hidden' }}>
-
-      {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', padding: '12px 14px',
-        borderBottom: '1px solid var(--border)', gap: 8, flexShrink: 0 }}>
-        <span style={{ flex: 1, fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>Информация</span>
-        <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 18, color: 'var(--text-2)', padding: 2 }}>✕</button>
+    <aside className="tc-info">
+      <div className="tc-ih">
+        <span>{infoTitle}</span>
+        <button className="tc-ic" aria-label="Закрыть" onClick={onClose}>
+          <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
 
-      {/* Avatar + name */}
-      <div style={{ padding: '16px 12px 12px', textAlign: 'center', flexShrink: 0 }}>
-        <ChatAvatar name={chat.display_name ?? chat.kind} size={72} />
-        <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--text)', marginTop: 8 }}>
-          {chat.display_name ?? '—'}
+      <div className="tc-prof">
+        <ChatAvatar name={chat.display_name ?? chat.kind} size={58} className="tc-av" online={isGroupLike ? false : isOnlineAt(partner?.last_seen_at)} />
+        <div>
+          <b>{chat.display_name ?? '—'}</b>
+          <small className={isGroupLike ? '' : 'tc-a'}>{subtitle}</small>
         </div>
-        {partner?.status_text && (
-          <div style={{ fontSize: 13, color: 'var(--accent)', marginTop: 4 }}>{partner.status_text}</div>
-        )}
-        {isGroupLike && (
-          <div style={{ fontSize: 13, color: 'var(--text-2)', marginTop: 4 }}>
-            {members.length}{' '}
-            {members.length % 10 === 1 && members.length !== 11
-              ? 'участник'
-              : members.length % 10 >= 2 && members.length % 10 <= 4 && (members.length < 12 || members.length > 14)
-              ? 'участника'
-              : 'участников'}
-          </div>
+      </div>
+
+      <div className="tc-act">
+        <button title="Звук">
+          <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+          Звук
+        </button>
+        <button title="Поиск">
+          <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          Поиск
+        </button>
+        {chat.kind === 'dm' ? (
+          <>
+            <button title="Профиль">
+              <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+              Профиль
+            </button>
+            <button title="Задача">
+              <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+              Задача
+            </button>
+          </>
+        ) : (
+          <>
+            <button title="Добавить участника">
+              <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg>
+              Добавить
+            </button>
+            <button title="Ссылка на чат">
+              <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+              Ссылка
+            </button>
+          </>
         )}
       </div>
 
-      {/* Tabs */}
-      <div style={{ display: 'flex', borderBottom: '1px solid var(--border)', flexShrink: 0, overflowX: 'auto', scrollbarWidth: 'none' }}>
-        {tabs.map(t => (
-          <button key={t.key} onClick={() => setActiveTab(t.key)}
-            style={{ flex: 1, padding: '8px 4px', border: 'none', background: 'none', cursor: 'pointer',
-              fontSize: 12, fontWeight: activeTab === t.key ? 700 : 400,
-              color: activeTab === t.key ? 'var(--accent)' : 'var(--text-2)',
-              borderBottom: '2px solid ' + (activeTab === t.key ? 'var(--accent)' : 'transparent'),
-              whiteSpace: 'nowrap' }}>
+      {chat.description && <div className="tc-kv">{chat.description}</div>}
+
+      <div className="tc-sep" />
+
+      <nav className="tc-tabs" style={{ paddingTop: 4 }}>
+        {TABS.map(t => (
+          <button key={t.key} className={activeTab === t.key ? 'tc-on' : ''} onClick={() => setActiveTab(t.key)}>
             {t.label}
           </button>
         ))}
-      </div>
+      </nav>
 
-      {/* Tab content */}
-      <div style={{ flex: 1, overflowY: 'auto', padding: activeTab === 'media' ? 8 : '0 12px' }}>
+      {activeTab === 'media' && (
+        <div className="tc-media">
+          {loadingMedia && <div style={{ gridColumn: '1/-1', padding: 12, textAlign: 'center', color: 'var(--ink3)', fontSize: 13 }}>Загрузка…</div>}
+          {!loadingMedia && !mediaMessages.length && <div style={{ gridColumn: '1/-1', padding: 12, textAlign: 'center', color: 'var(--ink3)', fontSize: 13 }}>Нет фото</div>}
+          {mediaMessages.map(m => m.file_path && (
+            <MediaThumb key={String(m.id)} chatId={chat.id} filePath={m.file_path} />
+          ))}
+        </div>
+      )}
 
-        {activeTab === 'members' && members.map(m => (
-          <div key={m.user_id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 0',
-            borderBottom: '1px solid color-mix(in srgb, var(--border) 50%, transparent)' }}>
-            <ChatAvatar name={m.display_name} size={30} />
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 14, color: 'var(--text)' }}>{m.display_name}</div>
-              {m.status_text && (
-                <div style={{ fontSize: 11, color: 'var(--text-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {m.status_text}
-                </div>
-              )}
-            </div>
-            {m.role !== 'member' && (
-              <span style={{ fontSize: 11, color: 'var(--text-2)', flexShrink: 0 }}>
-                {m.role === 'owner' ? 'Владелец' : 'Адм.'}
-              </span>
-            )}
-          </div>
-        ))}
-
-        {activeTab === 'media' && (
-          <>
-            {loadingMedia && <div style={{ padding: 16, textAlign: 'center', color: 'var(--text-2)', fontSize: 13 }}>Загрузка…</div>}
-            {!loadingMedia && !mediaMessages.length && <div style={{ padding: 16, textAlign: 'center', color: 'var(--text-2)', fontSize: 13 }}>Нет медиафайлов</div>}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 2 }}>
-              {mediaMessages.map(m => m.file_path && (
-                <MediaThumb key={String(m.id)} chatId={chat.id} filePath={m.file_path} />
-              ))}
-            </div>
-          </>
-        )}
-
-        {activeTab === 'files' && (
-          <>
-            {loadingMedia && <div style={{ paddingTop: 16, textAlign: 'center', color: 'var(--text-2)', fontSize: 13 }}>Загрузка…</div>}
-            {!loadingMedia && !mediaMessages.length && <div style={{ paddingTop: 16, textAlign: 'center', color: 'var(--text-2)', fontSize: 13 }}>Нет файлов</div>}
-            {mediaMessages.map(m => (
-              <div key={String(m.id)} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 0',
-                borderBottom: '1px solid color-mix(in srgb, var(--border) 50%, transparent)' }}>
-                <span style={{ fontSize: 24, flexShrink: 0 }}>📎</span>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {m.file_name ?? 'файл'}
-                  </div>
-                  <div style={{ fontSize: 11, color: 'var(--text-2)' }}>
-                    {m.file_size ? fmtSize(m.file_size) : ''} · {fmtTime(m.created_at)}
-                  </div>
-                </div>
+      {activeTab === 'files' && (
+        <div style={{ padding: '0 14px' }}>
+          {loadingMedia && <div style={{ paddingTop: 12, textAlign: 'center', color: 'var(--ink3)', fontSize: 13 }}>Загрузка…</div>}
+          {!loadingMedia && !mediaMessages.length && <div style={{ paddingTop: 12, textAlign: 'center', color: 'var(--ink3)', fontSize: 13 }}>Нет файлов</div>}
+          {mediaMessages.map(m => (
+            <div key={String(m.id)} className="tc-pr" style={{ padding: '8px 0' }}>
+              <svg className="tc-pin-ic" viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66L9.41 17.41a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+              <div>
+                <b style={{ fontSize: 13, display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.file_name ?? 'файл'}</b>
+                <small>{m.file_size ? fmtSize(m.file_size) : ''} · {fmtTime(m.created_at)}</small>
               </div>
-            ))}
-          </>
-        )}
+            </div>
+          ))}
+        </div>
+      )}
 
-        {activeTab === 'voice' && (
-          <>
-            {loadingMedia && <div style={{ paddingTop: 16, textAlign: 'center', color: 'var(--text-2)', fontSize: 13 }}>Загрузка…</div>}
-            {!loadingMedia && !mediaMessages.length && <div style={{ paddingTop: 16, textAlign: 'center', color: 'var(--text-2)', fontSize: 13 }}>Нет голосовых</div>}
-            {mediaMessages.map(m => (
-              <VoiceItem key={String(m.id)} chatId={chat.id} m={m} />
-            ))}
-          </>
-        )}
+      {activeTab === 'voice' && (
+        <div style={{ padding: '0 14px' }}>
+          {loadingMedia && <div style={{ paddingTop: 12, textAlign: 'center', color: 'var(--ink3)', fontSize: 13 }}>Загрузка…</div>}
+          {!loadingMedia && !mediaMessages.length && <div style={{ paddingTop: 12, textAlign: 'center', color: 'var(--ink3)', fontSize: 13 }}>Нет голосовых</div>}
+          {mediaMessages.map(m => <VoiceRow key={String(m.id)} chatId={chat.id} m={m} />)}
+        </div>
+      )}
 
-        {activeTab === 'stats' && (
-          <>
-            {loadingStats && <div style={{ paddingTop: 16, textAlign: 'center', color: 'var(--text-2)', fontSize: 13 }}>Загрузка…</div>}
-            {!loadingStats && !stats.length && <div style={{ paddingTop: 16, textAlign: 'center', color: 'var(--text-2)', fontSize: 13 }}>Нет постов</div>}
-            {stats.map(p => (
-              <div key={String(p.id)} style={{ padding: '10px 0', borderBottom: '1px solid color-mix(in srgb, var(--border) 50%, transparent)' }}>
-                <div style={{ fontSize: 13, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginBottom: 4 }}>
-                  {p.body ?? `[${p.kind}]`}
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontSize: 12, color: 'var(--text-2)' }}>
-                    👁 {p.read_count} / {p.member_count}
-                  </span>
-                  {p.unread_members.length > 0 && (
-                    <button onClick={() => void remind(p.id)} disabled={reminding === String(p.id)}
-                      style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 10, padding: '2px 8px',
-                        fontSize: 11, cursor: 'pointer', color: 'var(--text-2)', opacity: reminding === String(p.id) ? .5 : 1 }}>
-                      Напомнить ({p.unread_members.length})
-                    </button>
-                  )}
-                </div>
+      {activeTab === 'stats' && (
+        <div style={{ padding: '0 14px' }}>
+          {loadingStats && <div style={{ paddingTop: 12, textAlign: 'center', color: 'var(--ink3)', fontSize: 13 }}>Загрузка…</div>}
+          {!loadingStats && !stats.length && <div style={{ paddingTop: 12, textAlign: 'center', color: 'var(--ink3)', fontSize: 13 }}>Нет постов</div>}
+          {stats.map(p => (
+            <div key={String(p.id)} style={{ padding: '10px 0', borderBottom: '1px solid var(--line)' }}>
+              <div style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginBottom: 4 }}>
+                {p.body ?? `[${p.kind}]`}
               </div>
-            ))}
-          </>
-        )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 12, color: 'var(--ink3)' }}>👁 {p.read_count} / {p.member_count}</span>
+                {p.unread_members.length > 0 && (
+                  <button onClick={() => void remind(p.id)} disabled={reminding === String(p.id)}
+                    style={{ background: 'none', border: '1px solid var(--line)', borderRadius: 10, padding: '2px 8px',
+                      fontSize: 11, cursor: 'pointer', color: 'var(--ink2)', opacity: reminding === String(p.id) ? .5 : 1 }}>
+                    Напомнить ({p.unread_members.length})
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {showMembers && (
+        <>
+          <div className="tc-sep" />
+          <div className="tc-kv" style={{ paddingTop: 9 }}><b>{memberLabel}</b></div>
+          {displayedMembers.map(m => (
+            <div key={m.user_id} className="tc-pr">
+              <ChatAvatar name={m.display_name} size={36} className={`tc-av${isOnlineAt(m.last_seen_at) ? ' tc-on' : ''}`} />
+              <div>
+                <b>{m.display_name}</b>
+                <small className={isOnlineAt(m.last_seen_at) ? 'tc-a' : ''}>
+                  {m.status_text ? `${m.status_text}, ` : ''}{presenceText(m.last_seen_at)}
+                </small>
+              </div>
+              <em>{m.role === 'owner' ? 'владелец' : m.role === 'admin' ? 'админ' : ''}</em>
+            </div>
+          ))}
+        </>
+      )}
+
+      <div className="tc-sep" />
+
+      {onLeave && (
+        <button className="tc-st tc-bad" onClick={onLeave}>
+          <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          <span>{chat.kind === 'channel' ? 'Покинуть канал' : 'Покинуть группу'}</span>
+          <small></small>
+        </button>
+      )}
+    </aside>
+  );
+}
+
+function VoiceRow({ chatId, m }: { chatId: string; m: MediaMsg }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => { if (m.file_path) getSignedUrl(chatId, m.file_path).then(setUrl); }, [chatId, m.file_path]);
+  return (
+    <div style={{ padding: '8px 0', borderBottom: '1px solid var(--line)' }}>
+      <div style={{ fontSize: 12, color: 'var(--ink3)', marginBottom: 4 }}>
+        {m.sender_name} · {fmtTime(m.created_at)}
       </div>
+      {url
+        ? <audio src={url} controls style={{ width: '100%', height: 32 }} />
+        : <div style={{ height: 32, background: 'var(--line)', borderRadius: 4 }} />}
     </div>
   );
 }

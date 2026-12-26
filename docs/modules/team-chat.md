@@ -56,6 +56,31 @@
 
 ## Сделано
 
+### 26.12.2026 · task 230.2 · Полный рефактор UI на tc-* классы
+
+**CSS:** `team-chat.css` скопирован из макета в `kviz/client/src/pages/crm/team-chat/team-chat.css`, импортируется в `index.tsx`. Корень `.tc.tc-win` — grid 320px | flex | 300px; переменные `--panel/--ink/--pri/--mine` и т.д. Нет `var(--accent)` и hex в компонентах чата.
+
+**Компоненты переписаны полностью:**
+- `index.tsx` — `<div className="tc tc-win {modifiers}">`, `<aside className="tc-list">`, `<main className="tc-conv">`, `<InfoPanel>` как 3-я колонка `<aside className="tc-info">` (убраны backdrop и X-кнопка — оболочка рисует фон). Убраны emoji-кнопки ⏰⚙👥 — заменены SVG-иконками без `Tip`.
+- `ChatList.tsx` — `tc-lh/tc-find/tc-tabs/tc-rows/tc-row`. Превью без emoji. `<CtxMenu className="tc tc-menu">`.
+- `Conversation.tsx` — группировка сообщений (tc-f/tc-l): один отправитель ≤10 мин = группа; дата-разделители `tc-day`; `tc-new` — «Новые сообщения» при пересечении `last_read_id`. Скелетон `tc-skel-msg`.
+- `MessageBubble.tsx` — `tc-m/tc-me/tc-f/tc-l/tc-b/tc-who/tc-tx/tc-mt/tc-rx/tc-q`. Получил новые пропсы `isFirst`/`isLast`. Меню через `createPortal` → `<div className="tc tc-menu">`.
+- `Composer.tsx` — `tc-comp/tc-rep/tc-in`. Кнопка прикрепить открывает portal-меню `ClipMenu` (файл, опрос, без звука, отложить). Кнопка справа = отправить/галочка/микрофон — зависит от состояния.
+- `InfoPanel.tsx` — `tc-ih/tc-prof/tc-act/tc-sep/tc-tabs/tc-media/tc-pr/tc-st`. Участники — список (не вкладка). Присутствие через `isOnlineAt`/`presenceText` из `helpers.ts`. Кнопка «Покинуть» снизу.
+- `TopicsBar.tsx` — `tc-top`, кнопки с `tc-on`, без `Tip`.
+- `ui.tsx` → `ChatAvatar` принимает `className="tc-av"` → рендерит `<span>` с минимальными inline-стилями.
+- `CtxMenu.tsx` → новый prop `className` → portal с этим className, items как `<button className="tc-i">`.
+
+**helpers.ts:** `fmtTime/fmtMsgTime/fmtDate` обновлены; добавлены `isOnlineAt/presenceText`; `Member.last_seen_at`.
+
+**useTeamChat.ts:** `showInfo` инициализируется из `window.innerWidth > 1180`.
+
+**Оболочка (`public/shell-app.js`):** backdrop `rgba(0,0,0,.45)` + iframe 96%×96% с `border-radius:18px`; на мобильном ≤700px — полный экран. Убрана shell X-кнопка.
+
+**Сервер (`src/http/teamChat.ts`):** GET /chats/:id — к участникам добавляется `last_seen_at` из `app_sessions` (отдельный запрос без join, берётся последняя сессия для каждого).
+
+**src/core/presence.ts:** добавлены `isOnlineAt`/`presenceText` (для серверного использования в будущем; клиент использует копии из `helpers.ts`).
+
 ### 26.12.2026 · task 230.1 · DTO-слой, live-события, реакции, пагинация по id
 
 **DTO-слой (`src/http/teamChatDto.ts`, новый):** чистые функции `toChatItem(row, userMap)` и `toMessage(row, userMap, reactionsMap)`, типы `ChatItem`, `Message`, `UserInfo`, `ChatAction`. Сервер теперь возвращает поля в точности такие, какие ждёт клиент: `id/display_name/last_message` вместо `chat_id/name/last_body`.

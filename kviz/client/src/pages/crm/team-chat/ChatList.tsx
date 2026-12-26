@@ -1,5 +1,4 @@
 import { CtxMenu, type CtxItem } from '../../../components/ui/CtxMenu';
-import { Tip } from '../../../components/Tip';
 import type { ChatItem, ChatKind } from './helpers';
 import { fmtTime, apiFetch } from './helpers';
 import { ChatAvatar } from './ui';
@@ -48,58 +47,48 @@ export function ChatList({ chats, selectedId, search, tab, loadingChats, sqlMiss
   });
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
-      {/* Search + New */}
-      <div style={{ padding: '10px 10px 0', flexShrink: 0 }}>
-        <div style={{ display: 'flex', gap: 6 }}>
-          <input value={search} onChange={e => onSearch(e.target.value)} placeholder="Поиск…"
-            style={{ flex: 1, padding: '7px 12px', borderRadius: 20, border: '1px solid var(--border)',
-              background: 'var(--surface)', color: 'var(--text)', fontSize: 14, outline: 'none' }} />
-          <Tip id="team-chat.create">
-            <button onClick={onNew}
-              style={{ background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: 20,
-                padding: '7px 12px', fontSize: 13, fontWeight: 600, cursor: 'pointer', flexShrink: 0 }}>
-              + Новый
-            </button>
-          </Tip>
-        </div>
+    <>
+      <div className="tc-lh">
+        <label className="tc-find">
+          <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input value={search} onChange={e => onSearch(e.target.value)}
+            placeholder="Люди, чаты, сообщения" aria-label="Поиск" />
+        </label>
+        <button className="tc-ic tc-p" aria-label="Новый чат" title="Новый чат" onClick={onNew}>
+          <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
       </div>
 
-      {/* Tabs */}
-      <Tip id="team-chat.tabs">
-        <div style={{ display: 'flex', gap: 4, padding: '8px 10px 0', flexShrink: 0, overflowX: 'auto', scrollbarWidth: 'none' }}>
-          {TABS.map(t => {
-            const count = t.key === 'all' ? chats.length : chats.filter(c => c.kind === t.key).length;
-            return (
-              <button key={t.key} onClick={() => onTabChange(t.key)}
-                style={{ padding: '4px 10px', borderRadius: 20, border: 'none', fontSize: 12, cursor: 'pointer',
-                  background: tab === t.key ? 'var(--accent)' : 'var(--border)',
-                  color: tab === t.key ? '#fff' : 'var(--text-2)', fontWeight: tab === t.key ? 600 : 400,
-                  whiteSpace: 'nowrap', flexShrink: 0 }}>
-                {t.label}{count > 0 ? ` (${count})` : ''}
-              </button>
-            );
-          })}
-        </div>
-      </Tip>
+      <nav className="tc-tabs">
+        {TABS.map(t => {
+          const count = t.key === 'all' ? chats.length : chats.filter(c => c.kind === t.key).length;
+          return (
+            <button key={t.key} className={tab === t.key ? 'tc-on' : ''} onClick={() => onTabChange(t.key)}>
+              {t.label}{count > 0 ? <i>{count}</i> : null}
+            </button>
+          );
+        })}
+      </nav>
 
-      {/* List */}
-      <div style={{ flex: 1, overflowY: 'auto', marginTop: 6 }}>
+      <div className="tc-rows">
         {sqlMissing && (
-          <div style={{ padding: 20, textAlign: 'center', color: 'var(--text-2)', fontSize: 13 }}>
-            SQL не выполнен — чат недоступен
-          </div>
+          <div className="tc-empty">SQL не выполнен — чат недоступен</div>
         )}
         {loadingChats && !chats.length && (
-          <div style={{ padding: 20, textAlign: 'center', color: 'var(--text-2)', fontSize: 13 }}>Загрузка…</div>
+          <>
+            {[0,1,2,3].map(i => (
+              <div key={i} className="tc-loading-row">
+                <div className="tc-skel-av" />
+                <div className="tc-skel" />
+              </div>
+            ))}
+          </>
         )}
         {!loadingChats && !chats.length && !sqlMissing && (
-          <div style={{ padding: 20, textAlign: 'center', color: 'var(--text-2)', fontSize: 13 }}>
-            Нет чатов.<br />Нажмите «+ Новый», чтобы начать.
-          </div>
+          <div className="tc-empty">Нет чатов. Нажмите «+», чтобы начать.</div>
         )}
         {!loadingChats && chats.length > 0 && !filtered.length && (
-          <div style={{ padding: 20, textAlign: 'center', color: 'var(--text-2)', fontSize: 13 }}>Ничего не найдено</div>
+          <div className="tc-empty">Ничего не найдено</div>
         )}
         {filtered.map(chat => {
           const isDmOrNotes = chat.kind === 'dm' || chat.kind === 'notes';
@@ -139,44 +128,46 @@ export function ChatList({ chats, selectedId, search, tab, loadingChats, sqlMiss
                 }]),
           ];
           const lm = chat.last_message;
-          const preview = lm
-            ? (lm.kind === 'image' ? '📷 Фото' : lm.kind === 'file' ? '📎 Файл' : lm.kind === 'voice' ? '🎤 Голосовое'
-                : (lm.sender_name ? lm.sender_name + ': ' : '') + (lm.body ?? ''))
-            : '';
+          const lmSender = lm?.sender_name ? lm.sender_name.split(' ')[0] : '';
+          const lmText = !lm ? ''
+            : lm.kind === 'image' ? 'Фото'
+            : lm.kind === 'file' ? 'Файл'
+            : lm.kind === 'voice' ? 'Голосовое'
+            : (lm.body ?? '');
           const active = chat.id === selectedId;
+          const muteClass = chat.is_muted ? ' tc-m' : '';
           return (
-            <CtxMenu key={chat.id} items={ctxItems}>
-              <button onClick={() => onSelect(chat.id)}
-                style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', textAlign: 'left',
-                  padding: '8px 12px', border: 'none', minHeight: 60,
-                  background: active ? 'color-mix(in srgb, var(--accent) 12%, transparent)' : 'transparent',
-                  borderLeft: '3px solid ' + (active ? 'var(--accent)' : 'transparent'),
-                  cursor: 'pointer', borderBottom: '1px solid color-mix(in srgb, var(--border) 50%, transparent)' }}>
-                <ChatAvatar name={chat.display_name ?? chat.kind} size={46} />
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
-                    <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {chat.is_pinned ? '📌 ' : ''}{chat.is_muted ? '🔇 ' : ''}{chat.display_name ?? '—'}
-                    </span>
-                    {lm && <span style={{ fontSize: 11, color: 'var(--text-2)', flexShrink: 0 }}>{fmtTime(lm.created_at)}</span>}
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, marginTop: 2 }}>
-                    <span style={{ fontSize: 12, color: 'var(--text-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
-                      {preview}
-                    </span>
-                    {chat.unread > 0 && (
-                      <span style={{ background: chat.is_muted ? 'var(--border)' : 'var(--accent)', color: chat.is_muted ? 'var(--text-2)' : '#fff', borderRadius: 10,
-                        padding: '1px 7px', fontSize: 11, fontWeight: 700, flexShrink: 0 }}>
-                        {chat.unread > 99 ? '99+' : chat.unread}
-                      </span>
+            <CtxMenu key={chat.id} items={ctxItems} className="tc tc-menu">
+              <button className={`tc-row${active ? ' tc-on' : ''}`} onClick={() => onSelect(chat.id)}>
+                <ChatAvatar name={chat.display_name ?? chat.kind} size={46} className="tc-av" />
+                <span>
+                  <span className="tc-n">
+                    {chat.is_pinned && (
+                      <svg viewBox="0 0 24 24" width={12} height={12} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/></svg>
                     )}
-                  </div>
-                </div>
+                    <s>{chat.display_name ?? '—'}</s>
+                    {chat.is_muted && (
+                      <svg viewBox="0 0 24 24" width={12} height={12} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+                    )}
+                  </span>
+                  <span className="tc-p" style={{ display: 'block' }}>
+                    {lmSender && <b>{lmSender}: </b>}
+                    {lmText}
+                  </span>
+                </span>
+                <span className="tc-r">
+                  <span>{lm ? fmtTime(lm.created_at) : ''}</span>
+                  {(chat.unread > 0 || chat.marked_unread) ? (
+                    <span className={`tc-cnt${muteClass}`}>
+                      {chat.unread > 99 ? '99+' : chat.unread || ''}
+                    </span>
+                  ) : <span />}
+                </span>
               </button>
             </CtxMenu>
           );
         })}
       </div>
-    </div>
+    </>
   );
 }

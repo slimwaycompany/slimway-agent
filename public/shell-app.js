@@ -1122,21 +1122,19 @@
       }
       ov = document.createElement('div');
       ov.id = 'team-chat-overlay';
-      ov.style.cssText = 'position:fixed;inset:0;z-index:9100;display:flex;background:var(--surface)';
-      // Close button
-      var closeBtn = document.createElement('button');
-      closeBtn.setAttribute('aria-label', 'Закрыть чат');
-      closeBtn.style.cssText = 'position:absolute;top:12px;right:16px;z-index:1;background:none;border:none;cursor:pointer;color:var(--text-2);font-size:20px;line-height:1;padding:4px';
-      closeBtn.innerHTML = '&#x2715;';
-      closeBtn.onclick = function () { ov.style.display = 'none'; };
-      ov.appendChild(closeBtn);
+      // backdrop — click to close; on mobile (≤700px) fill full screen
+      var isMob = window.innerWidth <= 700;
+      ov.style.cssText = 'position:fixed;inset:0;z-index:9100;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45)';
+      ov.addEventListener('click', function (e) { if (e.target === ov) ov.style.display = 'none'; });
       // Esc closes from shell level
       var escHandler = function (e) { if (e.key === 'Escape' && ov.style.display !== 'none') ov.style.display = 'none'; };
       document.addEventListener('keydown', escHandler);
       var fr = document.createElement('iframe');
       fr.id = 'team-chat-iframe';
       fr.src = '/kviz/team-chat';
-      fr.style.cssText = 'width:100%;height:100%;border:none';
+      fr.style.cssText = isMob
+        ? 'width:100%;height:100%;border:none;border-radius:0'
+        : 'width:96%;height:96%;border:none;border-radius:18px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.35)';
       fr.setAttribute('allow', 'clipboard-write; microphone');
       fr.className = 'frame';
       ov.appendChild(fr);
