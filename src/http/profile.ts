@@ -8,6 +8,7 @@ import { FIRST_BRANCH_ID } from '../core/branch';
 
 const upload    = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5  * 1024 * 1024 } });
 const docUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+function esc(s: string) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 
 /** Viewer heads target's unit or any ancestor unit (uses cached org tree). */
 export async function isHeadOf(viewerId: string, targetId: string): Promise<boolean> {
@@ -628,6 +629,70 @@ export function buildProfileRouter() {
       if (error) { res.status(500).json({ error: error.message }); return; }
       res.json(data || []);
     } catch { res.json([]); }
+  });
+
+  // GET /kviz/api/achievements — справочник активных достижений
+  router.get('/kviz/api/achievements', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const { data, error } = await supabase.from('app_achievements')
+      .select('id, code, name, description, emoji, color, sort, is_active')
+      .order('sort').order('name');
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    res.json(data || []);
+  });
+
+  // POST /kviz/api/achievements — создать достижение
+  router.post('/kviz/api/achievements', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!canDo(session, 'feed.achievements', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
+    const b = req.body as R;
+    const code = esc(String(b.code || '')).trim();
+    const name = esc(String(b.name || '')).trim();
+    if (!code || !name) { res.status(400).json({ error: 'Укажите code и name' }); return; }
+    const { data, error } = await supabase.from('app_achievements').insert({
+      code, name,
+      description: b.description ? esc(String(b.description)).trim() : null,
+      emoji: esc(String(b.emoji || '🏆')).slice(0, 4),
+      color: b.color ? String(b.color) : null,
+      sort: Number(b.sort || 0),
+      is_active: b.is_active !== false,
+    }).select().single();
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    res.json(data);
+  });
+
+  // PATCH /kviz/api/achievements/:id — обновить достижение
+  router.patch('/kviz/api/achievements/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!canDo(session, 'feed.achievements', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
+    const b = req.body as R;
+    const patch: R = {};
+    if (b.name !== undefined) patch.name = esc(String(b.name)).trim();
+    if (b.description !== undefined) patch.description = b.description ? esc(String(b.description)).trim() : null;
+    if (b.emoji !== undefined) patch.emoji = esc(String(b.emoji)).slice(0, 4);
+    if (b.color !== undefined) patch.color = b.color ? String(b.color) : null;
+    if (b.sort !== undefined) patch.sort = Number(b.sort);
+    if (b.is_active !== undefined) patch.is_active = Boolean(b.is_active);
+    const { error } = await supabase.from('app_achievements').update(patch).eq('id', req.params.id);
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    res.json({ ok: true });
+  });
+
+  // GET /kviz/api/profile/:userId/achievements
+  router.get('/kviz/api/profile/:userId/achievements', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const targetId = req.params.userId;
+    const { data, error } = await supabase.from('app_user_achievements')
+      .select('id, created_at, revoked_at, comment, given_by_name, achievement:achievement_id(code, name, emoji, color)')
+      .eq('user_id', targetId)
+      .order('created_at', { ascending: false });
+    if (error?.code === '42P01') { res.json([]); return; }
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    res.json(data || []);
   });
 
   return router;

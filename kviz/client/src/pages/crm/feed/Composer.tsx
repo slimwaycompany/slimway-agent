@@ -105,7 +105,7 @@ function AudiencePicker({ value, onChange, staff, units }: {
   );
 }
 
-type ComposerTab = 'post' | 'task' | 'event' | 'poll' | 'thanks' | 'important';
+type ComposerTab = 'post' | 'task' | 'event' | 'poll' | 'thanks' | 'important' | 'achievement';
 
 interface Props {
   onCreated: () => void;
@@ -136,6 +136,11 @@ export function Composer({ onCreated, isMod, canEvent, canBp = false }: Props) {
 
   // Thanks
   const [thanksTo, setThanksTo] = useState('');
+
+  // Achievement
+  const [achId, setAchId] = useState('');
+  const [achRecipients, setAchRecipients] = useState<string[]>([]);
+  const [achievements, setAchievements] = useState<{ id: string; name: string; emoji: string }[]>([]);
 
   // Poll
   const [pollQ, setPollQ] = useState('');
@@ -176,7 +181,11 @@ export function Composer({ onCreated, isMod, canEvent, canBp = false }: Props) {
   function handleTabClick(t: ComposerTab) {
     setTab(t);
     setExpanded(true);
-    if (t === 'thanks' || t !== 'post') loadStaff();
+    if (t === 'thanks' || t === 'achievement' || t !== 'post') loadStaff();
+    if (t === 'achievement' && !achievements.length) {
+      fetch('/kviz/api/achievements', { credentials: 'include' })
+        .then(r => r.json()).then(d => { if (Array.isArray(d)) setAchievements(d.filter((a: { is_active: boolean }) => a.is_active)); }).catch(() => {});
+    }
     setMoreOpen(false);
   }
 
@@ -199,6 +208,7 @@ export function Composer({ onCreated, isMod, canEvent, canBp = false }: Props) {
     setText(''); setFiles([]); setLinks([]); setLinkUrl(''); setIsImportant(false);
     setThanksTo(''); setPollQ(''); setPollOpts(['', '']); setPollMulti(false);
     setEvTitle(''); setEvPlace(''); setEvDesc(''); setEvStartsAt(''); setEvEndsAt('');
+    setAchId(''); setAchRecipients([]);
     setAudience({ kind: 'all', unit_ids: [], user_ids: [] });
     setTab('post'); setExpanded(false);
   }
@@ -210,6 +220,7 @@ export function Composer({ onCreated, isMod, canEvent, canBp = false }: Props) {
       if (!text.trim() && !files.length) { toast.error('Введите текст или прикрепите файл'); return; }
     }
     if (tab === 'thanks' && !thanksTo) { toast.error('Выберите получателя'); return; }
+    if (tab === 'achievement' && (!achId || !achRecipients.length)) { toast.error('Выберите достижение и получателей'); return; }
     if (tab === 'poll' && (!pollQ.trim() || pollOpts.filter(o => o.trim()).length < 2)) {
       toast.error('Введите вопрос и минимум 2 варианта'); return;
     }
@@ -228,7 +239,7 @@ export function Composer({ onCreated, isMod, canEvent, canBp = false }: Props) {
       setLinkUrl('');
     }
 
-    const bodyKind = tab === 'thanks' ? 'thanks' : tab === 'poll' ? 'poll' : tab === 'event' ? 'event' : 'post';
+    const bodyKind = tab === 'thanks' ? 'thanks' : tab === 'poll' ? 'poll' : tab === 'event' ? 'event' : tab === 'achievement' ? 'achievement' : 'post';
     const body: Record<string, unknown> = {
       kind: bodyKind,
       text: tab === 'event' ? evTitle : text,
@@ -240,6 +251,7 @@ export function Composer({ onCreated, isMod, canEvent, canBp = false }: Props) {
     };
 
     if (tab === 'thanks') body.thanks_to = thanksTo;
+    if (tab === 'achievement') { body.achievement_id = achId; body.recipients = achRecipients; }
     if (tab === 'poll') body.poll = { question: pollQ, options: pollOpts.filter(o => o.trim()), multi: pollMulti };
     if (tab === 'event') {
       body.event_title = evTitle;
@@ -313,6 +325,12 @@ export function Composer({ onCreated, isMod, canEvent, canBp = false }: Props) {
                   style={{ display: 'block', width: '100%', padding: '8px 12px', background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', fontSize: 13, color: 'var(--text)', fontFamily: 'inherit', borderRadius: 'var(--r-sm)' }}>
                   🙏 Спасибо коллеге
                 </button>
+                <Tip id="feed.achievement">
+                  <button type="button" onClick={() => { setExpanded(true); handleTabClick('achievement'); setMoreOpen(false); }}
+                    style={{ display: 'block', width: '100%', padding: '8px 12px', background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', fontSize: 13, color: 'var(--text)', fontFamily: 'inherit', borderRadius: 'var(--r-sm)' }}>
+                    🏆 Поздравить с достижением
+                  </button>
+                </Tip>
                 {isMod && (
                   <button type="button" onClick={() => { setExpanded(true); handleTabClick('important'); setIsImportant(true); setMoreOpen(false); }}
                     style={{ display: 'block', width: '100%', padding: '8px 12px', background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', fontSize: 13, color: 'var(--text)', fontFamily: 'inherit', borderRadius: 'var(--r-sm)' }}>
@@ -351,6 +369,12 @@ export function Composer({ onCreated, isMod, canEvent, canBp = false }: Props) {
                 style={{ display: 'block', width: '100%', padding: '8px 12px', background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', fontSize: 13, color: 'var(--text)', fontFamily: 'inherit', borderRadius: 'var(--r-sm)' }}>
                 🙏 Спасибо коллеге
               </button>
+              <Tip id="feed.achievement">
+                <button type="button" onClick={() => handleTabClick('achievement')}
+                  style={{ display: 'block', width: '100%', padding: '8px 12px', background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', fontSize: 13, color: 'var(--text)', fontFamily: 'inherit', borderRadius: 'var(--r-sm)' }}>
+                  🏆 Поздравить с достижением
+                </button>
+              </Tip>
               {isMod && (
                 <button type="button" onClick={() => { handleTabClick('important'); setIsImportant(true); }}
                   style={{ display: 'block', width: '100%', padding: '8px 12px', background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', fontSize: 13, color: 'var(--text)', fontFamily: 'inherit', borderRadius: 'var(--r-sm)' }}>
@@ -387,6 +411,45 @@ export function Composer({ onCreated, isMod, canEvent, canBp = false }: Props) {
           <textarea value={text} onChange={e => setText(e.target.value)} placeholder="Слова благодарности…"
             rows={2} style={{ width: '100%', marginTop: 8, padding: '10px 12px', borderRadius: 'var(--r-sm)', border: '1px solid var(--border)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 14, fontFamily: 'inherit', resize: 'vertical', boxSizing: 'border-box' }} />
         </>
+      )}
+
+      {/* Achievement body */}
+      {tab === 'achievement' && (
+        <div>
+          <div style={{ marginBottom: 8 }}>
+            <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 4 }}>Достижение</div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {achievements.map(a => (
+                <button key={a.id} type="button" onClick={() => setAchId(a.id)}
+                  style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 10px', borderRadius: 20, cursor: 'pointer',
+                    border: `2px solid ${achId === a.id ? 'var(--primary)' : 'var(--border)'}`,
+                    background: achId === a.id ? 'var(--primary-soft)' : 'var(--bg)',
+                    fontFamily: 'inherit', fontSize: 13 }}>
+                  <span style={{ fontSize: 16 }}>{a.emoji}</span>
+                  <span>{a.name}</span>
+                </button>
+              ))}
+              {!achievements.length && <div style={{ fontSize: 13, color: 'var(--text-3)' }}>Загрузка…</div>}
+            </div>
+          </div>
+          <div style={{ marginBottom: 8 }}>
+            <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 4 }}>Кому (можно нескольким)</div>
+            <div style={{ maxHeight: 160, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
+              {staff.map(s => (
+                <label key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 6px', cursor: 'pointer',
+                  borderRadius: 'var(--r-sm)', background: achRecipients.includes(s.id) ? 'var(--primary-soft)' : 'transparent' }}>
+                  <input type="checkbox" checked={achRecipients.includes(s.id)}
+                    onChange={e => setAchRecipients(r => e.target.checked ? [...r, s.id] : r.filter(id => id !== s.id))}
+                    style={{ accentColor: 'var(--primary)', width: 14, height: 14 }} />
+                  <span style={{ fontSize: 13, color: 'var(--text)' }}>{s.display_name}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+          <textarea value={text} onChange={e => setText(e.target.value)} placeholder="Текст поздравления…"
+            rows={2} style={{ width: '100%', padding: '10px 12px', borderRadius: 'var(--r-sm)', border: '1px solid var(--border)',
+              background: 'var(--input-bg)', color: 'var(--text)', fontSize: 14, fontFamily: 'inherit', resize: 'vertical', boxSizing: 'border-box' }} />
+        </div>
       )}
 
       {/* Poll body */}

@@ -60,6 +60,10 @@
 
 ## Сделано
 
+### 26.12.2026 · task 240 · feed.achievements в каталоге доступов
+
+- `src/core/permissions.ts`: добавлен пункт `feed.achievements` в `ACCESS_CATALOG` (block: `feed`) — «Справочник достижений», actions: `view` («Видеть справочник») и `edit` («Редактировать»).
+
 ### 26.12.2026 · task 232 · Каталог доступов: новые блоки и пункты, превью сотрудника, счётчик, «новое», подсказки
 
 - `src/core/permissions.ts`: добавлены блоки `tasks / feed / team_chat / documents / security / system` в `ACCESS_BLOCKS`; 20+ новых пунктов (`tasks.cards/boards/columns/calendar/templates/repeat/archive`, `settings.tasks`, `kassa.sale_prepay/installment/topup/shift_close_override/refund_statement`, `clients.anketa`, `schedule.cancel_early/noshow_popup_minimize/reschedule_task`, `feed.event_create`, `reports.prepayments/installments/shift_plan_fact`, `service.labels` action `status`, `settings.vault` view); `settings.service` переименован в «Данные InBody»; `LEGACY_TO_V3` дополнен (team_chat.edit, service.labels.status, tasks.*); 18 тестов в `permissions.test.ts`.

@@ -857,6 +857,7 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'feed.main':         { label: 'Лента',                       block: 'feed', actions: { view: 'Видеть', create: 'Публиковать' } },
   'feed.moderate':     { label: 'Модерация ленты',             block: 'feed', parent: 'feed.main', actions: { edit: 'Модерировать посты' } },
   'feed.event_create': { label: 'Создавать события',           block: 'feed', parent: 'feed.main', actions: { create: 'Создать событие в ленте' } },
+  'feed.achievements': { label: 'Справочник достижений',       block: 'feed', actions: { view: 'Видеть справочник', edit: 'Редактировать' } },
   'ideas.main':        { label: 'Идеи',                        block: 'feed', actions: { view: 'Видеть', create: 'Создавать идеи' } },
   'ideas.manage':      { label: 'Управление идеями',           block: 'feed', parent: 'ideas.main', actions: { edit: 'Управлять идеями' } },
   // ── Чат сотрудников ───────────────────────────────────────────────────────

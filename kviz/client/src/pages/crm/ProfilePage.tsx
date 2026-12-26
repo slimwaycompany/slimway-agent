@@ -13,7 +13,14 @@ import BpCardModal from './bp/BpCardModal';
 import { BP_PROCESSES } from './bp/BpConfig';
 import type { BpProcessConfig } from './bp/BpConfig';
 
-type TabId = 'profile' | 'tasks' | 'calendar' | 'feed' | 'documents' | 'efficiency' | 'time' | 'reports' | 'security';
+type TabId = 'main' | 'tasks_cal' | 'feed_ach' | 'work' | 'docs' | 'security';
+
+const TAB_HASH_MAP: Record<string, TabId> = {
+  profile: 'main', tasks: 'tasks_cal', calendar: 'tasks_cal',
+  feed: 'feed_ach', documents: 'docs', docs: 'docs',
+  efficiency: 'work', time: 'work', reports: 'work',
+  main: 'main', tasks_cal: 'tasks_cal', feed_ach: 'feed_ach', work: 'work', security: 'security',
+};
 
 interface Contact { id: string; kind: string; value: string; label: string | null; is_public: boolean; sort: number }
 interface Shift { date: string; started_at: string | null; late_minutes: number | null }
@@ -36,6 +43,7 @@ interface Profile {
   current_shift: { shift_date: string; started_at: string | null } | null;
 }
 
+interface AchievementRecord { id: string; created_at: string; revoked_at: string | null; comment: string | null; given_by_name: string | null; achievement: { code: string; name: string; emoji: string; color: string | null } }
 interface TaskItem { id: string; title: string; column_id: string; due_at: string | null; is_done: boolean; priority: string | null; is_assignee: boolean; is_creator: boolean; is_watcher: boolean }
 interface FeedPost { id: string; kind: string; text: string; created_at: string; author_name: string | null; files?: unknown[] }
 interface DocItem { id: string; kind: string; title: string; file_name: string | null; url: string | null; created_at: string; created_by_name: string | null; doc_date: string | null; visible_to_employee: boolean }
@@ -122,71 +130,100 @@ function ProfileTabContent({ profile, isSelf, onReload }: { profile: Profile; is
 
   const bp = useBreakpoint();
   const isMobile = bp === 'phone';
-  const photoSize = isMobile ? 120 : 240;
+  const photoSize = isMobile ? 80 : 120;
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '260px 1fr', gap: 16, alignItems: 'start' }}>
-      {/* Left column */}
+    <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '300px 1fr', gap: 16, alignItems: 'start' }}>
+      {/* Left column — personal info */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <Card style={{ textAlign: 'center' }}>
-          <div style={{ display: 'inline-block', marginBottom: 12, position: 'relative' }}>
-            <Tip id="profile.photo">
-              <Avatar photoUrl={profile.photo_url} name={profile.display_name} size={photoSize} online={profile.online} />
-            </Tip>
+        <Card>
+          <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
+            <div style={{ flexShrink: 0 }}>
+              <Tip id="profile.photo">
+                <Avatar photoUrl={profile.photo_url} name={profile.display_name} size={photoSize} online={profile.online} />
+              </Tip>
+              {isSelf && (
+                <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <button style={{ ...s.btnSm, fontSize: 11, padding: '3px 8px' }} onClick={() => fileRef.current?.click()}>Сменить</button>
+                  {profile.photo_url && <button style={{ ...s.btnSm, fontSize: 11, padding: '3px 8px' }} onClick={() => deletePhoto().catch((e: any) => toast.error(e.message))}>Удалить</button>}
+                  <input ref={fileRef} type="file" accept="image/*" style={{ display: 'none' }}
+                    onChange={async e => {
+                      const f = e.target.files?.[0]; if (!f) return;
+                      try { await uploadPhoto(f); } catch (err: any) { toast.error(err.message); }
+                      e.target.value = '';
+                    }} />
+                </div>
+              )}
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 700, fontSize: 16 }}>{profile.display_name}</div>
+              {profile.full_name && profile.full_name !== profile.display_name && (
+                <div style={{ color: 'var(--text-2)', fontSize: 13, marginTop: 1 }}>{profile.full_name}</div>
+              )}
+              {profile.position_name && <div style={{ color: 'var(--text-3)', fontSize: 13, marginTop: 2 }}>{profile.position_name}</div>}
+              <Tip id="profile.unit">
+                {profile.units.length > 0
+                  ? <div style={{ fontSize: 13, color: 'var(--accent)', fontWeight: 600, marginTop: 2 }}>{profile.units.map(u => u.name).join(', ')}</div>
+                  : isSelf ? <div style={{ fontSize: 13, color: 'var(--text-3)', marginTop: 2 }}>Отдел не указан</div>
+                  : null}
+              </Tip>
+              <Tip id="profile.online">
+                <div style={{ marginTop: 4, fontSize: 12, color: profile.online ? 'var(--success)' : 'var(--text-3)' }}>
+                  {profile.online ? '● В сети' : profile.last_seen_at
+                    ? `Был(а) ${new Date(profile.last_seen_at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`
+                    : 'Не в сети'}
+                </div>
+              </Tip>
+            </div>
           </div>
-          {isSelf && (
-            <div style={{ marginTop: 10, display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
-              <button style={s.btnSm} onClick={() => fileRef.current?.click()}>Сменить фото</button>
-              {profile.photo_url && <button style={s.btnSm} onClick={() => deletePhoto().catch(e => toast.error(e.message))}>Удалить</button>}
-              <input ref={fileRef} type="file" accept="image/*" style={{ display: 'none' }}
-                onChange={async e => {
-                  const f = e.target.files?.[0]; if (!f) return;
-                  try { await uploadPhoto(f); } catch (err: any) { toast.error(err.message); }
-                  e.target.value = '';
-                }} />
-            </div>
-          )}
-          <div style={{ marginTop: 14, fontWeight: 700, fontSize: 17 }}>{profile.display_name}</div>
-          {profile.full_name && profile.full_name !== profile.display_name && (
-            <div style={{ color: 'var(--text-2)', fontSize: 13, marginTop: 2 }}>{profile.full_name}</div>
-          )}
-          {profile.position_name && <div style={{ color: 'var(--text-3)', fontSize: 13, marginTop: 4 }}>{profile.position_name}</div>}
-          <Tip id="profile.online">
-            <div style={{ marginTop: 6, fontSize: 13, color: profile.online ? 'var(--success)' : 'var(--text-3)' }}>
-              {profile.online ? '● В сети' : profile.last_seen_at
-                ? `Был(а) ${new Date(profile.last_seen_at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`
-                : 'Не в сети'}
-            </div>
-          </Tip>
         </Card>
 
-        {/* Shift block */}
+        {/* Shift + tenure + bday */}
         <Tip id="profile.tab.profile">
           <Card>
-            <div style={s.h3}>Смена</div>
-            {profile.current_shift?.started_at ? (
-              <div style={{ fontSize: 14, color: 'var(--success)' }}>
-                На смене с {fmtTime(profile.current_shift.started_at)}
+            <div style={s.h3}>О сотруднике</div>
+            <div style={s.row}>
+              <span style={s.label}>Смена сегодня</span>
+              <span style={s.val}>
+                {profile.current_shift?.started_at ? `На смене с ${fmtTime(profile.current_shift.started_at)}` : 'Не на смене'}
+                {isSelf && !profile.current_shift?.started_at && (
+                  <a href="/crm/bp/checkin" target="_parent" style={{ marginLeft: 8, fontSize: 12, color: 'var(--primary)', textDecoration: 'none' }}>Отметить →</a>
+                )}
+              </span>
+            </div>
+            {profile.hired_on && <div style={s.row}><span style={s.label}>В команде с</span><span style={s.val}>{fmtDate(profile.hired_on)}</span></div>}
+            {profile.birth_date && (
+              <div style={s.row}>
+                <span style={s.label}>День рождения</span>
+                <span style={s.val}>{new Date(profile.birth_date + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}</span>
               </div>
-            ) : (
-              <div style={{ fontSize: 14, color: 'var(--text-3)' }}>Не на смене</div>
             )}
-            {isSelf && (
-              <a href="/crm/bp/checkin" target="_parent"
-                style={{ display: 'inline-block', marginTop: 10, fontSize: 13, color: 'var(--primary)', textDecoration: 'none' }}>
-                Отметить смену →
-              </a>
+            {profile.supervisor && (
+              <div style={{ ...s.row, marginTop: 4 }}>
+                <span style={s.label}>Руководитель</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Avatar photoUrl={profile.supervisor.photo_url} name={profile.supervisor.display_name} size={22} />
+                  <span style={s.val}>{profile.supervisor.display_name}</span>
+                </div>
+              </div>
             )}
           </Card>
         </Tip>
+      </div>
 
+      {/* Right column — achievements/thanks/tasks/monthly + contact info */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {/* Achievements shelf */}
+        <AchievementsShelf userId={profile.id} isSelf={isSelf} />
         {/* Thanks */}
-        {profile.thanks_count > 0 && (
+        {(profile.thanks_count > 0 || isSelf) && (
           <Card>
             <Tip id="profile.thanks">
-              <div style={s.h3}>Благодарности ({profile.thanks_count})</div>
+              <div style={s.h3}>Благодарности{profile.thanks_count > 0 ? ` (${profile.thanks_count})` : ''}</div>
             </Tip>
-            {profile.thanks.slice(0, 5).map(t => (
+            {profile.thanks.length === 0 ? (
+              <div style={{ fontSize: 13, color: 'var(--text-3)' }}>Нет благодарностей</div>
+            ) : profile.thanks.slice(0, 5).map(t => (
               <div key={t.id} style={{ marginBottom: 10, paddingBottom: 10, borderBottom: '1px solid var(--border)' }}>
                 <div style={{ fontSize: 12, color: 'var(--text-3)' }}>{t.author_name} · {new Date(t.created_at).toLocaleDateString('ru-RU')}</div>
                 <div style={{ fontSize: 14, marginTop: 3 }}>{t.text}</div>
@@ -194,14 +231,14 @@ function ProfileTabContent({ profile, isSelf, onReload }: { profile: Profile; is
             ))}
           </Card>
         )}
-      </div>
-
-      {/* Right column */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {/* 5 nearest tasks */}
+        <TasksSnippet userId={profile.id} isSelf={isSelf} canViewPrivate={profile.canViewPrivate} />
+        {/* Monthly summary */}
+        <MonthSummary userId={profile.id} isSelf={isSelf} canViewPrivate={profile.canViewPrivate} />
         {/* Contact info */}
         <Card>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-            <div style={s.h3}>Контактная информация</div>
+            <div style={s.h3}>Контакты</div>
             {isSelf && !editing && (
               <Tip id="profile.edit">
                 <button style={s.btnSm} onClick={() => setEditing(true)}>Изменить</button>
@@ -264,55 +301,36 @@ function ProfileTabContent({ profile, isSelf, onReload }: { profile: Profile; is
           )}
         </Card>
 
-        {/* Additional */}
-        <Card>
-          <div style={s.h3}>Дополнительно</div>
-          {profile.about && (
-            <div style={{ marginBottom: 12 }}>
-              <div style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 4 }}>О себе</div>
-              <div style={{ fontSize: 14, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{profile.about}</div>
-            </div>
-          )}
-          {profile.preferences && (
-            <div style={{ marginBottom: 12 }}>
-              <div style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 4 }}>Предпочтения</div>
-              <div style={{ fontSize: 14, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{profile.preferences}</div>
-            </div>
-          )}
-          {profile.supervisor && (
-            <div style={{ ...s.row, marginBottom: 12 }}>
-              <span style={s.label}>Руководитель</span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Avatar photoUrl={profile.supervisor.photo_url} name={profile.supervisor.display_name} size={28} />
-                <span style={s.val}>{profile.supervisor.display_name}</span>
+        {(profile.about || profile.preferences || profile.subordinates.length > 0) && (
+          <Card>
+            <div style={s.h3}>О сотруднике</div>
+            {profile.about && (
+              <div style={{ marginBottom: 12 }}>
+                <div style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 4 }}>О себе</div>
+                <div style={{ fontSize: 14, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{profile.about}</div>
               </div>
-            </div>
-          )}
-          {profile.subordinates.length > 0 && (
-            <div style={{ marginBottom: 12 }}>
-              <div style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 6 }}>Подчинённые</div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                {profile.subordinates.map(sub => (
-                  <div key={sub.id} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <Avatar photoUrl={sub.photo_url} name={sub.display_name} size={28} />
-                    <span style={{ fontSize: 13, color: 'var(--text)' }}>{sub.display_name}</span>
-                  </div>
-                ))}
+            )}
+            {profile.preferences && (
+              <div style={{ marginBottom: 12 }}>
+                <div style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 4 }}>Предпочтения</div>
+                <div style={{ fontSize: 14, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{profile.preferences}</div>
               </div>
-            </div>
-          )}
-          {profile.hired_on && (
-            <div style={s.row}>
-              <span style={s.label}>В команде с</span><span style={s.val}>{fmtDate(profile.hired_on)}</span>
-            </div>
-          )}
-          {profile.branch_name && (
-            <div style={s.row}><span style={s.label}>Студия</span><span style={s.val}>{profile.branch_name}</span></div>
-          )}
-          {!profile.about && !profile.preferences && !profile.supervisor && profile.subordinates.length === 0 && !profile.hired_on && !profile.branch_name && (
-            <div style={{ color: 'var(--text-3)', fontSize: 14 }}>—</div>
-          )}
-        </Card>
+            )}
+            {profile.subordinates.length > 0 && (
+              <div>
+                <div style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 6 }}>Подчинённые</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {profile.subordinates.map(sub => (
+                    <div key={sub.id} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <Avatar photoUrl={sub.photo_url} name={sub.display_name} size={28} />
+                      <span style={{ fontSize: 13, color: 'var(--text)' }}>{sub.display_name}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </Card>
+        )}
       </div>
     </div>
   );
@@ -1016,6 +1034,212 @@ function ReportsTab({ userId }: { userId: string }) {
   );
 }
 
+// ── Achievements shelf ─────────────────────────────────────────────────────────
+
+function AchievementsShelf({ userId, isSelf }: { userId: string; isSelf: boolean }) {
+  const [ach, setAch] = useState<AchievementRecord[] | 'err' | null>(null);
+
+  useEffect(() => {
+    fetch(`/kviz/api/profile/${userId}/achievements`)
+      .then(r => r.ok ? r.json() : Promise.reject())
+      .then(d => setAch(Array.isArray(d) ? d : []))
+      .catch(() => setAch('err'));
+  }, [userId]);
+
+  if (!ach || ach === 'err') return null;
+  const active = ach.filter(a => !a.revoked_at);
+  if (active.length === 0 && !isSelf) return null;
+
+  const counts: Record<string, number> = {};
+  active.forEach(a => { counts[a.achievement.code] = (counts[a.achievement.code] || 0) + 1; });
+  const seen = new Set<string>();
+  const deduped = active.filter(a => { if (seen.has(a.achievement.code)) return false; seen.add(a.achievement.code); return true; });
+
+  return (
+    <Tip id="profile.achievements">
+      <Card>
+        <div style={s.h3}>Достижения</div>
+        {deduped.length === 0 ? (
+          isSelf ? <div style={{ fontSize: 13, color: 'var(--text-3)' }}>Пока нет достижений — они появятся здесь, когда коллеги отметят ваш вклад 🏆</div> : null
+        ) : (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {deduped.map(a => (
+              <div key={a.id}
+                title={`${a.achievement.name}${a.comment ? ' — ' + a.comment : ''}${a.given_by_name ? '\nОт: ' + a.given_by_name : ''}`}
+                style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 10px', borderRadius: 20,
+                  border: `1px solid ${a.achievement.color || 'var(--border)'}`,
+                  background: 'var(--surface-2)', fontSize: 13, cursor: 'default' }}>
+                <span style={{ fontSize: 18 }}>{a.achievement.emoji}</span>
+                <span style={{ fontWeight: 600 }}>{a.achievement.name}</span>
+                {counts[a.achievement.code] > 1 && <span style={{ fontSize: 11, color: 'var(--text-3)' }}>×{counts[a.achievement.code]}</span>}
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+    </Tip>
+  );
+}
+
+// ── Tasks snippet ──────────────────────────────────────────────────────────────
+
+function TasksSnippet({ userId, isSelf, canViewPrivate }: { userId: string; isSelf: boolean; canViewPrivate: boolean }) {
+  const [tasks, setTasks] = useState<TaskItem[] | null>(null);
+  const [openTaskId, setOpenTaskId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isSelf && !canViewPrivate) return;
+    fetch(`/kviz/api/profile/${userId}/tasks`)
+      .then(r => r.json()).then(d => setTasks(Array.isArray(d) ? d : []))
+      .catch(() => setTasks([]));
+  }, [userId]);
+
+  if (!isSelf && !canViewPrivate) return null;
+  if (!tasks) return null;
+
+  const today = new Date().toISOString().slice(0, 10);
+  const upcoming = tasks
+    .filter(t => !t.is_done && t.is_assignee)
+    .sort((a, b) => {
+      if (!a.due_at && !b.due_at) return 0;
+      if (!a.due_at) return 1;
+      if (!b.due_at) return -1;
+      return a.due_at.localeCompare(b.due_at);
+    }).slice(0, 5);
+
+  if (upcoming.length === 0) return null;
+
+  return (
+    <>
+      {openTaskId && <CardWindow cardId={openTaskId} canEdit canStatus onClose={() => setOpenTaskId(null)} />}
+      <Card>
+        <div style={s.h3}>Ближайшие задачи</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+          {upcoming.map(t => {
+            const overdue = t.due_at && t.due_at.slice(0, 10) < today;
+            return (
+              <div key={t.id} onClick={() => setOpenTaskId(t.id)}
+                style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', cursor: 'pointer', borderBottom: '1px solid var(--border)' }}>
+                <span style={{ fontSize: 11, color: 'var(--text-3)' }}>○</span>
+                <div style={{ flex: 1, fontSize: 13 }}>{t.title}</div>
+                {t.due_at && (
+                  <span style={{ fontSize: 12, whiteSpace: 'nowrap' as const, color: overdue ? 'var(--danger)' : 'var(--text-3)' }}>
+                    {new Date(t.due_at).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+    </>
+  );
+}
+
+// ── Month summary ──────────────────────────────────────────────────────────────
+
+function MonthSummary({ userId, isSelf, canViewPrivate }: { userId: string; isSelf: boolean; canViewPrivate: boolean }) {
+  const curMonth = new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 7);
+  const [data, setData] = useState<Record<string, unknown> | null>(null);
+
+  useEffect(() => {
+    if (!isSelf && !canViewPrivate) return;
+    fetch(`/kviz/api/profile/${userId}/my-month?month=${curMonth}`)
+      .then(r => r.json()).then(setData).catch(() => setData({}));
+  }, [userId]);
+
+  if (!isSelf && !canViewPrivate) return null;
+  if (!data) return null;
+
+  const d = data as Record<string, unknown>;
+  if (d.fact_sales == null && d.task_total == null) return null;
+
+  const monthNames = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
+  const mo = Number(curMonth.split('-')[1]);
+
+  return (
+    <Card>
+      <div style={s.h3}>Итоги месяца: {monthNames[mo - 1]}</div>
+      <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' as const }}>
+        {d.fact_sales != null && (
+          <div>
+            <div style={{ fontSize: 11, color: 'var(--text-3)' }}>Продажи</div>
+            <div style={{ fontWeight: 700, fontSize: 15 }}>{Number(d.fact_sales).toLocaleString('ru-RU')} ₸</div>
+          </div>
+        )}
+        {d.task_total != null && (
+          <div>
+            <div style={{ fontSize: 11, color: 'var(--text-3)' }}>Задачи</div>
+            <div style={{ fontWeight: 700, fontSize: 15 }}>{d.task_done as number} / {d.task_total as number}</div>
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+// ── Tasks + calendar tab ───────────────────────────────────────────────────────
+
+function TasksCalTab({ userId, isSelf, shifts }: { userId: string; isSelf: boolean; shifts: Shift[] }) {
+  const [view, setView] = useState<'list' | 'calendar'>('list');
+  return (
+    <div>
+      <div style={{ display: 'flex', gap: 4, marginBottom: 16 }}>
+        {(['list', 'calendar'] as const).map(v => (
+          <button key={v} onClick={() => setView(v)}
+            style={{ padding: '5px 14px', borderRadius: 'var(--r-sm)', border: '1px solid var(--border)', cursor: 'pointer',
+              fontFamily: 'inherit', fontSize: 13,
+              background: view === v ? 'var(--seg-on-bg)' : 'var(--surface-2)',
+              color: view === v ? 'var(--seg-on-text)' : 'var(--text-2)', fontWeight: view === v ? 700 : 500 }}>
+            {v === 'list' ? 'Список' : 'Календарь'}
+          </button>
+        ))}
+      </div>
+      {view === 'list' ? <TasksTab userId={userId} isSelf={isSelf} /> : <CalendarTab userId={userId} shifts={shifts} />}
+    </div>
+  );
+}
+
+// ── Feed + achievements tab ────────────────────────────────────────────────────
+
+function FeedAchTab({ userId, isSelf }: { userId: string; isSelf: boolean }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <AchievementsShelf userId={userId} isSelf={isSelf} />
+      <FeedTab userId={userId} isSelf={isSelf} />
+    </div>
+  );
+}
+
+// ── Work tab ──────────────────────────────────────────────────────────────────
+
+function WorkTab({ userId, isSelf }: { userId: string; isSelf: boolean }) {
+  const [sub, setSub] = useState<'efficiency' | 'time' | 'reports'>('efficiency');
+  const labels: { key: typeof sub; label: string }[] = [
+    { key: 'efficiency', label: 'Эффективность' },
+    { key: 'time',       label: 'Время и смены' },
+    { key: 'reports',    label: 'Карточки БП' },
+  ];
+  return (
+    <div>
+      <div style={{ display: 'flex', gap: 4, marginBottom: 16, flexWrap: 'wrap' as const }}>
+        {labels.map(l => (
+          <button key={l.key} onClick={() => setSub(l.key)}
+            style={{ padding: '5px 14px', borderRadius: 'var(--r-sm)', border: '1px solid var(--border)', cursor: 'pointer',
+              fontFamily: 'inherit', fontSize: 13,
+              background: sub === l.key ? 'var(--seg-on-bg)' : 'var(--surface-2)',
+              color: sub === l.key ? 'var(--seg-on-text)' : 'var(--text-2)', fontWeight: sub === l.key ? 700 : 500 }}>
+            {l.label}
+          </button>
+        ))}
+      </div>
+      {sub === 'efficiency' && <EfficiencyTab userId={userId} isSelf={isSelf} />}
+      {sub === 'time' && <TimeTab userId={userId} />}
+      {sub === 'reports' && <ReportsTab userId={userId} />}
+    </div>
+  );
+}
+
 // ── Security tab ───────────────────────────────────────────────────────────────
 
 function SecurityTab() {
@@ -1101,9 +1325,14 @@ export default function ProfilePage() {
   const perms = useContext(PermContext);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<TabId>('profile');
+  const [activeTab, setActiveTab] = useState<TabId>('main');
 
   const isSelf = perms.userId === userId;
+
+  useEffect(() => {
+    const hash = window.location.hash.replace('#', '');
+    if (hash && TAB_HASH_MAP[hash]) setActiveTab(TAB_HASH_MAP[hash]);
+  }, []);
 
   async function load() {
     setLoading(true);
@@ -1118,19 +1347,16 @@ export default function ProfilePage() {
   useEffect(() => { if (userId) load(); }, [userId]);
 
   const ALL_TABS: { id: TabId; label: string }[] = [
-    { id: 'profile',    label: 'Профиль' },
-    { id: 'tasks',      label: 'Задачи' },
-    { id: 'calendar',   label: 'Календарь' },
-    { id: 'feed',       label: 'Лента' },
-    { id: 'documents',  label: 'Документы' },
-    { id: 'efficiency', label: 'Эффективность' },
-    { id: 'time',       label: 'Время' },
-    { id: 'reports',    label: 'Отчёты' },
+    { id: 'main',      label: 'Профиль' },
+    { id: 'tasks_cal', label: 'Задачи и календарь' },
+    { id: 'feed_ach',  label: 'Лента' },
+    { id: 'work',      label: 'Работа' },
+    { id: 'docs',      label: 'Документы' },
     ...(isSelf ? [{ id: 'security' as TabId, label: 'Вход и безопасность' }] : []),
   ];
 
   const visibleTabs = profile
-    ? ALL_TABS.filter(t => !['documents', 'efficiency', 'time', 'reports'].includes(t.id) || profile.canViewPrivate)
+    ? ALL_TABS.filter(t => !['docs', 'work'].includes(t.id) || profile.canViewPrivate)
     : ALL_TABS.slice(0, 1);
 
   // Overflow: on ≤640 show first 4, rest in "Ещё"
@@ -1192,16 +1418,11 @@ export default function ProfilePage() {
         </div>
 
         {/* Tab content */}
-        {activeTab === 'profile' && (
-          <ProfileTabContent profile={profile} isSelf={isSelf} onReload={load} />
-        )}
-        {activeTab === 'tasks' && userId && <TasksTab userId={userId} isSelf={isSelf} />}
-        {activeTab === 'calendar' && userId && <CalendarTab userId={userId} shifts={profile.shifts} />}
-        {activeTab === 'feed' && userId && <FeedTab userId={userId} isSelf={isSelf} />}
-        {activeTab === 'documents' && userId && <DocumentsTab userId={userId} canEditAdmin={profile.canEditAdmin} />}
-        {activeTab === 'efficiency' && userId && <EfficiencyTab userId={userId} isSelf={isSelf} />}
-        {activeTab === 'time' && userId && <TimeTab userId={userId} />}
-        {activeTab === 'reports' && userId && <ReportsTab userId={userId} />}
+        {activeTab === 'main' && <ProfileTabContent profile={profile} isSelf={isSelf} onReload={load} />}
+        {activeTab === 'tasks_cal' && userId && <TasksCalTab userId={userId} isSelf={isSelf} shifts={profile.shifts} />}
+        {activeTab === 'feed_ach' && userId && <FeedAchTab userId={userId} isSelf={isSelf} />}
+        {activeTab === 'work' && userId && <WorkTab userId={userId} isSelf={isSelf} />}
+        {activeTab === 'docs' && userId && <DocumentsTab userId={userId} canEditAdmin={profile.canEditAdmin} />}
         {activeTab === 'security' && isSelf && <SecurityTab />}
       </div>
     </PageFrame>

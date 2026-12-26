@@ -1514,6 +1514,180 @@
     });
   }());
 
+  // ── О программе ─────────────────────────────────────────────────────────────
+  (function () {
+    var aboutBtn     = $('sf-about-btn');
+    var aboutOverlay = $('about-overlay');
+    if (!aboutBtn || !aboutOverlay) return;
+
+    function closeAbout() {
+      aboutOverlay.style.display = 'none';
+      document.removeEventListener('keydown', onKey);
+    }
+    function onKey(e) { if (e.key === 'Escape') closeAbout(); }
+
+    aboutOverlay.addEventListener('click', function (e) {
+      if (e.target === aboutOverlay) closeAbout();
+    });
+
+    function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+    function buildContent(about, status) {
+      var version  = (status && status.version)  || '—';
+      var builtAt  = (status && status.built_at) ? new Date(status.built_at).toLocaleDateString('ru-RU') : '—';
+      var author   = about.author  || '';
+      var owner    = about.owner   || 'SlimWay';
+      var support  = about.support || '';
+
+      var html = '<div style="max-width:720px;margin:0 auto;padding:8px 0 48px">'
+        + '<div style="display:flex;justify-content:flex-end;margin-bottom:8px">'
+        + '<button id="about-close-btn" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--r-sm);cursor:pointer;font-size:20px;line-height:1;padding:4px 10px;color:var(--text-2)">✕</button></div>'
+        + '<div style="text-align:center;padding:32px 16px 24px">'
+        + '<img src="/img/logonev.png" alt="SlimWay" style="height:52px;margin-bottom:16px;object-fit:contain">'
+        + '<h1 style="font-size:28px;font-weight:800;color:var(--primary);margin:0 0 4px">SlimWay</h1>'
+        + '<p style="font-size:14px;color:var(--text-2);margin:0 0 8px">Единая система управления студией</p>'
+        + '<p style="font-size:12px;color:var(--text-3);margin:0">Версия&nbsp;' + esc(version) + ' · Сборка&nbsp;' + esc(builtAt) + '</p>'
+        + '</div>';
+
+      function card(title, body) {
+        return '<div style="background:var(--card-glass,var(--surface));border:1px solid var(--card-edge,var(--border));border-radius:var(--r-card,12px);padding:20px 24px;margin-bottom:12px">'
+          + (title ? '<h2 style="font-size:16px;font-weight:700;margin:0 0 12px;color:var(--primary)">' + title + '</h2>' : '')
+          + '<div style="font-size:13px;line-height:1.65;color:var(--text)">' + body + '</div>'
+          + '</div>';
+      }
+
+      html += card('SlimWay',
+        '<p style="font-weight:600;margin:0 0 10px">Всё, чем живёт студия, — в одной системе.</p>'
+        + '<p style="margin:0 0 10px">SlimWay — единая цифровая платформа для управления всеми ключевыми процессами студии: от первого обращения клиента до продажи абонемента, от записи на процедуру до закрытия кассовой смены, от ежедневных задач сотрудников до анализа результатов работы.</p>'
+        + '<p style="margin:0 0 10px">Клиенты, расписание, оборудование, финансы, склад, документы, замеры, коммуникации и команда объединены в едином рабочем пространстве.</p>'
+        + '<p style="margin:0">Мы стремимся к тому, чтобы сотрудники тратили меньше времени на рутинные операции, руководители получали полную картину происходящего, а внимание команды оставалось сосредоточено на главном — качестве обслуживания и результате для клиента.</p>'
+      );
+
+      html += card('О системе',
+        '<h3 style="font-size:14px;font-weight:700;margin:0 0 10px">Создана на основе реальной работы студии</h3>'
+        + '<p style="margin:0 0 10px">SlimWay — собственная система управления, разработанная непосредственно внутри студии с учётом её реальных потребностей, рабочих процессов и особенностей бизнеса.</p>'
+        + '<p style="margin:0 0 10px">Каждый раздел системы появился не случайно. За ним стоит конкретная задача из повседневной практики: необходимость быстрее находить информацию о клиенте, контролировать записи, учитывать продажи, следить за состоянием оборудования, распределять обязанности и получать достоверную информацию о работе филиалов.</p>'
+        + '<p style="margin:0 0 10px">Вместо использования множества разрозненных сервисов мы объединили необходимые инструменты в единую экосистему.</p>'
+        + '<p style="margin:0;font-weight:600">Наш принцип — автоматизировать процессы, упрощать работу сотрудников и обеспечивать прозрачность управления.</p>'
+      );
+
+      var features = [
+        ['01. Клиенты и абонементы', 'Единая база клиентов с историей взаимодействия и обслуживания.'],
+        ['02. Расписание и сервис аппаратов', 'Управление записями, загрузкой студии и доступностью оборудования.'],
+        ['03. Касса и финансы', 'Централизованный учёт финансовых операций и денежных потоков.'],
+        ['04. Склад и документы', 'Учёт материальных ресурсов и внутреннего документооборота.'],
+        ['05. Замеры и результаты', 'Инструменты для контроля динамики и отслеживания изменений показателей клиентов.'],
+        ['06. Воронка продаж и коммуникации', 'Единое пространство для работы с обращениями и потенциальными клиентами.'],
+        ['07. Задачи и команда', 'Организация внутренней работы и распределение ответственности.'],
+        ['08. Отчёты и аналитика', 'Инструменты для оценки эффективности работы студии и принятия управленческих решений.'],
+      ];
+      var featHtml = features.map(function(f) {
+        return '<p style="margin:0 0 8px"><span style="font-weight:600">' + esc(f[0]) + '</span> — ' + esc(f[1]) + '</p>';
+      }).join('');
+      html += card('Возможности системы', featHtml);
+
+      html += card('Единое рабочее пространство',
+        '<p style="margin:0 0 10px">SlimWay объединяет повседневные операции сотрудников и управленческие инструменты руководителей.</p>'
+        + '<p style="margin:0 0 10px">Каждый пользователь получает доступ к функциям в соответствии со своей ролью и рабочими обязанностями.</p>'
+        + '<p style="margin:0">Система предусматривает разграничение полномочий, чтобы сотрудники могли работать с необходимой информацией, не получая избыточного доступа к другим разделам.</p>'
+      );
+
+      html += card('Развитие платформы',
+        '<p style="margin:0 0 10px">SlimWay не является статичным программным продуктом. Это развивающаяся платформа, архитектура и функциональность которой совершенствуются по мере роста компании.</p>'
+        + '<p style="margin:0">Основная цель развития — построение полноценной цифровой инфраструктуры управления студией, в которой все подразделения и бизнес-процессы связаны между собой.</p>'
+      );
+
+      var teamBody = '';
+      if (author) teamBody += '<p style="margin:0 0 8px"><span style="font-weight:600">Идея, концепция и развитие</span><br>' + esc(author) + '</p>';
+      teamBody += '<p style="margin:0"><span style="font-weight:600">Разработка и техническая реализация</span><br>Команда SlimWay</p>';
+      html += card('Команда проекта', teamBody);
+
+      if (support) {
+        html += card('Поддержка и обратная связь',
+          '<p style="margin:0 0 10px">По вопросам работы системы, технических неисправностей и предложений по улучшению обращайтесь в службу поддержки.</p>'
+          + '<p style="margin:0"><span style="font-weight:600">Контакт:</span> ' + esc(support) + '</p>'
+        );
+      }
+
+      html += card('Правовая информация',
+        '<p style="margin:0 0 6px"><span style="font-weight:600">Правообладатель:</span> ТОО «' + esc(owner) + '»</p>'
+        + '<p style="margin:0 0 6px"><span style="font-weight:600">Программный продукт:</span> SlimWay — система управления студией</p>'
+        + '<p style="margin:0">© ' + new Date().getFullYear() + ' ТОО «' + esc(owner) + '». Все права защищены.</p>'
+      );
+
+      // Copy svedenia button
+      html += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">';
+      html += '<button id="about-copy-btn" style="font-size:13px;padding:8px 18px;border:1px solid var(--border);border-radius:var(--r-sm);background:none;cursor:pointer;color:var(--text);font-family:inherit">Скопировать сведения</button>';
+      html += '</div>';
+
+      // Admin edit form
+      if (window.SW_IS_ADMIN) {
+        html += '<details style="margin-top:16px"><summary style="cursor:pointer;font-size:13px;color:var(--text-3);user-select:none">Редактировать (администратор)</summary>'
+          + '<div style="padding:12px 0;display:flex;flex-direction:column;gap:8px;max-width:400px">'
+          + '<label style="font-size:12px;color:var(--text-2)">Автор / идея<input id="about-edit-author" type="text" value="' + esc(author) + '" style="display:block;width:100%;margin-top:4px;font-size:13px;padding:6px 10px;border:1px solid var(--border);border-radius:6px;background:var(--input-bg,var(--surface));color:var(--text);font-family:inherit"></label>'
+          + '<label style="font-size:12px;color:var(--text-2)">Правообладатель<input id="about-edit-owner" type="text" value="' + esc(owner === 'SlimWay' && !about.owner ? '' : owner) + '" placeholder="SlimWay" style="display:block;width:100%;margin-top:4px;font-size:13px;padding:6px 10px;border:1px solid var(--border);border-radius:6px;background:var(--input-bg,var(--surface));color:var(--text);font-family:inherit"></label>'
+          + '<label style="font-size:12px;color:var(--text-2)">Контакт поддержки<input id="about-edit-support" type="text" value="' + esc(support) + '" style="display:block;width:100%;margin-top:4px;font-size:13px;padding:6px 10px;border:1px solid var(--border);border-radius:6px;background:var(--input-bg,var(--surface));color:var(--text);font-family:inherit"></label>'
+          + '<button id="about-save-btn" style="align-self:flex-start;font-size:13px;padding:7px 18px;border:none;border-radius:var(--r-sm);background:var(--primary);color:#fff;cursor:pointer;font-family:inherit;font-weight:600">Сохранить</button>'
+          + '<span id="about-save-msg" style="font-size:12px;color:var(--success,#16a34a);display:none">Сохранено</span>'
+          + '</div></details>';
+      }
+
+      html += '</div>';
+      return html;
+    }
+
+    function open() {
+      aboutOverlay.style.display = 'block';
+      aboutOverlay.innerHTML = '<div style="max-width:720px;margin:0 auto;text-align:center;padding:48px 16px;color:var(--text-3)">Загрузка…</div>';
+      document.addEventListener('keydown', onKey);
+
+      Promise.all([
+        fetch('/kviz/api/settings/about', { credentials: 'include' }).then(function(r){ return r.ok ? r.json() : {}; }).catch(function(){ return {}; }),
+        fetch('/kviz/api/status', { credentials: 'include' }).then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; }),
+      ]).then(function (results) {
+        var about  = results[0] || {};
+        var status = results[1];
+        aboutOverlay.innerHTML = buildContent(about, status);
+
+        var closeBtn = document.getElementById('about-close-btn');
+        if (closeBtn) closeBtn.onclick = closeAbout;
+
+        var copyBtn = document.getElementById('about-copy-btn');
+        if (copyBtn) copyBtn.onclick = function () {
+          var text = 'SlimWay\n'
+            + 'Версия: ' + ((status && status.version) || '—') + '\n'
+            + 'Сборка: ' + ((status && status.built_at) ? new Date(status.built_at).toLocaleString('ru-RU') : '—') + '\n'
+            + 'Браузер: ' + navigator.userAgent + '\n'
+            + 'Экран: ' + screen.width + '×' + screen.height + ' ' + (window.devicePixelRatio || 1) + 'x';
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(function () { copyBtn.textContent = '✓ Скопировано'; setTimeout(function(){ copyBtn.textContent = 'Скопировать сведения'; }, 2000); });
+          }
+        };
+
+        var saveBtn  = document.getElementById('about-save-btn');
+        var saveMsg  = document.getElementById('about-save-msg');
+        if (saveBtn) saveBtn.onclick = function () {
+          var body = {
+            author:  (document.getElementById('about-edit-author') || {}).value || '',
+            owner:   (document.getElementById('about-edit-owner')  || {}).value || '',
+            support: (document.getElementById('about-edit-support') || {}).value || '',
+          };
+          saveBtn.disabled = true;
+          fetch('/kviz/api/settings/about', { method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+            .then(function(r){ return r.json(); })
+            .then(function(d){
+              saveBtn.disabled = false;
+              if (d.ok && saveMsg) { saveMsg.style.display = ''; setTimeout(function(){ saveMsg.style.display = 'none'; }, 3000); }
+              else if (window.ui && window.ui.toast) window.ui.toast(d.error || 'Ошибка', 'error');
+            })
+            .catch(function(){ saveBtn.disabled = false; });
+        };
+      });
+    }
+
+    aboutBtn.addEventListener('click', open);
+  }());
+
   var _S = 'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"';
   var TAB_ICON = {
     feed:    '<svg ' + _S + '><path d="M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8 9h8"/><path d="M8 13h8"/><path d="M8 17h4"/></svg>',
@@ -1576,6 +1750,7 @@
       { id: 'drawer-ideas-extra',  label: 'Идеи',            badgeId: 'ideas',     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a7 7 0 0 1 7 7c0 2.6-1.4 4.9-3.5 6.2V17a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-1.8C6.4 13.9 5 11.6 5 9a7 7 0 0 1 7-7z"/><path d="M9 21h6"/><path d="M9 18h6"/></svg>', action: function(){ window.openIdeasPopup && window.openIdeasPopup(); closeDrawer(); }, show: !!window.SW_HAS_IDEAS },
       { id: 'drawer-people-extra', label: 'Коллеги в сети',                        icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>', action: function(){ window.openRailPanel && window.openRailPanel('rp-people'); closeDrawer(); }, show: true },
       { id: 'drawer-chat-extra',   label: 'Чат сотрудников', badgeId: 'team-chat', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>', action: function(){ window.openTeamChat && window.openTeamChat(null); closeDrawer(); }, show: true },
+      { id: 'drawer-about-extra',  label: 'О программе',                           icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>', action: function(){ var ab = $('sf-about-btn'); if (ab) ab.click(); closeDrawer(); }, show: true },
     ];
     var sep = document.createElement('div');
     sep.className = 'drawer-sep drawer-extra-only';

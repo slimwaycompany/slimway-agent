@@ -570,8 +570,8 @@ function buildRouter(): Router {
     if (typeof body.enabled === 'boolean') merged.enabled = body.enabled;
     if (typeof body.volume === 'number') merged.volume = Math.max(0, Math.min(100, Math.round(body.volume)));
     if (body.events && typeof body.events === 'object') {
-      const VALID_EVENTS = ['new_lead', 'touch_due', 'task_due', 'booking_missed', 'shift_start', 'message', 'feed', 'summary_open', 'notify'];
-      const VALID_SOUNDS = ['rise', 'double', 'alert', 'knock', 'chord', 'ping', 'splash', 'calm', 'bell', 'marimba', 'gong', 'pip', 'chime', 'fanfare'];
+      const VALID_EVENTS = ['new_lead', 'touch_due', 'task_due', 'booking_missed', 'shift_start', 'message', 'feed', 'summary_open', 'notify', 'achievement'];
+      const VALID_SOUNDS = ['2toon', 'ok', 'classic', 'crash', 'disck', 'error', 'hw', 'old', 'old2', 'rim', 'steam', 'toon'];
       const events = (merged.events as Record<string, Record<string, unknown>>) || {};
       for (const [evKey, evVal] of Object.entries(body.events as Record<string, unknown>)) {
         if (!VALID_EVENTS.includes(evKey)) continue;
@@ -642,7 +642,7 @@ function buildRouter(): Router {
     if (!body.config || typeof body.config !== 'object') {
       res.status(400).json({ error: 'config обязателен' }); return;
     }
-    const VALID_EVENTS = ['new_lead', 'touch_due', 'task_due', 'booking_missed', 'shift_start', 'message', 'feed', 'summary_open', 'notify'];
+    const VALID_EVENTS = ['new_lead', 'touch_due', 'task_due', 'booking_missed', 'shift_start', 'message', 'feed', 'summary_open', 'notify', 'achievement'];
     const config: Record<string, unknown> = {};
     for (const [deptId, v] of Object.entries(body.config as Record<string, unknown>)) {
       if (!v || typeof v !== 'object') continue;
@@ -658,6 +658,33 @@ function buildRouter(): Router {
     if (error) { console.error('settings/sounds/policy', error); res.status(500).json({ error: 'Ошибка сохранения' }); return; }
     // Emit live event so clients reload effective prefs
     emitLive({ topic: 'sound.policy' });
+    res.json({ ok: true });
+  });
+
+  // About settings (readable by all, editable by admin)
+  router.get('/kviz/api/settings/about', async (req, res) => {
+    const session = getSession(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const { data } = await supabase.from('crm_settings')
+      .select('key, value')
+      .in('key', ['about.author', 'about.owner', 'about.support'])
+      .eq('branch_id', FIRST_BRANCH_ID);
+    const out: Record<string, string> = {};
+    for (const row of (data || [])) out[(row as { key: string; value: unknown }).key.replace('about.', '')] = String((row as { key: string; value: unknown }).value ?? '');
+    res.json(out);
+  });
+
+  router.patch('/kviz/api/settings/about', async (req, res) => {
+    const session = getSession(req);
+    if (!session || session.role !== 'admin') { res.status(403).json({ error: 'Нет прав' }); return; }
+    const body = req.body as Record<string, unknown>;
+    const allowed = ['author', 'owner', 'support'];
+    const rows = allowed
+      .filter(k => typeof body[k] === 'string')
+      .map(k => ({ branch_id: FIRST_BRANCH_ID, key: `about.${k}`, value: (body[k] as string).trim() }));
+    if (rows.length === 0) { res.json({ ok: true }); return; }
+    const { error } = await supabase.from('crm_settings').upsert(rows, { onConflict: 'branch_id,key' });
+    if (error) { console.error('settings/about PATCH', error); res.status(500).json({ error: 'Ошибка сохранения' }); return; }
     res.json({ ok: true });
   });
 

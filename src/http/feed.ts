@@ -314,7 +314,7 @@ export function mountFeedRoutes(app: Application): void {
 
     const body = req.body as Row;
     const kind = String(body.kind || 'post');
-    const allowedKinds = ['post', 'thanks', 'poll', 'event'];
+    const allowedKinds = ['post', 'thanks', 'poll', 'event', 'achievement'];
     if (!allowedKinds.includes(kind)) { res.status(400).json({ error: 'Недопустимый тип' }); return; }
     if (kind === 'event' && !can(session, 'feed.event_create', 'edit')) {
       res.status(403).json({ error: 'Нет права создавать события' }); return;
@@ -349,6 +349,18 @@ export function mountFeedRoutes(app: Application): void {
       insert.thanks_to = String(body.thanks_to);
     }
 
+    if (kind === 'achievement') {
+      if (!body.achievement_id) { res.status(400).json({ error: 'Укажите вид достижения' }); return; }
+      const recipients = Array.isArray(body.recipients) ? (body.recipients as string[]).filter(id => id !== session.id) : [];
+      if (!recipients.length) { res.status(400).json({ error: 'Укажите получателей (себе нельзя)' }); return; }
+      insert.achievement_id = String(body.achievement_id);
+      insert.audience_kind = 'all'; // achievement posts visible to all
+      // Verify achievement exists
+      const { data: achRow } = await supabase.from('app_achievements').select('id').eq('id', insert.achievement_id).eq('is_active', true).maybeSingle();
+      if (!achRow) { res.status(400).json({ error: 'Достижение не найдено или отключено' }); return; }
+      // Will insert user_achievements after post is created (see below)
+    }
+
     if (kind === 'poll') {
       const pollBody = body.poll as Row | null;
       if (!pollBody?.question || !Array.isArray(pollBody.options) || (pollBody.options as string[]).length < 2) {
@@ -379,6 +391,31 @@ export function mountFeedRoutes(app: Application): void {
         created_by_name: session.display_name,
         is_deleted: false,
       });
+    }
+
+    // Insert user_achievements for each recipient
+    if (kind === 'achievement') {
+      const recipients = Array.isArray((req.body as Row).recipients) ? ((req.body as Row).recipients as string[]).filter(id => id !== session.id) : [];
+      if (recipients.length) {
+        const achInserts = recipients.map(uid => ({
+          user_id: uid,
+          achievement_id: String((req.body as Row).achievement_id),
+          post_id: postId,
+          comment: esc(String((req.body as Row).text || '')).slice(0, 500) || null,
+          given_by: session.id,
+          given_by_name: session.display_name,
+        }));
+        await supabase.from('app_user_achievements').insert(achInserts);
+        // Notify each recipient
+        await notify(recipients, {
+          kind: 'achievement',
+          title: `${session.display_name} выдал(а) вам достижение`,
+          body: esc(String((req.body as Row).text || '')).slice(0, 100) || undefined,
+          link: `#feed/${postId}`,
+          entity_type: 'feed_post',
+          entity_id: postId,
+        });
+      }
     }
 
     emitLive({ topic: 'feed.changed' });
@@ -463,7 +500,7 @@ export function mountFeedRoutes(app: Application): void {
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
 
     const { id } = req.params;
-    const { data: post } = await supabase.from('staff_feed_posts').select('author_id, files, deleted_at').eq('id', id).maybeSingle();
+    const { data: post } = await supabase.from('staff_feed_posts').select('author_id, files, deleted_at, kind').eq('id', id).maybeSingle();
     if (!post || (post as Row).deleted_at) { res.status(404).json({ error: 'Пост не найден' }); return; }
 
     const isAuthor = (post as Row).author_id === session.id;
@@ -476,6 +513,14 @@ export function mountFeedRoutes(app: Application): void {
     }
 
     await supabase.from('staff_feed_posts').update({ deleted_at: new Date().toISOString() }).eq('id', id);
+
+    // Revoke achievements when achievement post is deleted
+    if ((post as Row).kind === 'achievement') {
+      await supabase.from('app_user_achievements')
+        .update({ revoked_at: new Date().toISOString(), revoked_by_name: session.display_name })
+        .eq('post_id', id).is('revoked_at', null);
+    }
+
     emitLive({ topic: 'feed.changed' });
     res.json({ ok: true });
   });

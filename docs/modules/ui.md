@@ -190,6 +190,13 @@
 
 ## Сделано
 
+### 26.12.2026 · task 240 · Профиль 5 вкладок, звуки из mp3, «О программе»
+
+- **`kviz/client/src/pages/crm/ProfilePage.tsx`** — рефакторинг на 5 вкладок (main/tasks_cal/feed_ach/work/docs/security) вместо 9; backward-compat через `TAB_HASH_MAP`; новые подкомпоненты: `AchievementsShelf` (полка значков с ×N), `TasksSnippet`, `MonthSummary`, `TasksCalTab`, `FeedAchTab`, `WorkTab` (sub-nav Эффективность/Время/Отчёты).
+- **`public/ui/sounds/`** — 12 mp3-файлов (2toon, ok, classic, crash, disck, error, hw, old, old2, rim, steam, toon) вместо WebAudio-синтеза; `public/ui/sounds.js` переписан: `AudioContext+fetch`, таблица `SOUND_FILES`, `resolveSound()` обратная совместимость со старыми именами.
+- **`src/http/shell.ts` + `public/shell-app.js`** — кнопка «О программе» в подвале (`sf-about-btn`), оверлей с версией/платформой/Render-URL; пункт «О программе» в drawer на мобильном.
+- **`kviz/client/src/tips/tips.ts`** — 5 подсказок: profile.unit, profile.achievements, feed.achievement, sounds.test, about.open.
+
 ### 25.12.2026 · task 230 · оверлей чата, CSS rail-people-list
 
 - `public/shell-app.js`: оверлей `/kviz/team-chat` теперь имеет фон `var(--surface)`, кнопку закрытия ✕ (absolute top-right), Esc-обработчик, 10-секундный таймаут с «Чат не загрузился» и кнопкой «Обновить»; пункт «Чат» в drawer-меню вызывает `window.openTeamChat(null)` вместо postMessage.

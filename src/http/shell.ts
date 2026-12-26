@@ -1001,8 +1001,10 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
     <span id="sf-clock"></span>
     <button id="sf-idle-btn" class="sf-topbar-btn" title="Скрыть экран. Вернуться — любое действие"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></svg>Режим ожидания</button>
     <button id="sf-agent-room-btn" class="sf-topbar-btn" title="Комната агента" style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>Комната агента</button>
+    <button id="sf-about-btn" class="sf-topbar-btn" title="О программе" aria-label="О программе"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></button>
   </div>
 </div>
+<div id="about-overlay" role="dialog" aria-modal="true" aria-label="О программе" style="display:none;position:fixed;inset:0;z-index:9500;background:rgba(0,0,0,.55);overflow-y:auto;padding:24px 16px"></div>
 
 <div id="drawer-backdrop"></div>
 <div id="drawer">
@@ -1357,7 +1359,7 @@ export function mountShellRoutes(app: Application): void {
 
     const hasFeed  = isAdmin || can(session, 'feed.main', 'view');
     const hasIdeas = isAdmin || can(session, 'ideas.main', 'view');
-    const permsScript    = `<script>window.SW_PERMS=${swPerms};window.SW_ACCESS=${swAccess};window.SW_USER_ID=${JSON.stringify(session.id)};window.SW_TABS_COLLAPSED=${tabsCollapsed};window.SW_TIPS_ENABLED=${tipsEnabled};window.SW_HAS_IMPORTANT=${hasImportant};window.SW_HAS_SUMMARY=${hasSummary};window.SW_HAS_IDEAS=${hasIdeas};window.SW_BRANCH=${swBranch};window.SW_SETTINGS_SECTIONS=${swSections};window.SW_NAV_PREFS=${swNavPrefs};window.SW_APP_BG=${JSON.stringify(appBg)};</script>`;
+    const permsScript    = `<script>window.SW_PERMS=${swPerms};window.SW_ACCESS=${swAccess};window.SW_USER_ID=${JSON.stringify(session.id)};window.SW_TABS_COLLAPSED=${tabsCollapsed};window.SW_TIPS_ENABLED=${tipsEnabled};window.SW_HAS_IMPORTANT=${hasImportant};window.SW_HAS_SUMMARY=${hasSummary};window.SW_HAS_IDEAS=${hasIdeas};window.SW_BRANCH=${swBranch};window.SW_SETTINGS_SECTIONS=${swSections};window.SW_NAV_PREFS=${swNavPrefs};window.SW_APP_BG=${JSON.stringify(appBg)};window.SW_IS_ADMIN=${isAdmin};</script>`;
     const hasCash  = isAdmin || canDo(session, 'kassa.window', 'view');
 
     const feedTabBtn    = hasFeed ? `<button class="tab-btn" id="tab-btn-feed">${ICONS.feed}<span class="tab-label"> Лента</span></button>` : '';

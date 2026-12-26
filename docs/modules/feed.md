@@ -4,6 +4,14 @@
 
 ## Сделано
 
+### 26.12.2026 · task 240 · Достижения в ленте: kind='achievement', справочник, Composer, профиль
+
+- **`src/http/feed.ts`** — `kind='achievement'` в `allowedKinds`; блок валидации: `achievement_id` обязателен, получатели (recipients) не включают автора; после вставки поста — insert в `app_user_achievements`; DELETE поста → `revoked_at` в `app_user_achievements`.
+- **`src/http/profile.ts`** — `GET /kviz/api/achievements` (список для picker), `POST` и `PATCH /kviz/api/achievements/:id` (требует `feed.achievements` edit); `GET /kviz/api/profile/:userId/achievements` (guard на `42P01`).
+- **`kviz/client/src/pages/crm/feed/Composer.tsx`** — вкладка «🏆 Поздравить с достижением»: picker значка, multi-select получателей, текст поздравления.
+- **`kviz/client/src/pages/crm/SettingsPage.tsx`** — раздел «Достижения» в группе «Студия» (`permKey: feed.achievements`), полный CRUD.
+- Таблицы: `app_achievements`, `app_user_achievements`, колонка `achievement_id` в `staff_feed_posts` — SQL-240 (Сергей).
+
 ### 25.12.2026 · task 231 · Кликабельные http-ссылки в тексте, отправка ссылок из Composer
 
 **`kviz/client/src/components/DocLinkChip.tsx`**: `DocLinkText` теперь обнаруживает обычные http/https-URL наравне с `?open=`-чипами через единый regex. URL рендерится как `<a target="_blank" rel="noopener noreferrer">` с обрезкой финального знака препинания.
@@ -82,7 +90,9 @@
 - `public/shell-app.js` — `showTab('feed')`, `showTab('ideas')`; bell dropdown: `setBellBadge`, `fetchBellCount`, `loadBellNotifications`, `openBellPanel`, `closeBellPanel`; SSE relay `notify` → `fetchBellCount`
 
 ## Таблицы
-- `staff_feed_posts` — посты; `kind in ('post','birthday','anniversary','thanks','poll','event')`, `auto_key` для дедупликации; `audience_kind in ('all','units','users')`, `audience_unit_ids uuid[]`, `audience_user_ids uuid[]`, `view_count int`
+- `staff_feed_posts` — посты; `kind in ('post','birthday','anniversary','thanks','poll','event','achievement')`, `auto_key` для дедупликации; `audience_kind in ('all','units','users')`, `audience_unit_ids uuid[]`, `audience_user_ids uuid[]`, `view_count int`, `achievement_id uuid FK→app_achievements` (task 240, SQL-240)
+- `app_achievements` — справочник значков: `id, code, name, description, emoji, color, sort, is_active` (task 240, SQL-240)
+- `app_user_achievements` — выданные значки: `id, user_id, achievement_id, post_id FK→staff_feed_posts, comment, given_by, given_by_name, created_at, revoked_at, revoked_by_name` (task 240, SQL-240)
 - `staff_feed_reactions` — emoji-реакции (upsert не нужен — toggle через delete/insert)
 - `staff_feed_comments` — комментарии, soft delete (`deleted_at`)
 - `staff_feed_reads` — кто прочитал важный пост (`unique(post_id, user_id)`)
@@ -99,6 +109,7 @@
 - `feed.main` — доступ к ленте (view/edit)
 - `feed.moderate` — управление: закреп, важность, удаление чужих, список прочитавших
 - `feed.event_create` — создавать события в ленте (пресеты: branch_manager, company_manager, rop, CEO)
+- `feed.achievements` — справочник достижений: view (видеть список) / edit (добавить, изменить) (task 240)
 - `ideas.main` — доступ к идеям (view/edit)
 - `ideas.manage` — смена статуса, комментарий, награда
 

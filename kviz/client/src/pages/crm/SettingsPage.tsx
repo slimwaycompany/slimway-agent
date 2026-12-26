@@ -6380,14 +6380,15 @@ const SOUND_EVENTS = [
   { key: 'feed',           label: 'Новая публикация в ленте' },
   { key: 'notify',         label: 'Уведомление' },
   { key: 'summary_open',   label: 'Открытие сводки' },
+  { key: 'achievement',    label: 'Достижение выдано' },
 ];
 
 const MELODY_LABELS: Record<string, string> = {
-  rise: 'Подъём', double: 'Двойной', alert: 'Тревога', knock: 'Стук',
-  chord: 'Аккорд', ping: 'Пинг', splash: 'Всплеск', calm: 'Тихий',
-  bell: 'Колокол', marimba: 'Маримба', gong: 'Гонг', pip: 'Пип', chime: 'Перезвон', fanfare: 'Фанфара',
+  '2toon': 'Два тона', 'ok': 'ОК', 'classic': 'Классика', 'crash': 'Тарелки',
+  'disck': 'Диск', 'error': 'Ошибка', 'hw': 'Сигнал', 'old': 'Ретро',
+  'old2': 'Ретро 2', 'rim': 'Барабан', 'steam': 'Щелчок', 'toon': 'Мультяшный',
 };
-const ALL_MELODIES = ['rise','double','alert','knock','chord','ping','splash','calm','bell','marimba','gong','pip','chime','fanfare'];
+const ALL_MELODIES = ['2toon','ok','classic','crash','disck','error','hw','old','old2','rim','steam','toon'];
 
 type SoundEventPrefs = { on?: boolean; sound?: string | null; volume?: number | null };
 type SoundPrefs = { enabled?: boolean; volume?: number; events?: Record<string, SoundEventPrefs> };
@@ -6442,8 +6443,8 @@ function SoundsSection() {
   }
 
   const defSounds: Record<string,string> = (typeof window !== 'undefined' && (window as unknown as Record<string, Record<string,string>>).ui?.DEFAULT_SOUNDS) || {
-    new_lead:'rise', touch_due:'double', task_due:'alert', booking_missed:'knock',
-    shift_start:'chord', message:'ping', feed:'splash', notify:'ping', summary_open:'calm',
+    new_lead:'2toon', touch_due:'toon', task_due:'error', booking_missed:'disck',
+    shift_start:'classic', message:'steam', feed:'ok', notify:'old', summary_open:'hw', achievement:'crash',
   };
 
   function testEv(key: string) {
@@ -6468,7 +6469,6 @@ function SoundsSection() {
   return (
     <div style={S.section}>
       <div style={S.subheader}><div style={S.subTitle}>Звуки</div></div>
-      <p style={{ fontSize: 13, color: 'var(--text-2)', marginBottom: 4 }}>Звуки генерируются браузером — файлы не загружаются.</p>
       <p style={{ fontSize: 12, color: 'var(--text-3)', marginBottom: 20 }}>CRM не управляет громкостью самого компьютера и колонок.</p>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 480 }}>
@@ -8375,7 +8375,8 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
     { id: 'classes',  label: 'Занятия и расписание',   Icon: CalendarDays, permKey: 'settings.classes',   tip: 'Типы оборудования, аппараты, временная сетка и шаблоны расписания.' },
     { id: 'tv',       label: 'ТВ-экран',               Icon: Monitor,      permKey: 'settings.tv' },
     { id: 'docs',     label: 'Документы',              Icon: FileText,     permKey: 'settings.docs',      tip: 'Шаблоны договоров, анкет и актов; настройка полей и подписей.' },
-    { id: 'holidays', label: 'Праздники',              Icon: CalendarDays, permKey: 'feed.moderate',      tip: 'Даты праздников для автоматических поздравлений в ленте.' },
+    { id: 'holidays',      label: 'Праздники',              Icon: CalendarDays, permKey: 'feed.moderate',      tip: 'Даты праздников для автоматических поздравлений в ленте.' },
+    { id: 'achievements',  label: 'Достижения',             Icon: Sparkles,     permKey: 'feed.achievements',  tip: 'Справочник видов достижений — значков, которые сотрудники выдают друг другу.' },
   ]},
   { id: 'sell',   label: 'Что продаём',   sections: [
     { id: 'abonements', label: 'Абонементы',    Icon: Ticket,   anyPermKeys: ['settings.abonements', 'settings.promo_plans'] },
@@ -9898,6 +9899,7 @@ export default function SettingsPage() {
         {section === 'sounds-policy'    && <SoundsPolicySection />}
         {section === 'monitoring'       && <MonitorSection />}
         {section === 'holidays'         && <HolidaysSection />}
+        {section === 'achievements'     && <AchievementsSection />}
       </div>
     </div>
   );
@@ -10488,6 +10490,110 @@ function BpToolsSection() {
             </>
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Achievements Section ───────────────────────────────────────────────────────
+
+interface AchievementDef { id: string; code: string; name: string; description: string | null; emoji: string; color: string | null; sort: number; is_active: boolean }
+
+function AchievementsSection() {
+  const [rows, setRows] = useState<AchievementDef[]>([]);
+  const [edit, setEdit] = useState<AchievementDef | 'new' | null>(null);
+  const [err, setErr] = useState('');
+
+  async function load() {
+    const r = await fetch('/kviz/api/achievements', { credentials: 'include' });
+    const d = await r.json();
+    if (Array.isArray(d)) setRows(d.sort((a: AchievementDef, b: AchievementDef) => a.sort - b.sort));
+  }
+  useEffect(() => { load(); }, []);
+
+  async function save(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault(); setErr('');
+    const fd = new FormData(e.currentTarget);
+    const body = {
+      code: (fd.get('code') as string || '').trim(),
+      name: (fd.get('name') as string || '').trim(),
+      description: (fd.get('description') as string || '').trim() || null,
+      emoji: (fd.get('emoji') as string || '').trim() || '🏆',
+      color: (fd.get('color') as string) || null,
+      sort: Number(fd.get('sort') || 0),
+      is_active: fd.get('is_active') === 'on',
+    };
+    if (!body.name) { setErr('Введите название'); return; }
+    const isNew = edit === 'new';
+    const { ok, data } = await api(isNew ? 'POST' : 'PATCH',
+      isNew ? '/kviz/api/achievements' : `/kviz/api/achievements/${(edit as AchievementDef).id}`, body);
+    if (!ok) { setErr((data as { error?: string }).error || 'Ошибка'); return; }
+    setEdit(null); load();
+  }
+
+  async function toggle(row: AchievementDef) {
+    await api('PATCH', `/kviz/api/achievements/${row.id}`, { is_active: !row.is_active });
+    load();
+  }
+
+  const cur = edit === 'new' ? { code: '', name: '', description: '', emoji: '🏆', color: '', sort: rows.length * 10, is_active: true } : edit;
+
+  return (
+    <div style={S.section}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <div style={S.title}>Достижения</div>
+        <button style={S.addBtn} onClick={() => setEdit('new')}>+ Добавить</button>
+      </div>
+      {err && <div style={S.errBox}>{err}</div>}
+      {cur && (
+        <form onSubmit={save} style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 10, padding: 14, marginBottom: 16 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 10 }}>
+            <div>
+              <label style={S.label}>Эмодзи</label>
+              <input name="emoji" defaultValue={cur.emoji} style={{ ...S.inp, width: 70 }} maxLength={4} />
+            </div>
+            <div>
+              <label style={S.label}>Код (уникальный)</label>
+              <input name="code" defaultValue={cur.code} style={S.inp} maxLength={40} required />
+            </div>
+            <div style={{ gridColumn: '1/-1' }}>
+              <label style={S.label}>Название</label>
+              <input name="name" defaultValue={cur.name} style={S.inp} maxLength={80} required />
+            </div>
+            <div style={{ gridColumn: '1/-1' }}>
+              <label style={S.label}>Описание</label>
+              <input name="description" defaultValue={cur.description || ''} style={S.inp} maxLength={200} />
+            </div>
+            <div>
+              <label style={S.label}>Порядок</label>
+              <input name="sort" type="number" defaultValue={cur.sort} style={{ ...S.inp, width: 80 }} />
+            </div>
+            <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+                <input name="is_active" type="checkbox" defaultChecked={cur.is_active} /> Активно
+              </label>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="submit" style={S.saveBtn}>Сохранить</button>
+            <button type="button" style={S.cancelBtn} onClick={() => { setEdit(null); setErr(''); }}>Отмена</button>
+          </div>
+        </form>
+      )}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {rows.map(row => (
+          <div key={row.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', background: 'var(--surface-2)', borderRadius: 8, border: '1px solid var(--border)' }}>
+            <span style={{ fontSize: 22, flexShrink: 0 }}>{row.emoji}</span>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontWeight: 600, fontSize: 14 }}>{row.name}</div>
+              {row.description && <div style={{ fontSize: 12, color: 'var(--text-3)' }}>{row.description}</div>}
+            </div>
+            <span style={{ fontSize: 11, color: row.is_active ? 'var(--success)' : 'var(--text-3)' }}>{row.is_active ? 'Активно' : 'Выкл'}</span>
+            <button style={{ ...S.iconBtn }} onClick={() => setEdit(row)} title="Изменить">✎</button>
+            <button style={{ ...S.iconBtn }} onClick={() => toggle(row)} title={row.is_active ? 'Выключить' : 'Включить'}>{row.is_active ? '⏸' : '▶'}</button>
+          </div>
+        ))}
+        {rows.length === 0 && <div style={{ color: 'var(--text-3)', fontSize: 14 }}>Нет достижений</div>}
       </div>
     </div>
   );
