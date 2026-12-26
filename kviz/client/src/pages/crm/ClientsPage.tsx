@@ -241,6 +241,46 @@ const ZONE_LABELS: Record<string, string> = {
   thigh_l: 'Л.бедро', thigh_r: 'П.бедро', shin_l: 'Л.голень', shin_r: 'П.голень',
 };
 
+const KIND_LABEL: Record<string, string> = { cashback: 'Кешбэк', manual: 'Ручное', return: 'Возврат', opening: 'Открытие' };
+
+function BonusLotsSummary({ clientId, balance }: { clientId: string; balance: number }) {
+  const [lots, setLots] = useState<{ id: string; kind: string; amount: number; left_amount: number; expires_on: string | null }[]>([]);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    fetch(`/kviz/api/crm/clients/${clientId}/bonus-lots`, { credentials: 'include' })
+      .then(r => r.json())
+      .then(d => { if (Array.isArray(d.lots)) setLots(d.lots); })
+      .catch(() => {});
+  }, [clientId]);
+
+  const soonest = lots.find(l => l.expires_on);
+  const soonStr = soonest?.expires_on ? fmtDate(soonest.expires_on) : null;
+  const sevenDays = new Date(Date.now() + 7 * 86400_000).toISOString().slice(0, 10);
+  const expiringSoon = soonest?.expires_on && soonest.expires_on <= sevenDays;
+
+  return (
+    <div>
+      <span style={{ color: 'var(--text-2)' }}>Бонусы: </span>
+      <b style={{ color: expiringSoon ? 'var(--warning)' : undefined }}>{balance.toLocaleString('ru-RU')} б.</b>
+      {soonStr && <span style={{ fontSize: 11, color: expiringSoon ? 'var(--warning)' : 'var(--text-3)', marginLeft: 4 }}>· сгорит {soonStr}</span>}
+      {lots.length > 0 && <button style={{ marginLeft: 6, background: 'none', border: 'none', fontSize: 11, color: 'var(--primary)', cursor: 'pointer', padding: 0, fontFamily: 'inherit' }} onClick={() => setOpen(o => !o)}>{open ? '▲' : '▼'}</button>}
+      {open && (
+        <div style={{ marginTop: 6, fontSize: 12, borderTop: '1px solid var(--border)', paddingTop: 6 }}>
+          {lots.map(l => (
+            <div key={l.id} style={{ display: 'flex', gap: 8, marginBottom: 3, color: 'var(--text-2)' }}>
+              <span style={{ minWidth: 60 }}>{KIND_LABEL[l.kind] ?? l.kind}</span>
+              <span>+{l.amount.toLocaleString('ru-RU')}</span>
+              <span>ост. {l.left_amount.toLocaleString('ru-RU')}</span>
+              {l.expires_on && <span>до {fmtDate(l.expires_on)}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Sparkline({ pts }: { pts: { x: number; y: number }[] }) {
   if (pts.length < 2) return null;
   const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
@@ -1065,7 +1105,7 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
               {/* Баланс — всегда виден */}
               <div style={{ display: 'flex', gap: 12, marginBottom: 8, fontSize: 14 }}>
                 <div><span style={{ color: 'var(--text-2)' }}>Депозит: </span><b style={{ color: balance && balance.deposit > 0 ? 'var(--success)' : 'var(--text-3)' }}>{balance ? balance.deposit.toLocaleString('ru-RU') : '—'} ₸</b></div>
-                {balance && balance.bonus > 0 && <div><span style={{ color: 'var(--text-2)' }}>Бонусы: </span><b>{balance.bonus} б.</b></div>}
+                {balance && balance.bonus > 0 && <BonusLotsSummary clientId={client.id} balance={balance.bonus} />}
               </div>
 
               {/* Заявка в воронке */}

@@ -46,7 +46,7 @@ interface SalesData {
   ops: SalesOp[];
 }
 
-type Section = 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'trial-peak' | 'dietitian' | 'dietitian_work' | 'refunds' | 'prepayments' | 'installments' | 'bp-checkin' | 'bp-z-report' | 'bp-shift-accept' | 'bp-expense' | 'bp-client-statement' | 'stock' | 'sklad_moves' | 'rko' | 'pko' | 'shift-plan-fact' | 'branch-compare' | 'cash-statement' | 'cash-flow' | 'automations';
+type Section = 'tasks' | 'studio' | 'sales' | 'renewals' | 'fact-day' | 'day-rhythm' | 'occupancy' | 'measures' | 'inbody' | 'daily-metrics' | 'payroll' | 'tbu' | 'control' | 'control2' | 'plan-fact' | 'trial-peak' | 'dietitian' | 'dietitian_work' | 'refunds' | 'prepayments' | 'installments' | 'bp-checkin' | 'bp-z-report' | 'bp-shift-accept' | 'bp-expense' | 'bp-client-statement' | 'stock' | 'sklad_moves' | 'rko' | 'pko' | 'shift-plan-fact' | 'branch-compare' | 'cash-statement' | 'cash-flow' | 'automations' | 'bonuses';
 
 interface TbuPeriod {
   label: string; from: string; to: string;
@@ -166,6 +166,7 @@ const REPORT_COLUMNS: { title: string; items: { id: Section; label: string; desc
       { id: 'pko',            label: 'ПКО',                 desc: 'Приходные кассовые ордера',      permKey: 'finance.pko' },
       { id: 'cash-statement', label: 'Ведомость по кассе',  desc: 'Начальный остаток, доходы, расходы, итог по счетам', permKey: 'reports.cash_statement' },
       { id: 'cash-flow',      label: 'Движение ДС',          desc: 'Хронология операций, бегущий остаток', permKey: 'reports.cash_flow' },
+      { id: 'bonuses',         label: 'Бонусы',               desc: 'Начисления, оплата, возврат, сгорание', permKey: 'reports.bonuses' },
     ],
   },
 ];
@@ -173,6 +174,111 @@ const REPORT_COLUMNS: { title: string; items: { id: Section; label: string; desc
 // flat list for header title lookup
 const ALL_SECTIONS = REPORT_COLUMNS.flatMap(c => c.items);
 const ALL_SECTIONS_FLAT = new Set(ALL_SECTIONS.map(s => s.id));
+
+// ── Бонусы ────────────────────────────────────────────────────────────────────
+
+interface BonusReportRow {
+  client_id: string; client_name: string; phone: string;
+  accrued: number; paid: number; returned: number; expired: number; balance: number;
+  last_sale_id: string | null; last_sale_at: string | null;
+}
+
+function BonusReportSection() {
+  const [from, setFrom]   = useState(monthStart);
+  const [to,   setTo]     = useState(today);
+  const [rows, setRows]   = useState<BonusReportRow[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr]     = useState('');
+  const navigate          = useNavigate();
+
+  async function load() {
+    setLoading(true); setErr('');
+    const r = await fetch(`/kviz/api/crm/bonus-report?from=${from}&to=${to}`, { credentials: 'include' });
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      setErr(d.error || 'Ошибка загрузки');
+      setLoading(false);
+      return;
+    }
+    setRows(await r.json());
+    setLoading(false);
+  }
+
+  useEffect(() => { load(); }, []);
+
+  const totals = useMemo(() => rows.reduce(
+    (a, r) => ({ accrued: a.accrued + r.accrued, paid: a.paid + r.paid, returned: a.returned + r.returned, expired: a.expired + r.expired }),
+    { accrued: 0, paid: 0, returned: 0, expired: 0 },
+  ), [rows]);
+
+  const fmt = (n: number) => n.toLocaleString('ru-KZ');
+
+  const ss: React.CSSProperties = { padding: '4px 8px', border: '1px solid var(--border)', borderRadius: 6, fontSize: 13, background: 'var(--input-bg)', color: 'var(--text)', fontFamily: 'inherit' };
+
+  return (
+    <div style={{ padding: 16, maxWidth: 1100 }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16, alignItems: 'center' }}>
+        <label style={{ fontSize: 13, color: 'var(--text-2)' }}>С</label>
+        <input type="date" style={ss} value={from} onChange={e => setFrom(e.target.value)} />
+        <label style={{ fontSize: 13, color: 'var(--text-2)' }}>По</label>
+        <input type="date" style={ss} value={to}   onChange={e => setTo(e.target.value)} />
+        <button style={{ padding: '4px 14px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: 6, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit' }}
+          onClick={load} disabled={loading}>{loading ? 'Загрузка…' : 'Показать'}</button>
+        {rows.length > 0 && (
+          <button style={{ padding: '4px 14px', background: 'transparent', color: 'var(--text-2)', border: '1px solid var(--border)', borderRadius: 6, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit' }}
+            onClick={() => downloadCSV(
+              [['Клиент', 'Телефон', 'Начислено', 'Оплачено', 'Возврат', 'Сгорело', 'Остаток'],
+               ...rows.map(r => [r.client_name, r.phone, r.accrued, r.paid, r.returned, r.expired, r.balance])],
+              `bonuses_${from}_${to}.csv`,
+            )}>CSV</button>
+        )}
+      </div>
+      {err && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 8 }}>{err}</div>}
+      {!loading && !err && rows.length === 0 && <div style={{ color: 'var(--text-2)', fontSize: 13 }}>Нет данных за период</div>}
+      {rows.length > 0 && (
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+            <thead>
+              <tr style={{ borderBottom: '2px solid var(--border)', textAlign: 'right' }}>
+                <th style={{ padding: '6px 8px', textAlign: 'left', color: 'var(--text-2)' }}>Клиент</th>
+                <th style={{ padding: '6px 8px', color: 'var(--text-2)' }}>Начислено</th>
+                <th style={{ padding: '6px 8px', color: 'var(--text-2)' }}>Оплачено</th>
+                <th style={{ padding: '6px 8px', color: 'var(--text-2)' }}>Возврат</th>
+                <th style={{ padding: '6px 8px', color: 'var(--text-2)' }}>Сгорело</th>
+                <th style={{ padding: '6px 8px', color: 'var(--text-2)' }}>Остаток</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(r => (
+                <tr key={r.client_id} style={{ borderBottom: '1px solid var(--border)', cursor: 'pointer' }}
+                  onDoubleClick={() => r.last_sale_id && navigate(`?section=sales&sale=${r.last_sale_id}`)}
+                  title={r.last_sale_id ? 'Двойной клик — открыть последнюю продажу' : ''}>
+                  <td style={{ padding: '5px 8px' }}>
+                    <div style={{ fontWeight: 500 }}>{r.client_name}</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-2)' }}>{r.phone}</div>
+                  </td>
+                  <td style={{ padding: '5px 8px', textAlign: 'right' }}>{fmt(r.accrued)}</td>
+                  <td style={{ padding: '5px 8px', textAlign: 'right' }}>{fmt(r.paid)}</td>
+                  <td style={{ padding: '5px 8px', textAlign: 'right', color: r.returned > 0 ? 'var(--danger)' : 'var(--text)' }}>{fmt(r.returned)}</td>
+                  <td style={{ padding: '5px 8px', textAlign: 'right', color: r.expired > 0 ? 'var(--warning)' : 'var(--text)' }}>{fmt(r.expired)}</td>
+                  <td style={{ padding: '5px 8px', textAlign: 'right', fontWeight: 500 }}>{fmt(r.balance)}</td>
+                </tr>
+              ))}
+              <tr style={{ borderTop: '2px solid var(--border)', fontWeight: 600 }}>
+                <td style={{ padding: '6px 8px', color: 'var(--text-2)' }}>Итого ({rows.length})</td>
+                <td style={{ padding: '6px 8px', textAlign: 'right' }}>{fmt(totals.accrued)}</td>
+                <td style={{ padding: '6px 8px', textAlign: 'right' }}>{fmt(totals.paid)}</td>
+                <td style={{ padding: '6px 8px', textAlign: 'right' }}>{fmt(totals.returned)}</td>
+                <td style={{ padding: '6px 8px', textAlign: 'right' }}>{fmt(totals.expired)}</td>
+                <td style={{ padding: '6px 8px', textAlign: 'right' }}>—</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
 
 // ── Автоматика ────────────────────────────────────────────────────────────────
 
@@ -370,6 +476,7 @@ export default function ReportsPage() {
       {section === 'cash-statement'      && <CashStatementShellSection />}
       {section === 'cash-flow'           && <CashFlowShellSection />}
       {section === 'automations'         && isAdmin && <AutomationsSection />}
+      {section === 'bonuses'             && <BonusReportSection />}
     </div>
   );
 }

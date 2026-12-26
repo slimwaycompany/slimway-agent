@@ -28,6 +28,7 @@ import { checkSql188, triggerEvaluate, evaluateDevices } from '../core/deviceSer
 import { idempotent } from '../core/idempotency';
 import { setMainPlan, refreshMainPlan, refreshAllMainPlans } from '../core/mainPlan';
 import { assertShiftForMoney, ShiftError } from '../core/cashShift';
+import { getRefundAvailable, validateRefundPayments, splitRefundProportional } from '../core/refundPayments';
 import { freezeClient, unfreezeClient, runFreezeTick } from '../core/freeze';
 import { getPlanBalances } from '../core/planBalance';
 
@@ -59,6 +60,13 @@ function refreshLabelCacheFull_safe(branchId: string): void {
   refreshLabelCacheFull(branchId).catch(e => console.error('[labelCache] full refresh error:', e));
 }
 const BCRYPT_RE         = /^\$2[aby]\$\d{2}\$.{53}$/;
+
+/** Fire-and-forget bonus sync after a sale or refund. Errors are logged, not thrown. */
+function bonusSyncFire(saleId: string, by: string): void {
+  (supabase as any).rpc('crm_bonus_sync', { p_sale: saleId, p_by: by }).then(
+    ({ error }: { error: any }) => { if (error && !error.message?.includes('does not exist')) console.error('[bonus-sync]', error.message); },
+  );
+}
 
 let _sql155Available: boolean | null = null;
 async function checkSql155Available(): Promise<boolean> {
@@ -3073,6 +3081,28 @@ export function buildCrmRouter(): Router {
         .filter(p => p.method_id && Number(p.amount) > 0)
         .map(p => ({ method_id: Number(p.method_id), amount: Number(p.amount) }));
 
+      // Bonus pay_max_percent validation (SQL-228 graceful: skip if table absent)
+      const bonusPaid = payments.filter(p => String(p.method_id) !== '0').reduce((s, p) => {
+        return s; // placeholder — real check below uses method kind
+      }, 0);
+      {
+        const bonusMethods = await (supabase as any).from('crm_payment_methods').select('id').eq('kind', 'bonus').eq('is_active', true);
+        const bonusIds = new Set(((bonusMethods.data ?? []) as any[]).map((m: any) => Number(m.id)));
+        const bonusTotal = payments.filter(p => bonusIds.has(p.method_id)).reduce((s, p) => s + p.amount, 0);
+        if (bonusTotal > 0) {
+          const { data: bs, error: bsErr } = await (supabase as any).from('crm_bonus_settings')
+            .select('pay_max_percent,is_enabled').eq('branch_id', branchId).maybeSingle();
+          if (!bsErr && bs?.is_enabled) {
+            const totalAfterDisc = items.reduce((s: number, it: any) => s + (Number(it.price) * Number(it.qty)), 0);
+            const allowed = Math.floor(totalAfterDisc * Number(bs.pay_max_percent) / 100);
+            if (bonusTotal > allowed) {
+              res.status(409).json({ code: 'BONUS_LIMIT', allowed, error: `Максимально можно оплатить бонусами: ${allowed.toLocaleString('ru-KZ')} ₸` });
+              return;
+            }
+          }
+        }
+      }
+
       // For prepay/installment: load min_first from settings if not provided
       let prepayMin: number | undefined;
       if (payMode === 'prepay') {
@@ -3131,6 +3161,7 @@ export function buildCrmRouter(): Router {
         refreshMainPlan(payload.client_id as string, session.display_name).catch(() => {});
         refreshLabelCacheForClient(payload.client_id as string, branchId).catch(() => {});
       }
+      bonusSyncFire(result.sale_id, session.display_name);
       res.json(result);
     } catch (e) {
       console.error('[checkout] unexpected:', e);
@@ -3159,6 +3190,7 @@ export function buildCrmRouter(): Router {
       }
       await writeAudit('sale', String(b.sale_id), 'topup', session.display_name);
       if (b.client_id) runAutomation({ clientIds: [String(b.client_id)] }).catch(console.error);
+      bonusSyncFire(String(b.sale_id), session.display_name);
       res.json(data);
     } catch (e) {
       if (e instanceof ShiftError) { res.status(e.status).json(e.body); return; }
@@ -3247,9 +3279,20 @@ export function buildCrmRouter(): Router {
         qty:          Number(it.qty),
         amount:       Number(it.amount),
       }));
-      const payments = rawPays
-        .filter(p => p.method_id && Number(p.amount) > 0)
-        .map(p => ({ method_id: Number(p.method_id), amount: Number(p.amount) }));
+
+      const saleIdStr = typeof b.sale_id === 'string' ? b.sale_id : String(b.sale_id ?? '');
+      const totalRefund = rawItems.reduce((s, it) => s + Number(it.amount), 0);
+      const available = await getRefundAvailable(saleIdStr);
+      let payments: { method_id: number; amount: number }[];
+      if (!rawPays.length) {
+        // Auto-split proportionally to available remainder
+        payments = splitRefundProportional(available, totalRefund);
+      } else {
+        payments = rawPays.filter(p => p.method_id && Number(p.amount) > 0)
+          .map(p => ({ method_id: Number(p.method_id), amount: Number(p.amount) }));
+        const methodErr = validateRefundPayments(available, payments);
+        if (methodErr) { res.status(409).json({ code: 'REFUND_METHOD', error: methodErr }); return; }
+      }
 
       const payload: Record<string, unknown> = {
         sale_id:    b.sale_id,
@@ -3288,6 +3331,7 @@ export function buildCrmRouter(): Router {
       await writeAudit('refund', result.refund_id, 'refund', session.display_name);
       // Ensure refund.branch_id matches shift
       supabase.from('crm_refunds').update({ branch_id: branchId }).eq('id', result.refund_id).neq('branch_id', branchId).then(() => {});
+      if (b.sale_id) bonusSyncFire(String(b.sale_id), session.display_name);
       if (b.sale_id) {
         supabase.from('crm_sales').select('client_id').eq('id', b.sale_id).maybeSingle().then(r => {
           const cid = (r.data as Record<string,unknown> | null)?.client_id as string | null;
@@ -7250,6 +7294,13 @@ export function buildCrmRouter(): Router {
         if (!canDo(session, 'bp.refunds.approved', 'status') && !can(session, 'bp.refunds_approve', 'edit') && session.role !== 'admin') { res.status(403).json({ error: 'Нет права согласования возвратов' }); return; }
         if ((rq as any).status !== 'new') { res.status(400).json({ error: 'Можно изменить только новую заявку' }); return; }
         const approved_amount = newStatus === 'approved' ? (b.approved_amount !== undefined ? Number(b.approved_amount) : (rq as any).calc_amount) : null;
+        // Validate payments_plan if explicitly provided
+        if (newStatus === 'approved' && Array.isArray(b.payments_plan) && b.payments_plan.length > 0) {
+          const avail = await getRefundAvailable(String((rq as any).sale_id));
+          const proposed = (b.payments_plan as any[]).map((p: any) => ({ method_id: Number(p.method_id), amount: Number(p.amount) }));
+          const methodErr = validateRefundPayments(avail, proposed);
+          if (methodErr) { res.status(409).json({ code: 'REFUND_METHOD', error: methodErr }); return; }
+        }
         await supabase.from('crm_refund_requests').update({
           status: newStatus, approved_amount, payments_plan: newStatus === 'approved' ? (Array.isArray(b.payments_plan) ? b.payments_plan : (rq as any).payments_plan) : null,
           decided_by: session.id, decided_by_name: session.display_name, decided_at: new Date().toISOString(), decision_comment: String(b.comment ?? ''),
@@ -7447,18 +7498,19 @@ export function buildCrmRouter(): Router {
       const itemAmounts = split(its, r => Number(r.total ?? 0));
       const items = its.map((it, i) => ({ sale_item_id: it.id, qty: Number(it.qty ?? 1), amount: itemAmounts[i] }));
 
-      // Возврат — тем способом, которым платили (решение 02.12), если план оплат в заявке не задан
+      // Возврат — тем способом, которым платили; план подтверждён при согласовании
       const plan: Record<string, unknown>[] = Array.isArray((rq as any).payments_plan) ? (rq as any).payments_plan : [];
+      const available = await getRefundAvailable(String((rq as any).sale_id));
       let payments: { method_id: number; amount: number }[];
       if (plan.length) {
         payments = plan.map(p => ({ method_id: Number(p.method_id), amount: Number(p.amount) })).filter(p => p.method_id && p.amount > 0);
+        const methodErr = validateRefundPayments(available, payments);
+        if (methodErr) {
+          res.status(409).json({ code: 'REFUND_METHOD', error: `${methodErr}. Пересогласуйте заявку.` }); return;
+        }
       } else {
-        const { data: salePays } = await supabase.from('crm_sale_payments')
-          .select('payment_method_id,amount').eq('sale_id', (rq as any).sale_id);
-        const pays = ((salePays ?? []) as Array<{ payment_method_id: number; amount: number }>).filter(p => Number(p.amount) > 0);
-        if (!pays.length) { res.status(400).json({ error: 'У продажи нет оплат — не понятно, каким способом вернуть деньги' }); return; }
-        const payAmounts = split(pays, p => Number(p.amount));
-        payments = pays.map((p, i) => ({ method_id: Number(p.payment_method_id), amount: payAmounts[i] })).filter(p => p.amount > 0);
+        if (!available.length) { res.status(400).json({ error: 'У продажи нет оплат — не понятно, каким способом вернуть деньги' }); return; }
+        payments = splitRefundProportional(available, amount);
       }
 
       const rpcPayload = {
@@ -7511,6 +7563,7 @@ export function buildCrmRouter(): Router {
           }).eq('id', req.params.id);
         }
       }
+      bonusSyncFire(String((rq as any).sale_id), session.display_name);
       if ((rq as any).client_id) {
         runAutomation({ clientIds: [String((rq as any).client_id)] }).catch(console.error);
         refreshLabelCacheForClient(String((rq as any).client_id), branchId).catch(() => {});
@@ -7739,6 +7792,193 @@ export function buildCrmRouter(): Router {
     const days = Number(req.query.days) || 30;
     try {
       const { data } = await supabase.rpc('crm_kassa_popular', { p_branch: branchId, p_days: days });
+      res.json(data ?? []);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Кешбэк: партии и операции клиента ────────────────────────────────────────
+
+  r.get('/kviz/api/crm/clients/:id/bonus-lots', async (req, res) => {
+    if (!requireAuth(req, res)) return;
+    const clientId = req.params.id;
+    try {
+      const [lotsR, opsR] = await Promise.all([
+        (supabase as any).from('crm_bonus_lots').select('id,kind,amount,left_amount,expires_on,created_at,sale_id')
+          .eq('client_id', clientId).gt('left_amount', 0).order('expires_on', { ascending: true }).limit(50),
+        (supabase as any).from('crm_balance_ops').select('wallet,amount,reason,sale_id,created_by,created_at')
+          .eq('client_id', clientId).eq('wallet', 'bonus').order('created_at', { ascending: false }).limit(50),
+      ]);
+      if (lotsR.error?.message?.includes('does not exist')) { res.json({ lots: [], ops: [] }); return; }
+      res.json({ lots: lotsR.data ?? [], ops: opsR.data ?? [] });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Кешбэк: котировка ─────────────────────────────────────────────────────────
+
+  r.post('/kviz/api/crm/bonus-quote', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(session);
+    try {
+      const b = req.body as Record<string, unknown>;
+      // Build items from cart using same logic as checkout (trust server prices)
+      const rawItems = Array.isArray(b.items) ? b.items as Record<string, unknown>[] : [];
+      const items = rawItems.map(it => ({
+        type:       String(it.type ?? ''),
+        plan_id:    it.plan_id ?? null,
+        product_id: it.product_id ?? null,
+        total:      Number(it.total ?? 0),
+      }));
+      const p = {
+        branch_id:     branchId,
+        discount_kind: b.discount_kind ?? 'none',
+        promo_code:    b.promo_code ?? null,
+        total:         items.reduce((s, it) => s + it.total, 0),
+        bonus_paid:    Number(b.bonus_paid ?? 0),
+        items,
+      };
+      const { data, error } = await (supabase as any).rpc('crm_bonus_quote', { p });
+      if (error) {
+        if (error.message?.includes('does not exist')) { res.json({ accrual: 0, lines: [] }); return; }
+        res.status(400).json({ error: error.message }); return;
+      }
+      res.json(data ?? { accrual: 0, lines: [] });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Кешбэк: настройки ─────────────────────────────────────────────────────────
+
+  r.get('/kviz/api/crm/bonus-settings', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'kassa.bonus_rules', 'view', session)) return;
+    const branchId = getActiveBranchId(session);
+    try {
+      const { data } = await (supabase as any).from('crm_bonus_settings').select('*').eq('branch_id', branchId).maybeSingle();
+      res.json(data ?? {});
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.put('/kviz/api/crm/bonus-settings', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'kassa.bonus_rules', 'edit', session)) return;
+    const branchId = getActiveBranchId(session);
+    try {
+      const b = req.body as Record<string, unknown>;
+      const { data: existing } = await (supabase as any).from('crm_bonus_settings').select('is_enabled,enabled_at').eq('branch_id', branchId).maybeSingle();
+      const wasEnabled = existing?.is_enabled ?? false;
+      const nowEnabled = b.is_enabled === true;
+      const update: Record<string, unknown> = {
+        branch_id:      branchId,
+        is_enabled:     nowEnabled,
+        dry_run:        b.dry_run === true,
+        pay_max_percent:Number(b.pay_max_percent ?? 50),
+        accrue_when:    b.accrue_when ?? 'sale',
+        shortage_mode:  b.shortage_mode ?? 'forgive',
+        return_min_days:b.return_min_days != null ? Number(b.return_min_days) : null,
+        updated_by:     session.display_name,
+        updated_at:     new Date().toISOString(),
+      };
+      if (nowEnabled && !wasEnabled) update.enabled_at = new Date().toISOString();
+      await (supabase as any).from('crm_bonus_settings').upsert(update, { onConflict: 'branch_id' });
+      await writeAudit('crm_bonus_settings', branchId, 'update', session.display_name);
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Кешбэк: правила ───────────────────────────────────────────────────────────
+
+  r.get('/kviz/api/crm/bonus-rules', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'kassa.bonus_rules', 'view', session)) return;
+    const branchId = getActiveBranchId(session);
+    try {
+      const { data } = await (supabase as any).from('crm_bonus_rules')
+        .select('*').eq('branch_id', branchId).eq('is_deleted', false).order('sort');
+      res.json(data ?? []);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.post('/kviz/api/crm/bonus-rules', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'kassa.bonus_rules', 'edit', session)) return;
+    const branchId = getActiveBranchId(session);
+    try {
+      const b = req.body as Record<string, unknown>;
+      const { data, error } = await (supabase as any).from('crm_bonus_rules').insert({
+        branch_id:         branchId,
+        name:              String(b.name ?? ''),
+        is_enabled:        b.is_enabled !== false,
+        sort:              Number(b.sort ?? 0),
+        mode:              b.mode ?? 'percent',
+        value:             Number(b.value ?? 0),
+        scope:             b.scope ?? 'all',
+        categories:        Array.isArray(b.categories) ? b.categories : [],
+        auto_new_plans:    b.auto_new_plans === true,
+        min_total:         b.min_total != null ? Number(b.min_total) : null,
+        max_accrual:       b.max_accrual != null ? Number(b.max_accrual) : null,
+        with_admin_discount: b.with_admin_discount === true,
+        with_promo_code:   b.with_promo_code === true,
+        with_promo_plan:   b.with_promo_plan === true,
+        bonus_partial:     b.bonus_partial ?? 'none',
+        bonus_full:        b.bonus_full === true,
+        expires_days:      b.expires_days != null ? Number(b.expires_days) : null,
+        valid_from:        b.valid_from ?? null,
+        valid_to:          b.valid_to ?? null,
+        is_deleted:        false,
+        created_by:        session.display_name,
+      }).select().single();
+      if (error) { res.status(400).json({ error: error.message }); return; }
+      await writeAudit('crm_bonus_rules', (data as any).id, 'create', session.display_name);
+      res.json(data);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.patch('/kviz/api/crm/bonus-rules/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'kassa.bonus_rules', 'edit', session)) return;
+    try {
+      const b = req.body as Record<string, unknown>;
+      const before = await (supabase as any).from('crm_bonus_rules').select('*').eq('id', req.params.id).single();
+      const fields: Record<string, unknown> = { updated_by: session.display_name, updated_at: new Date().toISOString() };
+      const editable = ['name','is_enabled','sort','mode','value','scope','categories','auto_new_plans','min_total','max_accrual','with_admin_discount','with_promo_code','with_promo_plan','bonus_partial','bonus_full','expires_days','valid_from','valid_to'] as const;
+      for (const k of editable) if (k in b) fields[k] = b[k];
+      await (supabase as any).from('crm_bonus_rules').update(fields).eq('id', req.params.id);
+      await writeAudit('crm_bonus_rules', req.params.id, 'update', session.display_name);
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.delete('/kviz/api/crm/bonus-rules/:id', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'kassa.bonus_rules', 'edit', session)) return;
+    try {
+      await (supabase as any).from('crm_bonus_rules').update({ is_deleted: true, updated_by: session.display_name, updated_at: new Date().toISOString() }).eq('id', req.params.id);
+      await writeAudit('crm_bonus_rules', req.params.id, 'delete', session.display_name);
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Кешбэк: отчёт ─────────────────────────────────────────────────────────────
+
+  r.get('/kviz/api/crm/bonus-report', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!requirePerm(req, res, 'reports.bonuses', 'view', session)) return;
+    try {
+      const settings = parseReportSettings(req.query.s as string | undefined, 'bonuses');
+      if ('error' in settings) { res.status(settings.status).json({ error: settings.error }); return; }
+      const resolved = await resolveBranches(session, 'bonuses', settings);
+      if (resolved.branches === null) { res.status(resolved.status).json({ error: resolved.error }); return; }
+      const dateFrom = settings.period?.from;
+      const dateTo   = settings.period?.to;
+      let q = (supabase as any).from('crm_bonus_sales').select('*');
+      if (dateFrom) q = q.gte('created_at', dateFrom);
+      if (dateTo)   q = q.lte('created_at', dateTo + 'T23:59:59');
+      if (resolved.branches !== 'all' && Array.isArray(resolved.branches)) q = q.in('branch_id', resolved.branches);
+      const { data, error } = await q.order('created_at', { ascending: false }).limit(500);
+      if (error) {
+        if (error.message?.includes('does not exist')) { res.json([]); return; }
+        res.status(500).json({ error: error.message }); return;
+      }
       res.json(data ?? []);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });

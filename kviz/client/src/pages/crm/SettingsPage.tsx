@@ -52,7 +52,7 @@ interface PromoCode { id: string; code: string; discount_type: string; discount_
 interface PaymentMethod { id: string; name: string; kind: string; is_system: boolean; is_active: boolean; sort: number }
 interface AdSource { id: string; name: string; requires_referrer: boolean; is_active: boolean; sort: number }
 
-type Section = 'appearance' |'sounds' | 'summary' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'branches' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'labels' | 'task-types' | 'tasks' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'kassa-cards' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs' | 'monitoring' | 'holidays' | 'important' | 'sounds-policy' | 'lead-fields';
+type Section = 'appearance' |'sounds' | 'summary' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'branches' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'labels' | 'task-types' | 'tasks' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'kassa-cards' | 'kassa-bonus' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs' | 'monitoring' | 'holidays' | 'important' | 'sounds-policy' | 'lead-fields';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -8076,6 +8076,7 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
     { id: 'finance',          label: 'Финансы',       Icon: Banknote,   permKey: 'settings.finance' },
     { id: 'kassa-passwords',  label: 'Пароли кассы',  Icon: Lock,       permKey: 'settings.kassa_passwords' },
     { id: 'kassa-cards',      label: 'Карточки кассы', Icon: CreditCard, permKey: 'settings.kassa_cards', tip: 'Порядок, цвет и видимость позиций в кассе R-Keeper.' },
+    { id: 'kassa-bonus',      label: 'Кешбэк',         Icon: Sparkles,   permKey: 'kassa.bonus_rules',    tip: 'Включить кешбэк, настроить правила начисления и максимальную долю оплаты бонусами.' },
   ]},
   { id: 'leads',  label: 'Заявки',        sections: [
     { id: 'funnels',       label: 'Воронки CRM',          Icon: Filter,        permKey: 'settings.funnels' },
@@ -9505,6 +9506,7 @@ export default function SettingsPage() {
         {section === 'tv'               && <TvSection />}
         {section === 'kassa-passwords'  && <KassaPasswordsSection />}
         {section === 'kassa-cards'      && <KassaCardsSection />}
+        {section === 'kassa-bonus'      && <BonusSection />}
         {section === 'automation'       && <AutomationSettings />}
         {section === 'fb-sync'          && <FbSyncSettings />}
         {section === 'bp-tools'         && <BpToolsSection />}
@@ -9517,6 +9519,259 @@ export default function SettingsPage() {
         {section === 'sounds-policy'    && <SoundsPolicySection />}
         {section === 'monitoring'       && <MonitorSection />}
         {section === 'holidays'         && <HolidaysSection />}
+      </div>
+    </div>
+  );
+}
+
+// ── BonusSection ─────────────────────────────────────────────────────────────
+
+interface BonusSettings {
+  is_enabled: boolean; dry_run: boolean; pay_max_percent: number;
+  accrue_when: string; shortage_mode: string; return_min_days: number | null;
+}
+
+interface BonusRule {
+  id: string; name: string; is_enabled: boolean; sort: number;
+  mode: string; value: number; scope: string; categories: string[];
+  auto_new_plans: boolean; min_total: number | null; max_accrual: number | null;
+  with_admin_discount: boolean; with_promo_code: boolean; with_promo_plan: boolean;
+  bonus_partial: string; bonus_full: boolean; expires_days: number | null;
+  valid_from: string | null; valid_to: string | null;
+}
+
+const ACCRUE_WHEN_OPTS = [
+  { v: 'sale',       l: 'Сразу при продаже' },
+  { v: 'by_payment', l: 'По мере оплаты' },
+  { v: 'full_paid',  l: 'После полной оплаты' },
+];
+const SHORTAGE_OPTS = [
+  { v: 'forgive', l: 'Забрать сколько есть' },
+  { v: 'deduct',  l: 'Удержать разницу из возврата' },
+];
+
+function BonusSection() {
+  const canEdit = usePerm('kassa.bonus_rules', 'edit');
+  const [settings, setSettings] = useState<BonusSettings>({ is_enabled: false, dry_run: false, pay_max_percent: 50, accrue_when: 'sale', shortage_mode: 'forgive', return_min_days: null });
+  const [rules, setRules] = useState<BonusRule[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [editRule, setEditRule] = useState<Partial<BonusRule> | null>(null);
+
+  const load = useCallback(async () => {
+    const [sr, rr] = await Promise.all([api('GET', '/kviz/api/crm/bonus-settings'), api('GET', '/kviz/api/crm/bonus-rules')]);
+    if (sr.ok) setSettings(sr.data as BonusSettings);
+    if (rr.ok && Array.isArray(rr.data)) setRules(rr.data as BonusRule[]);
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  async function saveSettings() {
+    setSaving(true);
+    const r = await api('PUT', '/kviz/api/crm/bonus-settings', settings);
+    setSaving(false);
+    if (r.ok) toast.success('Настройки сохранены');
+    else toast.error(r.data?.error ?? 'Ошибка');
+  }
+
+  async function saveRule(data: Partial<BonusRule>) {
+    if (data.id) {
+      const r = await api('PATCH', `/kviz/api/crm/bonus-rules/${data.id}`, data);
+      if (!r.ok) { toast.error(r.data?.error ?? 'Ошибка'); return; }
+    } else {
+      const r = await api('POST', '/kviz/api/crm/bonus-rules', data);
+      if (!r.ok) { toast.error(r.data?.error ?? 'Ошибка'); return; }
+    }
+    setEditRule(null);
+    load();
+    toast.success('Правило сохранено');
+  }
+
+  async function deleteRule(id: string) {
+    if (!await showConfirm({ title: 'Удалить правило?', confirmText: 'Удалить' })) return;
+    const r = await api('DELETE', `/kviz/api/crm/bonus-rules/${id}`);
+    if (r.ok) { load(); toast.success('Удалено'); }
+    else toast.error(r.data?.error ?? 'Ошибка');
+  }
+
+  async function toggleRule(rule: BonusRule) {
+    await api('PATCH', `/kviz/api/crm/bonus-rules/${rule.id}`, { is_enabled: !rule.is_enabled });
+    load();
+  }
+
+  function ch(patch: Partial<BonusSettings>) { setSettings(s => ({ ...s, ...patch })); }
+
+  return (
+    <div style={{ maxWidth: 680 }}>
+      <Tip id="settings-bonus-info">Настройки кешбэка: включить, указать максимальную долю оплаты бонусами и создать правила начисления.</Tip>
+
+      <div style={{ background: 'var(--card-glass)', border: '1px solid var(--card-edge)', borderRadius: 'var(--r-card)', padding: 20, marginBottom: 20 }}>
+        <div style={{ display: 'flex', gap: 20, alignItems: 'center', marginBottom: 16 }}>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 15, fontWeight: 600, cursor: canEdit ? 'pointer' : 'default' }}>
+            <input type="checkbox" checked={settings.is_enabled} disabled={!canEdit} onChange={e => ch({ is_enabled: e.target.checked })} />
+            Кешбэк включён
+          </label>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 14, color: 'var(--text-2)', cursor: canEdit ? 'pointer' : 'default' }}>
+            <input type="checkbox" checked={settings.dry_run} disabled={!canEdit} onChange={e => ch({ dry_run: e.target.checked })} />
+            Только показывать (не начислять)
+          </label>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 16 }}>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+            <span style={{ color: 'var(--text-2)' }}>Макс. доля оплаты бонусами, %</span>
+            <input style={S.input} type="number" min={0} max={100} value={settings.pay_max_percent} disabled={!canEdit}
+              onChange={e => ch({ pay_max_percent: Number(e.target.value) })} />
+          </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+            <span style={{ color: 'var(--text-2)' }}>Мин. дней до возврата (не блокирует)</span>
+            <input style={S.input} type="number" min={0} value={settings.return_min_days ?? ''} disabled={!canEdit}
+              onChange={e => ch({ return_min_days: e.target.value ? Number(e.target.value) : null })} />
+          </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+            <span style={{ color: 'var(--text-2)' }}>Начислять при предоплате / рассрочке</span>
+            <select style={S.select} value={settings.accrue_when} disabled={!canEdit}
+              onChange={e => ch({ accrue_when: e.target.value })}>
+              {ACCRUE_WHEN_OPTS.map(o => <option key={o.v} value={o.v}>{o.l}</option>)}
+            </select>
+          </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+            <span style={{ color: 'var(--text-2)' }}>Если бонусы потрачены при возврате</span>
+            <select style={S.select} value={settings.shortage_mode} disabled={!canEdit}
+              onChange={e => ch({ shortage_mode: e.target.value })}>
+              {SHORTAGE_OPTS.map(o => <option key={o.v} value={o.v}>{o.l}</option>)}
+            </select>
+          </label>
+        </div>
+        {canEdit && <button style={{ ...S.btn, ...S.btnPrimary }} onClick={saveSettings} disabled={saving}>{saving ? 'Сохранение…' : 'Сохранить'}</button>}
+      </div>
+
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <div>
+          <strong style={{ fontSize: 15 }}>Правила начисления</strong>
+          <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>На одну позицию действует одно правило — первое подходящее сверху.</div>
+        </div>
+        {canEdit && <button style={{ ...S.btn, ...S.btnPrimary, fontSize: 13 }} onClick={() => setEditRule({})}>+ Правило</button>}
+      </div>
+
+      {rules.length === 0 && <div style={{ color: 'var(--text-3)', fontSize: 14 }}>Правил нет — добавьте первое.</div>}
+      {rules.map(rule => (
+        <div key={rule.id} style={{ background: 'var(--card-glass)', border: '1px solid var(--card-edge)', borderRadius: 'var(--r-card)', padding: '10px 14px', marginBottom: 8, display: 'flex', gap: 10, alignItems: 'center' }}>
+          <input type="checkbox" checked={rule.is_enabled} disabled={!canEdit} onChange={() => toggleRule(rule)} />
+          <div style={{ flex: 1 }}>
+            <div style={{ fontWeight: 600, fontSize: 14 }}>{rule.name}</div>
+            <div style={{ fontSize: 12, color: 'var(--text-2)' }}>
+              {rule.mode === 'percent' ? `${rule.value}%` : `${rule.value} ₸`}
+              {' · '}{rule.scope === 'all' ? 'на всё' : rule.scope === 'categories' ? rule.categories.join(', ') : 'конкретные позиции'}
+              {rule.expires_days != null ? ` · ${rule.expires_days} дн.` : ' · бессрочно'}
+              {!rule.is_enabled && <span style={{ color: 'var(--danger)', marginLeft: 6 }}>выключено</span>}
+            </div>
+          </div>
+          {canEdit && <>
+            <button style={{ ...S.btn, ...S.btnSecondary, fontSize: 12 }} onClick={() => setEditRule(rule)}>Изменить</button>
+            <button style={{ ...S.btn, background: 'var(--danger-soft)', color: 'var(--danger)', border: 'none', fontSize: 12 }} onClick={() => deleteRule(rule.id)}>Удалить</button>
+          </>}
+        </div>
+      ))}
+
+      {editRule !== null && (
+        <BonusRuleDialog
+          rule={editRule}
+          onClose={() => setEditRule(null)}
+          onSave={saveRule}
+        />
+      )}
+    </div>
+  );
+}
+
+function BonusRuleDialog({ rule, onClose, onSave }: { rule: Partial<BonusRule>; onClose: () => void; onSave: (d: Partial<BonusRule>) => void }) {
+  const [form, setForm] = useState<Partial<BonusRule>>({
+    name: '', mode: 'percent', value: 5, scope: 'all', categories: [], auto_new_plans: false,
+    min_total: null, max_accrual: null, with_admin_discount: false, with_promo_code: false, with_promo_plan: false,
+    bonus_partial: 'none', bonus_full: false, expires_days: 30, valid_from: null, valid_to: null, is_enabled: true,
+    ...rule,
+  });
+  function ch(patch: Partial<BonusRule>) { setForm(f => ({ ...f, ...patch })); }
+
+  return (
+    <div style={S.overlay} onClick={onClose}>
+      <div style={{ ...S.modal, maxWidth: 540, maxHeight: '90vh', overflowY: 'auto' }} onClick={e => e.stopPropagation()}>
+        <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 16 }}>{rule.id ? 'Изменить правило' : 'Новое правило'}</div>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, marginBottom: 10 }}>
+          <span style={{ color: 'var(--text-2)' }}>Название</span>
+          <input style={S.input} value={form.name ?? ''} onChange={e => ch({ name: e.target.value })} />
+        </label>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 10 }}>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+            <span style={{ color: 'var(--text-2)' }}>Тип</span>
+            <select style={S.select} value={form.mode ?? 'percent'} onChange={e => ch({ mode: e.target.value })}>
+              <option value="percent">Процент</option>
+              <option value="fixed">Фиксированная сумма</option>
+            </select>
+          </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+            <span style={{ color: 'var(--text-2)' }}>{form.mode === 'fixed' ? 'Сумма ₸' : 'Процент %'}</span>
+            <input style={S.input} type="number" min={0} value={form.value ?? 0} onChange={e => ch({ value: Number(e.target.value) })} />
+          </label>
+        </div>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, marginBottom: 10 }}>
+          <span style={{ color: 'var(--text-2)' }}>Область</span>
+          <select style={S.select} value={form.scope ?? 'all'} onChange={e => ch({ scope: e.target.value })}>
+            <option value="all">Все позиции</option>
+            <option value="categories">Категории</option>
+            <option value="items">Конкретные позиции</option>
+          </select>
+        </label>
+        {form.scope === 'categories' && (
+          <div style={{ marginBottom: 10, fontSize: 13 }}>
+            <div style={{ color: 'var(--text-2)', marginBottom: 4 }}>Категории</div>
+            {(['abonement','service','product'] as const).map(cat => (
+              <label key={cat} style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 4, cursor: 'pointer' }}>
+                <input type="checkbox" checked={(form.categories ?? []).includes(cat)}
+                  onChange={e => ch({ categories: e.target.checked ? [...(form.categories ?? []), cat] : (form.categories ?? []).filter(c => c !== cat) })} />
+                {cat === 'abonement' ? 'Абонементы' : cat === 'service' ? 'Услуги' : 'Товары'}
+              </label>
+            ))}
+          </div>
+        )}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 10 }}>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+            <span style={{ color: 'var(--text-2)' }}>Мин. сумма покупки ₸</span>
+            <input style={S.input} type="number" min={0} value={form.min_total ?? ''} onChange={e => ch({ min_total: e.target.value ? Number(e.target.value) : null })} />
+          </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+            <span style={{ color: 'var(--text-2)' }}>Макс. начисление ₸</span>
+            <input style={S.input} type="number" min={0} value={form.max_accrual ?? ''} onChange={e => ch({ max_accrual: e.target.value ? Number(e.target.value) : null })} />
+          </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+            <span style={{ color: 'var(--text-2)' }}>Срок действия, дней (пусто = бессрочно)</span>
+            <input style={S.input} type="number" min={1} value={form.expires_days ?? ''} onChange={e => ch({ expires_days: e.target.value ? Number(e.target.value) : null })} />
+          </label>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10, fontSize: 13 }}>
+          {([
+            ['with_admin_discount', 'Начислять при скидке администратора'],
+            ['with_promo_code',     'Начислять при промокоде'],
+            ['with_promo_plan',     'Начислять на акционные абонементы'],
+            ['bonus_full',         'Начислять при оплате полностью бонусами'],
+          ] as [keyof BonusRule, string][]).map(([k, l]) => (
+            <label key={k} style={{ display: 'flex', gap: 8, alignItems: 'center', cursor: 'pointer' }}>
+              <input type="checkbox" checked={!!(form as any)[k]} onChange={e => ch({ [k]: e.target.checked } as any)} />
+              {l}
+            </label>
+          ))}
+        </div>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, marginBottom: 10 }}>
+          <span style={{ color: 'var(--text-2)' }}>Частичная оплата бонусами</span>
+          <select style={S.select} value={form.bonus_partial ?? 'none'} onChange={e => ch({ bonus_partial: e.target.value })}>
+            <option value="none">Не начислять</option>
+            <option value="money">Только на оплаченную деньгами часть</option>
+            <option value="all">На всю сумму</option>
+          </select>
+        </label>
+        <div style={S.mBtns}>
+          <button style={S.cancelBtn} onClick={onClose}>Отмена</button>
+          <button style={{ ...S.btn, ...S.btnPrimary }} onClick={() => onSave(form)}>Сохранить</button>
+        </div>
       </div>
     </div>
   );

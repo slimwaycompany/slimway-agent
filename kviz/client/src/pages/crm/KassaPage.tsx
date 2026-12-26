@@ -428,6 +428,14 @@ function CartPanel({ sale, users, role, payMethods, kassaToken, isMobile }: {
         {discount > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--success)' }}><span>Скидка:</span><span>−{fmtMoney(discount)}</span></div>}
         {sale.hasDeposit && <div style={{ fontSize: 11, color: 'var(--text-2)' }}>* на депозит скидка не применяется</div>}
         <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: 15, marginTop: 4 }}><span>К оплате:</span><span style={{ color: 'var(--accent)' }}>{fmtMoney(total)}</span></div>
+        {sale.bonusQuote && sale.bonusQuote.accrual > 0 && (
+          <Tip id="kassa.bonus-accrual">
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--primary)', marginTop: 2 }}>
+              <span>{sale.bonusQuote.accrue_when === 'full_paid' ? 'Начислится после полной оплаты:' : 'Начислится бонусов:'}</span>
+              <span style={{ fontWeight: 600 }}>{sale.bonusQuote.accrual.toLocaleString('ru-RU')}</span>
+            </div>
+          </Tip>
+        )}
       </div>
 
       {/* Payment */}
@@ -533,7 +541,7 @@ function SaleScreen({ shift, role, displayName, branchId, payMethods, users, kas
   shift: Shift; role: string; displayName: string; branchId: string;
   payMethods: PM[]; users: AppUser[]; kassaToken: string; kassaMode: string;
   onCancel: () => void; onSwitchLegacy: () => void;
-  onDone: (num: number, receiptHtml: string, saleId: string, clientId: string | null, hasPlan: boolean, payMode: string) => void;
+  onDone: (num: number, receiptHtml: string, saleId: string, clientId: string | null, hasPlan: boolean, payMode: string, bonusQuote?: { accrual: number; accrue_when: string } | null) => void;
 }) {
   const sale = useSale({ shift, branchId, displayName, kassaToken, kassaMode, payMethods, role, onDone });
   const [plans, setPlans] = useState<Plan[]>([]);
@@ -1918,6 +1926,7 @@ export default function KassaPage() {
   const [lastClientId, setLastClientId] = useState<string | null>(null);
   const [lastHasPlan, setLastHasPlan] = useState(false);
   const [lastPayMode, setLastPayMode] = useState('full');
+  const [lastBonusAccrued, setLastBonusAccrued] = useState<{ accrual: number; accrue_when: string } | null>(null);
   const doneReceiptRef = useRef<HTMLIFrameElement>(null);
   const doneContractRef = useRef<HTMLIFrameElement>(null);
   const [kassaToken, setKassaToken] = useState<string | null>(null);
@@ -1990,7 +1999,12 @@ export default function KassaPage() {
       <div style={{ background: 'var(--surface)', borderRadius: 16, border: '1px solid var(--border)', padding: '32px 40px', textAlign: 'center', maxWidth: 360 }}>
         <div style={{ fontSize: 48, marginBottom: 12 }}>✅</div>
         <h2 style={{ margin: '0 0 8px', fontSize: 20 }}>Продажа оформлена</h2>
-        {lastSaleNum && <p style={{ color: 'var(--text-2)', fontSize: 14, margin: '0 0 20px' }}>Чек #{lastSaleNum}</p>}
+        {lastSaleNum && <p style={{ color: 'var(--text-2)', fontSize: 14, margin: '0 0 8px' }}>Чек #{lastSaleNum}</p>}
+        {lastBonusAccrued && lastBonusAccrued.accrual > 0 && (
+          <p style={{ color: 'var(--primary)', fontSize: 14, margin: '0 0 16px', fontWeight: 600 }}>
+            {lastBonusAccrued.accrue_when === 'full_paid' ? `Начислится ${lastBonusAccrued.accrual.toLocaleString('ru-RU')} бонусов после полной оплаты` : `Начислено ${lastBonusAccrued.accrual.toLocaleString('ru-RU')} бонусов`}
+          </p>
+        )}
         <button style={{ ...S.saveBtn, width: '100%', padding: '12px' }} onClick={() => setScreen('open')}>Вернуться в смену</button>
         {lastReceiptHtml && (
           <button style={{ ...S.outlineBtn, width: '100%', marginTop: 8 }} onClick={() => {
@@ -2033,8 +2047,8 @@ export default function KassaPage() {
   );
 
   if (screen === 'sale' && shift) {
-    const saleDone = (num: number, html: string, saleId: string, clientId: string | null, hasPlan: boolean, payMode: string) => {
-      setLastSaleNum(num); setLastReceiptHtml(html); setLastSaleId(saleId); setLastClientId(clientId); setLastHasPlan(hasPlan); setLastPayMode(payMode); setScreen('done');
+    const saleDone = (num: number, html: string, saleId: string, clientId: string | null, hasPlan: boolean, payMode: string, bonusQuote?: { accrual: number; accrue_when: string } | null) => {
+      setLastSaleNum(num); setLastReceiptHtml(html); setLastSaleId(saleId); setLastClientId(clientId); setLastHasPlan(hasPlan); setLastPayMode(payMode); setLastBonusAccrued(bonusQuote ?? null); setScreen('done');
     };
     if (saleView === 'legacy') return (
       <SaleScreenLegacy shift={shift} role={role} displayName={displayName} branchId={BRANCH_ID} payMethods={payMethods} users={users}

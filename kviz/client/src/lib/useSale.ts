@@ -92,7 +92,7 @@ interface UseSaleOpts {
   kassaMode: string;
   payMethods: PM[];
   role: string;
-  onDone: (num: number, receiptHtml: string, saleId: string, clientId: string | null, hasPlan: boolean, payMode: string) => void;
+  onDone: (num: number, receiptHtml: string, saleId: string, clientId: string | null, hasPlan: boolean, payMode: string, bonusQuote?: { accrual: number; accrue_when: string } | null) => void;
 }
 
 export function useSale(opts: UseSaleOpts) {
@@ -126,7 +126,11 @@ export function useSale(opts: UseSaleOpts) {
   const [installmentDay, setInstallmentDay] = useState(1);
   const [prepayMin, setPrepayMin] = useState(5000);
 
-  // ── Submit state ───────────────────────────────────────────────────────────
+  // ── Bonus quote ───────────────────────────────────────────────────────────
+  const [bonusQuote, setBonusQuote] = useState<{ accrual: number; accrue_when: string } | null>(null);
+  const bonusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Submit state ─────────────────────────────────────────────────────────────
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
   const checkoutKeyRef = useRef<string>(newOpKey());
@@ -150,6 +154,27 @@ export function useSale(opts: UseSaleOpts) {
       if (name) setManager(name);
     });
   }, [clientId]);
+
+  // ── Bonus quote (debounced) ────────────────────────────────────────────────
+  useEffect(() => {
+    if (bonusTimerRef.current) clearTimeout(bonusTimerRef.current);
+    if (cart.length === 0 || isGuest) { setBonusQuote(null); return; }
+    bonusTimerRef.current = setTimeout(async () => {
+      const items = cart.map(it => {
+        if (it.type === 'plan') return { type: 'plan', plan_id: it.plan.id, product_id: null, total: it.price };
+        if (it.type === 'product') return { type: 'product', plan_id: null, product_id: it.product.id, total: it.price * it.qty };
+        return { type: 'deposit', plan_id: null, product_id: null, total: it.price };
+      });
+      const bonusPaid = payments.filter(p => p.methodId).reduce((s, p) => {
+        return s; // server resolves bonus methods by kind
+      }, 0);
+      const { ok, data } = await api('POST', '/kviz/api/crm/bonus-quote', {
+        items, bonus_paid: bonusPaid, discount_kind: discountKind, promo_code: promoData?.code ?? null,
+      });
+      if (ok && data?.accrual != null) setBonusQuote({ accrual: Number(data.accrual), accrue_when: String(data.accrue_when ?? 'sale') });
+      else setBonusQuote(null);
+    }, 600);
+  }, [cart, clientId, isGuest, discountKind, promoData]); // eslint-disable-line
 
   // ── Restore from sessionStorage on mount ──────────────────────────────────
   useEffect(() => {
@@ -337,8 +362,9 @@ export function useSale(opts: UseSaleOpts) {
       amount: p.amount,
     }));
     const html = receiptHtml({ number: data.number as number, date: new Date().toISOString(), cashier: displayName, manager: manager !== displayName ? manager : null, items: receiptItems, payments: receiptPays, total: data.total as number });
+    const capturedBonus = bonusQuote;
     clearCart(sKey);
-    onDone(data.number as number, html, data.sale_id as string, (payload.client_id as string | null) ?? null, items.some(it => it.item_type === 'plan'), payMode);
+    onDone(data.number as number, html, data.sale_id as string, (payload.client_id as string | null) ?? null, items.some(it => it.item_type === 'plan'), payMode, capturedBonus);
   }, [cart, payMode, remaining, paidTotal, total, prepayMin, payments, shift.id, clientId, manager, discountKind, promoData, adminDiscType, adminDiscVal, installmentMonths, installmentDay, kassaToken, payMethods, displayName, sKey, onDone]);
 
   return {
@@ -361,6 +387,8 @@ export function useSale(opts: UseSaleOpts) {
     // computed
     subtotal, nonDepositTotal, discount, total, paidTotal, remaining,
     allArePlans, canSwitchPayMode, hasDeposit,
+    // bonus
+    bonusQuote,
     // actions
     submit, clearCart: doClearCart,
     err, setErr, saving,

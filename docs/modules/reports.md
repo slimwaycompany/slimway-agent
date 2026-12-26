@@ -37,6 +37,10 @@
 
 ## Сделано (верхние записи)
 
+### 26.12.2026 · task 228 · отчёт «Бонусы»
+
+- `kviz/client/src/pages/reports/ReportsPage.tsx`: тип `Section` расширен `'bonuses'`; в REPORT_COLUMNS группа «Отдел финансов» дополнена пунктом `{id:'bonuses', permKey:'reports.bonuses'}`; добавлена функция `BonusReportSection` — период, таблица (клиент/начислено/оплачено/возврат/сгорело/остаток), итоговая строка, CSV, двойной клик → навигация к последней продаже. Graceful-degradation: при 404/пустом ответе просто пусто.
+
 ### 26.12.2026 · task 230-3 · исправлен двойной счёт paid/debt в итогах отчёта «Продажи»
 
 - `kviz/client/src/pages/reports/shell/reportFetchers.ts` `fetchSales`: итоги `gtPaid`/`gtDebt` теперь дедуплицируют по `_entityId` — при многооплатной продаже поля `paid_amount`/`debt_amount` были одинаковы на каждой строке, что приводило к задвоению суммы. Тест: `src/http/salesDedup.test.ts`.

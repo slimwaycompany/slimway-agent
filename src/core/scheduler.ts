@@ -87,6 +87,33 @@ const JOBS: JobDef[] = [
       return { branches: ids.length };
     },
   },
+  {
+    name: 'bonus-sync-recent',
+    slot: (now) => intervalSlot(now, 10),
+    shouldRun: () => true,
+    run: async () => {
+      const { data, error } = await (supabase as any).rpc('crm_bonus_sync_recent', { p_hours: 72 });
+      if (error) {
+        if (error.message?.includes('does not exist')) return { skipped: 'SQL-228 not applied' };
+        throw new Error(error.message);
+      }
+      return { result: data };
+    },
+  },
+  {
+    name: 'bonus-expire',
+    slot: (now) => dateSlot(now),
+    // 00:10 UTC+5 = 19:10 UTC previous day
+    shouldRun: (now) => now.getUTCHours() === 19 && now.getUTCMinutes() >= 10,
+    run: async () => {
+      const { data, error } = await (supabase as any).rpc('crm_bonus_expire');
+      if (error) {
+        if (error.message?.includes('does not exist')) return { skipped: 'SQL-228 not applied' };
+        throw new Error(error.message);
+      }
+      return { result: data };
+    },
+  },
 ];
 
 let _stopping = false;

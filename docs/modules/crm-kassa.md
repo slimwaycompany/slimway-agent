@@ -27,6 +27,21 @@
 
 ## Сделано
 
+### 26.12.2026 · task 228 · кешбэк и возврат тем же способом оплаты
+
+- **`src/core/refundPayments.ts`** — `getRefundAvailable(saleId)` из `crm_sale_payments − crm_refund_payments` по методу; `validateRefundPayments(available, proposed)` — проверка «не превышает доступное по каждому методу»; `splitRefundProportional(available, amount)` — пропорциональное разбиение суммы возврата.
+- **`src/core/refundPayments.test.ts`** — 11 тестов, подключены к `npm test`.
+- **`src/core/permissions.ts`** — добавлены `kassa.bonus_rules` (настройки кешбэка) и `reports.bonuses` в каталоги; не включены в `branch_manager` (admin-only).
+- **`src/core/scheduler.ts`** — два новых задания: `bonus-sync-recent` (каждые 10 мин, вызывает `crm_bonus_sync_recent({p_hours:72})`), `bonus-expire` (ежедневно в 00:10 UTC+5, вызывает `crm_bonus_expire`). Оба с graceful-degradation если SQL-228 не применён.
+- **`src/http/crm.ts`** — `bonusSyncFire(saleId, by)` fire-and-forget после checkout / sale-pay / refund. Проверка лимита бонусов (до `prepayMin`) при checkout: 409 `{code:'BONUS_LIMIT', allowed, error}`. Возврат тем же способом: без `payments` → `splitRefundProportional`; с `payments` → `validateRefundPayments` перед вызовом `crm_refund`. То же в `refund-requests/:id/execute`. Новые эндпоинты: `GET /clients/:id/bonus-lots`, `POST /bonus-quote`, `GET/PUT /bonus-settings`, `GET/POST/PATCH/DELETE /bonus-rules`, `GET /bonus-report`.
+- **`kviz/client/src/pages/crm/SettingsPage.tsx`** — `BonusSection` (настройки + правила кешбэка) + `BonusRuleDialog` в группе «Деньги» Настроек.
+- **`kviz/client/src/lib/useSale.ts`** — `bonusQuote` state (debounce 600ms POST /bonus-quote), передаётся в `onDone` 7-м аргументом.
+- **`kviz/client/src/pages/crm/KassaPage.tsx`** — показ «Начислится N бонусов» в CartPanel и «Начислено / Начислится» на экране успешной продажи.
+- **`kviz/client/src/pages/crm/ClientsPage.tsx`** — `BonusLotsSummary` в карточке клиента: баланс, ближайшее сгорание, таблица лотов.
+- **`kviz/client/src/pages/reports/ReportsPage.tsx`** — `BonusReportSection` (начислено/оплачено/возврат/сгорело/остаток по клиентам, CSV, двойной клик → продажа) в группе «Отдел финансов».
+- **`kviz/client/src/tips/tips.ts`** — 5 новых подсказок (`kassa.bonus-*`, `settings.bonus-*`).
+- Всё с graceful-degradation: если SQL-228 не выполнен — касса продаёт как раньше, бонусы молча не показываются.
+
 ### 26.12.2026 · task 227 · касса карточками R-Keeper (части 1–5, 7–8)
 
 - **useSale.ts** (новый) — хук с полной логикой корзины, оплаты, промокодов, рассрочки, sessionStorage (`kassa-cart-${branchId}-${displayName}`). Экспортирует `addPlan`, `addProduct`, `addDeposit`, `undoItem`, `restoreItem` и всё состояние.

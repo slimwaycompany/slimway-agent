@@ -116,6 +116,7 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'kassa.shift_close_override', label: 'Закрывать смену без проверки',       kind: 'action', parent: 'kassa.shift' },
       { key: 'kassa.safe',                  label: 'Сейф',                               kind: 'row' },
       { key: 'kassa.refund_statement',      label: 'Печать заявления на возврат',        kind: 'row' },
+      { key: 'kassa.bonus_rules',           label: 'Кешбэк: настройки и правила',        kind: 'row' },
     ],
   },
   {
@@ -181,6 +182,7 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'reports.cash_opening',             label: 'Нач. остатки кассы',           kind: 'action', parent: 'reports.cash_statement' },
       { key: 'reports.sklad_moves',              label: 'Движение товаров',             kind: 'row' },
       { key: 'reports.variants_shared',          label: 'Общие варианты отчётов',       kind: 'row' },
+      { key: 'reports.bonuses',                   label: 'Бонусы',                       kind: 'row' },
     ],
   },
   ...(KVIZ_TAB_VISIBLE ? [{
@@ -689,6 +691,7 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'kassa.refund_statement':     { label: 'Печать заявления на возврат', block: 'kassa',    actions: { print: 'Напечатать бланк заявления' } },
   'kassa.closings':        { label: 'Закрытия смены',               block: 'kassa',    actions: { view: 'Видеть', export: 'Выгрузка' } },
   'kassa.safe':            { label: 'Сейф',                         block: 'kassa',    actions: { view: 'Видеть остаток и движения', edit: 'Ручная корректировка' } },
+  'kassa.bonus_rules':     { label: 'Кешбэк: настройки и правила', block: 'kassa',    actions: { view: 'Видеть настройки кешбэка', edit: 'Изменять настройки и правила' } },
   // ── Финансы ───────────────────────────────────────────────────────────────
   'finance.pko': { label: 'ПКО', block: 'finance', owner: 'finance_cash_docs.created_by_user_id', actions: { view: 'Видеть', create: 'Записать', edit: 'Изменить непроведённый', post: 'Провести', unpost: 'Отменить проведение', delete: 'Удалить', print: 'Печать', export: 'Экспорт в Excel' } },
   'finance.rko': { label: 'РКО', block: 'finance', owner: 'finance_cash_docs.created_by_user_id', actions: { view: 'Видеть', create: 'Записать', edit: 'Изменить непроведённый', post: 'Провести', unpost: 'Отменить проведение', delete: 'Удалить', print: 'Печать', export: 'Экспорт в Excel' } },
@@ -791,6 +794,7 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'reports.installments':         { label: 'Рассрочки',                block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'reports.shift_plan_fact':      { label: 'Смены: план-факт',         block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'reports.variants_shared':    { label: 'Общие варианты отчётов',    block: 'reports', actions: { edit: 'Создавать и менять общие варианты' } },
+  'reports.bonuses':            { label: 'Бонусы',                    block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   // ── Настройки ─────────────────────────────────────────────────────────────
   'settings.staff':              { label: 'Сотрудники',              block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
   'settings.staff_passwords':    { label: 'Пароли сотрудников',      block: 'settings', parent: 'settings.staff', actions: { view: 'Видеть пароли' } },
