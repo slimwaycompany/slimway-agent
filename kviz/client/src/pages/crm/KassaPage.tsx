@@ -1,6 +1,6 @@
 ﻿import { useState, useEffect, useRef, useCallback } from 'react';
 import { useLive } from '../../lib/live';
-import { useClientSearch, ClientSearchResult } from '../../lib/useClientSearch';
+import { useClientSearch, fetchCrmClients } from '../../lib/useClientSearch';
 import { useOpenEntity } from '../../lib/useOpenEntity';
 import { toast } from '../../lib/toast';
 import { itemLabel } from '../../utils/planItemLabel';
@@ -249,17 +249,7 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
   const [deviceTypes, setDeviceTypes] = useState<{ code: string; name: string }[]>([]);
   const [planSearch, setPlanSearch] = useState('');
   const [client, setClient] = useState<ClientSearch | null | 'guest'>(null);
-  const [clientSearch, setClientSearch] = useState('');
-  const [clientResults, setClientResults] = useState<ClientSearch[]>([]);
-  const clientFetchFn = useCallback(async (q: string, signal: AbortSignal): Promise<ClientSearchResult[]> => {
-    const res = await fetch(`/kviz/api/crm/clients?search=${encodeURIComponent(q)}&limit=8`, { credentials: 'include', signal });
-    if (!res.ok) throw new Error('http ' + res.status);
-    const d = await res.json() as { items?: ClientSearch[] };
-    const items = d.items ?? [];
-    setClientResults(items);
-    return items as unknown as ClientSearchResult[];
-  }, []);
-  const { setQuery: setClientSearchQ } = useClientSearch(clientFetchFn);
+  const { query: clientSearch, setQuery: setClientSearch, results: clientResults } = useClientSearch(fetchCrmClients);
   const [manager, setManager] = useState('');
   const [cart, setCart] = useState<CartItem[]>([]);
   const [discountKind, setDiscountKind] = useState<'none' | 'promo' | 'admin'>('none');
@@ -286,7 +276,6 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
   const [leftOpen, setLeftOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth > 1280);
   const [mobileTab, setMobileTab] = useState<'catalog' | 'cart' | 'shift'>('catalog');
   const [winW, setWinW] = useState(() => typeof window !== 'undefined' ? window.innerWidth : 1440);
-  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const checkoutKeyRef = useRef<string>(crypto.randomUUID());
 
   const clientId = client !== null && client !== 'guest' ? client.id : null;
@@ -318,17 +307,6 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
       if (name) setManager(name);
     });
   }, [clientId]);
-
-  const doClientSearch = useCallback((q: string) => {
-    if (q.length < 2) { setClientResults([]); return; }
-    fetch(`/kviz/api/crm/clients?search=${encodeURIComponent(q)}&limit=8`, { credentials: 'include' })
-      .then(r => r.json()).then(d => { if (d?.items) setClientResults(d.items); }).catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    if (searchTimer.current) clearTimeout(searchTimer.current);
-    searchTimer.current = setTimeout(() => doClientSearch(clientSearch), 250);
-  }, [clientSearch, doClientSearch]);
 
   useEffect(() => {
     api('GET', `/kviz/api/crm/shifts/${shift.id}/balance`, undefined, kassaToken)
@@ -565,7 +543,7 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
                     <input style={{ ...S.inp, flex: 1, fontSize: 16 }} placeholder="Поиск клиента..." value={clientSearch}
                       onChange={e => { setClientSearch(e.target.value); setClient(null); }}
                     />
-                    {client !== 'guest' && <button type="button" style={S.outlineBtn} onClick={() => { setClient('guest'); setClientSearch('Гость'); setClientResults([]); }}>Гость</button>}
+                    {client !== 'guest' && <button type="button" style={S.outlineBtn} onClick={() => { setClient('guest'); setClientSearch('Гость'); }}>Гость</button>}
                   </div>
                 ) : (
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -577,8 +555,8 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
                   <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, boxShadow: '0 4px 12px rgba(0,0,0,.1)', zIndex: 20 }}>
                     {clientResults.map(c => (
                       <div key={c.id} style={{ padding: '7px 12px', cursor: 'pointer', fontSize: 13, borderBottom: '1px solid var(--border)' }}
-                        onMouseDown={() => { setClient(c); setClientSearch(''); setClientResults([]); }}>
-                        {c.full_name} {c.phone && <span style={{ color: 'var(--text-2)' }}>{c.phone}</span>}
+                        onMouseDown={() => { setClient({ id: c.id as string, full_name: c.name, phone: c.phone, profile_complete: false }); setClientSearch(''); }}>
+                        {c.name} {c.phone && <span style={{ color: 'var(--text-2)' }}>{c.phone}</span>}
                       </div>
                     ))}
                   </div>

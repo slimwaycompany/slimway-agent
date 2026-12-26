@@ -1,4 +1,5 @@
 ﻿import { useState, useEffect, useCallback, useRef, Component } from 'react';
+import { useClientSearch, fetchMeasureClients } from '../../lib/useClientSearch';
 import type { ReactNode } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useRole } from '../../lib/permContext';
@@ -443,23 +444,9 @@ const fbReSt:  React.CSSProperties = { fontSize: 10, marginLeft: 4, background: 
 function LinkDialog({ clientId, onLinked, onClose }: {
   clientId: string; onLinked: (fbId: number) => void; onClose: () => void;
 }) {
-  const [q, setQ] = useState('');
-  const [results, setResults] = useState<{ fitbase_client_id: number; name: string; phone: string | null }[]>([]);
+  const { query: q, setQuery: setQ, results } = useClientSearch(fetchMeasureClients);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
-  const ref = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    if (q.length < 2) { setResults([]); return; }
-    if (ref.current) clearTimeout(ref.current);
-    ref.current = setTimeout(async () => {
-      try {
-        const data = await apiGet(`/api/measure/clients?q=${encodeURIComponent(q)}`);
-        setResults((data as { source: string; fitbase_client_id: number | null; name: string; phone: string | null }[])
-          .filter(c => c.source === 'fitbase' && c.fitbase_client_id));
-      } catch { setResults([]); }
-    }, 300);
-  }, [q]);
 
   async function link(fbId: number) {
     setSaving(true); setErr('');
@@ -483,7 +470,7 @@ function LinkDialog({ clientId, onLinked, onClose }: {
         {results.length > 0 && (
           <div style={{ marginTop: 8, maxHeight: 200, overflowY: 'auto' }}>
             {results.map(c => (
-              <div key={c.fitbase_client_id} onClick={() => !saving && link(c.fitbase_client_id)}
+              <div key={c.id} onClick={() => !saving && link(parseInt(c.id))}
                 style={{ padding: '8px 10px', borderRadius: 8, cursor: 'pointer', border: '1px solid var(--border)', marginBottom: 4, background: 'var(--surface)',
                   display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontWeight: 600, fontSize: 13 }}>{c.name}</span>

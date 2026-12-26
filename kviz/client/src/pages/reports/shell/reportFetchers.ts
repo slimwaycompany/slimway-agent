@@ -275,8 +275,21 @@ export async function fetchSales(settings: ReportSettingsValue): Promise<ReportD
   }));
   const dataRows = rows.filter(r => r._kind === 'data');
   const gtTotal = dataRows.reduce((s, r) => s + Number(r.cells.total ?? 0), 0);
-  const gtPaid  = dataRows.reduce((s, r) => s + Number(r.cells.paid  ?? 0), 0);
-  const gtDebt  = dataRows.reduce((s, r) => s + Number(r.cells.debt  ?? 0), 0);
+  // paid/debt are sale-level fields — deduplicate by _entityId to avoid double-counting multi-payment sales
+  const seenForPaid = new Set<string>();
+  const gtPaid = dataRows.reduce((s, r) => {
+    const key = r._entityId ?? r._key;
+    if (seenForPaid.has(key)) return s;
+    seenForPaid.add(key);
+    return s + Number(r.cells.paid ?? 0);
+  }, 0);
+  const seenForDebt = new Set<string>();
+  const gtDebt = dataRows.reduce((s, r) => {
+    const key = r._entityId ?? r._key;
+    if (seenForDebt.has(key)) return s;
+    seenForDebt.add(key);
+    return s + Number(r.cells.debt ?? 0);
+  }, 0);
   rows.push({ _key: '_gt', _kind: 'grand-total', _level: 0, _parents: [], cells: { number: '', ts: '', client: '', items: '', manager: '', cashier: '', branch: '', pay_method: '', total: gtTotal, paid: gtPaid, debt: gtDebt, status: '' } });
   return { rows, truncated: data.truncated };
 }

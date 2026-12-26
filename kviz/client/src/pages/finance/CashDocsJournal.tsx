@@ -88,6 +88,7 @@ export function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost,
   const canPostDoc   = useCanOnDoc(`finance.${kind}`, 'post',   `finance.${kind}_post`, 'edit', doc);
   const canUnpostDoc = useCanOnDoc(`finance.${kind}`, 'unpost', `finance.${kind}_post`, 'edit', doc);
   const canDeleteDoc = useCanOnDoc(`finance.${kind}`, 'delete', `finance.${kind}_post`, 'edit', doc);
+  const canNeg = useAllow('kassa.refund_minus', 'create');
 
   const basisOptions = kind === 'rko' ? RKO_BASIS : PKO_BASIS;
 
@@ -170,6 +171,7 @@ export function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost,
     } catch (e) {
       setPosting(false);
       if (e instanceof ApiError && e.code === 'INSUFFICIENT_CASH') {
+        if (!canNeg) { toast.error(e.message); return; }
         const neg = await showConfirm(
           { title: e.message, message: 'Провести в минус?', confirmText: 'Провести в минус', okText: 'Провести в минус' },
           { okText: 'Провести в минус' },

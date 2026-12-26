@@ -7,6 +7,8 @@ import { supabase, activateAz5, restoreSupabase } from '../db/supabase';
 import { invalidateUserCache } from './auth';
 import { checkSql224A, createResetToken, markCodeSent, maskEmail } from '../core/authCodes';
 import { sendAuthMail } from '../core/mail';
+import { parseUserAgent, escapeHtml } from '../core/parseUserAgent';
+import { online } from '../core/presence';
 
 // ── System mode flags — source of truth is app_system_flags table ───────────
 // Safe defaults: start with everything off; DB poll fills actual state within seconds.
@@ -453,17 +455,30 @@ function loadSessions(){
     if(!v.ok){document.getElementById('sessions-block').innerHTML='<p class="err">'+v.d.error+'</p>';return;}
     var rows=(v.d||[]);
     if(!rows.length){document.getElementById('sessions-block').innerHTML='<p style="color:#9095a0;font-size:13px;margin-top:8px">Нет активных сессий за 30 дней</p>';return;}
-    var html='<table><tr><th>Сотрудник</th><th>Вход</th><th>Был</th><th>IP</th><th></th></tr>';
-    rows.forEach(function(s){
-      var user=s.app_users||{};
-      html+='<tr><td>'+(user.display_name||user.login||'—')+'</td><td>'+new Date(s.created_at).toLocaleDateString('ru-RU')+'</td><td>'+new Date(s.last_seen_at).toLocaleString('ru-RU')+'</td><td>'+(s.ip||'—')+'</td><td><button class="btn btn-sm btn-danger" style="padding:3px 8px;font-size:11px" onclick="revokeSession(\''+s.id+'\')">×</button></td></tr>';
+    // group by user_id; online users first
+    var byUser={};
+    rows.forEach(function(s){var uid=s.user_id;if(!byUser[uid])byUser[uid]={user:s.app_users||{},online:s.online,sessions:[]};byUser[uid].sessions.push(s);});
+    var groups=Object.values(byUser).sort(function(a,b){return (b.online?1:0)-(a.online?1:0)||(a.user.display_name||a.user.login||'').localeCompare(b.user.display_name||b.user.login||'');});
+    var html='';
+    groups.forEach(function(g){
+      var uid=g.sessions[0].user_id;
+      var name=g.user.display_name||g.user.login||'—';
+      var dot=g.online?'<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#22c55e;margin-right:5px"></span>':'';
+      html+='<div style="margin-bottom:14px"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px"><strong>'+dot+name+'</strong><button class="btn btn-sm btn-danger" style="padding:2px 8px;font-size:11px" onclick="revokeUser(\''+uid+'\')">Завершить все</button></div>';
+      html+='<table style="width:100%"><tr><th>Устройство</th><th>Вход</th><th>Был</th><th>IP</th><th></th></tr>';
+      g.sessions.forEach(function(s){
+        html+='<tr><td>'+s.device+'</td><td>'+new Date(s.created_at).toLocaleDateString('ru-RU')+'</td><td>'+new Date(s.last_seen_at).toLocaleString('ru-RU')+'</td><td>'+(s.ip||'—')+'</td><td><button class="btn btn-sm btn-danger" style="padding:2px 6px;font-size:11px" onclick="revokeSession(\''+s.id+'\')">×</button></td></tr>';
+      });
+      html+='</table></div>';
     });
-    html+='</table>';
     document.getElementById('sessions-block').innerHTML=html;
   });
 }
 function revokeSession(id){
   api('DELETE','sessions/'+id).then(function(v){if(v.ok)loadSessions();else alert(v.d.error);});
+}
+function revokeUser(uid){
+  api('POST','sessions/revoke-user/'+uid,{}).then(function(v){if(v.ok)loadSessions();else alert(v.d.error);});
 }
 function logoutAll(){
   if(!confirm('Разлогинить всех сотрудников?'))return;
@@ -574,6 +589,8 @@ export function mountVaultRoutes(app: Application): void {
     const result = (sessions as Record<string, unknown>[]).map(s => ({
       ...s,
       app_users: userMap[s.user_id as string] ?? null,
+      online: online(s.user_id as string),
+      device: parseUserAgent(String(s.user_agent ?? '')),
     }));
     res.json(result);
   }));

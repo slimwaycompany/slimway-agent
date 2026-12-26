@@ -60,6 +60,11 @@
 
 ## Сделано
 
+### 26.12.2026 · task 230-3 · Сейф: группировка сессий, устройство, online, «Завершить все»
+
+- `src/core/parseUserAgent.ts` (новый): `parseUserAgent(ua)` — OS + браузер из UA; `escapeHtml(s)` — экранирование HTML. Тест: `src/core/parseUserAgent.test.ts`.
+- `src/http/vault.ts`: импорт `parseUserAgent`, `escapeHtml`, `online` из presence.ts. GET /sessions добавляет поля `online` (SSE-присутствие) и `device` (читаемое устройство). `loadSessions()` в VAULT_PAGE_HTML переписан: группировка по сотруднику, online-пользователи выше, зелёная точка, таблица сессий per-user, кнопка «Завершить все» → `revokeUser(uid)` → POST /sessions/revoke-user/:userId.
+
 ### 25.12.2026 · task 230 · сессии в Сейфе, логирование ошибки входа
 
 - `src/http/vault.ts`: запрос `app_users!inner(...)` заменён на два отдельных запроса (PostgREST не знает FK между `app_sessions.user_id` и `app_users`); пользователи подтягиваются по массиву `user_id` и склеиваются в Node.js.

@@ -297,7 +297,8 @@ export async function snoozeLabelUnblock(labelId: string, userId: string, actorN
   const { data: dev } = await (supabase as any).from('crm_devices').select('branch_id').eq('id', label.device_id).single();
   const branchId = dev?.branch_id ?? null;
 
-  await (supabase as any).from('crm_device_labels').update({ snoozed_until: until }).eq('id', labelId);
+  const { error: updErr } = await (supabase as any).from('crm_device_labels').update({ snoozed_until: until }).eq('id', labelId);
+  if (updErr) { console.error('[deviceService] snoozeLabelUnblock update:', updErr.message); throw new Error(updErr.message); }
 
   const logRow: Record<string, unknown> = {
     device_id: label.device_id, label_type_id: label.label_type_id, branch_id: branchId,

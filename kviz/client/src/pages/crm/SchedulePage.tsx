@@ -15,6 +15,7 @@ import { useLive } from '../../lib/live';
 import { BirthdayBalloons } from '../../components/BirthdayBalloons';
 import { Tip } from '../../components/Tip';
 import { copyDocLink } from '../../components/DocLinkChip';
+import { useClientSearch, fetchCrmClients } from '../../lib/useClientSearch';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -387,8 +388,7 @@ function BookingFormPanel({
   onClose: () => void; onDone: () => void;
 }) {
   const [mode, setMode]           = useState<'plan' | 'free'>('plan');
-  const [clientQ, setClientQ]     = useState('');
-  const [clients, setClients]     = useState<{ id: string; full_name: string; phone: string | null }[]>([]);
+  const { query: clientQ, setQuery: setClientQ, results: clients } = useClientSearch(fetchCrmClients);
   const [selClient, setSelClient] = useState<{ id: string; full_name: string } | null>(null);
   const [options, setOptions]     = useState<ClientOptionsResp | null>(null);
   const [planId, setPlanId]       = useState('');
@@ -404,7 +404,6 @@ function BookingFormPanel({
   const [suggestions, setSuggestions] = useState<{ date: string; time: string }[]>([]);
   const [saving, setSaving]       = useState(false);
   const [mainConfirm, setMainConfirm] = useState<null | { main: { id: string; name: string; sessions_left: number | null; valid_until: string | null; future_bookings: number }; chosen: { id: string; name: string } }>(null);
-  const qRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const block = dayData.blocks.find(b => b.type_code === ctx.type_code)!;
   const slots = block ? getSlots(dayData.day_start, dayData.day_end, block.grid_step_minutes) : [];
@@ -432,15 +431,6 @@ function BookingFormPanel({
     if (mainMatch) setPlanId(mainMatch.id);
     else if (matchingForType.length === 1) setPlanId(matchingForType[0].id);
   }, [options]);
-
-  function searchClients(q: string) {
-    if (qRef.current) clearTimeout(qRef.current);
-    if (!q.trim()) { setClients([]); return; }
-    qRef.current = setTimeout(async () => {
-      const { ok, data } = await apiJ('GET', `/kviz/api/crm/clients?search=${encodeURIComponent(q)}&limit=8`);
-      if (ok) setClients((data as { items: typeof clients }).items ?? []);
-    }, 300);
-  }
 
   const dtNameMap = Object.fromEntries(dayData.blocks.map(b => [b.type_code, b.name]));
   const selPlan = options?.plans.find(p => p.id === planId);
@@ -558,12 +548,12 @@ function BookingFormPanel({
             </div>
           : <div style={{ marginBottom: 10 }}>
               <input style={SS.inp} placeholder="Поиск по имени или телефону…" value={clientQ}
-                onChange={e => { setClientQ(e.target.value); searchClients(e.target.value); }} />
+                onChange={e => setClientQ(e.target.value)} />
               {clients.length > 0 && (
                 <div style={SS.dropdown}>
                   {clients.map(c => (
-                    <div key={c.id} style={SS.dropItem} onClick={() => { setSelClient(c); setClientQ(''); setClients([]); }}>
-                      {c.full_name} {c.phone ? <span style={{ color: 'var(--text-3)', fontSize: 11 }}>{c.phone}</span> : null}
+                    <div key={c.id} style={SS.dropItem} onClick={() => { setSelClient({ id: c.id, full_name: c.name }); setClientQ(''); }}>
+                      {c.name} {c.phone ? <span style={{ color: 'var(--text-3)', fontSize: 11 }}>{c.phone}</span> : null}
                     </div>
                   ))}
                 </div>
@@ -2502,7 +2492,11 @@ function DeviceLabelsModal({ deviceId, canEdit, canStatus, onClose, onDone }: {
       body: JSON.stringify({ comment: unblockComment.trim() }),
     });
     setLoading(false);
-    if (r.ok) onDone(); else toast.error((await r.json()).error || 'Ошибка');
+    if (!r.ok) { toast.error((await r.json()).error || 'Ошибка'); return; }
+    const data = await r.json();
+    const names: string[] = data.remainingNames ?? [];
+    if (names.length) toast.info(`Снято. Остались: ${names.join(', ')}`);
+    onDone();
   }
 
   if (!device) {

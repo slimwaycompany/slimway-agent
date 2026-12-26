@@ -37,6 +37,10 @@
 
 ## Сделано (верхние записи)
 
+### 26.12.2026 · task 230-3 · исправлен двойной счёт paid/debt в итогах отчёта «Продажи»
+
+- `kviz/client/src/pages/reports/shell/reportFetchers.ts` `fetchSales`: итоги `gtPaid`/`gtDebt` теперь дедуплицируют по `_entityId` — при многооплатной продаже поля `paid_amount`/`debt_amount` были одинаковы на каждой строке, что приводило к задвоению суммы. Тест: `src/http/salesDedup.test.ts`.
+
 ### 25.12.2026 · task 230 · кнопка «Создать» в РКО и ПКО, исправлен fmtRefundDate
 
 - `kviz/client/src/pages/reports/ReportsPage.tsx`: `RkoShellSection` и `PkoShellSection` переписаны — проверяют `useCan('finance.rko'/'finance.pko', 'create')`, при наличии права рендерят кнопку «+ Создать»; клик открывает `CashDocModal` с `docId=null` (новый документ).

@@ -4,6 +4,18 @@
 
 ## Сделано
 
+### 26.12.2026 · task 230-3 · snoozeLabelUnblock с проверкой ошибки, emitLive, имена меток, фото: порядок
+
+**`src/core/deviceService.ts`**:
+- `snoozeLabelUnblock`: добавлена проверка ошибки update — `throw new Error(updErr.message)` при сбое записи.
+
+**`src/http/service.ts`**:
+- `POST /service/labels/:id/unblock`: импортирован `emitLive`. После retry-цикла: если `!ev.ran` — `emitLive({topic:'schedule'})` + `emitLive({topic:'service'})` напрямую. Возвращает `{ok:true, remainingNames:string[]}` — имена оставшихся активных меток аппарата.
+- `POST /service/devices/:id/photo`: фикс порядка — сначала загружаем новое фото, потом удаляем старое (было наоборот: старое удалялось до загрузки → при ошибке оставались без фото).
+
+**`kviz/client/src/pages/crm/SchedulePage.tsx`**:
+- `handleUnblock`: после успешного снятия читает `remainingNames` из ответа и показывает `toast.info('Снято. Остались: ...')` если они есть.
+
 ### 25.12.2026 · task 231 · unblock-retry, фото: лучшие ошибки, сессии: нули и anti-stale
 
 **`src/http/service.ts`**:

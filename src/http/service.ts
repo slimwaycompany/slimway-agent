@@ -5,6 +5,7 @@ import { getSessionWithPerms, can } from './auth';
 import { getActiveBranchId } from '../core/branch';
 import ExcelJS from 'exceljs';
 import { checkSql188, checkSql189, checkSql208, evaluateDevices, closeLabelDone, snoozeLabelUnblock, EvalStats } from '../core/deviceService';
+import { emitLive } from '../core/liveBus';
 import { writeAuditLog } from '../core/audit';
 
 // Lazy check for SQL-220.1 (crm_device_label_types.emoji column)
@@ -185,7 +186,13 @@ export function buildServiceRouter(): Router {
         await new Promise(r => setTimeout(r, 1000));
         ev = await evaluateDevices(branchId);
       }
-      res.json({ ok: true });
+      if (!ev.ran) { emitLive({ topic: 'schedule' }); emitLive({ topic: 'service' }); }
+      // return remaining active labels for this device so the client can show them
+      const { data: remaining } = await (supabase as any).from('crm_device_labels')
+        .select('id,crm_device_label_types(name)')
+        .eq('device_id', label.device_id).is('done_at', null).is('snoozed_until', null);
+      const remainingNames: string[] = (remaining ?? []).map((l: any) => l.crm_device_label_types?.name ?? '').filter(Boolean);
+      res.json({ ok: true, remainingNames });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -479,9 +486,6 @@ export function buildServiceRouter(): Router {
       if (!(await canPassport(session, 'edit', device.branch_id))) { res.status(403).json({ error: 'Нет доступа' }); return; }
       const ext = req.file.originalname.split('.').pop() ?? 'jpg';
       const path = `service/${req.params.id}/photo/${Date.now()}.${ext}`;
-      if (device.photo_path) {
-        await supabase.storage.from('device-files').remove([String(device.photo_path)]);
-      }
       const { error: upErr } = await supabase.storage.from('device-files').upload(path, req.file.buffer, { contentType: req.file.mimetype, upsert: true });
       if (upErr) {
         console.error('[service] photo upload:', upErr.message);
@@ -492,6 +496,10 @@ export function buildServiceRouter(): Router {
       }
       const { error: dbErr } = await (supabase as any).from('crm_devices').update({ photo_path: path }).eq('id', req.params.id);
       if (dbErr) { console.error('[service] photo db update:', dbErr.message); res.status(500).json({ error: `Ошибка сохранения пути: ${dbErr.message}` }); return; }
+      // delete old photo only after new one is saved
+      if (device.photo_path) {
+        await supabase.storage.from('device-files').remove([String(device.photo_path)]);
+      }
       const { data: su } = await supabase.storage.from('device-files').createSignedUrl(path, 3600);
       await writeAuditLog({ entity_type: 'device', entity_id: req.params.id, action: 'photo_upload', actor: session.display_name });
       res.json({ ok: true, photo_url: su?.signedUrl ?? '' });

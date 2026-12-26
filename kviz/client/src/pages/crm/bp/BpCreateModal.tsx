@@ -1,4 +1,5 @@
-import { useState, useEffect, useContext, useRef } from 'react';
+import { useState, useEffect, useContext } from 'react';
+import { useClientSearch, fetchCrmClients } from '../../../lib/useClientSearch';
 import { apiGet, apiPost, ApiError } from '../../../api';
 import { toast } from '../../../lib/toast';
 import { PermContext } from '../../../lib/permContext';
@@ -440,23 +441,19 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
   const [note, setNote] = useState('');
 
   // Client picker
-  const [clientSearch, setClientSearch] = useState('');
-  const [clientResults, setClientResults] = useState<CrmClient[]>([]);
+  const { query: clientSearch, setQuery: setClientSearch, results: clientResults } = useClientSearch(fetchCrmClients);
   const [selectedClient, setSelectedClient] = useState<CrmClient | null>(null);
   const [clientManual, setClientManual] = useState('');
-  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Передача абонемента
   const [plans, setPlans] = useState<ClientPlan[]>([]);
   const [planId, setPlanId] = useState('');
-  const [recipientSearch, setRecipientSearch] = useState('');
-  const [recipientResults, setRecipientResults] = useState<CrmClient[]>([]);
+  const { query: recipientSearch, setQuery: setRecipientSearch, results: recipientResults } = useClientSearch(fetchCrmClients);
   const [selectedRecipient, setSelectedRecipient] = useState<CrmClient | null>(null);
   const [recipientManual, setRecipientManual] = useState('');
   const [transferAll, setTransferAll] = useState(true);
   const [transferSessions, setTransferSessions] = useState('');
   const [transferReason, setTransferReason] = useState('');
-  const recipientTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Возврат средств
   const [refundAmount, setRefundAmount] = useState('');
@@ -464,27 +461,6 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
   // Заморозка
   const [freezeFrom, setFreezeFrom] = useState(yekToday());
   const [freezeDays, setFreezeDays] = useState('');
-
-  function searchClients(val: string, setter: (r: CrmClient[]) => void) {
-    if (val.length < 2) { setter([]); return; }
-    apiGet(`/api/crm/clients?search=${encodeURIComponent(val)}&limit=8`).then(r => {
-      if (r?.items) setter(r.items as CrmClient[]);
-    });
-  }
-
-  function handleClientSearch(val: string) {
-    setClientSearch(val);
-    setSelectedClient(null);
-    if (searchTimer.current) clearTimeout(searchTimer.current);
-    searchTimer.current = setTimeout(() => searchClients(val, setClientResults), 300);
-  }
-
-  function handleRecipientSearch(val: string) {
-    setRecipientSearch(val);
-    setSelectedRecipient(null);
-    if (recipientTimer.current) clearTimeout(recipientTimer.current);
-    recipientTimer.current = setTimeout(() => searchClients(val, setRecipientResults), 300);
-  }
 
   useEffect(() => {
     if (!selectedClient || (stType !== 'Передача абонемента' && stType !== 'Возврат средств')) { setPlans([]); setPlanId(''); return; }
@@ -553,19 +529,19 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
         {selectedClient ? (
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <span style={{ flex: 1, fontSize: 14, color: 'var(--text)' }}>{selectedClient.full_name}{selectedClient.phone ? ` · ${selectedClient.phone}` : ''}</span>
-            <button type="button" onClick={() => { setSelectedClient(null); setClientSearch(''); setClientResults([]); }}
+            <button type="button" onClick={() => { setSelectedClient(null); setClientSearch(''); }}
               style={{ background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', color: 'var(--text-2)' }}>×</button>
           </div>
         ) : (
           <div style={{ position: 'relative' }}>
-            <input value={clientSearch} onChange={e => handleClientSearch(e.target.value)}
+            <input value={clientSearch} onChange={e => { setClientSearch(e.target.value); setSelectedClient(null); }}
               placeholder="Поиск по ФИО или телефону" style={inputStyle} />
             {clientResults.length > 0 && (
               <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 50, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, boxShadow: 'var(--shadow)', maxHeight: 200, overflowY: 'auto' }}>
                 {clientResults.map(c => (
-                  <button key={c.id} type="button" onClick={() => { setSelectedClient(c); setClientSearch(''); setClientResults([]); }}
+                  <button key={c.id} type="button" onClick={() => { setSelectedClient({ id: c.id, full_name: c.name, phone: c.phone }); setClientSearch(''); }}
                     style={{ width: '100%', textAlign: 'left', padding: '8px 12px', fontSize: 13, border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text)', fontFamily: 'inherit' }}>
-                    {c.full_name}{c.phone ? ` · ${c.phone}` : ''}
+                    {c.name}{c.phone ? ` · ${c.phone}` : ''}
                   </button>
                 ))}
               </div>
@@ -594,19 +570,19 @@ function ClientStatementForm({ onSubmit, sending }: { onSubmit: SubmitFn; sendin
           {selectedRecipient ? (
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <span style={{ flex: 1, fontSize: 14, color: 'var(--text)' }}>{selectedRecipient.full_name}</span>
-              <button type="button" onClick={() => { setSelectedRecipient(null); setRecipientSearch(''); setRecipientResults([]); }}
+              <button type="button" onClick={() => { setSelectedRecipient(null); setRecipientSearch(''); }}
                 style={{ background: 'none', border: 'none', fontSize: 18, cursor: 'pointer', color: 'var(--text-2)' }}>×</button>
             </div>
           ) : (
             <div style={{ position: 'relative' }}>
-              <input value={recipientSearch} onChange={e => handleRecipientSearch(e.target.value)}
+              <input value={recipientSearch} onChange={e => { setRecipientSearch(e.target.value); setSelectedRecipient(null); }}
                 placeholder="Поиск по ФИО или телефону" style={inputStyle} />
               {recipientResults.length > 0 && (
                 <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 50, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, boxShadow: 'var(--shadow)', maxHeight: 200, overflowY: 'auto' }}>
                   {recipientResults.map(c => (
-                    <button key={c.id} type="button" onClick={() => { setSelectedRecipient(c); setRecipientSearch(''); setRecipientResults([]); }}
+                    <button key={c.id} type="button" onClick={() => { setSelectedRecipient({ id: c.id, full_name: c.name, phone: c.phone }); setRecipientSearch(''); }}
                       style={{ width: '100%', textAlign: 'left', padding: '8px 12px', fontSize: 13, border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text)', fontFamily: 'inherit' }}>
-                      {c.full_name}{c.phone ? ` · ${c.phone}` : ''}
+                      {c.name}{c.phone ? ` · ${c.phone}` : ''}
                     </button>
                   ))}
                 </div>

@@ -27,6 +27,11 @@
 
 ## Сделано
 
+### 26.12.2026 · task 230-3 · РКО в минус только с правом, useClientSearch в КассаPage
+
+- `kviz/client/src/pages/finance/CashDocsJournal.tsx`: `canNeg = useAllow('kassa.refund_minus','create')`. При INSUFFICIENT_CASH: без права → `toast.error` и выход; с правом — confirm «Провести в минус» как прежде.
+- `kviz/client/src/pages/crm/KassaPage.tsx`: удалён дублирующий `doClientSearch` + `useEffect` + `searchTimer`. Единый `useClientSearch(fetchCrmClients)` через импортированный стабильный `fetchCrmClients`.
+
 ### 25.12.2026 · task 230 · убраны кнопки «Заявление» из окна возврата
 
 - `kviz/client/src/pages/crm/KassaPage.tsx`: удалены обе кнопки «Заявление» из раздела возврата — в незавершённом состоянии и в завершённом. Поле `statement_printed_at` / `statement_printed_by_name` больше не отображается.

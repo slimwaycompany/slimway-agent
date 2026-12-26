@@ -14,6 +14,7 @@ import PlanWindow from './PlanWindow';
 import { useLive } from '../../lib/live';
 import { BirthdayBalloons } from '../../components/BirthdayBalloons';
 import { Tip } from '../../components/Tip';
+import { useClientSearch, fetchCrmClients } from '../../lib/useClientSearch';
 import { PageToolbar } from '../../components/ui/PageToolbar';
 import { Card } from '../../components/ui/Card';
 import { PageFrame } from '../../components/ui/PageFrame';
@@ -290,8 +291,7 @@ function ClientForm({ client, adSources, onSave, onCancel }: {
   });
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoUrl, setPhotoUrl]   = useState<string | null>(null);
-  const [referrerSearch, setReferrerSearch] = useState('');
-  const [referrerResults, setReferrerResults] = useState<RefClient[]>([]);
+  const { query: referrerSearch, setQuery: setReferrerSearch, results: referrerResults } = useClientSearch(fetchCrmClients);
   const [referrerName, setReferrerName] = useState('');
   const [err, setErr]     = useState('');
   const [loading, setLoading] = useState(false);
@@ -309,14 +309,6 @@ function ClientForm({ client, adSources, onSave, onCancel }: {
         .then(r => r.json()).then(d => { if (d.full_name) setReferrerName(d.full_name); }).catch(() => {});
     }
   }, [client]);
-
-  async function searchReferrer(q: string) {
-    if (q.length < 2) { setReferrerResults([]); return; }
-    const r = await fetch(`/kviz/api/crm/clients?search=${encodeURIComponent(q)}&limit=10`, { credentials: 'include' });
-    const d = await r.json();
-    const list = Array.isArray(d) ? d : (d?.items ?? []);
-    setReferrerResults(list.filter((c: ClientRow) => c.id !== client?.id));
-  }
 
   function onIinChange(v: string) {
     const digits = v.replace(/\D/g, '').slice(0, 12);
@@ -414,14 +406,14 @@ function ClientForm({ client, adSources, onSave, onCancel }: {
             <label style={SF.label}>Реферер (кто привёл)</label>
             <div style={{ position: 'relative' }}>
               <input style={SF.inp} value={form.referrer_client_id ? referrerName : referrerSearch}
-                onChange={e => { if (form.referrer_client_id) { setForm(f => ({ ...f, referrer_client_id: '' })); setReferrerName(''); } setReferrerSearch(e.target.value); searchReferrer(e.target.value); }}
+                onChange={e => { if (form.referrer_client_id) { setForm(f => ({ ...f, referrer_client_id: '' })); setReferrerName(''); } setReferrerSearch(e.target.value); }}
                 placeholder="Поиск по имени или телефону" />
               {referrerResults.length > 0 && !form.referrer_client_id && (
                 <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, boxShadow: '0 4px 12px rgba(0,0,0,0.1)', zIndex: 10 }}>
-                  {referrerResults.map(c => (
+                  {referrerResults.filter(c => c.id !== client?.id).map(c => (
                     <div key={c.id} style={{ padding: '8px 12px', cursor: 'pointer', fontSize: 13, borderBottom: '1px solid var(--border)' }}
-                      onMouseDown={() => { setForm(f => ({ ...f, referrer_client_id: c.id })); setReferrerName(c.full_name); setReferrerSearch(''); setReferrerResults([]); }}>
-                      {c.full_name} {c.phone && <span style={{ color: 'var(--text-2)' }}>{c.phone}</span>}
+                      onMouseDown={() => { setForm(f => ({ ...f, referrer_client_id: c.id as string })); setReferrerName(c.name); setReferrerSearch(''); }}>
+                      {c.name} {c.phone && <span style={{ color: 'var(--text-2)' }}>{c.phone}</span>}
                     </div>
                   ))}
                 </div>
