@@ -318,6 +318,12 @@ export interface SheetPageSetup {
   mb?: number;
 }
 
+export interface SheetGroup {
+  s: number;           // start index (0-based, inclusive)
+  e: number;           // end index (0-based, inclusive)
+  collapsed?: boolean;
+}
+
 export interface SheetModel {
   rows: number;
   cols: number;
@@ -330,6 +336,25 @@ export interface SheetModel {
   pageSetup?: SheetPageSetup;
   defaultFont?: string;
   defaultFontSize?: number;
+  rowGroups?: SheetGroup[];
+  colGroups?: SheetGroup[];
+}
+
+// Default Office theme hex colors (index 0–9) for resolving theme-based cell colors
+const THEME_COLORS = ['FFFFFF','000000','EEECE1','1F497D','4F81BD','C0504D','9BBB59','8064A2','4BACC6','F79646'];
+
+function resolveArgb(color: { argb?: string; theme?: number; tint?: number } | undefined): string | undefined {
+  if (!color) return undefined;
+  if (color.argb) return String(color.argb);
+  if (color.theme !== undefined) {
+    const base = THEME_COLORS[color.theme] ?? '000000';
+    if (!color.tint) return `FF${base}`;
+    const r = parseInt(base.slice(0, 2), 16), g = parseInt(base.slice(2, 4), 16), b = parseInt(base.slice(4, 6), 16);
+    const t = color.tint;
+    const ap = (ch: number) => Math.max(0, Math.min(255, t > 0 ? Math.round(ch + t * (255 - ch)) : Math.round(ch * (1 + t))));
+    return `FF${[ap(r), ap(g), ap(b)].map(x => x.toString(16).padStart(2, '0')).join('')}`;
+  }
+  return undefined;
 }
 
 /** Convert first sheet of xlsx buffer to SheetModel (for the sheet editor). */
@@ -414,17 +439,18 @@ export async function xlsxToSheetJson(buffer: Buffer): Promise<{ model: SheetMod
       if (font.italic) sc.it = 1;
       if ((font as Record<string,unknown>).underline) sc.u = 1;
       if (font.size) sc.sz = font.size;
-      if (font.color?.argb) {
-        const fc = String(font.color.argb).slice(-6);
+      const fontArgb = resolveArgb(font.color as { argb?: string; theme?: number; tint?: number } | undefined);
+      if (fontArgb) {
+        const fc = fontArgb.slice(-6);
         if (fc !== '000000') sc.fc = `#${fc}`;
       }
       if (align.horizontal === 'center' || align.horizontal === 'right') sc.ha = align.horizontal;
       if (align.vertical === 'middle' || align.vertical === 'bottom') sc.va = align.vertical;
       if (align.wrapText) sc.wrap = 1;
-      if (fill?.type === 'pattern' && fill.fgColor?.argb) {
-        const argb = String(fill.fgColor.argb);
-        if (argb.length === 8 && argb !== '00000000' && argb.toLowerCase() !== 'ffffffff') {
-          sc.bg = `#${argb.slice(2)}`;
+      if (fill?.type === 'pattern') {
+        const fillArgb = resolveArgb(fill.fgColor as { argb?: string; theme?: number; tint?: number } | undefined);
+        if (fillArgb && fillArgb !== '00000000' && fillArgb.toLowerCase() !== 'ffffffff') {
+          sc.bg = `#${fillArgb.slice(-6)}`;
         }
       }
 
@@ -432,8 +458,9 @@ export async function xlsxToSheetJson(buffer: Buffer): Promise<{ model: SheetMod
         return b?.style as string | undefined;
       }
       function bcBorder(b: Partial<ExcelJS.Border> | undefined): string | undefined {
-        if (!b?.color?.argb) return undefined;
-        const s = String(b.color.argb).slice(-6);
+        const argb = resolveArgb(b?.color as { argb?: string; theme?: number; tint?: number } | undefined);
+        if (!argb) return undefined;
+        const s = argb.slice(-6);
         return s !== '000000' ? `#${s}` : undefined;
       }
       if (border.top?.style) { sc.bt = bsBorder(border.top); const bc = bcBorder(border.top); if (bc) sc.btc = bc; }

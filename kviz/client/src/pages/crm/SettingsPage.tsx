@@ -9034,6 +9034,8 @@ function DocumentsSection() {
   const previewIframeRef = useRef<HTMLIFrameElement>(null);
   const previewDebounce = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const savedModelRef = useRef<string>('');
+  const savedHtmlRef = useRef<string>('');
   const bp = useBreakpoint();
   const isMobile = bp === 'phone';
 
@@ -9054,12 +9056,15 @@ function DocumentsSection() {
         if (d.kind === 'sheet') {
           if (d.sheet_json) {
             setSheetModel(d.sheet_json);
+            savedModelRef.current = JSON.stringify(d.sheet_json);
           } else {
+            savedModelRef.current = '';
             // Auto-import from xlsx on first open
             await importFromXlsx(code, false);
           }
         } else {
           setHtml(d.html ?? '');
+          savedHtmlRef.current = d.html ?? '';
         }
       }
       if (fieldsRes.ok) { const f = await fieldsRes.json() as { key: string; label: string }[]; if (Array.isArray(f)) setFormFields(f); }
@@ -9132,10 +9137,54 @@ function DocumentsSection() {
     f.srcdoc = preview;
   }, [preview]);
 
+  function isSheetEmpty(m: SheetModel): boolean {
+    for (const row of m.cells) {
+      if (!row) continue;
+      for (const cell of row) {
+        if (!cell) continue;
+        if (cell.v) return false;
+        if (cell.bt || cell.br || cell.bb || cell.bl) return false;
+      }
+    }
+    return true;
+  }
+
+  function checkUnknownKeys(): string[] {
+    if (!sheetModel) return [];
+    const known = new Set(formFields.map(f => f.key));
+    if (known.size === 0) return [];
+    const unknown = new Set<string>();
+    for (const row of sheetModel.cells) {
+      if (!row) continue;
+      for (const cell of row) {
+        if (!cell?.v) continue;
+        const matches = cell.v.matchAll(/\{(\w+)\}/g);
+        for (const m of matches) { if (!known.has(m[1])) unknown.add(m[1]); }
+      }
+    }
+    return Array.from(unknown);
+  }
+
+  async function handleBack() {
+    const hasChanges = effectiveIsSheet
+      ? JSON.stringify(sheetModel) !== savedModelRef.current
+      : html !== savedHtmlRef.current;
+    if (hasChanges) {
+      const confirmed = await showConfirm({ title: 'Есть несохранённые правки', message: 'Закрыть без сохранения?' });
+      if (!confirmed) return;
+    }
+    setSelCode(null);
+  }
+
   async function save() {
     if (!selCode) return;
     if (effectiveIsSheet) {
-      if (!sheetModel) { toast.error('Форма пустая'); return; }
+      if (!sheetModel || isSheetEmpty(sheetModel)) { toast.error('Форма пустая'); return; }
+      const unknownKeys = checkUnknownKeys();
+      if (unknownKeys.length > 0) {
+        const ok = await showConfirm({ title: 'Неизвестные поля', message: `Поля {${unknownKeys.join('}, {')}} не будут заменены при печати. Сохранить всё равно?` });
+        if (!ok) return;
+      }
       setSaving(true);
       try {
         const r = await fetch(`/kviz/api/docs/templates/${selCode}`, {
@@ -9144,6 +9193,7 @@ function DocumentsSection() {
         });
         if (!r.ok) { const d = await r.json().catch(() => ({})) as { error?: string }; toast.error(d.error || 'Ошибка сохранения'); return; }
         toast.success('Шаблон сохранён');
+        savedModelRef.current = JSON.stringify(sheetModel);
       } finally { setSaving(false); }
     } else {
       if (!html.trim()) { toast.error('Форма пустая'); return; }
@@ -9155,6 +9205,7 @@ function DocumentsSection() {
         });
         if (!r.ok) { const d = await r.json().catch(() => ({})) as { error?: string }; toast.error(d.error || 'Ошибка сохранения'); return; }
         toast.success('Шаблон сохранён');
+        savedHtmlRef.current = html;
       } finally { setSaving(false); }
     }
     setImportResult(null);
@@ -9191,6 +9242,19 @@ function DocumentsSection() {
 
   function printSample() {
     if (!selCode) return;
+    if (effectiveIsSheet) {
+      const unknownKeys = checkUnknownKeys();
+      if (unknownKeys.length > 0) { toast.error(`Неизвестные поля: {${unknownKeys.join('}, {')}}`); return; }
+      if (!sheetModel) { toast.error('Форма пустая'); return; }
+      fetch(`/kviz/api/docs/sample/${selCode}`, {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sheet_json: sheetModel }),
+      })
+        .then(r => r.ok ? r.text() : Promise.reject())
+        .then(h => { const f = document.createElement('iframe'); f.style.display='none'; f.srcdoc=h; document.body.appendChild(f); f.onload=()=>{ f.contentWindow?.print(); setTimeout(()=>f.remove(), 2000); }; })
+        .catch(() => toast.error('Ошибка предпросмотра'));
+      return;
+    }
     fetch(`/kviz/api/docs/render/${selCode}`, { credentials: 'include' })
       .then(r => r.ok ? r.text() : Promise.reject())
       .then(h => { const f = document.createElement('iframe'); f.style.display='none'; f.srcdoc=h; document.body.appendChild(f); f.onload=()=>{ f.contentWindow?.print(); setTimeout(()=>f.remove(), 2000); }; })
@@ -9242,7 +9306,7 @@ function DocumentsSection() {
     return (
       <div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-          <button onClick={() => setSelCode(null)} style={{ background: 'none', border: 'none', color: 'var(--primary)', cursor: 'pointer', fontSize: 13, padding: 0 }}>← Документы</button>
+          <button onClick={handleBack} style={{ background: 'none', border: 'none', color: 'var(--primary)', cursor: 'pointer', fontSize: 13, padding: 0 }}>← Документы</button>
           <span style={{ color: 'var(--text-3)' }}>/</span>
           <span style={{ fontWeight: 600 }}>{selTpl?.name}</span>
         </div>

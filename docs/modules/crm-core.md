@@ -62,6 +62,15 @@
 
 ## Сделано
 
+### 26.12.2026 · task 236 · конструктор печатных форм
+
+- **`kviz/client/src/lib/sheetModel.ts`**: интерфейс `SheetGroup { s, e, collapsed? }`, поля `rowGroups`/`colGroups` в `SheetModel`.
+- **`src/lib/xlsxTemplate.ts`**: `THEME_COLORS` (10 цветов Office), `resolveArgb()` — разрешает theme+tint→ARGB. Используется при чтении шрифта, заливки и рамок xlsx.
+- **`src/http/docs.ts`**: `sheetJsonToPrintHtml` — свёрнутые группы (`collapsed: true`) не попадают в HTML вывода (ни строки, ни столбцы).
+- **`kviz/client/src/pages/crm/SheetEditor.tsx`**: полный рерайт. Новое: `ColorPicker` (палитра 24 свотча, `// ok-color`), AA/AB-метки колонок (`colLabel`), `formatPainter`, `applyOuterBorder`, группировка строк/колонок (`groupRows/groupCols/toggleRowGroup/toggleColGroup`), `copyRange`/`pasteRange` (TSV + внутренний clipboard), undo/redo 100 шагов, Shift+Arrow выделение, Tab/Enter навигация, `event.code` для Ctrl-shortcuts (русская раскладка), `commitGuard` (нет двойного commit), isRowCollapsed/isColCollapsed, collapse-кнопка «±» в заголовках, `hasUnknownKey`, `warn-soft` фон на неизвестных полях, поиск в Fields Panel.
+- **`kviz/client/src/pages/crm/SettingsPage.tsx`** DocumentsSection: `savedModelRef`/`savedHtmlRef` (tracking after load/save); `isSheetEmpty()` — проверяет текст И рамки; `checkUnknownKeys()` — набор `{key}` вне `formFields`; `handleBack()` — confirm при несохранённых изменениях; `save()` — guard пустой формы + warn на неизвестных полях; `printSample()` для sheet-форм блокирует на unknown keys, отправляет текущий sheetModel в `POST /docs/sample/:code`.
+- **`kviz/client/src/tips/tips.ts`**: 6 подсказок `docs.merge/unmerge/group/fill/format_painter/fields`.
+
 ### 26.12.2026 · task 239 · акции, ограничения покупки, промокоды
 
 - **`kviz/client/src/pages/crm/SettingsPage.tsx`**: `PlansSection` — вкладки «Абонементы» / «Акции» (фильтр по `is_promo`); карточки акций показывают бейджи (`only_new`, `only_returning`, `max_per_client`, даты); форма акции автопроставляет `is_promo=true`. Новые поля в форме плана: `max_per_client`, `max_total`, `rebuy_after_refund`, `only_new`, `only_returning`, `sale_from`, `sale_to`. `PromoCodesSection` полностью переписан: 4 режима targets (`all`/`kinds`/`selected`/`except`), выбор категорий, список планов/товаров, аудитория клиентов, даты, дни недели, лимиты. Право `settings.promo_plans` добавлено; nav-пункт «Абонементы» видим при любом из двух прав.

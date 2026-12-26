@@ -36,6 +36,12 @@ export interface SheetPageSetup {
   mb?: number;
 }
 
+export interface SheetGroup {
+  s: number;           // start index (0-based, inclusive)
+  e: number;           // end index (0-based, inclusive)
+  collapsed?: boolean;
+}
+
 export interface SheetModel {
   rows: number;
   cols: number;
@@ -46,6 +52,8 @@ export interface SheetModel {
   pageSetup?: SheetPageSetup;
   defaultFont?: string;
   defaultFontSize?: number;
+  rowGroups?: SheetGroup[];
+  colGroups?: SheetGroup[];
 }
 
 export function emptySheet(rows = 20, cols = 8): SheetModel {

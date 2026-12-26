@@ -166,6 +166,16 @@ function fixSplitVars(html: string): string {
 
 /** Render stored SheetModel to print-ready HTML with variable substitution. */
 function sheetJsonToPrintHtml(sheet: SheetModel, vars: Record<string, string>): string {
+  // Collapsed groups are excluded from print output
+  const collapsedRows = new Set<number>();
+  for (const g of sheet.rowGroups ?? []) {
+    if (g.collapsed) for (let r = g.s; r <= g.e; r++) collapsedRows.add(r);
+  }
+  const collapsedCols = new Set<number>();
+  for (const g of sheet.colGroups ?? []) {
+    if (g.collapsed) for (let c = g.s; c <= g.e; c++) collapsedCols.add(c);
+  }
+
   const covered = new Set<string>();
   const mergeMap = new Map<string, { rs: number; cs: number }>();
   for (const m of sheet.merges) {
@@ -180,7 +190,7 @@ function sheetJsonToPrintHtml(sheet: SheetModel, vars: Record<string, string>): 
 
   let colGroup = '<colgroup>';
   for (let c = 0; c < sheet.cols; c++) {
-    colGroup += `<col style="width:${sheet.colWidths[c] ?? 56}px">`;
+    if (!collapsedCols.has(c)) colGroup += `<col style="width:${sheet.colWidths[c] ?? 56}px">`;
   }
   colGroup += '</colgroup>';
 
@@ -196,9 +206,11 @@ function sheetJsonToPrintHtml(sheet: SheetModel, vars: Record<string, string>): 
 
   const tableRows: string[] = [];
   for (let r = 0; r < sheet.rows; r++) {
+    if (collapsedRows.has(r)) continue;
     const h = sheet.rowHeights[r] ?? 20;
     let cells = '';
     for (let c = 0; c < sheet.cols; c++) {
+      if (collapsedCols.has(c)) continue;
       if (covered.has(`${r},${c}`)) continue;
       const cell = sheet.cells[r]?.[c];
       const merge = mergeMap.get(`${r},${c}`);

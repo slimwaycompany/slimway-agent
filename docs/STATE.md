@@ -22,7 +22,7 @@
 | Отчёты | `modules/reports.md` | Отчёты | 🟡 | 26.12.2026 | task 228: отчёт «Бонусы» в «Отдел финансов» (начислено/оплачено/возврат/сгорело/остаток, CSV) |
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 24.12.2026 | task 213: branch_ids на слайдах (SQL-213), вращение всегда, branch_id в studio_results из сессии/bulk |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
-| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 26.12.2026 | task 239: PlansSection вкладки Абонементы/Акции, PromoCodesSection рерайт, settings.promo_plans |
+| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 26.12.2026 | task 236: SheetEditor рерайт (ColorPicker, группировка, Ctrl+C/V, undo 100, format painter, AA/AB, unsaved-guard) |
 | CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 26.12.2026 | task 239: buyErrors в кассе, buy-check при смене клиента, pre-submit проверка, fix 3 багов промо |
 | CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 26.12.2026 | task 234: client-labels-morning ежедневный слот в scheduler |
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 26.12.2026 | task 233: заморозка переносит карточку воронки на freeze.stage_id, возврат на прежний |
