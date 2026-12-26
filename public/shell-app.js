@@ -3917,6 +3917,75 @@
       kb:      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>',
     };
 
+    var spPreview = $('sp-preview');
+
+    // ── Transliteration: EN QWERTY ↔ RU layout ───────────────────────────────
+    var EN_TO_RU = {q:'й',w:'ц',e:'у',r:'к',t:'е',y:'н',u:'г',i:'ш',o:'щ',p:'з','[':'х',']':'ъ',a:'ф',s:'ы',d:'в',f:'а',g:'п',h:'р',j:'о',k:'л',l:'д',';':'ж',"'":'э',z:'я',x:'ч',c:'с',v:'м',b:'и',n:'т',m:'ь'};
+    function tryTranslit(q) {
+      var lower = q.toLowerCase();
+      if (/[a-z]/.test(lower) && !/[а-яёА-ЯЁ]/.test(q)) {
+        var t = lower.split('').map(function(c) { return EN_TO_RU[c] || c; }).join('');
+        return t !== lower ? t : null;
+      }
+      return null;
+    }
+
+    // ── Calculator (no eval) ─────────────────────────────────────────────────
+    TYPE_ICONS.actions = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+    TYPE_ICONS.calc    = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="10" x2="16" y2="10"/><line x1="8" y1="14" x2="12" y2="14"/></svg>';
+
+    function tryCalc(raw) {
+      var s = raw.trim().replace(/,/g, '.').replace(/\s/g, '');
+      if (!/[+\-*/]/.test(s) || !/\d/.test(s) || /[^0-9.+\-*/()\s]/.test(s)) return null;
+      if (/^-?\d*\.?\d+$/.test(s)) return null; // bare number, skip
+      try {
+        var i = 0;
+        function num() {
+          var neg = s[i] === '-' ? (i++, -1) : 1;
+          var start = i;
+          while (i < s.length && /[\d.]/.test(s[i])) i++;
+          if (i === start) throw new Error();
+          return neg * parseFloat(s.slice(start, i));
+        }
+        function factor() {
+          if (s[i] === '(') { i++; var v = addSub(); if (s[i] === ')') i++; return v; }
+          if (s[i] === '-' || s[i] === '+') return num();
+          return num();
+        }
+        function mulDiv() {
+          var v = factor();
+          while (i < s.length && (s[i] === '*' || s[i] === '/')) { var op = s[i++]; var r = factor(); v = op === '*' ? v * r : v / r; }
+          return v;
+        }
+        function addSub() {
+          var v = mulDiv();
+          while (i < s.length && (s[i] === '+' || s[i] === '-')) { var op = s[i++]; var r = mulDiv(); v = op === '+' ? v + r : v - r; }
+          return v;
+        }
+        var result = addSub();
+        if (i < s.length) return null;
+        return isFinite(result) ? result : null;
+      } catch(e2) { return null; }
+    }
+
+    // ── Actions ──────────────────────────────────────────────────────────────
+    var ACTIONS = [
+      { id:'new-rko',     title:'Создать РКО',       subtitle:'Новый расходный ордер',     right:'finance.rko' },
+      { id:'new-pko',     title:'Создать ПКО',       subtitle:'Новый приходный ордер',     right:'finance.pko' },
+      { id:'new-client',  title:'Новый клиент',       subtitle:'Добавить клиента в CRM',    right:'clients.list' },
+      { id:'new-task',    title:'Новая задача',        subtitle:'Создать задачу в канбан',   right:'tasks.cards' },
+      { id:'book-client', title:'Записать клиента',  subtitle:'Новая запись в расписание', right:'schedule.view' },
+    ];
+    function searchActions(q) {
+      var ql = q.toLowerCase();
+      return ACTIONS.filter(function(a) {
+        if (a.right && !(window.SW_PERMS && window.SW_PERMS[a.right])) return false;
+        return a.title.toLowerCase().indexOf(ql) >= 0 || a.subtitle.toLowerCase().indexOf(ql) >= 0;
+      }).map(function(a) {
+        return { id: a.id, title: a.title, subtitle: a.subtitle, open: { kind: 'action', id: a.id } };
+      });
+    }
+
     // ── Recent items (localStorage) ──────────────────────────────────────────
     var RECENT_KEY = 'sw.search.recent';
     function loadRecent() {
@@ -3960,6 +4029,25 @@
       return matched.map(function(s) { return { id: s.id, title: s.label, subtitle: s.groupLabel, open: { kind: 'settings', id: s.id } }; });
     }
 
+    // ── Preview panel ────────────────────────────────────────────────────────
+    var TYPE_LABEL = { clients:'Клиент', leads:'Заявка', docs:'Документ', tasks:'Задача', staff:'Сотрудник', settings:'Настройки', kb:'База знаний', actions:'Действие', calc:'Калькулятор' };
+    function updatePreview(item) {
+      if (!spPreview) return;
+      if (!item || window.innerWidth <= 640) { spPreview.classList.remove('has-content'); spPreview.innerHTML = ''; return; }
+      var kind = item.open ? item.open.kind : '';
+      var label = TYPE_LABEL[kind] || '';
+      var html = '';
+      if (label) html += '<div class="sp-pv-type">' + escHtml(label) + '</div>';
+      html += '<div class="sp-pv-title">' + escHtml(item.title || '') + '</div>';
+      if (item.subtitle) {
+        // Format subtitle lines for readability
+        var parts = String(item.subtitle).split(' · ');
+        html += '<div class="sp-pv-sub">' + parts.map(function(p) { return escHtml(p); }).join('<br>') + '</div>';
+      }
+      spPreview.innerHTML = html;
+      spPreview.classList.add('has-content');
+    }
+
     // ── Render results ───────────────────────────────────────────────────────
     var currentItems = []; // flat list for keyboard nav
 
@@ -3968,6 +4056,7 @@
         results.innerHTML = '<div id="sp-status">Ничего не найдено</div>';
         currentItems = [];
         focusedIdx = -1;
+        if (spPreview) { spPreview.classList.remove('has-content'); spPreview.innerHTML = ''; }
         return;
       }
       var html = '';
@@ -3978,7 +4067,7 @@
         for (var ii = 0; ii < g.items.length; ii++) {
           var item = g.items[ii];
           var idx = items.length;
-          items.push({ open: item.open, title: item.title });
+          items.push({ open: item.open, title: item.title, subtitle: item.subtitle, _groupIdx: gi });
           var icon = TYPE_ICONS[g.type] || TYPE_ICONS.docs;
           html += '<div class="sp-row" data-idx="' + idx + '">'
             + '<div class="sp-icon">' + icon + '</div>'
@@ -3992,12 +4081,14 @@
       results.innerHTML = html;
       currentItems = items;
       focusedIdx = -1;
+      if (spPreview) { spPreview.classList.remove('has-content'); spPreview.innerHTML = ''; }
 
-      // Attach click handlers
+      // Attach click + hover handlers
       var rows = results.querySelectorAll('.sp-row');
       for (var ri = 0; ri < rows.length; ri++) {
         (function(row, i) {
           row.addEventListener('click', function() { openItem(currentItems[i]); });
+          row.addEventListener('mouseenter', function() { updatePreview(currentItems[i]); });
         })(rows[ri], parseInt(rows[ri].getAttribute('data-idx'), 10));
       }
     }
@@ -4016,9 +4107,11 @@
     // ── Open result ──────────────────────────────────────────────────────────
     function openItem(item) {
       if (!item) return;
-      saveRecent({ id: item.open.id, kind: item.open.kind, title: item.title, type: item.open.kind });
-      closeSearch();
       var kind = item.open.kind, id = item.open.id;
+      if (kind !== 'action' && kind !== 'calc') {
+        saveRecent({ id: id, kind: kind, title: item.title, type: kind });
+      }
+      closeSearch();
       if (kind === 'client')       { showTab('clients'); setTimeout(function() { postToFrame('clients', { type: 'open-client', id: id }); }, 150); }
       else if (kind === 'lead')    { showTab('funnel');  setTimeout(function() { postToFrame('funnel',  { type: 'open-lead', id: id }); }, 150); }
       else if (kind === 'task')    { showTab('tasks');   setTimeout(function() { postToFrame('tasks',   { type: 'open-card', id: id }); }, 150); }
@@ -4026,9 +4119,17 @@
       else if (kind === 'settings'){ showTab('settings'); _activeSettingsSection = id; sendOrQueueNav('settings', { type: 'sw-nav', section: id }); }
       else if (kind === 'kb')      { openKb && openKb(id); }
       else if (kind === 'sale')    { openEntity('sale', id); }
-      else if (kind === 'finance_doc') { postToFrame('cashier', { type: 'win:finance_doc', id: id }); }
-      else if (kind === 'sklad_doc')   { postToFrame('sklad',   { type: 'win:sklad_doc', id: id }); }
-      else if (kind === 'refund')      { postToFrame('bp',      { type: 'win:refund', id: id }); }
+      else if (kind === 'finance_doc') { showTab('cashier'); setTimeout(function() { postToFrame('cashier', { type: 'win:finance_doc', id: id }); }, 150); }
+      else if (kind === 'sklad_doc')   { showTab('sklad');   setTimeout(function() { postToFrame('sklad',   { type: 'win:sklad_doc', id: id }); }, 150); }
+      else if (kind === 'refund')      { showTab('bp');       setTimeout(function() { postToFrame('bp',      { type: 'win:refund', id: id }); }, 150); }
+      else if (kind === 'action') {
+        if (id === 'new-rko')     { showTab('cashier');  setTimeout(function() { postToFrame('cashier',  { type: 'win:new-rko' }); }, 150); }
+        else if (id === 'new-pko')     { showTab('cashier');  setTimeout(function() { postToFrame('cashier',  { type: 'win:new-pko' }); }, 150); }
+        else if (id === 'new-client')  { showTab('clients');  setTimeout(function() { postToFrame('clients',  { type: 'new-client' }); }, 150); }
+        else if (id === 'new-task')    { showTab('tasks');    setTimeout(function() { postToFrame('tasks',    { type: 'new-card' }); }, 150); }
+        else if (id === 'book-client') { showTab('schedule'); setTimeout(function() { postToFrame('schedule', { type: 'new-booking' }); }, 150); }
+      }
+      // calc: nothing to open, result was shown
     }
 
     function postToFrame(tabName, msg) {
@@ -4053,10 +4154,30 @@
     function moveFocus(dir) {
       var rows = results.querySelectorAll('.sp-row');
       if (!rows.length) return;
-      rows[focusedIdx < 0 ? 0 : focusedIdx]?.classList.remove('focused');
-      focusedIdx = Math.max(0, Math.min(rows.length - 1, focusedIdx + dir));
+      if (focusedIdx >= 0) rows[focusedIdx]?.classList.remove('focused');
+      focusedIdx = Math.max(0, Math.min(rows.length - 1, (focusedIdx < 0 ? (dir > 0 ? -1 : rows.length) : focusedIdx) + dir));
       rows[focusedIdx].classList.add('focused');
       rows[focusedIdx].scrollIntoView({ block: 'nearest' });
+      updatePreview(currentItems[focusedIdx]);
+    }
+
+    function moveToGroup(dir) {
+      if (!currentItems.length) return;
+      var maxG = 0;
+      currentItems.forEach(function(x) { if ((x._groupIdx || 0) > maxG) maxG = x._groupIdx || 0; });
+      if (maxG === 0) { moveFocus(dir); return; }
+      var curG = focusedIdx >= 0 && currentItems[focusedIdx] ? (currentItems[focusedIdx]._groupIdx || 0) : -1;
+      var nextG = dir > 0 ? (curG < maxG ? curG + 1 : 0) : (curG > 0 ? curG - 1 : maxG);
+      for (var ii = 0; ii < currentItems.length; ii++) {
+        if ((currentItems[ii]._groupIdx || 0) === nextG) {
+          var rows = results.querySelectorAll('.sp-row');
+          if (focusedIdx >= 0) rows[focusedIdx]?.classList.remove('focused');
+          focusedIdx = ii;
+          if (rows[ii]) { rows[ii].classList.add('focused'); rows[ii].scrollIntoView({ block: 'start' }); }
+          updatePreview(currentItems[ii]);
+          return;
+        }
+      }
     }
 
     // ── Fetch and show ───────────────────────────────────────────────────────
@@ -4064,23 +4185,41 @@
       if (currentAbort) { try { currentAbort.abort(); } catch {} }
       if (!q || q.length < 2) { renderRecent(); return; }
 
+      // Calculator: show result immediately, skip server
+      var calcResult = tryCalc(q);
+      if (calcResult !== null) {
+        var formatted = Number(calcResult.toFixed(10)).toString().replace(/\.?0+$/, '').replace('.', ',');
+        formatted = Number(formatted.replace(',', '.')).toLocaleString('ru', { maximumFractionDigits: 6 });
+        renderGroups([{ type: 'calc', label: 'Результат', items: [{ id: 'calc', title: formatted, subtitle: q.replace(/,/g, '.') + ' =', open: { kind: 'calc', id: formatted } }] }], q, false);
+        return;
+      }
+
       renderSearching();
       currentAbort = new AbortController();
 
-      // Client-side settings search runs immediately
+      // Client-side: settings + actions (no server needed)
       var settingsItems = (activeType === '' || activeType === 'settings') ? searchSettings(q) : [];
+      var actionItems   = (activeType === '' || activeType === 'actions')  ? searchActions(q)  : [];
 
-      var url = '/kviz/api/search?q=' + encodeURIComponent(q) + (activeType && activeType !== 'settings' ? '&types=' + activeType : '');
+      // Apply transliteration: pure Latin → Cyrillic
+      var searchQ = q;
+      var translit = tryTranslit(q);
+      if (translit) searchQ = translit;
+
+      var url = '/kviz/api/search?q=' + encodeURIComponent(searchQ) + (activeType && activeType !== 'settings' && activeType !== 'actions' ? '&types=' + activeType : '');
       var abortRef = currentAbort;
       fetch(url, { credentials: 'include', signal: currentAbort.signal })
         .then(function(r) { return r.ok ? r.json() : { groups: [], partial: false }; })
         .then(function(d) {
           if (abortRef.signal.aborted) return;
           var groups = d.groups || [];
+          if (actionItems.length && (activeType === '' || activeType === 'actions')) {
+            groups = [{ type: 'actions', label: 'Действия', items: actionItems }].concat(groups);
+          }
           if (settingsItems.length && (activeType === '' || activeType === 'settings')) {
             groups = groups.concat([{ type: 'settings', label: 'Настройки', items: settingsItems }]);
           }
-          renderGroups(groups, q, d.partial);
+          renderGroups(groups, translit ? translit : q, d.partial);
         })
         .catch(function(e) { if (e && e.name === 'AbortError') return; results.innerHTML = '<div id="sp-status">Ошибка поиска</div>'; });
     }
@@ -4098,6 +4237,7 @@
     function closeSearch() {
       backdrop.classList.remove('open'); box.classList.remove('open');
       if (currentAbort) { try { currentAbort.abort(); } catch {} currentAbort = null; }
+      if (spPreview) { spPreview.classList.remove('has-content'); spPreview.innerHTML = ''; }
     }
 
     // ── Event handlers ───────────────────────────────────────────────────────
@@ -4111,10 +4251,14 @@
     input.addEventListener('keydown', function(e) {
       if (e.key === 'ArrowDown') { e.preventDefault(); moveFocus(1); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); moveFocus(-1); }
+      else if (e.key === 'Tab') {
+        e.preventDefault();
+        moveToGroup(e.shiftKey ? -1 : 1);
+      }
       else if (e.key === 'Enter') {
         e.preventDefault();
-        if (focusedIdx >= 0 && currentItems[focusedIdx]) openItem(currentItems[focusedIdx]);
-        else if (currentItems[0]) openItem(currentItems[0]);
+        var target = focusedIdx >= 0 ? currentItems[focusedIdx] : currentItems[0];
+        if (target) openItem(target);
       }
       else if (e.key === 'Escape') closeSearch();
     });

@@ -125,6 +125,8 @@ export function Composer({ onCreated, isMod, canEvent, canBp = false }: Props) {
   const [files, setFiles] = useState<{ path: string; name: string; type: string; size: number }[]>([]);
   const [links, setLinks] = useState<{ url: string; title: string }[]>([]);
   const [linkUrl, setLinkUrl] = useState('');
+  const [linkPreviews, setLinkPreviews] = useState<Record<string, { status: string; title?: string; description?: string; image_url?: string; site_name?: string }>>({});
+  const [dismissedPreviews, setDismissedPreviews] = useState<Set<string>>(new Set());
   const [uploading, setUploading] = useState(false);
   const [isImportant, setIsImportant] = useState(false);
   const [audience, setAudience] = useState<AudienceValue>({ kind: 'all', unit_ids: [], user_ids: [] });
@@ -204,8 +206,19 @@ export function Composer({ onCreated, isMod, canEvent, canBp = false }: Props) {
     setUploading(false);
   };
 
+  function addLink(raw: string) {
+    const url = /^https?:\/\//i.test(raw.trim()) ? raw.trim() : `https://${raw.trim()}`;
+    setLinks(ls => [...ls, { url, title: url }]);
+    setLinkPreviews(p => ({ ...p, [url]: { status: 'loading' } }));
+    fetch(`/kviz/api/link-preview?url=${encodeURIComponent(url)}`, { credentials: 'include' })
+      .then(r => r.ok ? r.json() : { status: 'error' })
+      .then(d => setLinkPreviews(p => ({ ...p, [url]: d })))
+      .catch(() => setLinkPreviews(p => ({ ...p, [url]: { status: 'error' } })));
+  }
+
   function reset() {
     setText(''); setFiles([]); setLinks([]); setLinkUrl(''); setIsImportant(false);
+    setLinkPreviews({}); setDismissedPreviews(new Set());
     setThanksTo(''); setPollQ(''); setPollOpts(['', '']); setPollMulti(false);
     setEvTitle(''); setEvPlace(''); setEvDesc(''); setEvStartsAt(''); setEvEndsAt('');
     setAchId(''); setAchRecipients([]);
@@ -502,8 +515,8 @@ export function Composer({ onCreated, isMod, canEvent, canBp = false }: Props) {
           )}
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <input value={linkUrl} onChange={e => setLinkUrl(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (linkUrl.trim()) { const u = /^https?:\/\//i.test(linkUrl.trim()) ? linkUrl.trim() : `https://${linkUrl.trim()}`; setLinks(ls => [...ls, { url: u, title: u }]); setLinkUrl(''); } } }}
-              onBlur={() => { if (linkUrl.trim()) { const u = /^https?:\/\//i.test(linkUrl.trim()) ? linkUrl.trim() : `https://${linkUrl.trim()}`; setLinks(ls => [...ls, { url: u, title: u }]); setLinkUrl(''); } }}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (linkUrl.trim()) { addLink(linkUrl.trim()); setLinkUrl(''); } } }}
+              onBlur={() => { if (linkUrl.trim()) { addLink(linkUrl.trim()); setLinkUrl(''); } }}
               placeholder="Ссылка (Enter для добавления)"
               style={{ flex: 1, minWidth: 160, padding: '6px 10px', borderRadius: 'var(--r-sm)', border: '1px solid var(--border)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 13, fontFamily: 'inherit' }} />
             <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading}
@@ -511,12 +524,31 @@ export function Composer({ onCreated, isMod, canEvent, canBp = false }: Props) {
               {uploading ? '…' : '📎'}
             </button>
           </div>
-          {links.map((l, i) => (
-            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--primary)', marginTop: 4 }}>
-              🔗 {l.url}
-              <button type="button" onClick={() => setLinks(ls => ls.filter((_, j) => j !== i))} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-2)', fontSize: 14 }}>×</button>
-            </div>
-          ))}
+          {links.map((l, i) => {
+            const p = linkPreviews[l.url];
+            const dismissed = dismissedPreviews.has(l.url);
+            return (
+              <div key={i} style={{ marginTop: 6 }}>
+                {(!dismissed && p && p.status === 'ok' && p.title) ? (
+                  <a href={l.url} target="_blank" rel="noopener noreferrer"
+                    style={{ display: 'flex', gap: 10, padding: '8px 10px', background: 'var(--bg)', borderRadius: 'var(--r-sm)', border: '1px solid var(--border)', textDecoration: 'none', color: 'var(--text)', position: 'relative' }}>
+                    {p.image_url && <img src={p.image_url} alt="" referrerPolicy="no-referrer" style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 4, flexShrink: 0 }} onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }} />}
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      {p.site_name && <div style={{ fontSize: 10, color: 'var(--text-2)' }}>{p.site_name}</div>}
+                      <div style={{ fontSize: 12, fontWeight: 600, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>{p.title}</div>
+                    </div>
+                    <button type="button" onClick={e => { e.preventDefault(); e.stopPropagation(); setDismissedPreviews(s => new Set([...s, l.url])); }}
+                      style={{ position: 'absolute', top: 4, right: 4, background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-2)', fontSize: 14, width: 20, height: 20, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>×</button>
+                  </a>
+                ) : (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--primary)' }}>
+                    🔗 {l.url}
+                    <button type="button" onClick={() => setLinks(ls => ls.filter((_, j) => j !== i))} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-2)', fontSize: 14 }}>×</button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 

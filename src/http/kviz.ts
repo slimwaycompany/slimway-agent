@@ -34,6 +34,7 @@ import { buildImportantRouter, invalidateImportantCache } from './important';
 import * as presence from '../core/presence';
 import { buildProfileRouter } from './profile';
 import { buildSearchRouter } from './search';
+import { buildLinkPreviewRouter } from './linkPreview';
 import { buildMonitorRouter } from './monitor';
 import { almatyNow } from '../core/almatyNow';
 import { getActiveBranchId, getAllowedBranches, FIRST_BRANCH_ID, checkSql176 } from '../core/branch';
@@ -1615,6 +1616,7 @@ export function mountKvizRoutes(app: Application): void {
     app.use(buildImportantRouter());
     app.use(buildProfileRouter());
     app.use(buildSearchRouter());
+    app.use(buildLinkPreviewRouter());
     app.use(buildMonitorRouter());
   } catch (e) {
     console.warn('[kviz] failed to mount routes:', (e as Error).message);

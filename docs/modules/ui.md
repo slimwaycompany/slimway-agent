@@ -190,6 +190,11 @@
 
 ## Сделано
 
+### 26.12.2026 · task 238 · Spotlight: транслитерация, действия, калькулятор, preview-панель
+
+- **`public/shell-app.js`** — транслитерация EN→RU (`EN_TO_RU`, `tryTranslit()`); `searchActions()` — действия «создать РКО/ПКО/клиента/задачу/записать»; `tryCalc()` — рекурсивный парсер выражений без eval; правая preview-панель `#sp-preview` (десктоп ≥641px): `updatePreview()`, очищается при закрытии; Tab переключает группы `moveToGroup()`; исправлен `openItem` для `finance_doc`/`sklad_doc`/`refund` — сначала `showTab()`, затем `postToFrame()` через setTimeout 150 мс.
+- **`src/http/shell.ts`** — `#sp-results` обёрнут в `#sp-main` (flex-row), `#sp-preview` как сайдбар 260px; на ≥641px ширина бокса Spotlight до 860px; на телефоне preview скрыт.
+
 ### 26.12.2026 · task 240 · Профиль 5 вкладок, звуки из mp3, «О программе»
 
 - **`kviz/client/src/pages/crm/ProfilePage.tsx`** — рефакторинг на 5 вкладок (main/tasks_cal/feed_ach/work/docs/security) вместо 9; backward-compat через `TAB_HASH_MAP`; новые подкомпоненты: `AchievementsShelf` (полка значков с ×N), `TasksSnippet`, `MonthSummary`, `TasksCalTab`, `FeedAchTab`, `WorkTab` (sub-nav Эффективность/Время/Отчёты).

@@ -4,6 +4,15 @@
 
 ## Сделано
 
+### 26.12.2026 · task 238 · Превью ссылок, крупные вложения в PostCard, умный поиск в оболочке
+
+- **`src/http/linkPreview.ts`** (новый) — `GET /kviz/api/link-preview?url=…`: SSRF-защита (DNS-lookup + isPrivateIp + redirect:'manual' до 3 хопов + 5с таймаут + 512 КБ), парсинг OG-тегов, кэш в `app_link_previews` (7д ok / 1ч error), rate-limit 30 req/min per user, guard на 42P01.
+- **`src/http/kviz.ts`** — смонтирован `buildLinkPreviewRouter()`.
+- **`kviz/client/src/pages/crm/feed/PostCard.tsx`** — `FeedAttachments`: одно изображение до 480px, сетка 2×2 с +N overlay, лайтбокс (Escape/←/→/скачать), video controls, файл-карточки. `LinkPreviews`: карточки OG-превью (до 3 на пост), `useLinkPreviews` хук.
+- **`kviz/client/src/pages/crm/feed/Composer.tsx`** — `addLink()` добавляет ссылку и сразу фетчит превью; preview-карточка вместо plain-link пока preview загружен; ×-кнопка убирает превью.
+- **`kviz/client/src/tips/tips.ts`** — ключи `feed.link_remove`, `feed.lightbox`, `search.palette`.
+- Таблица `app_link_previews` — SQL отдельно (Сергей).
+
 ### 26.12.2026 · task 240 · Достижения в ленте: kind='achievement', справочник, Composer, профиль
 
 - **`src/http/feed.ts`** — `kind='achievement'` в `allowedKinds`; блок валидации: `achievement_id` обязателен, получатели (recipients) не включают автора; после вставки поста — insert в `app_user_achievements`; DELETE поста → `revoked_at` в `app_user_achievements`.
@@ -130,7 +139,7 @@
 _Нет_
 
 ## Следующее
-- **25.12.2026, 34 правки Сергея** (`docs/plan-2026-12-25-2-tz.md`), ТЗ собраны, порядок в `docs/QUEUE.md`: 231 (ссылки нажимаются), 238 (превью ссылок, крупные вложения). 240 (достижения через ленту, выдаёт автор поздравления).
+- Превью ссылок в комментариях и чате — не реализовано (только PostCard).
 - **24.12.2026, 22:03, список Сергея (11 пунктов), ТЗ 217–221 собраны (`docs/tasks`).** ТЗ 220: п.9 единая строка событий и клик по празднику (ждём скрин). ТЗ 221: п.8 `/run/feed-auto` запускает сам сервер. Причины и решения: `docs/plan-2026-12-24-4-tz.md`.
 - **24.12.2026, список Сергея (42 пункта).** ТЗ 211–215 и далее. Причины и решения: `docs/plan-2026-12-24-tz.md`.
 - Добавить крон `/run/feed-auto` в cron-job.org (ежедневно 08:00 UTC+5, CRON_SECRET) — если ещё не добавлен.

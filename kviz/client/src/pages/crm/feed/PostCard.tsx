@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useContext } from 'react';
+import { useState, useEffect, useRef, useContext, useCallback } from 'react';
 import { PermContext } from '../../../lib/permContext';
 import { toast } from '../../../lib/toast';
 import { showConfirm } from '../../../lib/confirm';
@@ -17,7 +17,7 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 function avatarColor(id: string | null): string {
-  if (!id) return '#64748b';
+  if (!id) return '#64748b'; // ok-color: computed avatar fallback
   let h = 0;
   for (const c of id) h = (h * 31 + c.charCodeAt(0)) & 0xffff;
   return `hsl(${h % 360}, 50%, 52%)`;
@@ -57,6 +57,175 @@ function fmtEventTime(starts: string | null, ends: string | null): string {
 }
 
 export type FeedFile = { path: string; name: string; type: string; size: number; url: string };
+
+type LinkPreview = { status: string; title?: string; description?: string; image_url?: string; site_name?: string };
+
+function useLinkPreviews(links: { url: string }[]) {
+  const [previews, setPreviews] = useState<Record<string, LinkPreview>>({});
+  useEffect(() => {
+    links.slice(0, 3).forEach(l => {
+      if (previews[l.url] !== undefined) return;
+      setPreviews(p => ({ ...p, [l.url]: { status: 'loading' } }));
+      fetch(`/kviz/api/link-preview?url=${encodeURIComponent(l.url)}`, { credentials: 'include' })
+        .then(r => r.ok ? r.json() : { status: 'error' })
+        .then(d => setPreviews(p => ({ ...p, [l.url]: d })))
+        .catch(() => setPreviews(p => ({ ...p, [l.url]: { status: 'error' } })));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [links.map(l => l.url).join(',')]);
+  return previews;
+}
+
+function LinkPreviewCard({ url, preview, onRemove }: { url: string; preview: LinkPreview; onRemove?: () => void }) {
+  if (preview.status === 'loading') {
+    return <div style={{ height: 72, background: 'var(--bg)', borderRadius: 'var(--r-sm)', border: '1px solid var(--border)', animation: 'pulse 1.5s ease-in-out infinite' }} />;
+  }
+  if (preview.status !== 'ok' && preview.status !== 'empty') return null;
+  if (!preview.title && !preview.description) return null;
+  return (
+    <a href={url} target="_blank" rel="noopener noreferrer"
+      style={{ display: 'flex', gap: 10, padding: '10px 12px', background: 'var(--bg)', borderRadius: 'var(--r-sm)', border: '1px solid var(--border)', textDecoration: 'none', color: 'var(--text)', position: 'relative' }}>
+      {preview.image_url && (
+        <img src={preview.image_url} alt="" referrerPolicy="no-referrer"
+          style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 6, flexShrink: 0 }}
+          onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }} />
+      )}
+      <div style={{ flex: 1, minWidth: 0 }}>
+        {preview.site_name && <div style={{ fontSize: 11, color: 'var(--text-2)', marginBottom: 2 }}>{preview.site_name}</div>}
+        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>{preview.title}</div>
+        {preview.description && <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>{preview.description}</div>}
+      </div>
+      {onRemove && (
+        <button onClick={e => { e.preventDefault(); e.stopPropagation(); onRemove(); }}
+          style={{ position: 'absolute', top: 6, right: 6, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '50%', width: 20, height: 20, fontSize: 12, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-2)', fontFamily: 'inherit' }}>
+          ×
+        </button>
+      )}
+    </a>
+  );
+}
+
+function FeedAttachments({ files }: { files: FeedFile[] }) {
+  const [lightbox, setLightbox] = useState<number | null>(null);
+  const close = useCallback(() => setLightbox(null), []);
+
+  useEffect(() => {
+    if (lightbox === null) return;
+    const h = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+      if (e.key === 'ArrowRight') setLightbox(i => i !== null ? Math.min(i + 1, images.length - 1) : null);
+      if (e.key === 'ArrowLeft')  setLightbox(i => i !== null ? Math.max(i - 1, 0) : null);
+    };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, [lightbox, close]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!files.length) return null;
+
+  const images = files.filter(f => f.type.startsWith('image/'));
+  const videos = files.filter(f => f.type.startsWith('video/'));
+  const others = files.filter(f => !f.type.startsWith('image/') && !f.type.startsWith('video/'));
+  const isPdf = (f: FeedFile) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf');
+  const fmtSize = (n: number) => n > 1_000_000 ? `${(n/1_000_000).toFixed(1)} МБ` : `${Math.round(n/1024)} КБ`;
+
+  const imgGrid = images.length > 0 && (
+    <Tip id="feed.lightbox">
+      <div style={{ marginBottom: 8 }}>
+        {images.length === 1 ? (
+          <div onClick={() => setLightbox(0)} style={{ cursor: 'pointer', borderRadius: 'var(--r-sm)', overflow: 'hidden', background: 'var(--bg)', border: '1px solid var(--border)' }}>
+            <img src={images[0].url} alt={images[0].name}
+              style={{ width: '100%', maxHeight: 'clamp(200px,40vw,480px)', objectFit: 'cover', display: 'block' }} />
+          </div>
+        ) : (
+          <div style={{ display: 'grid', gridTemplateColumns: images.length === 2 ? '1fr 1fr' : images.length === 3 ? '1fr 1fr 1fr' : '1fr 1fr', gap: 4, borderRadius: 'var(--r-sm)', overflow: 'hidden' }}>
+            {images.slice(0, 4).map((f, i) => (
+              <div key={i} onClick={() => setLightbox(i)} style={{ cursor: 'pointer', position: 'relative', background: 'var(--bg)', aspectRatio: '4/3', overflow: 'hidden' }}>
+                <img src={f.url} alt={f.name} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                {i === 3 && images.length > 4 && (
+                  <div style={{ position: 'absolute', inset: 0, background: 'var(--overlay-bg)',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    fontSize: 24, fontWeight: 700, color: '#fff', // ok-color
+                  }}>
+                    +{images.length - 4}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </Tip>
+  );
+
+  return (
+    <>
+      {imgGrid}
+      {videos.map((f, i) => (
+        <div key={i} style={{ marginBottom: 6 }}>
+          <video src={f.url} controls preload="metadata" style={{ width: '100%', maxHeight: 320, borderRadius: 'var(--r-sm)', background: '#000', display: 'block' }} />
+        </div>
+      ))}
+      {others.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 6 }}>
+          {others.map((f, i) => (
+            <a key={i} href={f.url} target="_blank" rel="noopener noreferrer" download={f.name}
+              style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 'var(--r-sm)', textDecoration: 'none', color: 'var(--text)' }}>
+              <span style={{ fontSize: 28, flexShrink: 0 }}>{isPdf(f) ? '📄' : '📎'}</span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.name}</div>
+                {f.size > 0 && <div style={{ fontSize: 11, color: 'var(--text-2)' }}>{fmtSize(f.size)}</div>}
+              </div>
+              <span style={{ fontSize: 12, color: 'var(--primary)', fontWeight: 600, flexShrink: 0 }}>Открыть</span>
+            </a>
+          ))}
+        </div>
+      )}
+
+      {lightbox !== null && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', zIndex: 2000, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}
+          onClick={e => { if (e.target === e.currentTarget) close(); }}>
+          <div style={{ position: 'absolute', top: 12, right: 12, display: 'flex', gap: 8 }}>
+            <a href={images[lightbox]?.url} download={images[lightbox]?.name}
+              style={{ borderRadius: 8, padding: '6px 14px', fontSize: 13, fontWeight: 600, textDecoration: 'none', fontFamily: 'inherit',
+                background: 'rgba(255,255,255,.15)', color: '#fff', // ok-color
+              }}>
+              Скачать
+            </a>
+            <button onClick={close}
+              style={{ border: 'none', borderRadius: 8, padding: '6px 14px', fontSize: 20, cursor: 'pointer',
+                background: 'rgba(255,255,255,.15)', color: '#fff', // ok-color
+              }}>×</button>
+          </div>
+          {lightbox > 0 && (
+            <button onClick={e => { e.stopPropagation(); setLightbox(lightbox - 1); }}
+              style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)',
+                border: 'none', borderRadius: 8, padding: '10px 14px', fontSize: 24, cursor: 'pointer',
+                background: 'rgba(255,255,255,.15)', color: '#fff', // ok-color
+              }}>‹</button>
+          )}
+          {lightbox < images.length - 1 && (
+            <button onClick={e => { e.stopPropagation(); setLightbox(lightbox + 1); }}
+              style={{ position: 'absolute', right: 12, top: '50%', transform: 'translateY(-50%)',
+                border: 'none', borderRadius: 8, padding: '10px 14px', fontSize: 24, cursor: 'pointer',
+                background: 'rgba(255,255,255,.15)', color: '#fff', // ok-color
+              }}>›</button>
+          )}
+          <div style={{ maxWidth: '90vw', maxHeight: '82vh', textAlign: 'center' }} onClick={e => e.stopPropagation()}>
+            <img src={images[lightbox]?.url} alt={images[lightbox]?.name}
+              style={{ maxWidth: '90vw', maxHeight: '78vh', objectFit: 'contain', borderRadius: 8 }} />
+            <div style={{ fontSize: 12, marginTop: 6,
+              color: 'rgba(255,255,255,.65)', // ok-color
+            }}>
+              {images[lightbox]?.name} · {lightbox + 1} / {images.length}
+            </div>
+          </div>
+          <style>{`@media(max-width:640px){.lb-img{max-height:70vh!important}}`}</style>
+        </div>
+      )}
+      <style>{`@media(max-width:640px){.feed-img-grid img{height:clamp(100px,25vw,180px)}}`}</style>
+    </>
+  );
+}
 export type PollResult = {
   question: string;
   options: { text: string; count: number; pct: number }[];
@@ -91,6 +260,32 @@ export type FeedPost = {
 };
 
 type Comment = { id: string; user_id: string; user_name: string; user_photo_url?: string | null; text: string; created_at: string };
+
+function LinkPreviews({ links }: { links: { url: string; title: string }[] }) {
+  const [dismissed, setDismissed] = useState<Set<string>>(new Set());
+  const previews = useLinkPreviews(links);
+  const visible = links.slice(0, 3).filter(l => !dismissed.has(l.url));
+  if (!visible.length) return null;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+      {visible.map((l, i) => {
+        const p = previews[l.url];
+        if (!p) return (
+          <Tip key={i} id="feed.link_remove">
+            <a href={l.url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13, color: 'var(--primary)', wordBreak: 'break-all' }}>
+              🔗 {l.title || l.url}
+            </a>
+          </Tip>
+        );
+        return (
+          <Tip key={i} id="feed.link_remove">
+            <LinkPreviewCard url={l.url} preview={p} />
+          </Tip>
+        );
+      })}
+    </div>
+  );
+}
 
 function CommentSection({ postId, canEdit, myName }: { postId: string; canEdit: boolean; myName: string }) {
   const [comments, setComments] = useState<Comment[]>([]);
@@ -386,36 +581,16 @@ export function PostCard({ post, canEdit, isMod, myName, myId, onReact, onRead, 
         </div>
       )}
 
-      {/* Files (images grid + file links) */}
+      {/* Files (images, video, docs) */}
       {post.files?.length > 0 && (
-        <div style={{ marginBottom: 10 }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {post.files.map((f, i) =>
-              f.type.startsWith('image/') ? (
-                <a key={i} href={f.url} target="_blank" rel="noopener noreferrer">
-                  <img src={f.url} alt={f.name} style={{ maxHeight: 180, maxWidth: 260, borderRadius: 'var(--r-sm)', objectFit: 'cover', border: '1px solid var(--border)' }} />
-                </a>
-              ) : (
-                <a key={i} href={f.url} download={f.name} rel="noopener noreferrer"
-                  style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 'var(--r-sm)', textDecoration: 'none', color: 'var(--text)', fontSize: 13 }}>
-                  📎 {f.name}
-                </a>
-              )
-            )}
-          </div>
+        <div style={{ marginBottom: 8 }}>
+          <FeedAttachments files={post.files} />
         </div>
       )}
 
-      {/* Links */}
+      {/* Links with previews */}
       {post.links?.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 10 }}>
-          {post.links.map((l, i) => (
-            <a key={i} href={l.url} target="_blank" rel="noopener noreferrer"
-              style={{ fontSize: 13, color: 'var(--primary)', wordBreak: 'break-all' }}>
-              🔗 {l.title || l.url}
-            </a>
-          ))}
-        </div>
+        <LinkPreviews links={post.links} />
       )}
 
       {/* Poll */}

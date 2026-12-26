@@ -6,7 +6,7 @@
 
 | Модуль | Файл | Чат в claude.ai | Статус | Обновлено | Последнее изменение |
 |---|---|---|---|---|---|
-| Лента, уведомления, идеи | `modules/feed.md` | Агент и овчарка | 🟢 | 26.12.2026 | task 240: kind='achievement' в ленте, app_user_achievements, Composer вкладка «Достижение» |
+| Лента, уведомления, идеи | `modules/feed.md` | Агент и овчарка | 🟢 | 26.12.2026 | task 238: превью ссылок (OG), крупные вложения PostCard, task 240: kind='achievement' |
 | Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 26.12.2026 | task 235: один таймер important в shell-app.js |
 | Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 26.12.2026 | task 237: service.rules (view/edit) добавлен в PERM_CATALOG, ACCESS_CATALOG, пресет branch_manager |
 | Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 25.12.2026 | task 224: app_auth_codes, sendAuthMail, mass-invite вместо mass-reset |
@@ -28,7 +28,7 @@
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 26.12.2026 | task 233: заморозка переносит карточку воронки на freeze.stage_id, возврат на прежний |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |
 | Агрегатор мессенджеров | `modules/aggregator.md` | Агрегатор мессенджеров | 🟡 | 30.11.2026 | task 118.2: отправка 404 (fix route), channel_id из чата, реалтайм SSE, инкрементальные сообщения, кнопка «Повторить»; ждёт SQL+env |
-| UX/UI (дизайн-система, оболочка, мобильная) | `modules/ui.md` | UX/UI | 🟢 | 26.12.2026 | task 240: профиль 5 вкладок, звуки из mp3, «О программе» в подвале оболочки |
+| UX/UI (дизайн-система, оболочка, мобильная) | `modules/ui.md` | UX/UI | 🟢 | 26.12.2026 | task 238: Spotlight транслитерация/действия/калькулятор/preview, task 240: звуки mp3 |
 | Бизнес-процессы (возвраты) | `modules/bp.md` | CRM: касса | 🟢 | 05.12.2026 | task 131: теперь в bp.md; возвраты — отдельный раздел в BpPage через crm.ts refund-requests |
 | Контроль менеджеров | `modules/control.md` | Контроль | 🟡 | 19.12.2026 | ТЗ 174: computeAttendance единый расчёт опоздания; staffSchedule.ts → canDo вместо role; ждёт SQL-160 |
 | Telegram-бот клиентов | `modules/telegram-bot.md` | Telegram-бот клиентов | 🟡 | 17.11.2026 | task 60: InBody детальный экран — 4 блока (состав/до цели/с прошлого/со старта), навигация ‹/›, ideal_weight |

@@ -721,7 +721,13 @@ html[data-theme="dark"],html[data-theme="dark"] body{color:var(--text)}
   background:none;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;
   color:var(--text-2);white-space:nowrap;flex-shrink:0;transition:border-color .12s,background .12s,color .12s}
 .sp-chip.active{border-color:var(--primary);background:var(--primary-soft);color:var(--primary)}
-#sp-results{flex:1;overflow-y:auto;padding:2px 0}
+#sp-main{flex:1;display:flex;overflow:hidden;min-height:0}
+#sp-results{flex:1;overflow-y:auto;padding:2px 0;min-width:0}
+#sp-preview{width:260px;border-left:1px solid var(--border);overflow-y:auto;padding:14px 12px;display:none;flex-shrink:0;font-size:13px}
+#sp-preview.has-content{display:block}
+.sp-pv-type{font-size:11px;font-weight:700;color:var(--text-3);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px}
+.sp-pv-title{font-size:14px;font-weight:700;color:var(--text);line-height:1.4;word-break:break-word;margin-bottom:4px}
+.sp-pv-sub{font-size:12px;color:var(--text-2);line-height:1.6;word-break:break-word}
 .sp-group-hd{font-size:11px;font-weight:700;color:var(--text-2);letter-spacing:.05em;
   padding:8px 14px 2px;text-transform:uppercase;user-select:none}
 .sp-row{display:flex;align-items:center;gap:9px;padding:7px 14px;cursor:pointer;transition:background .1s}
@@ -735,9 +741,11 @@ html[data-theme="dark"],html[data-theme="dark"] body{color:var(--text)}
 .sp-sub{font-size:12px;color:var(--text-2);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #sp-status{padding:14px;font-size:13px;color:var(--text-2);text-align:center}
 #sp-partial{padding:3px 14px 8px;font-size:12px;color:var(--text-3);text-align:center}
+@media(min-width:641px){#sp-box{width:min(860px,90vw)}}
 @media(max-width:640px){
   #sp-box{top:0;left:0;right:0;transform:none;width:100%;max-height:100dvh;
     border-radius:0;border-left:none;border-right:none}
+  #sp-preview{display:none!important}
   .sp-row{padding:10px 14px}
   .sp-title{font-size:14px}
 }
@@ -1116,7 +1124,10 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
     <button class="sp-chip" data-type="settings">Настройки</button>
     <button class="sp-chip" data-type="kb">База знаний</button>
   </div>
-  <div id="sp-results"></div>
+  <div id="sp-main">
+    <div id="sp-results"></div>
+    <div id="sp-preview"></div>
+  </div>
 </div>
 
 <!-- База знаний -->
