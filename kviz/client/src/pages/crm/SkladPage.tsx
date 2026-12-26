@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRowSelect } from '../../lib/useRowSelect';
+import { useLive } from '../../lib/live';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { apiGet, apiPost, apiPatch, ApiError } from '../../api';
 import { usePerm, useRole } from '../../lib/permContext';
@@ -154,6 +155,7 @@ function Journal({ kind, warehouses, allWarehouses, canPost, canDelete }: {
   }
 
   useEffect(() => { load(); }, [load]);
+  useLive(['sklad.changed'], load);
 
   const whLabel = (id: string | undefined) => warehouses.find(w => w.id === id)?.label ?? id ?? '—';
 

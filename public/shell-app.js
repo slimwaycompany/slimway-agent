@@ -3467,21 +3467,18 @@
     }
     function closePanel() {
       window.closeRailPanel && window.closeRailPanel();
-      if (impInterval) { clearInterval(impInterval); impInterval = null; }
     }
 
     window._onRailOpen = window._onRailOpen || {};
     window._onRailOpen['rp-important'] = function () {
       if (impData) renderList(impData);
       else { if (list) list.innerHTML = '<div class="imp-empty">Загрузка…</div>'; loadImportant(); }
-      if (impInterval) clearInterval(impInterval);
-      impInterval = setInterval(loadImportant, 60000);
     };
 
     fab.addEventListener('click', function(e) { e.stopPropagation(); openPanel(); });
 
     loadImportant();
-    setInterval(loadImportant, 60000); // poll even when panel is closed, for sound detection
+    impInterval = setInterval(loadImportant, 60000); // один таймер для звука и панели
   }());
 
   // ── Summary panel ─────────────────────────────────────────────────────────────

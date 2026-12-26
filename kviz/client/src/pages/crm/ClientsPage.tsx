@@ -817,49 +817,47 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
 
   const loadClient = useCallback(() => {
     setLoading(true);
-    Promise.all([
-      fetch(`/kviz/api/crm/clients/${clientId}`, { credentials: 'include' }).then(r => r.json()),
-      fetch(`/kviz/api/crm/clients/${clientId}/balance`, { credentials: 'include' }).then(r => r.json()),
-    ]).then(([cd, bd]) => {
-      setClient(cd as ClientFull);
-      setBalance(bd as ClientBalance);
-      const dId = (cd as ClientFull).dietitian_user_id;
-      fetch(`/kviz/api/crm/users/dietitians${dId ? `?current_id=${dId}` : ''}`, { credentials: 'include' })
-        .then(r => r.json()).then(d => { if (Array.isArray(d)) setDietitianUsers(d); }).catch(() => {});
-      if ((cd as ClientFull).photo_path) {
-        fetch(`/kviz/api/crm/clients/${clientId}/photo-url`, { credentials: 'include' })
-          .then(r => r.json()).then(d => { if (d.url) setPhotoUrl(d.url); }).catch(() => {});
-      }
-      if ((cd as ClientFull).referrer_client_id) {
-        fetch(`/kviz/api/crm/clients/${(cd as ClientFull).referrer_client_id}`, { credentials: 'include' })
-          .then(r => r.json()).then(d => { if (d.full_name) setReferrerName(d.full_name); }).catch(() => {});
-      }
-      const rawDs = (cd as ClientFull).device_settings;
-      const dsForm: Record<string, { vacu: string; ik: string }> = {};
-      if (rawDs && typeof rawDs === 'object') {
-        for (const [k, v] of Object.entries(rawDs)) {
-          if (v && typeof v === 'object') {
-            dsForm[k] = { vacu: v.vacu != null ? String(v.vacu) : '', ik: v.ik != null ? String(v.ik) : '' };
-          } else {
-            dsForm[k] = { vacu: '', ik: '' }; // old text value → empty structured
+    fetch(`/kviz/api/crm/clients/${clientId}/card`, { credentials: 'include' })
+      .then(r => r.json()).then(card => {
+        const cd = card.client as ClientFull;
+        setClient(cd);
+        setBalance(card.balance as ClientBalance);
+        if (Array.isArray(card.plans)) setPlans(card.plans);
+        setClientLead(card.lead ?? null);
+        const dId = cd.dietitian_user_id;
+        fetch(`/kviz/api/crm/users/dietitians${dId ? `?current_id=${dId}` : ''}`, { credentials: 'include' })
+          .then(r => r.json()).then(d => { if (Array.isArray(d)) setDietitianUsers(d); }).catch(() => {});
+        if (cd.photo_path) {
+          fetch(`/kviz/api/crm/clients/${clientId}/photo-url`, { credentials: 'include' })
+            .then(r => r.json()).then(d => { if (d.url) setPhotoUrl(d.url); }).catch(() => {});
+        }
+        if (cd.referrer_client_id) {
+          fetch(`/kviz/api/crm/clients/${cd.referrer_client_id}`, { credentials: 'include' })
+            .then(r => r.json()).then(d => { if (d.full_name) setReferrerName(d.full_name); }).catch(() => {});
+        }
+        const rawDs = cd.device_settings;
+        const dsForm: Record<string, { vacu: string; ik: string }> = {};
+        if (rawDs && typeof rawDs === 'object') {
+          for (const [k, v] of Object.entries(rawDs)) {
+            if (v && typeof v === 'object') {
+              dsForm[k] = { vacu: v.vacu != null ? String(v.vacu) : '', ik: v.ik != null ? String(v.ik) : '' };
+            } else {
+              dsForm[k] = { vacu: '', ik: '' };
+            }
           }
         }
-      }
-      setImportantForm({
-        skirt_size: (cd as ClientFull).skirt_size ?? '',
-        device_settings: dsForm,
-        contraindications: (cd as ClientFull).contraindications ?? '',
-      });
-      setLoading(false);
-    }).catch(() => setLoading(false));
+        setImportantForm({
+          skirt_size: cd.skirt_size ?? '',
+          device_settings: dsForm,
+          contraindications: cd.contraindications ?? '',
+        });
+        setLoading(false);
+      }).catch(() => setLoading(false));
   }, [clientId]);
 
   useEffect(() => {
     loadClient();
     loadSummary();
-    reloadPlans();
-    fetch(`/kviz/api/crm/clients/${clientId}/lead`, { credentials: 'include' })
-      .then(r => r.json()).then(d => setClientLead(d ?? null)).catch(() => setClientLead(null));
     fetch('/kviz/api/crm/client-tags', { credentials: 'include' })
       .then(r => r.json()).then(d => { if (Array.isArray(d)) setAllTags(d); }).catch(() => {});
     fetch('/kviz/api/crm/device-types', { credentials: 'include' })
@@ -874,7 +872,7 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
         if (ib && typeof (ib as { params?: { days?: number } }).params?.days === 'number') setInbodyInterval((ib as { params: { days: number } }).params.days);
         if (mb && typeof (mb as { params?: { days?: number } }).params?.days === 'number') setBodyInterval((mb as { params: { days: number } }).params.days);
       }).catch(() => {});
-  }, [clientId, loadClient, loadSummary, reloadPlans]);
+  }, [clientId, loadClient, loadSummary]);
 
   useEffect(() => { loadFeed(); }, [loadFeed]);
 

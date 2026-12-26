@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useLive } from '../../lib/live';
 import type { CSSProperties } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useOpenEntity } from '../../lib/useOpenEntity';
@@ -361,6 +362,7 @@ function RefundsKanban() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+  useLive(['refund.changed', 'bp.changed'], load);
 
   function findRq(id: string): RefundRequest | null {
     for (const col of Object.values(colData)) {

@@ -14,7 +14,7 @@ import { buildOrParts } from '../lib/phoneSearch';
 import { calcStageBySessionNo, stageRuleDesc } from '../core/planStage';
 import type { StageConfig } from '../core/planStage';
 import { emitLive } from '../core/liveBus';
-import { cacheGet, cacheSet, cacheInvalidate, cacheInvalidatePrefix } from '../lib/refCache';
+import { cacheGet, cacheSet, cacheInvalidate, cacheInvalidatePrefix, getOrLoad } from '../lib/refCache';
 import { notify } from '../lib/notify';
 import { skladStockMap } from './sklad';
 import { createZReportCard } from './bp';
@@ -3318,6 +3318,83 @@ export function buildCrmRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
+  // GET /clients/:id/card — fast parallel load of client + balance + plans (read-only) + lead + tags
+  r.get('/kviz/api/crm/clients/:id/card', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(session);
+    const clientId = req.params.id;
+    try {
+      const today = todayUtc5();
+
+      const [clientRes, balanceRes, plansRes, leadRes, tagsRes] = await Promise.all([
+        supabase.from('crm_clients').select('*').eq('id', clientId).single(),
+        supabase.from('crm_client_balances').select('deposit,bonus').eq('client_id', clientId).maybeSingle(),
+        supabase.from('crm_client_plans')
+          .select('id,plan_id,source,name,status,planned_start_date,auto_activate_on,valid_until,extra_until,activated_at,purchased_at,freeze_days_used,sessions_total,sessions_left,needs_split,allowed_weekdays,time_from,time_to,price,sale_id,sold_by,paused_by_main,paused_at,paused_days_total,frozen_until,crm_client_plan_items(*)')
+          .eq('client_id', clientId).order('purchased_at', { ascending: false }),
+        // lead: by client_id first, then phone fallback done below
+        supabase.from('crm_leads').select('id,funnel_id,stage_id')
+          .eq('branch_id', branchId).eq('client_id', clientId).eq('is_archived', false)
+          .order('updated_at', { ascending: false }).limit(1).maybeSingle(),
+        supabase.from('crm_client_tags').select('tag_id,crm_tags(id,name,color)').eq('client_id', clientId),
+      ]);
+
+      if (clientRes.error) { res.status(404).json({ error: 'Клиент не найден' }); return; }
+      const client = clientRes.data as Record<string, unknown>;
+      if (client.iin && !can(session, 'clients.documents', 'view'))
+        client.iin = (client.iin as string).slice(0, 6) + '******';
+
+      // compute plan states in-memory (no writes)
+      const { data: clientRow2 } = await supabase.from('crm_clients').select('main_client_plan_id').eq('id', clientId).maybeSingle();
+      const mainPlanId = (clientRow2 as Record<string,unknown> | null)?.main_client_plan_id as string | null;
+      const cps = plansRes.data || [];
+
+      const planIds = [...new Set(cps.map((cp: Record<string,unknown>) => cp.plan_id as string).filter(Boolean))];
+      const planDicts = await getOrLoad(`crm_plans_dict_${planIds.sort().join(',')}`, () =>
+        planIds.length
+          ? supabase.from('crm_plans').select('id,name,kind,freeze_days,extra_days').in('id', planIds).then(r => r.data ?? []) as Promise<Record<string,unknown>[]>
+          : Promise.resolve([] as Record<string,unknown>[])
+      );
+      const planMap = new Map((planDicts as Record<string,unknown>[]).map(p => [p.id, p]));
+
+      const computedPlans = cps.map((cp: Record<string,unknown>) => {
+        let status = cp.status as string;
+        if (status === 'not_activated') {
+          const shouldActivate = (cp.planned_start_date && (cp.planned_start_date as string) <= today)
+            || (cp.auto_activate_on && (cp.auto_activate_on as string) <= today);
+          const mainIsActive = mainPlanId && mainPlanId !== cp.id
+            && cps.some((c: Record<string,unknown>) => c.id === mainPlanId && (c.status === 'active' || c.status === 'not_activated'));
+          if (shouldActivate && !mainIsActive) status = 'active';
+        } else if (status === 'active') {
+          const deadline = (cp.extra_until || cp.valid_until) as string | null;
+          if (!cp.paused_by_main && deadline && today > deadline) status = 'expired';
+        }
+        return { ...cp, status, plan: cp.plan_id ? (planMap.get(cp.plan_id as string) ?? null) : null };
+      });
+
+      const ld = leadRes.data as Record<string,unknown> | null;
+      let lead: Record<string,unknown> | null = ld ? { lead_id: ld.id, id: ld.id, funnel_id: ld.funnel_id, stage_id: ld.stage_id } : null;
+      if (!lead) {
+        const phone = (client as Record<string,unknown>).phone as string | undefined;
+        if (phone) {
+          const { data: lead2 } = await supabase.from('crm_leads').select('id,funnel_id,stage_id')
+            .eq('branch_id', branchId).eq('phone', phone).eq('is_archived', false)
+            .order('updated_at', { ascending: false }).limit(1).maybeSingle();
+          if (lead2) lead = { lead_id: (lead2 as Record<string,unknown>).id, ...(lead2 as Record<string,unknown>) };
+        }
+      }
+
+      res.json({
+        client,
+        balance: balanceRes.data ?? { deposit: 0, bonus: 0 },
+        plans: computedPlans,
+        lead,
+        tags: (tagsRes.data ?? []).map((t: Record<string,unknown>) => t.crm_tags),
+      });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
   r.get('/kviz/api/crm/clients/:id/plans', async (req, res) => {
     if (!requireAuth(req, res)) return;
     try {
@@ -6129,7 +6206,7 @@ export function buildCrmRouter(): Router {
       if (phoneForInBody) {
         const { data: ibRows, error: ibErr } = await supabase.from('inbody_tests')
           .select('tested_at,weight,pbf,smm,ffm,vfl,bfm,bmi,bmr,whr,inbody_score,data,gender,age,height,source')
-          .eq('phone_digits', phoneForInBody).order('tested_at', { ascending: false });
+          .eq('phone_digits', phoneForInBody).order('tested_at', { ascending: false }).limit(2);
         if (ibErr) console.error('[summary] inbody_tests error client_id:', clientId, ibErr.message);
         inbody_count = (ibRows ?? []).length;
         if (ibRows?.[0]) { inbody_last = (ibRows[0] as Record<string,unknown>).tested_at as string; inbody_latest = ibRows[0] as Record<string,unknown>; }

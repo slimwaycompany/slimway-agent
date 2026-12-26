@@ -268,17 +268,31 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
     load(true);
   }
 
-  async function toggleCheckItem(_clId: string, itemId: string, done: boolean) {
+  async function toggleCheckItem(clId: string, itemId: string, done: boolean) {
+    // optimistic update
+    setCard(c => c ? { ...c, checklists: c.checklists.map(cl =>
+      cl.id === clId ? { ...cl, items: cl.items.map(it => it.id === itemId ? { ...it, done } : it) } : cl
+    ) } : c);
     await apiPatch(`/api/tasks/items/${itemId}`, { done });
     load(true);
   }
 
-  async function addChecklistItem(clId: string) {
-    const text = (newItemTexts[clId] ?? '').trim();
-    if (!text) return;
-    await apiPost<{ ok: boolean }>(`/api/tasks/checklists/${clId}/items`, { text });
-    setNewItemTexts(p => ({ ...p, [clId]: '' }));
+  async function addChecklistItem(clId: string, extraTexts?: string[]) {
+    const texts = extraTexts ?? [(newItemTexts[clId] ?? '').trim()];
+    const valid = texts.map(t => t.trim()).filter(Boolean);
+    if (!valid.length) return;
+    if (!extraTexts) setNewItemTexts(p => ({ ...p, [clId]: '' }));
+    await apiPost<{ ok: boolean; ids?: string[] }>(`/api/tasks/checklists/${clId}/items`,
+      valid.length === 1 ? { text: valid[0] } : { texts: valid });
     load(true);
+  }
+
+  function handleItemPaste(clId: string, e: React.ClipboardEvent<HTMLInputElement>) {
+    const text = e.clipboardData.getData('text');
+    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    if (lines.length <= 1) return; // let normal paste handle single-line
+    e.preventDefault();
+    void addChecklistItem(clId, lines);
   }
 
   async function addChecklist() {
@@ -618,13 +632,16 @@ export default function CardWindow({ cardId, canEdit, canStatus, canTemplates, o
                     ))}
                     {canEdit && (
                       <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
-                        <input
-                          value={newItemTexts[cl.id] ?? ''}
-                          onChange={e => setNewItemTexts(p => ({ ...p, [cl.id]: e.target.value }))}
-                          onKeyDown={e => { if (e.key === 'Enter') addChecklistItem(cl.id); }}
-                          placeholder="Новый пункт…"
-                          style={{ flex: 1, padding: '5px 10px', borderRadius: 7, border: '1px solid var(--line)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 12, fontFamily: 'inherit', outline: 'none' }}
-                        />
+                        <Tip id="tasks.checklist_paste">
+                          <input
+                            value={newItemTexts[cl.id] ?? ''}
+                            onChange={e => setNewItemTexts(p => ({ ...p, [cl.id]: e.target.value }))}
+                            onKeyDown={e => { if (e.key === 'Enter') addChecklistItem(cl.id); }}
+                            onPaste={e => handleItemPaste(cl.id, e)}
+                            placeholder="Новый пункт…"
+                            style={{ flex: 1, padding: '5px 10px', borderRadius: 7, border: '1px solid var(--line)', background: 'var(--input-bg)', color: 'var(--text)', fontSize: 12, fontFamily: 'inherit', outline: 'none' }}
+                          />
+                        </Tip>
                         <button onClick={() => addChecklistItem(cl.id)} style={btnSmall}>+</button>
                       </div>
                     )}

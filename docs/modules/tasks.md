@@ -81,6 +81,12 @@
 ## Сделано
 <!-- новые записи сверху -->
 
+### 26.12.2026 · task 235 · createCard async, bulk checklist, paste, optimistic toggle
+
+- `src/core/tasks.ts`: `createCard` — event insert и notify теперь fire-and-forget (`void`), карточка возвращается сразу.
+- `src/http/tasks.ts`: `POST /checklists/:id/items` принимает `texts: string[]` (bulk до 100 строк); единичный `text` по-прежнему работает.
+- `kviz/client/src/pages/crm/tasks/CardWindow.tsx`: `toggleCheckItem` — оптимистичное обновление чекбокса в `setCard`; `addChecklistItem` принимает массив строк; новый `handleItemPaste` — вставка многострочного текста распадается по строкам; `<Tip id="tasks.checklist_paste">` на поле ввода.
+
 ### 26.12.2026 · task 232 · Пункты задач в каталоге доступов, право на вкладку
 - `src/core/permissions.ts`: добавлены `tasks.cards` (view/create/edit/status/delete, охваты own–network), `tasks.boards` (view/create/edit/delete), `tasks.columns` (edit), `tasks.calendar` (view), `tasks.templates` (view/edit), `tasks.repeat` (edit), `tasks.archive` (view/edit), `settings.tasks` (view/edit).
 - `src/http/shell.ts` `hasTasks`: вкладка «Задачи» показывается при `tasks.cards view`; охват собственных записей зависит от scope (`own` = свои и назначенные, `branch`/`city`/`network` шире); для пользователей без новых прав — прежняя логика.

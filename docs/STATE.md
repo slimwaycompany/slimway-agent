@@ -7,23 +7,23 @@
 | Модуль | Файл | Чат в claude.ai | Статус | Обновлено | Последнее изменение |
 |---|---|---|---|---|---|
 | Лента, уведомления, идеи | `modules/feed.md` | Агент и овчарка | 🟢 | 25.12.2026 | task 231: DocLinkText рендерит http-ссылки, Composer сбрасывает незакрытый URL при отправке |
-| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 26.12.2026 | task 230.2: shell overlay — backdrop + 96%×96% iframe |
+| Инфраструктура, вход, оболочка | `modules/infra.md` | Агент и овчарка | 🟢 | 26.12.2026 | task 235: один таймер important в shell-app.js |
 | Логины, сотрудники, роли | `modules/logins.md` | Логины | 🟢 | 26.12.2026 | task 233: bp.refund_terms добавлен в каталог доступов |
 | Протект (защита и надёжность) | `modules/protect.md` | Протект | 🟢 | 25.12.2026 | task 224: app_auth_codes, sendAuthMail, mass-invite вместо mass-reset |
-| Задачи (канбан) | `modules/tasks.md` | Спроектировать канбан и базу знаний | 🟢 | 25.12.2026 | task 231: closeLabelDone вызывает moveCard → done-колонку |
+| Задачи (канбан) | `modules/tasks.md` | Спроектировать канбан и базу знаний | 🟢 | 26.12.2026 | task 235: createCard async event/notify, bulk checklist items, paste, optimistic toggle |
 | База знаний и обучение | `modules/kb.md` | Спроектировать канбан и базу знаний | 🟢 | 05.12.2026 | task 132: 5 вкладок, типы статей, картинки/галерея/вложения, 40+ статей (оборудование, скрипты, обучение Хармози, регламенты/СОП/бланки) |
-| Склад | `modules/sklad.md` | Спроектировать модуль Склад | 🟡 | 24.12.2026 | task 214: SkladDocModal экспортирован для открытия из отчётов; ждёт SQL-176 |
+| Склад | `modules/sklad.md` | Спроектировать модуль Склад | 🟡 | 26.12.2026 | task 235: sklad.changed топик, SkladPage useLive; ждёт SQL-176 |
 | Агент воронки Fitbase | `modules/agent.md` | Агент и овчарка | 🟢 | 24.12.2026 | task 196: вкладка «Агент» удалена; watch_alerts → «Важное» с кнопкой «Принял»; ack/unack эндпоинты |
 | Овчарка (окно уведомлений) | `modules/ovcharka.md` | Агент и овчарка | 🟢 | 19.11.2026 | task 72: sw.js не перехватывает navigate-запросы — FetchEvent network error исправлен |
-| Бизнес-процессы (BP) | `modules/bp.md` | CRM: касса | 🟢 | 26.12.2026 | task 233: заморозка через freeze.ts, передача через crm_plan_transfer, удержание в возврате |
+| Бизнес-процессы (BP) | `modules/bp.md` | CRM: касса | 🟢 | 26.12.2026 | task 235: RefundsKanban useLive(['refund.changed', 'bp.changed']) |
 | Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 24.12.2026 | task 196: вкладка «Менеджер» удалена; migrate-checklists; agent-events; права hidden |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 26.12.2026 | task 234: после замера → refreshLabelCacheForClient, метка has_result обновляется сразу |
 | Отчёты | `modules/reports.md` | Отчёты | 🟡 | 26.12.2026 | task 230-3: дедупликация paid/debt в итогах «Продаж» (многооплатные продажи считались несколько раз) |
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 24.12.2026 | task 213: branch_ids на слайдах (SQL-213), вращение всегда, branch_id в studio_results из сессии/bulk |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
-| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 26.12.2026 | task 234: GATED_CODES пост-фильтр, no_plan/reactivation/has_result метки, ежедневный scheduler, refreshLabelCacheForClient хуки |
-| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 26.12.2026 | task 233: sessions_left из состава, preview/terms эндпоинты возврата |
+| CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 26.12.2026 | task 235: GET /clients/:id/card параллельная загрузка, inbody .limit(2), loadClient → /card |
+| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 26.12.2026 | task 235: finance.changed топик, CashDocsJournal useLive |
 | CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 26.12.2026 | task 234: client-labels-morning ежедневный слот в scheduler |
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 26.12.2026 | task 233: заморозка переносит карточку воронки на freeze.stage_id, возврат на прежний |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |

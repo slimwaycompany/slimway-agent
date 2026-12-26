@@ -27,6 +27,11 @@
 
 ## Сделано
 
+### 26.12.2026 · task 235 · finance.changed + CashDocsJournal useLive
+
+- `src/http/kviz.ts`: `/finance/` пути теперь возвращают `['finance.changed', 'kassa.changed']`; прямые вызовы `emitLive` из `finance.ts` удалены (middleware покрывает).
+- `kviz/client/src/pages/finance/CashDocsJournal.tsx`: добавлен `useLive(['finance.changed'], load)`.
+
 ### 26.12.2026 · task 233 · sessions_left из состава, новые поля возврата
 
 - `src/http/crm.ts`: кассовый список абонементов клиента и возвраты переведены на `getPlanBalances` (остаток читается из `crm_client_plan_items`, не из `crm_client_plans.sessions_left`). Новые эндпоинты `POST /refund-requests/preview` и `PATCH /refund-requests/:id/terms`.

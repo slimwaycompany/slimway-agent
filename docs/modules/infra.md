@@ -41,6 +41,10 @@
 - CSS для safe-area insets, `100dvh`, `font-size:16px` на input.
 
 ## Сделано
+### 26.12.2026 · task 235 · shell-app: один таймер important
+
+- `public/shell-app.js`: убран дублирующий `setInterval(loadImportant, 60000)` (строка ~3484); остался один `impInterval`; `closePanel` больше не сбрасывает интервал — он работает фоново для sound-детекции.
+
 ### 25.12.2026 · task 230 · ApiError, видимые ошибки, check:names
 
 - `kviz/client/src/api.ts`: добавлен класс `ApiError extends Error` (поля `status`, `code`, `body`); `parseJson` теперь бросает `ApiError` вместо `Error` при `!r.ok`.

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useRowSelect } from '../../lib/useRowSelect';
+import { useLive } from '../../lib/live';
 import { apiGet, apiPost, apiPatch, ApiError } from '../../api';
 import { usePerm, useAllow, useCanOnDoc, useScope } from '../../lib/permContext';
 import { toast } from '../../lib/toast';
@@ -476,6 +477,7 @@ export default function CashDocsJournal({ kind, initialNew }: { kind: 'rko' | 'p
   }, [kind, dateFrom, dateTo, q, status, canView]);
 
   useEffect(() => { load(); }, [load]);
+  useLive(['finance.changed'], load);
 
   useEffect(() => {
     const itemKind = kind === 'rko' ? 'expense' : 'income';

@@ -62,6 +62,13 @@
 
 ## Сделано
 
+### 26.12.2026 · task 235 · GET /clients/:id/card — быстрая параллельная загрузка
+
+- `src/http/crm.ts`: новый эндпоинт `GET /kviz/api/crm/clients/:id/card` — параллельно загружает клиента, баланс, абонементы (read-only: состояние вычисляется в памяти без записи в БД), лид и теги. Словарь планов кэшируется 5 мин через `getOrLoad`.
+- `src/http/crm.ts` summary: добавлен `.limit(2)` к запросу `inbody_tests` — грузит только 2 последних.
+- `kviz/client/src/pages/crm/ClientsPage.tsx`: `loadClient` переведён на `/card`; начальный `useEffect` убрал отдельные запросы plans + lead.
+- `src/lib/refCache.ts`: добавлен экспорт `getOrLoad` в импорт crm.ts.
+
 ### 26.12.2026 · task 234 · Метки только действующим, Нет абонемента, Реактивация, Есть результат
 
 **`src/core/clientAutoLabels.ts`**:

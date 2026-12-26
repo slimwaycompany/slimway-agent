@@ -1349,16 +1349,17 @@ export function mountTasksRoutes(app: Application): void {
     const acc = await getCardForAccess(cardId, branchId);
     if (!acc || !canEditCard(session, acc.card as any))
       return res.status(403).json({ error: 'forbidden' });
-    const { text: itemText } = req.body as { text: string };
-    if (!itemText?.trim()) return res.status(400).json({ error: 'text required' });
+    const body = req.body as { text?: string; texts?: string[] };
+    const rawTexts = body.texts ?? (body.text ? [body.text] : []);
+    const texts = rawTexts.map((t: string) => t.trim()).filter(Boolean).slice(0, 100);
+    if (!texts.length) return res.status(400).json({ error: 'text required' });
     const { data: maxRow } = await supabase.from('staff_card_checklist_items').select('sort').eq('checklist_id', req.params.id).order('sort', { ascending: false }).limit(1).maybeSingle();
-    const sort = ((maxRow?.sort as number | null) ?? 0) + 1000;
-    const { data, error } = await supabase.from('staff_card_checklist_items').insert({
-      checklist_id: req.params.id, text: itemText.trim(), done: false, sort,
-    }).select('id').single();
+    let sort = ((maxRow?.sort as number | null) ?? 0) + 1000;
+    const rows = texts.map(t => ({ checklist_id: req.params.id, text: t, done: false, sort: (sort += 1000) - 1000 }));
+    const { data, error } = await supabase.from('staff_card_checklist_items').insert(rows).select('id');
     if (error) return res.status(500).json({ error: error.message });
     emitLive({ topic: 'tasks' });
-    res.json({ ok: true, id: data.id });
+    res.json({ ok: true, ids: (data ?? []).map((r: { id: string }) => r.id) });
   });
 
   app.patch('/kviz/api/tasks/items/:id', async (req, res) => {

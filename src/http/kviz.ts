@@ -165,19 +165,22 @@ function getGreeting(): string {
   return 'Доброй ночи';
 }
 
-function topicFromPath(p: string): string | null {
-  if (/\/chats/.test(p)) return 'chats';
-  if (/\/crm\/leads/.test(p) || /\/crm\/lead-tags/.test(p) || /\/crm\/lost-reasons/.test(p)) return 'leads';
-  if (/\/crm\/funnels/.test(p) || /\/crm\/funnel-stages/.test(p)) return 'funnels';
-  if (/\/crm\/lead-tasks/.test(p) || /\/manager\/tasks/.test(p)) return 'lead_tasks';
-  if (/\/crm\/schedule/.test(p) || /\/crm\/booking-labels/.test(p)) return 'schedule';
-  if (/\/crm\/clients/.test(p) || /\/crm\/client-tags/.test(p) || /\/crm\/client-comments/.test(p) || /\/crm\/client-plans/.test(p) || /\/crm\/body-clients/.test(p)) return 'clients';
-  if (/\/crm\/kassa/.test(p) || /\/crm\/shifts/.test(p) || /\/crm\/checkout/.test(p) || /\/crm\/refund/.test(p)) return 'kassa';
-  if (/\/crm\/plans/.test(p) || /\/crm\/plan-items/.test(p) || /\/crm\/promo-codes/.test(p) || /\/crm\/products/.test(p) || /\/crm\/payment-methods/.test(p)) return 'plans';
-  if (/\/measure\//.test(p) || /\/inbody\//.test(p)) return 'measure';
-  if (/\/crm\/bp/.test(p)) return 'bp.changed';
-  if (/\/crm\//.test(p)) return 'settings';
-  return null;
+function topicsFromPath(p: string): string[] {
+  if (/\/chats/.test(p)) return ['chats'];
+  if (/\/crm\/leads/.test(p) || /\/crm\/lead-tags/.test(p) || /\/crm\/lost-reasons/.test(p)) return ['leads'];
+  if (/\/crm\/funnels/.test(p) || /\/crm\/funnel-stages/.test(p)) return ['funnels'];
+  if (/\/crm\/lead-tasks/.test(p) || /\/manager\/tasks/.test(p)) return ['lead_tasks'];
+  if (/\/crm\/schedule/.test(p) || /\/crm\/booking-labels/.test(p)) return ['schedule'];
+  if (/\/crm\/clients/.test(p) || /\/crm\/client-tags/.test(p) || /\/crm\/client-comments/.test(p) || /\/crm\/client-plans/.test(p) || /\/crm\/body-clients/.test(p)) return ['clients'];
+  if (/\/crm\/refund/.test(p)) return ['refund.changed', 'kassa.changed', 'clients'];
+  if (/\/crm\/kassa/.test(p) || /\/crm\/shifts/.test(p) || /\/crm\/checkout/.test(p)) return ['kassa.changed'];
+  if (/\/finance\//.test(p)) return ['finance.changed', 'kassa.changed'];
+  if (/\/sklad\//.test(p)) return ['sklad.changed'];
+  if (/\/crm\/plans/.test(p) || /\/crm\/plan-items/.test(p) || /\/crm\/promo-codes/.test(p) || /\/crm\/products/.test(p) || /\/crm\/payment-methods/.test(p)) return ['plans'];
+  if (/\/measure\//.test(p) || /\/inbody\//.test(p)) return ['measure'];
+  if (/\/crm\/bp/.test(p)) return ['bp.changed'];
+  if (/\/crm\//.test(p)) return ['settings'];
+  return [];
 }
 
 // 20-second badge cache per userId:branchId
@@ -1039,9 +1042,9 @@ function buildRouter(): Router {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       res.on('finish', () => {
         if (res.statusCode < 400) {
-          const topic = topicFromPath(req.path);
-          if (topic) emitLive({ topic, action: req.method });
-          if (topic && ['leads', 'lead_tasks', 'schedule'].includes(topic)) {
+          const topics = topicsFromPath(req.path);
+          for (const topic of topics) emitLive({ topic, action: req.method });
+          if (topics.some(t => ['leads', 'lead_tasks', 'schedule'].includes(t))) {
             invalidateImportantCache();
             emitLive({ topic: 'important', action: req.method });
           }

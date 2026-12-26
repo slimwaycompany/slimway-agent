@@ -95,7 +95,8 @@ export async function createCard(opts: CreateCardOpts): Promise<string> {
     throw new Error(msg);
   }
 
-  await supabase.from('staff_card_events').insert({
+  // fire event + notify without blocking the caller
+  void supabase.from('staff_card_events').insert({
     card_id: data.id, kind: 'created',
     user_id: opts.created_by ?? null,
     user_name: opts.created_by ? (opts.created_by_name ?? null) : 'Система',
@@ -104,7 +105,7 @@ export async function createCard(opts: CreateCardOpts): Promise<string> {
 
   const toNotify = assignee_ids.filter(id => id !== opts.created_by);
   if (toNotify.length) {
-    await notify(toNotify, { kind: 'task_assigned', title: 'Вам назначена задача', body: opts.title, link: `#tasks/${data.id}` });
+    void notify(toNotify, { kind: 'task_assigned', title: 'Вам назначена задача', body: opts.title, link: `#tasks/${data.id}` });
   }
 
   return data.id;

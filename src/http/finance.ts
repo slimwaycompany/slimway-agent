@@ -456,7 +456,6 @@ export function buildFinanceRouter(): Router {
         }
 
         await writeAudit('finance_cash_doc', req.params.id, 'posted', session.display_name, docBranchId);
-        emitLive({ topic: 'kassa.changed', action: 'POST' });
         res.json({ ...doc, ...updFields, number: fmtNo(Number(doc.number ?? 0)) });
       } catch (e) {
         // Revert to draft on movement failure
@@ -524,7 +523,6 @@ export function buildFinanceRouter(): Router {
           const revType = kind === 'pko' ? 'out' : 'in';
           await supabase.from('crm_safe_movements').insert({ branch_id: docBranchId, type: revType, amount, comment: revComment, created_by: session.display_name, doc_id: req.params.id, doc_kind: `${kind}_cancel` });
         }
-        emitLive({ topic: 'kassa.changed', action: 'POST' });
       }
 
       await supabase.from('finance_cash_docs').update({ status: 'deleted', deleted_by: session.display_name, deleted_at: new Date().toISOString() }).eq('id', req.params.id);

@@ -86,6 +86,11 @@
 
 ## Сделано
 
+### 26.12.2026 · task 235 · sklad.changed + SkladPage useLive
+
+- `src/http/kviz.ts`: `/sklad/` пути возвращают `['sklad.changed']`.
+- `kviz/client/src/pages/crm/SkladPage.tsx`: добавлен `useLive(['sklad.changed'], load)`.
+
 ### 25.12.2026 · task 218.1 · мёртвый код SkladPage удалён
 `kviz/client/src/pages/crm/SkladPage.tsx`: удалены `showDoc`/`setShowDoc` state, `onNew: () => void` из props `Journal`, неиспользуемая `activeSection`. `Journal` рендерится напрямую без условного `DocForm` в родителе.
 

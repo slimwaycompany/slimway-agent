@@ -64,6 +64,11 @@
 
 ## Сделано
 
+### 26.12.2026 · task 235 · refund.changed + BpPage RefundsKanban useLive
+
+- `src/http/kviz.ts`: `/crm/refund` пути возвращают `['refund.changed', 'kassa.changed', 'clients']`.
+- `kviz/client/src/pages/crm/BpPage.tsx`: `RefundsKanban` добавлен `useLive(['refund.changed', 'bp.changed'], load)`.
+
 ### 26.12.2026 · task 233 · Заморозка всех, передача через RPC, остаток, удержание в возврате
 
 **`src/http/bp.ts`**: «Заморозка» → `freezeClient`, «Передача» → RPC `crm_plan_transfer` с `p_items`, backward-compat для старых карточек. Возврат: `getPlanBalances` + fee/extra из cardData.

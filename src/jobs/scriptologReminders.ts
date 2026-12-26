@@ -220,16 +220,6 @@ export async function runScriptologReminders(): Promise<Record<string, unknown>>
     }
   }
 
-  // ── Check if unique index exists (SQL-136 prerequisite) ──────────────────
-  {
-    const { data: idxRow } = await supabase.from('pg_indexes' as unknown as 'script_reminders')
-      .select('indexname' as 'id')
-      .eq('tablename' as 'id', 'script_reminders')
-      .eq('indexname' as 'id', 'script_reminders_dedupe_live')
-      .maybeSingle();
-    if (!idxRow) console.warn(`[${JOB_NAME}] нет индекса script_reminders_dedupe_live`);
-  }
-
   // ── Load existing scheduled reminders (no time filter — dedupe by key) ────
   // Load by visit IDs in the fetch window (paged by 200) so we catch rows
   // whose send_at is already in the past (e.g. trial_3h +60s race condition).
