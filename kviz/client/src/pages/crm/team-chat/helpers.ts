@@ -5,10 +5,36 @@ export type MsgKind  = 'text' | 'image' | 'file' | 'voice' | 'system' | 'poll';
 export type MemberRole = 'owner' | 'admin' | 'member';
 
 export interface ChatItem {
-  id: string; kind: ChatKind; display_name: string | null;
-  is_pinned: boolean; unread: number; is_muted?: boolean; is_archived?: boolean;
-  last_message: { body: string | null; kind: MsgKind; sender_name: string; created_at: string } | null;
-  updated_at: string; role: MemberRole; member_count: number;
+  id: string;
+  kind: ChatKind;
+  display_name: string;
+  description: string | null;
+  photo_url: string | null;
+  partner_id: string | null;
+  role: MemberRole;
+  rights: Record<string, boolean>;
+  settings: Record<string, unknown>;
+  audience: 'all' | 'units' | 'members';
+  is_pinned: boolean;
+  is_archived: boolean;
+  is_muted: boolean;
+  muted_until: string | null;
+  unread: number;
+  marked_unread: boolean;
+  mentions: number;
+  member_count: number;
+  last_read_id: number;
+  others_read_id: number;
+  updated_at: string;
+  last_message: {
+    id: number;
+    kind: string;
+    body: string | null;
+    file_name: string | null;
+    sender_id: string | null;
+    sender_name: string;
+    created_at: string;
+  } | null;
 }
 
 export interface PollVoteCount { option_no: number; count: number; voters: string[]; }
@@ -35,19 +61,38 @@ export interface ScheduledMsg {
 }
 
 export interface Message {
-  id: string; chat_id: string; sender_id: string; sender_name: string;
-  kind: MsgKind; body: string | null;
-  reply_to: string | null; reply_to_body?: string | null; reply_to_sender?: string | null;
-  forwarded_from: string | null;
-  file_path: string | null; file_name: string | null; file_size: number | null; file_mime: string | null;
-  is_edited: boolean; is_deleted: boolean; is_pinned: boolean;
-  created_at: string; edited_at: string | null;
-  reactions?: Record<string, { count: number; mine: boolean }>;
+  id: number;
+  chat_id: string;
+  sender_id: string;
+  sender_name: string;
+  sender_photo_url: string | null;
+  sender_position: string | null;
+  kind: MsgKind;
+  body: string | null;
+  reply_to: number | null;
+  reply_to_body?: string | null;
+  reply_to_sender?: string | null;
+  fwd_chat_id: string | null;
+  fwd_message_id: number | null;
+  fwd_sender_name: string | null;
+  file_path: string | null;
+  file_name: string | null;
+  file_size: number | null;
+  file_mime: string | null;
+  duration_sec: number | null;
+  is_edited: boolean;
+  is_deleted: boolean;
+  is_pinned: boolean;
+  is_silent: boolean;
+  created_at: string;
+  edited_at: string | null;
+  client_key: string | null;
+  mentions: string[];
+  reactions: Record<string, { count: number; mine: boolean; names: string[] }>;
   poll?: Poll;
-  comment_of?: string | null;
+  comment_of?: number | null;
   topic_id?: string | null;
   comment_count?: number;
-  is_silent?: boolean;
 }
 
 export interface Member { user_id: string; display_name: string; role: MemberRole; status_text?: string | null; }

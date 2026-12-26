@@ -42,3 +42,19 @@ export function claimedRows<T>(rows: T[] | null): T[] {
 export function isMainFeedMessage(msg: { comment_of?: string | number | null }): boolean {
   return msg.comment_of == null;
 }
+
+// ── Write / pin permissions ────────────────────────────────────────────────
+
+/** Returns true if this role can send messages in this chat given its settings. */
+export function canWriteMsg(role: string, settings: Record<string, unknown>): boolean {
+  const write = settings.write as string | undefined;
+  if (write === 'admins') return role === 'owner' || role === 'admin';
+  return true;
+}
+
+/** Returns true if this role can pin messages in this chat. */
+export function canPinMsg(role: string, chatKind: string, settings: Record<string, unknown>): boolean {
+  if (chatKind === 'dm') return true;
+  if (role === 'owner' || role === 'admin') return true;
+  return (settings.pin as string | undefined) === 'all';
+}

@@ -1,4 +1,4 @@
-import { applyPollAnonymity, canSendInTopic, isMainFeedMessage } from './teamChatLogic';
+import { applyPollAnonymity, canSendInTopic, isMainFeedMessage, canWriteMsg, canPinMsg } from './teamChatLogic';
 
 function test(name: string, fn: () => void) {
   try { fn(); console.log(`  ✓ ${name}`); }
@@ -47,6 +47,38 @@ test('isMainFeedMessage: null comment_of is main feed', () => {
 test('isMainFeedMessage: set comment_of is NOT main feed', () => {
   if (isMainFeedMessage({ comment_of: '123' })) throw new Error('comment should not be in main feed');
   if (isMainFeedMessage({ comment_of: 456 })) throw new Error('comment should not be in main feed');
+});
+
+test('canWriteMsg: settings.write=admins blocks member', () => {
+  if (canWriteMsg('member', { write: 'admins' })) throw new Error('member should be blocked when write=admins');
+});
+
+test('canWriteMsg: settings.write=admins allows admin and owner', () => {
+  if (!canWriteMsg('admin', { write: 'admins' })) throw new Error('admin should be allowed');
+  if (!canWriteMsg('owner', { write: 'admins' })) throw new Error('owner should be allowed');
+});
+
+test('canWriteMsg: no restriction allows all roles', () => {
+  for (const r of ['member', 'admin', 'owner']) {
+    if (!canWriteMsg(r, {})) throw new Error(`${r} should be allowed with no restriction`);
+  }
+});
+
+test('canPinMsg: dm allows member', () => {
+  if (!canPinMsg('member', 'dm', {})) throw new Error('dm member should be allowed to pin');
+});
+
+test('canPinMsg: group member blocked without settings.pin=all', () => {
+  if (canPinMsg('member', 'group', {})) throw new Error('group member without pin=all should be blocked');
+});
+
+test('canPinMsg: group member allowed when settings.pin=all', () => {
+  if (!canPinMsg('member', 'group', { pin: 'all' })) throw new Error('group member with pin=all should be allowed');
+});
+
+test('canPinMsg: group admin and owner always allowed', () => {
+  if (!canPinMsg('admin', 'group', {})) throw new Error('group admin should be allowed');
+  if (!canPinMsg('owner', 'channel', {})) throw new Error('channel owner should be allowed');
 });
 
 console.log('all tests passed');

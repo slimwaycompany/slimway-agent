@@ -19,14 +19,14 @@ interface Props {
   userId: string;
   onReply(m: Message): void;
   onEdit(m: Message): void;
-  onDelete(id: string, forAll: boolean): void;
+  onDelete(id: number, forAll: boolean): void;
   onPin(m: Message): void;
   onForward(m: Message): void;
-  onReact(chatId: string, msgId: string, emoji: string): void;
+  onReact(chatId: string, msgId: number, emoji: string): void;
   onImageClick(url: string): void;
   onComment?(m: Message): void;
-  onPollChanged?(msgId: string): void;
-  onRemind?(msgId: string): void;
+  onPollChanged?(msgId: number): void;
+  onRemind?(msgId: number): void;
 }
 
 export function MessageBubble({ msg, isMine, chatId, chatKind, myRole, showName, userId,

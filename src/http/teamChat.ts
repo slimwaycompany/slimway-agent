@@ -4,7 +4,9 @@ import crypto from 'crypto';
 import { supabase } from '../db/supabase';
 import { getSessionWithPerms, can, allow } from './auth';
 import { emitLive } from '../core/liveBus';
-import { applyPollAnonymity, canSendInTopic } from './teamChatLogic';
+import { applyPollAnonymity, canSendInTopic, canWriteMsg, canPinMsg } from './teamChatLogic';
+import { toChatItem, toMessage, type ChatAction, type UserInfo } from './teamChatDto';
+import { getPhotoUrl } from './profile';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
@@ -42,6 +44,42 @@ async function checkSql2221(): Promise<boolean> {
   const { error } = await supabase.from('team_polls').select('message_id').limit(1);
   if (!error) _sql2221 = true;
   return !error;
+}
+
+// Lazy check: SQL-230.1 (is_silent on team_messages, visible_from_id on team_chat_members)
+let _sql2301: boolean | null = null;
+async function checkSql2301(): Promise<boolean> {
+  if (_sql2301 === true) return true;
+  const { error } = await supabase.from('team_messages').select('is_silent').limit(1);
+  if (!error) _sql2301 = true;
+  return !error;
+}
+
+// Load UserInfo map for given user IDs (display_name, photo_url)
+async function loadUserMap(userIds: string[]): Promise<Map<string, UserInfo>> {
+  if (!userIds.length) return new Map();
+  const { data: users } = await supabase.from('app_users')
+    .select('id, display_name, photo_path').in('id', userIds);
+  const result = new Map<string, UserInfo>();
+  for (const u of (users ?? []) as Row[]) {
+    const uid = u.id as string;
+    const photoPath = u.photo_path as string | null;
+    let photoUrl: string | null = null;
+    if (photoPath) { try { photoUrl = await getPhotoUrl(photoPath); } catch {} }
+    result.set(uid, { display_name: u.display_name as string, photo_url: photoUrl, position: null });
+  }
+  return result;
+}
+
+// Emit a team-chat live event to all chat participants (or explicit users)
+async function emitChat(
+  chatId: string,
+  action: ChatAction,
+  data: Record<string, unknown>,
+  opts?: { by?: string; users?: string[] }
+): Promise<void> {
+  const users = opts?.users ?? await getChatUserIds(chatId);
+  emitLive({ topic: 'team-chat', action, id: chatId, by: opts?.by, users, data });
 }
 
 type SessionT = NonNullable<Awaited<ReturnType<typeof getSessionWithPerms>>>;
@@ -222,9 +260,10 @@ export async function runScheduledTeamChat(): Promise<{ sent: number; failed: nu
       await supabase.from('team_chats').update({ updated_at: new Date().toISOString() }).eq('id', chatId);
       await supabase.from('team_scheduled_messages').update({ status: 'sent' }).eq('id', schedId);
 
-      const participants = await getChatUserIds(chatId);
-      emitLive({ topic: 'team-chat', action: 'message', users: participants,
-        data: { ...(msg as Row), chat_id: chatId, sender_id: senderId, sender_name: (user as Row).display_name, ...insertRow } });
+      const schedUserMap = await loadUserMap([senderId]);
+      const schedRxMap = new Map<number | string, Record<string, { count: number; mine: boolean; names: string[] }>>();
+      const schedMsgOut = toMessage(msg as Row, schedUserMap, schedRxMap, senderId);
+      await emitChat(chatId, 'message', schedMsgOut as unknown as Record<string, unknown>, { by: senderId });
       sent++;
     } catch (e) {
       await supabase.from('team_scheduled_messages')
@@ -263,105 +302,16 @@ export function mountTeamChatRoutes(app: Application): void {
     const session = await getSessionWithPerms(req);
     if (!session) return res.status(401).json({ error: 'auth' });
     if (!(await checkSql199())) return res.json({ chats: [], sql: false });
+    if (!(await checkSql222())) return res.json({ chats: [], sql: false });
 
-    if (await checkSql222()) {
-      const { data, error } = await (supabase as any).rpc('team_chat_list', { p_user: session.id });
-      if (!error) return res.json({ chats: data ?? [] });
-      // fall through to old method on RPC error
-    }
+    const { data, error } = await (supabase as any).rpc('team_chat_list', { p_user: session.id });
+    if (error) return res.status(500).json({ error: 'Ошибка загрузки чатов' });
 
-    // Old method (pre-SQL-222 fallback)
-    const { data: memberships } = await supabase.from('team_chat_members')
-      .select('chat_id, role, is_pinned, last_read_at')
-      .eq('user_id', session.id);
-    if (!memberships?.length) return res.json({ chats: [] });
+    const rows = (data ?? []) as Row[];
+    const userIds = [...new Set(rows.flatMap(r => [r.partner_id, r.last_sender_id].filter(Boolean) as string[]))];
+    const userMap = await loadUserMap(userIds);
 
-    const chatIds = (memberships as Row[]).map(m => m.chat_id as string);
-    const { data: chats } = await supabase.from('team_chats')
-      .select('id, kind, name, created_by, updated_at, is_archived')
-      .in('id', chatIds)
-      .eq('is_archived', false)
-      .order('updated_at', { ascending: false });
-
-    const { data: allMembers } = await supabase.from('team_chat_members')
-      .select('chat_id, user_id').in('chat_id', chatIds);
-    const { data: users, error: usersErr } = await supabase.from('app_users')
-      .select('id, display_name');
-    if (usersErr) return res.status(500).json({ error: 'Ошибка загрузки пользователей' });
-
-    const userMap = new Map<string, string>();
-    for (const u of (users ?? []) as { id: string; display_name: string }[]) {
-      userMap.set(u.id, u.display_name);
-    }
-
-    const { data: lastMsgs } = await supabase.from('team_messages')
-      .select('id, chat_id, body, kind, sender_id, created_at, is_deleted')
-      .in('chat_id', chatIds)
-      .eq('is_deleted', false)
-      .order('created_at', { ascending: false })
-      .limit(1000);
-
-    const lastMsgMap = new Map<string, Row>();
-    for (const m of (lastMsgs ?? []) as Row[]) {
-      if (!lastMsgMap.has(m.chat_id as string)) lastMsgMap.set(m.chat_id as string, m);
-    }
-
-    const membershipMap = new Map<string, Row>();
-    for (const m of (memberships as Row[])) membershipMap.set(m.chat_id as string, m);
-
-    const result = [];
-    for (const chat of (chats ?? []) as Row[]) {
-      const chatId = chat.id as string;
-      const mb = membershipMap.get(chatId);
-      const chatMembers = (allMembers ?? []).filter((m: Row) => m.chat_id === chatId);
-
-      let displayName = chat.name as string | null;
-      if (chat.kind === 'dm') {
-        const partner = chatMembers.find((m: Row) => m.user_id !== session.id);
-        if (partner) displayName = userMap.get(partner.user_id as string) ?? displayName;
-      }
-      if (chat.kind === 'notes') displayName = 'Заметки';
-
-      const lastMsg = lastMsgMap.get(chatId);
-      // Simple unread count using last_read_at
-      let unread = 0;
-      if (mb) {
-        const lastRead = (mb as { last_read_at: string | null }).last_read_at;
-        let q = supabase.from('team_messages')
-          .select('id', { count: 'exact', head: true })
-          .eq('chat_id', chatId).eq('is_deleted', false).neq('sender_id', session.id);
-        if (lastRead) q = q.gt('created_at', lastRead);
-        const { count } = await q;
-        unread = count ?? 0;
-      }
-
-      result.push({
-        ...chat,
-        display_name: displayName,
-        role: mb?.role,
-        is_pinned: mb?.is_pinned ?? false,
-        last_read_at: mb?.last_read_at,
-        unread,
-        last_message: lastMsg ? {
-          id: lastMsg.id,
-          body: lastMsg.body,
-          kind: lastMsg.kind,
-          sender_name: userMap.get(lastMsg.sender_id as string) ?? 'Неизвестно',
-          created_at: lastMsg.created_at,
-        } : null,
-        member_count: chatMembers.length,
-      });
-    }
-
-    result.sort((a, b) => {
-      if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
-      const ar = a as unknown as Row; const br = b as unknown as Row;
-      const ta = ((ar.last_message as Row | null)?.created_at ?? ar.updated_at) as string;
-      const tb = ((br.last_message as Row | null)?.created_at ?? br.updated_at) as string;
-      return ta > tb ? -1 : 1;
-    });
-
-    res.json({ chats: result });
+    res.json({ chats: rows.map(r => toChatItem(r, userMap)) });
   });
 
   // ── Create chat ──────────────────────────────────────────────────────────────
@@ -401,7 +351,7 @@ export function mountTeamChatRoutes(app: Application): void {
       const myChats = (existing ?? []).map((r: Row) => r.chat_id as string);
       if (myChats.length) {
         const { data: nc } = await supabase.from('team_chats')
-          .select('id,kind').eq('kind', 'notes').in('id', myChats).maybeSingle();
+          .select('id,kind').eq('kind', 'notes').in('id', myChats).limit(1).maybeSingle();
         if (nc) return res.json({ chat: nc, existing: true });
       }
     }
@@ -431,7 +381,7 @@ export function mountTeamChatRoutes(app: Application): void {
       await supabase.from('team_chats').delete().eq('id', chatId);
       return res.status(500).json({ error: 'Не удалось добавить участников, чат не создан' });
     }
-    emitLive({ topic: 'team-chat', action: 'chat.new', users: memberRows.map(m => m.user_id) });
+    await emitChat(chatId, 'chat', { id: chatId }, { users: memberRows.map(m => m.user_id) });
     res.json({ chat });
   });
 
@@ -533,7 +483,7 @@ export function mountTeamChatRoutes(app: Application): void {
     await supabase.from('team_chats').update({ updated_at: new Date().toISOString() }).eq('id', chatId);
 
     const participants = await getChatUserIds(chatId);
-    emitLive({ topic: 'team-chat', action: 'members.changed', users: [...new Set([...participants, ...user_ids])] });
+    await emitChat(chatId, 'members', { chat_id: chatId }, { users: [...new Set([...participants, ...user_ids])] });
     res.json({ ok: true });
   });
 
@@ -566,7 +516,7 @@ export function mountTeamChatRoutes(app: Application): void {
     });
     await supabase.from('team_chats').update({ updated_at: new Date().toISOString() }).eq('id', chatId);
 
-    emitLive({ topic: 'team-chat', action: 'members.changed', users: participants });
+    await emitChat(chatId, 'members', { chat_id: chatId }, { users: participants });
     res.json({ ok: true });
   });
 
@@ -598,69 +548,101 @@ export function mountTeamChatRoutes(app: Application): void {
     if (!(await checkSql199())) return res.status(503).json({ error: 'SQL-199 не выполнен' });
     if (!(await isMember(req.params.id, session.id))) return res.status(403).json({ error: 'Нет доступа' });
 
-    const before   = req.query.before   as string | undefined;
-    const after    = req.query.after    as string | undefined;
+    const before   = req.query.before   as string | undefined; // numeric message id
+    const after    = req.query.after    as string | undefined; // numeric message id
     const topicId  = req.query.topic_id as string | undefined;
     const sql222   = await checkSql222();
     const sql2221  = await checkSql2221();
+    const sql2301  = await checkSql2301();
 
-    const extraCols = sql2221 ? ', comment_of, topic_id' : '';
-    const selectFields: string = sql222
-      ? `id, chat_id, sender_id, kind, body, reply_to, fwd_chat_id, fwd_message_id, file_path, file_name, file_size, file_mime, is_edited, is_deleted, is_pinned, created_at, edited_at, client_key${extraCols}`
-      : `id, chat_id, sender_id, kind, body, reply_to, forwarded_from, file_path, file_name, file_size, file_mime, is_edited, is_deleted, is_pinned, created_at, edited_at${extraCols}`;
+    const selectFields = [
+      'id, chat_id, sender_id, kind, body, reply_to, file_path, file_name, file_size, file_mime',
+      'is_edited, is_deleted, is_pinned, created_at, edited_at',
+      sql222 ? 'fwd_chat_id, fwd_message_id, fwd_sender_name, client_key' : null,
+      sql2221 ? 'comment_of, topic_id' : null,
+      sql2301 ? 'is_silent' : null,
+    ].filter(Boolean).join(', ');
 
     let q = supabase.from('team_messages')
       .select(selectFields)
       .eq('chat_id', req.params.id)
-      .order('created_at', { ascending: after ? true : false })
+      .order('id', { ascending: after ? true : false })
       .limit(50);
-    if (before) q = q.lt('created_at', before);
-    if (after)  q = q.gt('id', after);
-    // Exclude comment threads from main feed
+    if (before) q = (q as any).lt('id', Number(before));
+    if (after)  q = (q as any).gt('id', Number(after));
     if (sql2221) q = (q as any).is('comment_of', null);
     if (sql2221 && topicId) q = (q as any).eq('topic_id', topicId);
     const { data: rawMessages, error } = await q;
     if (error) return res.status(500).json({ error: error.message });
-    const messages = rawMessages as unknown as Row[] | null;
+    const messages = (rawMessages ?? []) as unknown as Row[];
 
-    const senderIds = [...new Set((messages ?? []).map((m: Row) => m.sender_id as string).filter(Boolean))];
-    const { data: users } = await supabase.from('app_users')
-      .select('id, display_name').in('id', senderIds);
-    const userMap = new Map((users ?? []).map((u: Row) => [u.id as string, u.display_name as string]));
+    // Collect all user IDs (senders + reaction users)
+    const senderIdSet = new Set(messages.map((m: Row) => m.sender_id as string).filter(Boolean));
 
-    // Fetch cited messages for inline reply previews
+    // Load reactions (SQL-222)
+    const rxnsByMsgId = new Map<number, Array<{ user_id: string; emoji: string }>>();
+    if (sql222 && messages.length) {
+      const msgIds = messages.map(m => Number(m.id));
+      const { data: rxns } = await supabase.from('team_message_reactions')
+        .select('message_id, user_id, emoji').in('message_id', msgIds);
+      for (const r of (rxns ?? []) as Row[]) {
+        const mid = Number(r.message_id);
+        const list = rxnsByMsgId.get(mid) ?? [];
+        list.push({ user_id: r.user_id as string, emoji: r.emoji as string });
+        rxnsByMsgId.set(mid, list);
+        senderIdSet.add(r.user_id as string);
+      }
+    }
+
+    // Load user map once for all relevant users
+    const userMap = await loadUserMap([...senderIdSet]);
+
+    // Build reactions map
+    const reactionsMap = new Map<number, Record<string, { count: number; mine: boolean; names: string[] }>>();
+    for (const [mid, rxns] of rxnsByMsgId) {
+      const emap: Record<string, { count: number; mine: boolean; names: string[] }> = {};
+      for (const r of rxns) {
+        if (!emap[r.emoji]) emap[r.emoji] = { count: 0, mine: false, names: [] };
+        emap[r.emoji].count++;
+        if (r.user_id === session.id) emap[r.emoji].mine = true;
+        const name = userMap.get(r.user_id)?.display_name;
+        if (name) emap[r.emoji].names.push(name);
+      }
+      reactionsMap.set(mid, emap);
+    }
+
+    // Fetch cited messages for reply previews
     const replyIds = [...new Set(
-      (messages ?? []).filter((m: Row) => m.reply_to).map((m: Row) => m.reply_to as string | number)
+      messages.filter((m: Row) => m.reply_to).map((m: Row) => m.reply_to as number)
     )];
-    const replyMap = new Map<string | number, { body: string | null; sender_name: string }>();
+    const replyMap = new Map<number, { body: string | null; sender_name: string }>();
     if (replyIds.length) {
       const { data: replies } = await supabase.from('team_messages')
-        .select('id, body, sender_id, is_deleted').in('id', replyIds as (string | number)[]);
+        .select('id, body, sender_id, is_deleted').in('id', replyIds);
       for (const r of (replies ?? []) as Row[]) {
-        replyMap.set(r.id as string | number, {
+        replyMap.set(Number(r.id), {
           body: r.is_deleted ? null : r.body as string | null,
-          sender_name: userMap.get(r.sender_id as string) ?? 'Неизвестно',
+          sender_name: userMap.get(r.sender_id as string)?.display_name ?? 'Неизвестно',
         });
       }
     }
 
-    const baseEnriched: Row[] = (messages ?? []).map((m: Row) => ({
-      ...m,
-      body: m.is_deleted ? null : m.body,
-      sender_name: userMap.get(m.sender_id as string) ?? 'Неизвестно',
-      reply_to_body: m.reply_to ? (replyMap.get(m.reply_to as string | number)?.body ?? null) : null,
-      reply_to_sender: m.reply_to ? (replyMap.get(m.reply_to as string | number)?.sender_name ?? null) : null,
-    }));
+    // Build enriched rows with reply info, then convert to Message
+    let enriched: Row[] = messages.map((m: Row) => {
+      const replyTo = m.reply_to != null ? Number(m.reply_to) : null;
+      return {
+        ...m,
+        reply_to_body: replyTo != null ? (replyMap.get(replyTo)?.body ?? null) : null,
+        reply_to_sender: replyTo != null ? (replyMap.get(replyTo)?.sender_name ?? null) : null,
+      };
+    });
 
-    // Attach poll data for poll-kind messages
-    let enriched = baseEnriched as Row[];
+    // Attach poll data
     if (sql2221) {
-      const pollIds = baseEnriched.filter(m => m.kind === 'poll').map(m => m.id as string);
-      const commentParentIds = baseEnriched.map(m => m.id as string | number);
-      const session2 = session; // closure
-
-      // Fetch poll metadata + votes
+      const pollIds = enriched.filter(m => m.kind === 'poll').map(m => m.id as string);
+      const commentParentIds = enriched.map(m => m.id as string | number);
       const pollMap = new Map<string, Row>();
+
       if (pollIds.length) {
         const { data: polls } = await supabase.from('team_polls')
           .select('message_id, question, options, is_multiple, is_anonymous, closed_at')
@@ -672,7 +654,6 @@ export function mountTeamChatRoutes(app: Application): void {
               .in('id', [...new Set((allVotes ?? []).map((v: Row) => v.user_id as string))])
           : { data: null };
         const voteUserMap = new Map((voteUsers ?? []).map((u: Row) => [u.id as string, u.display_name as string]));
-
         for (const poll of (polls ?? []) as Row[]) {
           const msgId = poll.message_id as string;
           const votes = (allVotes ?? []).filter((v: Row) => String(v.message_id) === String(msgId)) as Row[];
@@ -685,21 +666,16 @@ export function mountTeamChatRoutes(app: Application): void {
               voters: poll.is_anonymous ? [] : forOption.map(v => voteUserMap.get(v.user_id as string) ?? ''),
             };
           });
-          const myVotes = votes.filter(v => v.user_id === session2.id).map(v => Number(v.option_no));
           pollMap.set(msgId, {
-            question: poll.question,
-            options: poll.options,
-            is_multiple: poll.is_multiple,
-            is_anonymous: poll.is_anonymous,
-            closed_at: poll.closed_at,
-            my_votes: myVotes,
+            question: poll.question, options: poll.options,
+            is_multiple: poll.is_multiple, is_anonymous: poll.is_anonymous, closed_at: poll.closed_at,
+            my_votes: votes.filter(v => v.user_id === session.id).map(v => Number(v.option_no)),
             vote_counts: applyPollAnonymity(voteCounts, poll.is_anonymous as boolean),
             total_votes: new Set(votes.map(v => v.user_id as string)).size,
           });
         }
       }
 
-      // Fetch comment counts for posts in this chat
       const { data: commentCounts } = commentParentIds.length
         ? await supabase.from('team_messages')
             .select('comment_of', { count: 'exact', head: false })
@@ -711,18 +687,15 @@ export function mountTeamChatRoutes(app: Application): void {
         ccMap.set(key, (ccMap.get(key) ?? 0) + 1);
       }
 
-      enriched = baseEnriched.map(m => ({
+      enriched = enriched.map(m => ({
         ...m,
         poll: pollMap.get(m.id as string) ?? undefined,
         comment_count: ccMap.get(String(m.id)) ?? 0,
       }));
     }
 
-    if (after) {
-      res.json({ messages: enriched });
-    } else {
-      res.json({ messages: enriched.reverse() });
-    }
+    const result = enriched.map(m => toMessage(m, userMap, reactionsMap, session.id));
+    res.json({ messages: after ? result : result.reverse() });
   });
 
   // ── Send message ─────────────────────────────────────────────────────────────
@@ -736,11 +709,14 @@ export function mountTeamChatRoutes(app: Application): void {
 
     const { data: chatRow } = await supabase.from('team_chats').select('kind, settings').eq('id', chatId).single();
     const chatKind = (chatRow as Row | null)?.kind as string | undefined;
+    const chatSettings = ((chatRow as Row | null)?.settings as Record<string, unknown>) ?? {};
     const msgRole = await getMemberRole(chatId, session.id);
     if (chatKind === 'channel') {
       if (!['owner', 'admin'].includes(msgRole ?? '')) {
         return res.status(403).json({ error: 'В канале могут писать только владелец и администраторы' });
       }
+    } else if (!canWriteMsg(msgRole ?? 'member', chatSettings)) {
+      return res.status(403).json({ error: 'В этом чате нельзя писать' });
     }
 
     if (!checkMsgRate(session.id)) {
@@ -766,6 +742,7 @@ export function mountTeamChatRoutes(app: Application): void {
       }
     }
     if (kind === 'text' && !body?.trim()) return res.status(400).json({ error: 'Пустое сообщение' });
+    if (body && body.length > 8000) return res.status(400).json({ error: 'Сообщение слишком длинное (до 8000 символов)' });
     if (reply_to) {
       const { data: replyMsg } = await supabase.from('team_messages')
         .select('id').eq('id', reply_to).eq('chat_id', chatId).maybeSingle();
@@ -804,10 +781,12 @@ export function mountTeamChatRoutes(app: Application): void {
     const { data: msg, error } = await supabase.from('team_messages').insert(insertRow).select().single();
     if (error || !msg) return res.status(500).json({ error: error?.message ?? 'Ошибка' });
 
-    const participants = await getChatUserIds(chatId);
-    const msgWithSender = { ...(msg as Row), sender_name: session.display_name };
-    emitLive({ topic: 'team-chat', action: 'message', by: session.id, users: participants, data: msgWithSender });
-    res.json({ message: msgWithSender });
+    await supabase.from('team_chats').update({ updated_at: new Date().toISOString() }).eq('id', chatId);
+    const userMap = await loadUserMap([session.id]);
+    const reactionsMap = new Map<number | string, Record<string, { count: number; mine: boolean; names: string[] }>>();
+    const msgOut = toMessage(msg as Row, userMap, reactionsMap, session.id);
+    await emitChat(chatId, 'message', msgOut as unknown as Record<string, unknown>, { by: session.id });
+    res.json({ message: msgOut });
   });
 
   // ── Edit message ─────────────────────────────────────────────────────────────
@@ -825,14 +804,13 @@ export function mountTeamChatRoutes(app: Application): void {
 
     const { body } = req.body as { body: string };
     if (!body?.trim()) return res.status(400).json({ error: 'Пустое сообщение' });
+    if (body.length > 8000) return res.status(400).json({ error: 'Сообщение слишком длинное (до 8000 символов)' });
 
     await supabase.from('team_messages')
       .update({ body, is_edited: true, edited_at: new Date().toISOString() })
       .eq('id', req.params.msgId);
 
-    const participants = await getChatUserIds(req.params.id);
-    emitLive({ topic: 'team-chat', action: 'message.edited', users: participants,
-      data: { id: req.params.msgId, chat_id: req.params.id, body } });
+    await emitChat(req.params.id, 'edited', { id: Number(req.params.msgId), chat_id: req.params.id, body });
     res.json({ ok: true });
   });
 
@@ -861,9 +839,7 @@ export function mountTeamChatRoutes(app: Application): void {
       .eq('id', req.params.msgId);
     if (delErr) return res.status(500).json({ error: 'Не удалось удалить сообщение' });
 
-    const participants = await getChatUserIds(req.params.id);
-    emitLive({ topic: 'team-chat', action: 'message.deleted', users: participants,
-      data: { id: req.params.msgId, chat_id: req.params.id } });
+    await emitChat(req.params.id, 'deleted', { id: Number(req.params.msgId), chat_id: req.params.id });
     res.json({ ok: true });
   });
 
@@ -891,6 +867,12 @@ export function mountTeamChatRoutes(app: Application): void {
     if (!(await checkSql199())) return res.status(503).json({ error: 'SQL-199 не выполнен' });
     if (!(await isMember(req.params.id, session.id))) return res.status(403).json({ error: 'Нет доступа' });
 
+    const { data: chatForPin } = await supabase.from('team_chats').select('kind, settings').eq('id', req.params.id).single();
+    const pinRole = await getMemberRole(req.params.id, session.id);
+    if (!canPinMsg(pinRole ?? 'member', (chatForPin as Row | null)?.kind as string ?? 'group', ((chatForPin as Row | null)?.settings as Record<string, unknown>) ?? {})) {
+      return res.status(403).json({ error: 'Нет прав закрепить сообщение' });
+    }
+
     const { data: msg } = await supabase.from('team_messages')
       .select('is_pinned').eq('id', req.params.msgId).eq('chat_id', req.params.id).single();
     if (!msg) return res.status(404).json({ error: 'Сообщение не найдено' });
@@ -899,9 +881,7 @@ export function mountTeamChatRoutes(app: Application): void {
       .update({ is_pinned: newPinned, pinned_at: newPinned ? new Date().toISOString() : null, pinned_by: newPinned ? session.id : null })
       .eq('id', req.params.msgId);
 
-    const participants = await getChatUserIds(req.params.id);
-    emitLive({ topic: 'team-chat', action: 'message.pinned', users: participants,
-      data: { id: req.params.msgId, chat_id: req.params.id, is_pinned: newPinned } });
+    await emitChat(req.params.id, 'pinned', { id: Number(req.params.msgId), chat_id: req.params.id, is_pinned: newPinned });
     res.json({ ok: true, is_pinned: newPinned });
   });
 
@@ -928,9 +908,7 @@ export function mountTeamChatRoutes(app: Application): void {
       if (error) return res.status(500).json({ error: 'Не удалось добавить реакцию' });
     }
 
-    const participants = await getChatUserIds(req.params.id);
-    emitLive({ topic: 'team-chat', action: 'reaction', users: participants,
-      data: { message_id: msgId, chat_id: req.params.id, user_id: session.id, emoji, removed: !!existing } });
+    await emitChat(req.params.id, 'reaction', { message_id: Number(msgId), chat_id: req.params.id, user_id: session.id, emoji, removed: !!existing }, { by: session.id });
     res.json({ ok: true, removed: !!existing });
   });
 
@@ -954,9 +932,7 @@ export function mountTeamChatRoutes(app: Application): void {
         .eq('chat_id', req.params.id).eq('user_id', session.id);
     }
 
-    const participants = await getChatUserIds(req.params.id);
-    emitLive({ topic: 'team-chat', action: 'read', by: session.id, users: participants,
-      data: { chat_id: req.params.id, user_id: session.id, last_read_id: last_read_id ?? null } });
+    await emitChat(req.params.id, 'read', { chat_id: req.params.id, user_id: session.id, last_read_id: last_read_id ?? null }, { by: session.id });
     res.json({ ok: true });
   });
 
@@ -1066,9 +1042,13 @@ export function mountTeamChatRoutes(app: Application): void {
         return res.status(400).json({ error: 'audience: all | units | members' });
       }
       upd.audience = audience;
-      upd.audience_unit_ids = audience === 'units' ? (audience_unit_ids ?? []) : null;
+      upd.audience_unit_ids = audience === 'units' ? (audience_unit_ids ?? []) : [];
     }
-    if (settings !== undefined) upd.settings = settings;
+    if (settings !== undefined) {
+      const { data: existing } = await supabase.from('team_chats').select('settings').eq('id', chatId).single();
+      const existingSettings = ((existing as Row | null)?.settings as Record<string, unknown>) ?? {};
+      upd.settings = { ...existingSettings, ...settings };
+    }
 
     if (Object.keys(upd).length) {
       const { error } = await supabase.from('team_chats').update(upd).eq('id', chatId);
@@ -1079,8 +1059,7 @@ export function mountTeamChatRoutes(app: Application): void {
       await syncAudienceMembers(chatId, audience, audience_unit_ids ?? []);
     }
 
-    const participants = await getChatUserIds(chatId);
-    emitLive({ topic: 'team-chat', action: 'chat', users: participants, data: { id: chatId } });
+    await emitChat(chatId, 'chat', { id: chatId });
     res.json({ ok: true });
   });
 
@@ -1213,13 +1192,16 @@ export function mountTeamChatRoutes(app: Application): void {
     }
 
     await supabase.from('team_chats').update({ updated_at: new Date().toISOString() }).eq('id', chatId);
-    const participants = await getChatUserIds(chatId);
-    const msgFull = { id: msgId, chat_id: chatId, sender_id: session.id, sender_name: session.display_name,
-      kind: 'poll', body: question, created_at: new Date().toISOString(), is_deleted: false, is_pinned: false, is_edited: false,
-      reply_to: null, forwarded_from: null, file_path: null, file_name: null, file_size: null, file_mime: null, edited_at: null,
+    const pollUserMap = await loadUserMap([session.id]);
+    const pollRxMap = new Map<number | string, Record<string, { count: number; mine: boolean; names: string[] }>>();
+    const pollMsgRow: Row = { id: msgId, chat_id: chatId, sender_id: session.id, kind: 'poll', body: question,
+      created_at: new Date().toISOString(), is_deleted: false, is_pinned: false, is_edited: false, is_silent: false,
+      reply_to: null, fwd_chat_id: null, fwd_message_id: null, fwd_sender_name: null,
+      file_path: null, file_name: null, file_size: null, file_mime: null, file_mime_null: null, edited_at: null, client_key: null,
       poll: { question, options, is_multiple, is_anonymous, closed_at: null, my_votes: [], vote_counts: [], total_votes: 0 } };
-    emitLive({ topic: 'team-chat', action: 'message', by: session.id, users: participants, data: msgFull });
-    res.json({ message: msgFull });
+    const msgOut = toMessage(pollMsgRow, pollUserMap, pollRxMap, session.id);
+    await emitChat(chatId, 'message', msgOut as unknown as Record<string, unknown>, { by: session.id });
+    res.json({ message: msgOut });
   });
 
   // Vote on poll
@@ -1250,8 +1232,7 @@ export function mountTeamChatRoutes(app: Application): void {
     if (toVote.length) {
       await supabase.from('team_poll_votes').insert(toVote.map(n => ({ message_id: pollId, user_id: session.id, option_no: n })));
     }
-    const participants = await getChatUserIds(chatId);
-    emitLive({ topic: 'team-chat', action: 'poll.vote', users: participants, data: { chat_id: chatId, message_id: pollId } });
+    await emitChat(chatId, 'poll', { chat_id: chatId, message_id: Number(pollId) });
     res.json({ ok: true });
   });
 
@@ -1268,8 +1249,7 @@ export function mountTeamChatRoutes(app: Application): void {
     if ((poll as Row).closed_at) return res.status(400).json({ error: 'Опрос закрыт' });
 
     await supabase.from('team_poll_votes').delete().eq('message_id', pollId).eq('user_id', session.id);
-    const participants = await getChatUserIds(chatId);
-    emitLive({ topic: 'team-chat', action: 'poll.vote', users: participants, data: { chat_id: chatId, message_id: pollId } });
+    await emitChat(chatId, 'poll', { chat_id: chatId, message_id: Number(pollId) });
     res.json({ ok: true });
   });
 
@@ -1290,8 +1270,7 @@ export function mountTeamChatRoutes(app: Application): void {
     }
 
     await supabase.from('team_polls').update({ closed_at: new Date().toISOString() }).eq('message_id', pollId);
-    const participants = await getChatUserIds(chatId);
-    emitLive({ topic: 'team-chat', action: 'poll.closed', users: participants, data: { chat_id: chatId, message_id: pollId } });
+    await emitChat(chatId, 'poll', { chat_id: chatId, message_id: Number(pollId) });
     res.json({ ok: true });
   });
 
@@ -1455,8 +1434,7 @@ export function mountTeamChatRoutes(app: Application): void {
     ])].filter(id => id !== session.id);
 
     const commentWithSender = { ...(comment as Row), sender_name: session.display_name };
-    emitLive({ topic: 'team-chat', action: 'comment', users: [...await getChatUserIds(chatId)],
-      data: { chat_id: chatId, post_id: postId, comment: commentWithSender } });
+    await emitChat(chatId, 'comment', { chat_id: chatId, post_id: Number(postId), comment: commentWithSender });
     res.json({ comment: commentWithSender });
   });
 
@@ -1696,5 +1674,87 @@ export function mountTeamChatRoutes(app: Application): void {
     res.set('Content-Type', 'text/html; charset=utf-8');
     res.set('Content-Disposition', `attachment; filename="chat-${chatId}.html"`);
     res.send(html);
+  });
+
+  // ── Forward message to other chats ───────────────────────────────────────────
+  app.post('/kviz/api/team-chat/forward', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql222())) return res.status(503).json({ error: 'SQL-222 не выполнен' });
+
+    const { source_chat_id, message_id, target_chat_ids } = req.body as {
+      source_chat_id?: string; message_id?: number; target_chat_ids?: string[];
+    };
+    if (!source_chat_id || !message_id || !Array.isArray(target_chat_ids) || !target_chat_ids.length) {
+      return res.status(400).json({ error: 'source_chat_id, message_id, target_chat_ids обязательны' });
+    }
+    if (!(await isMember(source_chat_id, session.id))) return res.status(403).json({ error: 'Нет доступа к источнику' });
+
+    const { data: srcMsg } = await supabase.from('team_messages')
+      .select('id, kind, body, file_path, file_name, file_size, file_mime, is_deleted')
+      .eq('id', message_id).eq('chat_id', source_chat_id).single();
+    if (!srcMsg || (srcMsg as Row).is_deleted) return res.status(404).json({ error: 'Сообщение не найдено' });
+
+    const sent: string[] = [];
+    const userMap = await loadUserMap([session.id]);
+    const rxMap = new Map<number | string, Record<string, { count: number; mine: boolean; names: string[] }>>();
+    for (const targetId of target_chat_ids) {
+      if (!(await isMember(targetId, session.id))) continue;
+      const { data: fwdMsg } = await supabase.from('team_messages').insert({
+        chat_id: targetId, sender_id: session.id,
+        kind: (srcMsg as Row).kind as string, body: (srcMsg as Row).body ?? null,
+        file_path: (srcMsg as Row).file_path ?? null, file_name: (srcMsg as Row).file_name ?? null,
+        file_size: (srcMsg as Row).file_size ?? null, file_mime: (srcMsg as Row).file_mime ?? null,
+        fwd_chat_id: source_chat_id, fwd_message_id: message_id, fwd_sender_name: session.display_name,
+      }).select().single();
+      if (!fwdMsg) continue;
+      await supabase.from('team_chats').update({ updated_at: new Date().toISOString() }).eq('id', targetId);
+      const msgOut = toMessage(fwdMsg as Row, userMap, rxMap, session.id);
+      await emitChat(targetId, 'message', msgOut as unknown as Record<string, unknown>, { by: session.id });
+      sent.push(targetId);
+    }
+    res.json({ ok: true, sent });
+  });
+
+  // ── Message readers ───────────────────────────────────────────────────────────
+  app.get('/kviz/api/team-chat/chats/:id/messages/:msgId/readers', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql222())) return res.status(503).json({ error: 'SQL-222 не выполнен' });
+    if (!(await isMember(req.params.id, session.id))) return res.status(403).json({ error: 'Нет доступа' });
+
+    const msgId = Number(req.params.msgId);
+    const { data: members } = await supabase.from('team_chat_members')
+      .select('user_id, last_read_id').eq('chat_id', req.params.id);
+    const readerIds = (members ?? [])
+      .filter((m: Row) => m.last_read_id != null && Number(m.last_read_id) >= msgId)
+      .map((m: Row) => m.user_id as string);
+
+    const { data: users } = readerIds.length
+      ? await supabase.from('app_users').select('id, display_name').in('id', readerIds)
+      : { data: [] };
+    res.json({ readers: (users ?? []).map((u: Row) => ({ user_id: u.id, display_name: u.display_name })) });
+  });
+
+  // ── Message search ────────────────────────────────────────────────────────────
+  app.get('/kviz/api/team-chat/chats/:id/search', async (req: Request, res: Response) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) return res.status(401).json({ error: 'auth' });
+    if (!(await checkSql199())) return res.status(503).json({ error: 'SQL-199 не выполнен' });
+    if (!(await isMember(req.params.id, session.id))) return res.status(403).json({ error: 'Нет доступа' });
+
+    const q = (req.query.q as string | undefined)?.trim();
+    if (!q || q.length < 2) return res.status(400).json({ error: 'Запрос слишком короткий' });
+
+    const { data: found } = await supabase.from('team_messages')
+      .select('id, sender_id, kind, body, created_at, is_deleted')
+      .eq('chat_id', req.params.id).eq('is_deleted', false)
+      .ilike('body', `%${q}%`)
+      .order('id', { ascending: false }).limit(50);
+
+    const senderIds = [...new Set((found ?? []).map((m: Row) => m.sender_id as string))];
+    const { data: users } = await supabase.from('app_users').select('id, display_name').in('id', senderIds);
+    const userMap = new Map((users ?? []).map((u: Row) => [u.id as string, u.display_name as string]));
+    res.json({ messages: (found ?? []).map((m: Row) => ({ ...m, sender_name: userMap.get(m.sender_id as string) ?? 'Неизвестно' })) });
   });
 }

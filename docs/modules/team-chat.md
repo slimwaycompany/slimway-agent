@@ -56,6 +56,32 @@
 
 ## Сделано
 
+### 26.12.2026 · task 230.1 · DTO-слой, live-события, реакции, пагинация по id
+
+**DTO-слой (`src/http/teamChatDto.ts`, новый):** чистые функции `toChatItem(row, userMap)` и `toMessage(row, userMap, reactionsMap)`, типы `ChatItem`, `Message`, `UserInfo`, `ChatAction`. Сервер теперь возвращает поля в точности такие, какие ждёт клиент: `id/display_name/last_message` вместо `chat_id/name/last_body`.
+
+**Сервер (`src/http/teamChat.ts`):**
+- GET /chats: убран 100-строчный fallback; используется RPC `team_chat_list`; `loadUserMap(userIds)` строит карту `display_name + photo_url`; ответ — `toChatItem()` для каждого чата.
+- GET /messages: id-пагинация (`lt('id', Number(before))`), загрузка реакций из `team_message_reactions`, `toMessage()` для каждого сообщения.
+- POST /messages: `canWriteMsg` check, лимит 8000 символов, `emitChat(id, 'message', ...)`.
+- PATCH /messages: `emitChat(id, 'edited', ...)`.
+- DELETE /messages: `emitChat(id, 'deleted', ...)`.
+- POST /pin: `canPinMsg` check, `emitChat(id, 'pinned', ...)`.
+- POST /reactions: `emitChat(id, 'reaction', ...)`.
+- POST /read: принимает `last_read_id`, обновляет `last_read_id` у члена, `emitChat(id, 'read', ...)`.
+- PATCH /settings: merge (не replace) настроек; `audience_unit_ids=[]` вместо null.
+- Новые маршруты: POST /forward, GET /messages/:msgId/readers, GET /chats/:id/search.
+- `emitChat()` — центральный async-хелпер: получает участников, шлёт `emitLive`.
+
+**Логика (`src/http/teamChatLogic.ts`):** `canWriteMsg(role, settings)`, `canPinMsg(role, kind, settings)` + тесты в `teamChatLogic.test.ts`.
+
+**Клиент (`kviz/client/src/pages/crm/team-chat/`):**
+- `helpers.ts`: `ChatItem` и `Message` полностью переписаны под DTO (id:number, reply_to:number, reactions с names[]).
+- `useTeamChat.ts`: `selectedIdRef` для fix stale closure; `markRead` шлёт `last_read_id`; event handler по новым именам (`edited`/`deleted`/`pinned`/`reaction`/`read`); `deleteMessage`/`reactToMessage` принимают `number`.
+- `MessageBubble.tsx`, `PollCard.tsx`: типы подписей под `number` (msgId, messageId).
+
+**Оболочка (`public/shell-app.js`):** `showTeamChatNotif(chatId, senderName, body)` — карточка внизу-справа на 5с; SSE-обработчик показывает уведомление для новых непустых сообщений когда окно чата скрыто.
+
 ### 25.12.2026 · task 230 · исправлен ReferenceError loadChats, ErrorBoundary
 
 - `kviz/client/src/pages/crm/team-chat/index.tsx`: `loadChats` добавлен в деструктуризацию из `useTeamChat` — до этого переменная использовалась в `onReload={loadChats}` (строка ~91) без объявления, что вызывало ReferenceError при открытии чата.
@@ -151,6 +177,9 @@
 **`src/http/teamChat.ts`** — проверка `filePath.startsWith(req.params.id + '/')` предотвращает доступ к файлам чужих чатов по подписанному URL.
 
 ## Открытые баги (после ТЗ 222)
+- **25.12.2026, чат не работает с ТЗ 222:** GET /chats отдаёт сырые строки team_chat_list (chat_id, name, last_*), экран ждёт id, display_name, last_message. Имена «—», выделены все строки, чаты не открываются. ТЗ 230.1.
+- Там же: события без id и с другими названиями, непрочитанные не гаснут, реакции и «Удалить у себя» не видны, «Без звука» и отложенные падают (не было колонок, SQL-230.1), настройки не сохраняются. ТЗ 230.1.
+- Вид не по макету: синий вместо бирюзового, эмодзи на кнопках, два крестика. ТЗ 230.2, готовые стили в docs/reference/maket-team-chat/.
 - «Переслать» — реализовано как копирование «[Переслано]» в поле ввода; полноценное окно выбора чатов не сделано.
 - «Кто прочитал» — кнопка есть в меню, но показывает пустой список (нет логики запроса).
 - «Создать задачу» из сообщения — кнопка есть, но окно постановки не открывается.
@@ -160,6 +189,7 @@
 - Опросы, темы, комментарии канала, отложенные — ТЗ 222.1.
 
 ## Следующее
+- ТЗ 230.1 (данные, реалтайм, действия), затем 230.2 (вид по макету).
 - **25.12.2026, 34 правки Сергея** (`docs/plan-2026-12-25-2-tz.md`), ТЗ собраны, порядок в `docs/QUEUE.md`: 230 (чат открывается пустым: в index.tsx нет loadChats).
 - ТЗ 222.1: опросы, темы, комментарии канала, отложенные сообщения, статистика, упоминания, поиск внутри чата.
 - Недоделки 222: «Кто прочитал», полное «Переслать», «Создать задачу», двухшаговое создание группы.

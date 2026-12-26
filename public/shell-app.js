@@ -841,6 +841,14 @@
           broadcastLive({ type: 'live', topic: d.topic, id: d.id, action: d.action, by: d.by, date: d.date, sound: d.sound, data: d.data });
           if (d.topic === 'announcement.changed') loadAnnouncement();
           if (d.topic === 'chats' || d.topic === 'tasks' || d.topic === 'service' || d.topic === 'team-chat') pollBadges();
+          if (d.topic === 'team-chat' && d.action === 'message' && d.data && d.by !== window.SW_USER_ID) {
+            var tcOv2 = document.getElementById('team-chat-overlay');
+            var tcVisible = tcOv2 && tcOv2.style.display !== 'none';
+            if (!tcVisible && !d.data.is_silent) {
+              showTeamChatNotif(d.id, String(d.data.sender_name || ''), String(d.data.body || d.data.file_name || ''));
+              if (window.ui && window.ui.playSound) window.ui.playSound('message');
+            }
+          }
           if (d.topic === 'important' && window._impLoad) window._impLoad();
           if (d.topic === 'sound' && d.sound && window.ui && window.ui.playSound) window.ui.playSound(d.sound);
           if (d.topic === 'sound.policy') {
@@ -1090,14 +1098,25 @@
       ideasBtn.addEventListener('click', function (e) { e.stopPropagation(); window.openIdeasPopup(); }, true);
     }
 
+    // Team chat notification card (bottom-right, 5s, click opens chat)
+    function showTeamChatNotif(chatId, senderName, body) {
+      var card = document.createElement('div');
+      card.style.cssText = 'position:fixed;bottom:16px;right:16px;z-index:9200;max-width:300px;min-width:200px;background:var(--surface-2,#fff);border:1px solid var(--border,#ddd);border-radius:12px;padding:12px 16px;box-shadow:0 4px 24px rgba(0,0,0,.18);cursor:pointer;animation:fadeIn .2s';
+      card.innerHTML = '<div style="font-weight:600;font-size:14px;margin-bottom:3px;color:var(--text,#111);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + senderName + '</div><div style="font-size:13px;color:var(--text-2,#666);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + body + '</div>';
+      card.onclick = function () { clearTimeout(timer); if (card.parentNode) document.body.removeChild(card); window.openTeamChat(null, { chatId: chatId }); };
+      document.body.appendChild(card);
+      var timer = setTimeout(function () { if (card.parentNode) document.body.removeChild(card); }, 5000);
+    }
+
     // Team chat overlay — persistent iframe at /kviz/team-chat
-    window.openTeamChat = function (partnerId) {
+    window.openTeamChat = function (partnerId, opts) {
       var ov = document.getElementById('team-chat-overlay');
       if (ov) {
         ov.style.display = '';
-        if (partnerId) {
-          var fr2 = document.getElementById('team-chat-iframe');
-          if (fr2 && fr2.contentWindow) try { fr2.contentWindow.postMessage({ type: 'sw-chat-open', partner_id: partnerId }, origin); } catch (ee) {}
+        var fr2 = document.getElementById('team-chat-iframe');
+        if (fr2 && fr2.contentWindow) {
+          if (partnerId) try { fr2.contentWindow.postMessage({ type: 'sw-chat-open', partner_id: partnerId }, origin); } catch (ee) {}
+          else if (opts && opts.chatId) try { fr2.contentWindow.postMessage({ type: 'sw-chat-open', chat_id: opts.chatId }, origin); } catch (ee) {}
         }
         return;
       }

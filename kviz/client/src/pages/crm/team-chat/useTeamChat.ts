@@ -13,9 +13,15 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
   const [chats, setChats] = useState<ChatItem[]>([]);
   const [loadingChats, setLoadingChats] = useState(false);
   const [sqlMissing, setSqlMissing] = useState(false);
+  const [chatsError, setChatsError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<'all' | 'dm' | 'group' | 'channel'>('all');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectedIdRef = useRef<string | null>(null);
+  const [selectedId, setSelectedIdState] = useState<string | null>(null);
+  function setSelectedId(id: string | null) {
+    selectedIdRef.current = id;
+    setSelectedIdState(id);
+  }
   const [messages, setMessages] = useState<Message[]>([]);
   const [loadingMsgs, setLoadingMsgs] = useState(false);
   const [hasMore, setHasMore] = useState(false);
@@ -53,7 +59,12 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
     setLoadingChats(true);
     const { ok, data } = await apiFetch('/kviz/api/team-chat/chats');
     setLoadingChats(false);
-    if (!ok) { if ((data as { sql?: boolean }).sql === false) setSqlMissing(true); return; }
+    if (!ok) {
+      if ((data as { sql?: boolean }).sql === false) setSqlMissing(true);
+      else setChatsError((data as { error?: string }).error ?? 'Ошибка загрузки чатов');
+      return;
+    }
+    setChatsError(null);
     const chatList = (data.chats as ChatItem[]) ?? [];
     setChats(chatList);
     // Auto-create notes chat if user doesn't have one yet
@@ -102,7 +113,14 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
   useEffect(() => {
     if (!page) return;
     function onMsg(e: MessageEvent) {
-      if (e.data?.type === 'sw-chat-open' && e.data.partner_id) void createDm(e.data.partner_id as string);
+      if (e.data?.type === 'sw-chat-open') {
+        if (e.data.chat_id) {
+          setSelectedId(e.data.chat_id as string);
+          if (isPhone) setMobileView('chat');
+        } else if (e.data.partner_id) {
+          void createDm(e.data.partner_id as string);
+        }
+      }
     }
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
@@ -118,7 +136,7 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
   const loadMessages = useCallback(async (chatId: string, before?: string) => {
     setLoadingMsgs(true);
     const params: string[] = [];
-    if (before) params.push(`before=${encodeURIComponent(before)}`);
+    if (before) params.push(`before=${encodeURIComponent(before)}`); // numeric id
     const topicId = selectedTopicRef.current;
     if (topicId) params.push(`topic_id=${encodeURIComponent(topicId)}`);
     const url = `/kviz/api/team-chat/chats/${chatId}/messages` + (params.length ? '?' + params.join('&') : '');
@@ -129,24 +147,32 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
     if (before) setMessages(prev => [...msgs, ...prev]);
     else {
       setMessages(msgs);
-      setHasMore(msgs.length >= 50);
       setTimeout(() => msgsEndRef.current?.scrollIntoView({ behavior: 'instant' as ScrollBehavior }), 50);
+      if (msgs.length) markRead(chatId, msgs[msgs.length - 1].id as number);
     }
     setHasMore(msgs.length >= 50);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     if (selectedId) {
       setMessages([]); setReplyTo(null); setEditMsg(null);
       setTopics([]); setSelectedTopic(null);
-      loadMessages(selectedId); markRead(selectedId);
+      loadMessages(selectedId);
       void loadTopics(selectedId);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, loadMessages, loadTopics]);
 
-  async function markRead(chatId: string) {
-    await apiFetch(`/kviz/api/team-chat/chats/${chatId}/read`, { method: 'POST' });
+  const lastMarkReadRef = useRef<Record<string, number>>({});
+  async function markRead(chatId: string, lastMsgId?: number) {
+    const now = Date.now();
+    if (now - (lastMarkReadRef.current[chatId] ?? 0) < 1000) return;
+    lastMarkReadRef.current[chatId] = now;
+    await apiFetch(`/kviz/api/team-chat/chats/${chatId}/read`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ last_read_id: lastMsgId }),
+    });
     setChats(cs => cs.map(c => c.id === chatId ? { ...c, unread: 0 } : c));
   }
 
@@ -157,32 +183,57 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
       const action = e.data.action as string | undefined;
       const chatId = e.data.id as string | undefined;
       const data = e.data.data as Record<string, unknown> | undefined;
+      const curId = selectedIdRef.current;
       if (action === 'typing') {
-        if (chatId === selectedId) {
-          const name = (data?.name as string) || '';
+        if (chatId === curId) {
+          const name = ((data as Record<string, unknown> | undefined)?.name as string) || '';
           setTypingText(name ? name + ' печатает…' : 'печатает…');
           clearTimeout(typingDisplayRef.current);
           typingDisplayRef.current = setTimeout(() => setTypingText(''), 5000);
         }
-      } else if (action === 'message' && data) {
-        if (chatId === selectedId && data.id) {
+        return;
+      }
+      if (action === 'message' && data) {
+        if (chatId === curId && data.id) {
           setMessages(prev => prev.find(m => String(m.id) === String(data.id)) ? prev : [...prev, data as unknown as Message]);
           setTimeout(() => msgsEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 50);
-          markRead(chatId);
+          markRead(chatId, Number(data.id));
         }
         loadChats();
-      } else if (action === 'edit' && data && chatId === selectedId) {
-        setMessages(prev => prev.map(m => String(m.id) === String(data.id) ? { ...m, ...(data as Partial<Message>) } : m));
-      } else if (action === 'delete' && data && chatId === selectedId) {
-        setMessages(prev => prev.map(m => String(m.id) === String(data.id) ? { ...m, is_deleted: true, body: null } : m));
-      } else {
-        loadChats();
-        if (selectedId) loadMessages(selectedId);
+        return;
       }
+      if (action === 'edited' && data && chatId === curId) {
+        setMessages(prev => prev.map(m => String(m.id) === String(data.id) ? { ...m, ...(data as Partial<Message>) } : m));
+        return;
+      }
+      if (action === 'deleted' && data && chatId === curId) {
+        setMessages(prev => prev.map(m => String(m.id) === String(data.id) ? { ...m, is_deleted: true, body: null } : m));
+        return;
+      }
+      if (action === 'pinned' && data && chatId === curId) {
+        setMessages(prev => prev.map(m => String(m.id) === String(data.id) ? { ...m, is_pinned: data.is_pinned as boolean } : m));
+        return;
+      }
+      if (action === 'reaction' && chatId === curId) {
+        if (curId) loadMessages(curId);
+        return;
+      }
+      if (action === 'read' && data && chatId) {
+        const lastReadId = data.last_read_id as number | null;
+        if (lastReadId) {
+          setChats(cs => cs.map(c => c.id === chatId
+            ? { ...c, others_read_id: Math.max(c.others_read_id ?? 0, lastReadId) }
+            : c));
+        }
+        return;
+      }
+      loadChats();
+      if (curId) loadMessages(curId);
     }
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
-  }, [open, page, selectedId, loadChats, loadMessages]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, page, loadChats, loadMessages]);
 
   function onInputChange(val: string) {
     setInputText(val);
@@ -253,7 +304,7 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
     setSending(false); loadMessages(selectedId); markRead(selectedId);
   }
 
-  async function deleteMessage(id: string, forAll: boolean) {
+  async function deleteMessage(id: number, forAll: boolean) {
     if (!selectedId) return;
     if (forAll) await apiFetch(`/kviz/api/team-chat/chats/${selectedId}/messages/${id}`, { method: 'DELETE' });
     else await apiFetch(`/kviz/api/team-chat/chats/${selectedId}/messages/${id}/hide`, { method: 'POST' });
@@ -266,7 +317,7 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
     loadMessages(selectedId);
   }
 
-  async function reactToMessage(chatId: string, msgId: string, emoji: string) {
+  async function reactToMessage(chatId: string, msgId: number, emoji: string) {
     await apiFetch(`/kviz/api/team-chat/chats/${chatId}/messages/${msgId}/reactions`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ emoji }),
@@ -290,12 +341,12 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
   function onScrollMessages(e: React.UIEvent<HTMLDivElement>) {
     const el = e.currentTarget;
     if (el.scrollTop < 80 && hasMore && !loadingMsgs && selectedId && messages.length) {
-      loadMessages(selectedId, messages[0].created_at);
+      loadMessages(selectedId, String(messages[0].id));
     }
   }
 
   return {
-    userId, chats, setChats, loadingChats, sqlMissing,
+    userId, chats, setChats, loadingChats, sqlMissing, chatsError,
     search, setSearch, tab, setTab,
     selectedId, setSelectedId, selectedChat, myRole, canSend,
     messages, setMessages, loadingMsgs, hasMore,

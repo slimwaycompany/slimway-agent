@@ -4,7 +4,7 @@ import type { Poll } from './helpers';
 
 interface Props {
   poll: Poll;
-  messageId: string;
+  messageId: number;
   chatId: string;
   isMine: boolean;
   myRole: string;
