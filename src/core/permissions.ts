@@ -248,6 +248,7 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'service.labels',        label: 'Метки обслуживания',                      kind: 'row' },
       { key: 'service.labels.status', label: 'Снять блокировку без выполнения',          kind: 'action', parent: 'service.labels' },
       { key: 'service.passport',      label: 'Паспорт аппарата',                        kind: 'row' },
+      { key: 'service.rules',         label: 'Правила ТО',                              kind: 'row' },
     ],
   },
   {
@@ -407,6 +408,7 @@ export const POSITION_PRESETS: Record<string, PresetPerm[]> = {
     e('tasks.calendar'), e('tasks.archive'), e('tasks.templates'), e('tasks.repeat'),
     e('service.labels'), e('service.labels.status'),
     v('service.passport'), e('service.passport'),
+    v('service.rules'), e('service.rules'),
     v('shell.important'), v('shell.summary'), e('team_chat.main'), e('team_chat.create'), e('team_chat.channel'),
   ],
   company_manager: [
@@ -692,6 +694,7 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   // ── Сервис ────────────────────────────────────────────────────────────────
   'service.labels':   { label: 'Метки обслуживания', block: 'service', actions: { view: 'Видеть метки и статус аппаратов', edit: 'Отметить выполнение обслуживания', status: 'Снять блокировку без выполнения' } },
   'service.passport': { label: 'Паспорт аппарата',   block: 'service', actions: { view: 'Видеть паспорт', edit: 'Заполнять паспорт и добавлять работы' } },
+  'service.rules':    { label: 'Правила ТО',          block: 'service', actions: { view: 'Видеть правила обслуживания', edit: 'Редактировать правила обслуживания' } },
   // ── Склад ─────────────────────────────────────────────────────────────────
   'sklad.main':             { label: 'Остатки',                      block: 'sklad', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'sklad.money':            { label: 'Себестоимость и суммы',        block: 'sklad', actions: { view: 'Видеть суммы и себестоимость' } },

@@ -4,6 +4,35 @@
 
 ## Сделано
 
+### 26.12.2026 · task 237 · Правила ТО перенесены в ServicePage
+
+**`src/core/permissions.ts`**: добавлен `service.rules` в `PERM_CATALOG` (service-блок) и `ACCESS_CATALOG`; добавлен в пресет `branch_manager` (view+edit).
+
+**`src/http/service.ts`**:
+- `canRules(session, action)` — helper для проверки `service.rules view/edit`.
+- `GET /service/label-types` — расширена проверка: принимает `service.rules view`, `settings.devices view`, `service.labels edit`.
+- `POST /service/label-types` — переведён на `settings.devices edit` (ранее `service.labels edit`).
+- `PATCH /service/label-types/:id` — стал appearance-only (name/color/emoji/sort/is_active), требует `settings.devices edit`; audit action `update_appearance`.
+- `PATCH /service/label-types/:id/rules` — NEW: rule-поля (by_days/by_sessions/block_after_hours/device_types), требует `service.rules edit`; before/after audit log; вызывает `evaluateAllBranches`.
+- `GET /service/label-types/:id/impact` — NEW: предпросмотр последствий изменения правила (current_overdue, after_overdue, would_block_now); расчёт по by_days.
+- `GET /service/label-types/:id/device-overrides` — NEW: список per-device настроек для данного типа метки (SQL-208 guard).
+- `GET /service/device-types` — NEW: список типов аппаратов (`code, name`) для multi-select в форме правила.
+
+**`kviz/client/src/pages/crm/ServicePage.tsx`**:
+- Тип `Section` расширен: `'devices' | 'report' | 'log' | 'rules'`.
+- Добавлены `canRulesView` и `canRulesEdit` из `SW_ACCESS['service.rules']`.
+- Вкладка «Правила ТО» в переключателе секций (видна при `canRulesView`).
+- Компонент `RulesTab` — загружает типы меток и типы аппаратов, рендерит `RuleTypeRow` на каждый тип.
+- Компонент `RuleTypeRow` — inline-редактирование: multi-select типов аппаратов, by_days/by_sessions/block_after_hours; дебаунс 400 мс → impact-предпросмотр; `showConfirm` если `would_block_now > 0`; коллапс «Исключения по аппаратам» (read-only таблица).
+
+**`kviz/client/src/pages/crm/SettingsPage.tsx`** (`LabelTypeRow`):
+- Убраны state: `byDays`, `bySessions`, `blockHours`, `selTypes`; убрана `toggleType`.
+- `save()` отправляет только: name, color, emoji, sort, is_active (+ коды/дефолты при создании).
+- Убраны секции «Для каких аппаратов» и «Параметры правила»; добавлен info-блок со ссылкой «Сервис → Правила ТО».
+- Упрощена инициализация нового draft: `{ isNew: true, is_active: true, sort: N }`.
+
+**`kviz/client/src/tips/tips.ts`**: 5 новых подсказок — `service.rule_days`, `service.rule_sessions`, `service.rule_block`, `service.rules_link`, `service.rules_edit`.
+
 ### 26.12.2026 · task 232 · Действие status у service.labels в каталоге доступов
 - `src/core/permissions.ts`: действие `status` добавлено к пункту `service.labels` («Снять с блокировки на сутки»). `LEGACY_TO_V3` дополнен ключом `service.labels.status`.
 
@@ -99,9 +128,13 @@
   - POST/GET `/kviz/api/service/devices/:id/files` — файлы паспорта
   - DELETE `/kviz/api/service/files/:id` — мягкое удаление файла
   - GET `/kviz/api/service/devices/:id/sessions` — сессии по аппарату
-  - GET/POST/PATCH `/kviz/api/service/label-types` — типы меток (admin)
+  - GET/POST/PATCH `/kviz/api/service/label-types` — типы меток (settings.devices или service.rules view)
+  - PATCH `/kviz/api/service/label-types/:id/rules` — правила метки (service.rules edit)
+  - GET `/kviz/api/service/label-types/:id/impact` — предпросмотр эффекта правила
+  - GET `/kviz/api/service/label-types/:id/device-overrides` — per-device настройки для типа
+  - GET `/kviz/api/service/device-types` — список типов аппаратов
   - GET `/kviz/api/service/report` — отчёт о работах (фильтры: from/to/device_id/label_type_id/done_by_user_id/format=xlsx)
-- **`src/core/permissions.ts`** — блок `service`: `service.labels` (view/edit/status), `service.passport` (view/edit); TAB_BLOCK включает `service`; пресеты: branch_manager (labels+passport view+edit), hall_admin (labels+passport view), company_manager (passport view)
+- **`src/core/permissions.ts`** — блок `service`: `service.labels` (view/edit/status), `service.passport` (view/edit), `service.rules` (view/edit); TAB_BLOCK включает `service`; пресеты: branch_manager (labels+passport+rules view+edit), hall_admin (labels+passport view), company_manager (passport view)
 - **`src/http/kviz.ts`** — `/kviz/api/badges` возвращает `service_alert` (count blocked devices)
 - **`src/http/shell.ts`** — вкладка Сервис (tab-btn, pane, choice-btn, иконка шестерёнки), `hasService` проверка
 - **`public/shell-app.js`** — `serviceCreated`, `serviceAlertCount`, `showTab('service')`, `ALL_TABS_ORDER`, badge обновление

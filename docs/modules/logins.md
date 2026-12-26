@@ -8,7 +8,7 @@
 ## Где код
 - `src/http/auth.ts` — `makeToken`, `getSession`, `requireAuth`, `requireAdmin`; `getSessionWithPerms` (кэш 30 с); `requirePerm` (type predicate); `can`, `seeAll`; `invalidatePositionCache`; cookie `swtoken`; Bearer для iframe; **v3**: `checkV3Available`, `canDo`, `scopeOfAction`, `accessFilter`, `requireDo`, `session.access/subordinates` **(task 140.3)**
 - `src/http/staff.ts` — CRUD сотрудников + должностей + логи входов; `/api/staff/*` и `/api/positions/*`; `requireStaffAccess` (settings.staff для не-админа); `permsNotWider`, `auditLog`; **v3**: `/api/access/catalog`, `/api/org/units/:id/access`, `/api/staff/:id/access`, `/api/access/templates`, `/api/settings/cities`, `/api/org/access/:userId` **(task 140.3)**
-- `src/core/permissions.ts` — `PERM_CATALOG` (10 блоков, формат `block.row`); `POSITION_PRESETS` (7 должностей); `TAB_BLOCK`; хелперы `e()`/`v()`; **v3**: `ACCESS_CATALOG` (25 действий), `ACCESS_BLOCKS` (12 блоков), `AccessAction`, `AccessScope`, `LEGACY_TO_V3` **(task 140.3)**
+- `src/core/permissions.ts` — `PERM_CATALOG` (10 блоков, формат `block.row`); `POSITION_PRESETS` (7 должностей); `TAB_BLOCK`; хелперы `e()`/`v()`; **v3**: `ACCESS_CATALOG` (26 действий, task 237 добавил `service.rules`), `ACCESS_BLOCKS` (12 блоков), `AccessAction`, `AccessScope`, `LEGACY_TO_V3` **(task 140.3)**
 - `src/index.ts` — `seedPositionPresets()` при старте; `cleanLegacyPermKeys()` убирает старые `tab:*`/`cashier:*`
 - `src/http/shell.ts` — `/login`; вход→`app_login_log`/`last_login_at`; `window.SW_PERMS`; вкладка «Настройки» видна если есть `settings.*`
 - `public/shell-app.js` — `TAB_BLOCK`, `canTab()` (префиксный поиск по блоку), `applyPermissions()`

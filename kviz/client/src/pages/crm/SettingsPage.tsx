@@ -339,7 +339,7 @@ function labelFiresText(lt: LabelType): string {
 
 type DraftLT = Partial<LabelType> & { isNew?: boolean };
 
-function LabelTypeRow({ lt, deviceTypes, onSaved }: {
+function LabelTypeRow({ lt, deviceTypes: _deviceTypes, onSaved }: {
   lt: LabelType | DraftLT;
   deviceTypes: { code: string; name: string }[];
   onSaved: () => void;
@@ -349,35 +349,25 @@ function LabelTypeRow({ lt, deviceTypes, onSaved }: {
   const [name, setName] = useState(lt.name ?? '');
   const [color, setColor] = useState(lt.color ?? '#02BDB6');
   const [emoji, setEmoji] = useState(lt.emoji ?? '');
-  const [byDays, setByDays] = useState(lt.by_days != null ? String(lt.by_days) : '');
-  const [bySessions, setBySessions] = useState(lt.by_sessions != null ? String(lt.by_sessions) : '');
-  const [blockHours, setBlockHours] = useState(lt.block_after_hours != null ? String(lt.block_after_hours) : '24');
-  const [selTypes, setSelTypes] = useState<string[]>(lt.device_types ?? []);
   const [sort, setSort] = useState(String(lt.sort ?? 0));
   const [isActive, setIsActive] = useState(lt.is_active ?? true);
   const [saving, setSaving] = useState(false);
 
-  function toggleType(code: string) {
-    setSelTypes(prev => prev.includes(code) ? prev.filter(c => c !== code) : [...prev, code]);
-  }
-
   async function save() {
     if (!name.trim()) { toast.error('Укажите название'); return; }
-    const byDaysVal = byDays !== '' ? Number(byDays) : null;
-    const bySessionsVal = bySessions !== '' ? Number(bySessions) : null;
-    const blockHoursVal = blockHours !== '' ? Number(blockHours) : 0;
-    if (byDaysVal != null && (byDaysVal < 0 || !Number.isFinite(byDaysVal))) { toast.error('Дней: число от 0'); return; }
-    if (bySessionsVal != null && (bySessionsVal < 1 || !Number.isFinite(bySessionsVal))) { toast.error('Сессий: число от 1'); return; }
-    if (blockHoursVal < 0 || !Number.isFinite(blockHoursVal)) { toast.error('Часов блокировки: число от 0'); return; }
     setSaving(true);
     const isExisting = 'id' in lt;
     const method = isExisting ? 'PATCH' : 'POST';
     const url = isExisting ? `/kviz/api/service/label-types/${(lt as LabelType).id}` : '/kviz/api/service/label-types';
     const body: Record<string, unknown> = {
-      name: name.trim(), color, emoji: emoji.trim() || null, by_days: byDaysVal, by_sessions: bySessionsVal,
-      block_after_hours: blockHoursVal, device_types: selTypes, sort: Number(sort) || 0, is_active: isActive,
+      name: name.trim(), color, emoji: emoji.trim() || null,
+      sort: Number(sort) || 0, is_active: isActive,
     };
-    if (!isExisting) body.code = toCode(name.trim());
+    if (!isExisting) {
+      body.code = toCode(name.trim());
+      // POST still accepts rule defaults for new records
+      body.by_days = null; body.by_sessions = null; body.block_after_hours = 24; body.device_types = [];
+    }
     const r = await fetch(url, { method, credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const j = await r.json();
     setSaving(false);
@@ -399,9 +389,7 @@ function LabelTypeRow({ lt, deviceTypes, onSaved }: {
     onSaved();
   }
 
-  const fireText = labelFiresText({ ...lt, name, by_days: byDays !== '' ? Number(byDays) : null, by_sessions: bySessions !== '' ? Number(bySessions) : null } as LabelType);
-  const disappearText = 'Когда нажали «Выполнено» или поставили дату обслуживания вручную';
-  const devLabel = selTypes.length ? deviceTypes.filter(d => selTypes.includes(d.code)).map(d => d.name).join(', ') : 'Все аппараты';
+  const fireText = labelFiresText(lt as LabelType);
 
   return (
     <div style={{ ...S.row, flexDirection: 'column', alignItems: 'stretch', gap: 0, padding: 0 }}>
@@ -439,52 +427,23 @@ function LabelTypeRow({ lt, deviceTypes, onSaved }: {
               <label style={S.label}>Эмодзи <Tip id="settings.service.labels.emoji" /></label>
               <input style={{ ...S.inp, width: 60, textAlign: 'center', fontSize: 20 }} value={emoji} onChange={e => setEmoji(e.target.value)} placeholder="—" maxLength={2} />
             </div>
-          </div>
-          <div style={{ background: 'var(--soft,var(--surface-2))', borderRadius: 8, padding: '8px 10px', fontSize: 12, color: 'var(--text-2)' }}>
-            <div><b>Когда появляется:</b> {fireText}</div>
-            <div style={{ marginTop: 4 }}><b>Когда исчезает:</b> {disappearText}</div>
-            <div style={{ marginTop: 4 }}><b>Для каких аппаратов:</b> {devLabel}</div>
-          </div>
-          <div>
-            <label style={S.label}>Для каких аппаратов (пусто — для всех)</label>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {deviceTypes.map(dt => (
-                <label key={dt.code} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 13, minHeight: 44, cursor: 'pointer' }}>
-                  <input type="checkbox" checked={selTypes.includes(dt.code)} onChange={() => toggleType(dt.code)} />
-                  {dt.name}
-                </label>
-              ))}
+            <div style={{ minWidth: 60 }}>
+              <label style={S.label}>Порядок</label>
+              <input style={S.inp} type="number" value={sort} onChange={e => setSort(e.target.value)} />
             </div>
           </div>
-          <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px' }}>
-            <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 10 }}>Параметры правила</div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <div style={{ flex: 1, minWidth: 80 }}>
-                <label style={S.label}>Горит каждые … дней</label>
-                <input style={S.inp} type="number" min="0" step="1" placeholder="—" value={byDays} onChange={e => setByDays(e.target.value)} />
-              </div>
-              <div style={{ flex: 1, minWidth: 80 }}>
-                <label style={S.label}>или после … сеансов</label>
-                <input style={S.inp} type="number" min="1" step="1" placeholder="—" value={bySessions} onChange={e => setBySessions(e.target.value)} />
-              </div>
-              <div style={{ flex: 1, minWidth: 80 }}>
-                <label style={S.label}>Закрыть запись через … часов</label>
-                <input style={S.inp} type="number" min="0" step="1" value={blockHours} onChange={e => setBlockHours(e.target.value)} />
-              </div>
-              <div style={{ flex: 1, minWidth: 60 }}>
-                <label style={S.label}>Порядок</label>
-                <input style={S.inp} type="number" value={sort} onChange={e => setSort(e.target.value)} />
-              </div>
+          <Tip id="service.rules_link">
+            <div style={{ background: 'var(--soft,var(--surface-2))', borderRadius: 8, padding: '8px 10px', fontSize: 12, color: 'var(--text-2)' }}>
+              <div><b>Когда появляется:</b> {fireText || 'правило не задано'}</div>
+              <div style={{ marginTop: 4 }}><b>Когда исчезает:</b> нажали «Выполнено» или вручную</div>
+              <div style={{ marginTop: 4, color: 'var(--accent)' }}>Сроки и аппараты — вкладка «Сервис» → «Правила ТО»</div>
             </div>
-            <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 8, fontStyle: 'italic' }}>
-              Для проверки поставьте 0 дней и 0 часов: метка загорится и закроет аппарат сразу. После проверки верните свои значения.
-            </div>
-            <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
-              <button style={{ ...S.saveBtn, minHeight: 44 }} onClick={save} disabled={saving}>
-                {saving ? 'Сохранение…' : 'Сохранить'}
-              </button>
-              {isNew && <button style={{ ...S.cancelBtn, minHeight: 44 }} onClick={onSaved}>Отмена</button>}
-            </div>
+          </Tip>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button style={{ ...S.saveBtn, minHeight: 44 }} onClick={save} disabled={saving}>
+              {saving ? 'Сохранение…' : 'Сохранить'}
+            </button>
+            {isNew && <button style={{ ...S.cancelBtn, minHeight: 44 }} onClick={onSaved}>Отмена</button>}
           </div>
         </div>
       )}
@@ -532,7 +491,7 @@ function DeviceLabelTypesSection() {
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
         <span style={S.subTitle}>Метки обслуживания</span>
         <Tip id="settings.service.labels" />
-        <button style={{ ...S.addBtn, marginLeft: 'auto' }} onClick={() => setNewDraft({ isNew: true, is_active: true, device_types: [], by_days: null, by_sessions: null, block_after_hours: 24, sort: types.length })}>
+        <button style={{ ...S.addBtn, marginLeft: 'auto' }} onClick={() => setNewDraft({ isNew: true, is_active: true, sort: types.length })}>
           + Добавить метку
         </button>
       </div>

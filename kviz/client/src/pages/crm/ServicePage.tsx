@@ -967,9 +967,260 @@ function LogTab({ devices }: { devices: Device[] }) {
   );
 }
 
+// ── Rules Tab ─────────────────────────────────────────────────────────────────
+
+interface LabelTypeRule {
+  id: string;
+  name: string;
+  color: string;
+  emoji: string | null;
+  device_types: string[];
+  by_days: number | null;
+  by_sessions: number | null;
+  block_after_hours: number;
+  sort: number;
+  is_active: boolean;
+}
+
+interface DeviceType { code: string; name: string; }
+interface DeviceOverride { device_id: string; is_enabled: boolean; by_days: number | null; by_sessions: number | null; block_after_hours: number | null; type_code: string; number: string; }
+
+function RuleTypeRow({ type, deviceTypes, canEdit }: { type: LabelTypeRule; deviceTypes: DeviceType[]; canEdit: boolean }) {
+  const [editing, setEditing] = useState(false);
+  const [byDays, setByDays] = useState<string>(type.by_days != null ? String(type.by_days) : '');
+  const [bySessions, setBySessions] = useState<string>(type.by_sessions != null ? String(type.by_sessions) : '');
+  const [blockHours, setBlockHours] = useState<string>(String(type.block_after_hours ?? 24));
+  const [selTypes, setSelTypes] = useState<string[]>(type.device_types ?? []);
+  const [impact, setImpact] = useState<{ current_overdue: number; after_overdue: number | null; would_block_now: number } | null>(null);
+  const [impactLoading, setImpactLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [overrides, setOverrides] = useState<DeviceOverride[] | null>(null);
+  const [overridesOpen, setOverridesOpen] = useState(false);
+  const [overridesLoading, setOverridesLoading] = useState(false);
+  const impactTimer = useRef<ReturnType<typeof setTimeout>>(null as any);
+
+  function resetForm() {
+    setByDays(type.by_days != null ? String(type.by_days) : '');
+    setBySessions(type.by_sessions != null ? String(type.by_sessions) : '');
+    setBlockHours(String(type.block_after_hours ?? 24));
+    setSelTypes(type.device_types ?? []);
+    setImpact(null);
+  }
+
+  useEffect(() => {
+    if (!editing) return;
+    clearTimeout(impactTimer.current);
+    impactTimer.current = setTimeout(async () => {
+      setImpactLoading(true);
+      try {
+        const params = new URLSearchParams();
+        if (byDays !== '') params.set('by_days', byDays);
+        if (bySessions !== '') params.set('by_sessions', bySessions);
+        params.set('block_after_hours', blockHours || '24');
+        const data = await apiGet<any>(`/kviz/api/service/label-types/${type.id}/impact?${params}`);
+        setImpact(data);
+      } catch { /* ignore */ }
+      setImpactLoading(false);
+    }, 400);
+    return () => clearTimeout(impactTimer.current);
+  }, [editing, byDays, bySessions, blockHours, type.id]);
+
+  async function save() {
+    if (impact && impact.would_block_now > 0) {
+      const ok = await showConfirm({ title: 'Правило заблокирует аппараты', message: `После сохранения ${impact.would_block_now} аппарат(ов) будет немедленно заблокировано. Продолжить?`, confirmText: 'Сохранить', danger: true });
+      if (!ok) return;
+    }
+    setSaving(true);
+    try {
+      const body: Record<string, unknown> = {
+        device_types: selTypes,
+        block_after_hours: blockHours !== '' ? Number(blockHours) : 24,
+      };
+      if (byDays !== '') body.by_days = Number(byDays); else body.by_days = null;
+      if (bySessions !== '') body.by_sessions = Number(bySessions); else body.by_sessions = null;
+      await apiPatch(`/kviz/api/service/label-types/${type.id}/rules`, body);
+      toast.success('Правило сохранено');
+      setEditing(false);
+    } catch (e: any) { toast.error(e?.message || 'Ошибка'); }
+    setSaving(false);
+  }
+
+  async function loadOverrides() {
+    if (overrides !== null) { setOverridesOpen(o => !o); return; }
+    setOverridesLoading(true);
+    setOverridesOpen(true);
+    try {
+      const data = await apiGet<DeviceOverride[]>(`/kviz/api/service/label-types/${type.id}/device-overrides`);
+      setOverrides(Array.isArray(data) ? data : []);
+    } catch { setOverrides([]); }
+    setOverridesLoading(false);
+  }
+
+  function toggleType(code: string) {
+    setSelTypes(prev => prev.includes(code) ? prev.filter(c => c !== code) : [...prev, code]);
+  }
+
+  const rulesText = [
+    type.by_days != null ? `каждые ${type.by_days} дн.` : null,
+    type.by_sessions != null ? `каждые ${type.by_sessions} сеансов` : null,
+    `блок через ${type.block_after_hours ?? 24} ч.`,
+  ].filter(Boolean).join(' · ');
+
+  return (
+    <Card>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {/* Header row */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 14, flex: 1, minWidth: 0 }}>
+            {type.emoji
+              ? <span>{type.emoji}</span>
+              : <span style={{ width: 10, height: 10, borderRadius: '50%', background: type.color, flexShrink: 0, display: 'inline-block' }} />}
+            {type.name}
+            {!type.is_active && <span style={{ fontSize: 11, color: 'var(--text-2)', background: 'var(--surface-2)', borderRadius: 5, padding: '1px 6px', marginLeft: 4 }}>неактивно</span>}
+          </span>
+          {!editing && <span style={{ fontSize: 12, color: 'var(--text-2)' }}>{rulesText}</span>}
+          {canEdit && !editing && (
+            <Tip id="service.rules_edit">
+              <button className="ui-btn ui-btn-secondary" onClick={() => { resetForm(); setEditing(true); }}>Изменить</button>
+            </Tip>
+          )}
+          {editing && <button className="ui-btn ui-btn-secondary" onClick={() => setEditing(false)} disabled={saving}>Отмена</button>}
+        </div>
+
+        {/* Edit form */}
+        {editing && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 4, borderTop: '1px solid var(--border)' }}>
+            {/* Device types */}
+            {deviceTypes.length > 0 && (
+              <div>
+                <Tip id="service.rule_days">
+                  <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 6 }}>Для каких аппаратов (пусто = все):</div>
+                </Tip>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {deviceTypes.map(dt => (
+                    <label key={dt.code} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, cursor: 'pointer', background: selTypes.includes(dt.code) ? 'var(--accent-soft)' : 'var(--surface-2)', borderRadius: 6, padding: '3px 8px', border: `1px solid ${selTypes.includes(dt.code) ? 'var(--accent)' : 'var(--border)'}` }}>
+                      <input type="checkbox" checked={selTypes.includes(dt.code)} onChange={() => toggleType(dt.code)} style={{ width: 13, height: 13 }} />
+                      {dt.name}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+            {/* Rule fields */}
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+              <Tip id="service.rule_days">
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                  <span style={{ color: 'var(--text-2)' }}>Каждые N дней</span>
+                  <input type="number" min={0} value={byDays} onChange={e => setByDays(e.target.value)} placeholder="—"
+                    style={{ width: 90, padding: '5px 8px', borderRadius: 7, border: '1.5px solid var(--border)', fontSize: 13, background: 'var(--input-bg)', color: 'var(--text)' }} />
+                </label>
+              </Tip>
+              <Tip id="service.rule_sessions">
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                  <span style={{ color: 'var(--text-2)' }}>Каждые N сессий</span>
+                  <input type="number" min={1} value={bySessions} onChange={e => setBySessions(e.target.value)} placeholder="—"
+                    style={{ width: 90, padding: '5px 8px', borderRadius: 7, border: '1.5px solid var(--border)', fontSize: 13, background: 'var(--input-bg)', color: 'var(--text)' }} />
+                </label>
+              </Tip>
+              <Tip id="service.rule_block">
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                  <span style={{ color: 'var(--text-2)' }}>Блокирует через ч.</span>
+                  <input type="number" min={0} value={blockHours} onChange={e => setBlockHours(e.target.value)}
+                    style={{ width: 90, padding: '5px 8px', borderRadius: 7, border: '1.5px solid var(--border)', fontSize: 13, background: 'var(--input-bg)', color: 'var(--text)' }} />
+                </label>
+              </Tip>
+            </div>
+            {/* Impact preview */}
+            {(impact || impactLoading) && (
+              <div style={{ fontSize: 12, color: 'var(--text-2)', background: 'var(--surface-2)', borderRadius: 7, padding: '6px 10px' }}>
+                {impactLoading ? 'Расчёт…' : impact ? (
+                  <>
+                    Просрочено сейчас: <strong>{impact.current_overdue}</strong>
+                    {impact.after_overdue != null && <> → после: <strong style={{ color: impact.after_overdue > impact.current_overdue ? 'var(--warning)' : 'var(--text)' }}>{impact.after_overdue}</strong></>}
+                    {impact.would_block_now > 0 && <span style={{ color: 'var(--danger)', marginLeft: 8 }}>⚠ заблокирует {impact.would_block_now} аппарат(ов) сразу</span>}
+                  </>
+                ) : null}
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button className="ui-btn ui-btn-primary" onClick={save} disabled={saving}>{saving ? '…' : 'Сохранить'}</button>
+              <button className="ui-btn ui-btn-secondary" onClick={() => setEditing(false)} disabled={saving}>Отмена</button>
+            </div>
+          </div>
+        )}
+
+        {/* Per-device overrides */}
+        <div>
+          <button className="ui-btn ui-btn-secondary" onClick={loadOverrides} style={{ fontSize: 12, padding: '3px 10px' }}>
+            {overridesOpen ? '▲ Исключения по аппаратам' : '▼ Исключения по аппаратам'}
+          </button>
+          {overridesOpen && (
+            <div style={{ marginTop: 8 }}>
+              {overridesLoading ? <span style={{ fontSize: 12, color: 'var(--text-2)' }}>Загрузка…</span>
+                : !overrides?.length ? <span style={{ fontSize: 12, color: 'var(--text-2)' }}>Нет индивидуальных настроек</span>
+                : (
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                    <thead><tr style={{ color: 'var(--text-2)', textAlign: 'left' }}>
+                      <th style={{ padding: '3px 8px' }}>Аппарат</th>
+                      <th style={{ padding: '3px 8px' }}>Вкл</th>
+                      <th style={{ padding: '3px 8px' }}>Дней</th>
+                      <th style={{ padding: '3px 8px' }}>Сессий</th>
+                      <th style={{ padding: '3px 8px' }}>Блок ч.</th>
+                    </tr></thead>
+                    <tbody>
+                      {overrides.map(o => (
+                        <tr key={o.device_id} style={{ borderTop: '1px solid var(--border)' }}>
+                          <td style={{ padding: '3px 8px' }}>{o.type_code} {o.number}</td>
+                          <td style={{ padding: '3px 8px' }}>{o.is_enabled === false ? '✗' : '✓'}</td>
+                          <td style={{ padding: '3px 8px' }}>{o.by_days ?? '—'}</td>
+                          <td style={{ padding: '3px 8px' }}>{o.by_sessions ?? '—'}</td>
+                          <td style={{ padding: '3px 8px' }}>{o.block_after_hours ?? '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+            </div>
+          )}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function RulesTab({ canEdit }: { canEdit: boolean }) {
+  const [types, setTypes] = useState<LabelTypeRule[]>([]);
+  const [deviceTypes, setDeviceTypes] = useState<DeviceType[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [t, dt] = await Promise.all([
+        apiGet<LabelTypeRule[]>('/kviz/api/service/label-types'),
+        apiGet<DeviceType[]>('/kviz/api/service/device-types'),
+      ]);
+      setTypes(Array.isArray(t) ? t : []);
+      setDeviceTypes(Array.isArray(dt) ? dt : []);
+    } catch { /* ignore */ }
+    setLoading(false);
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  if (loading) return <Card><div style={{ padding: 20, textAlign: 'center', color: 'var(--text-2)' }}>Загрузка…</div></Card>;
+  if (!types.length) return <Card><div style={{ padding: 20, textAlign: 'center', color: 'var(--text-2)', fontSize: 14 }}>Нет типов меток ТО</div></Card>;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      {types.map(t => <RuleTypeRow key={t.id} type={t} deviceTypes={deviceTypes} canEdit={canEdit} />)}
+    </div>
+  );
+}
+
 // ── Main Page ─────────────────────────────────────────────────────────────────
 
-type Section = 'devices' | 'report' | 'log';
+type Section = 'devices' | 'report' | 'log' | 'rules';
 
 export default function ServicePage() {
   const [devices, setDevices] = useState<Device[]>([]);
@@ -986,6 +1237,13 @@ export default function ServicePage() {
   const canLabels = !!(window as any).SW_ACCESS?.['service.labels']?.edit?.scope !== undefined
     ? (window as any).SW_ACCESS?.['service.labels']?.edit?.scope !== 'none'
     : !!(window as any).SW_PERMS;
+  const sw = (window as any);
+  const canRulesView = sw.SW_ACCESS?.['service.rules'] !== undefined
+    ? (sw.SW_ACCESS['service.rules']?.view?.scope ?? sw.SW_ACCESS['service.rules']?.edit?.scope) !== 'none'
+    : !!(sw.SW_PERMS);
+  const canRulesEdit = sw.SW_ACCESS?.['service.rules'] !== undefined
+    ? sw.SW_ACCESS['service.rules']?.edit?.scope !== 'none'
+    : !!(sw.SW_PERMS);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1035,7 +1293,12 @@ export default function ServicePage() {
       <div style={{ padding: '14px 16px 0', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <h1 style={{ fontWeight: 800, fontSize: 25, margin: 0, color: 'var(--on-app,var(--text))' }}>Сервис</h1>
         <div style={{ display: 'inline-flex', background: 'var(--surface-muted)', border: '1px solid var(--border)', borderRadius: 11, padding: 3, gap: 2 }}>
-          {([['devices', 'Аппараты'], ['report', 'Отчёт'], ['log', 'Журнал']] as [Section, string][]).map(([s, label]) => (
+          {([
+            ['devices', 'Аппараты'],
+            ['report', 'Отчёт'],
+            ['log', 'Журнал'],
+            ...(canRulesView ? [['rules', 'Правила ТО']] : []),
+          ] as [Section, string][]).map(([s, label]) => (
             <button key={s} onClick={() => setSection(s)}
               style={{ background: section === s ? 'var(--seg-on-bg)' : 'transparent', color: section === s ? 'var(--seg-on-text)' : 'var(--text-2)', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontWeight: section === s ? 700 : 600, fontSize: 13, height: 32, padding: '0 14px', borderRadius: 9, whiteSpace: 'nowrap' as const }}>
               {label}
@@ -1110,6 +1373,7 @@ export default function ServicePage() {
 
         {section === 'report' && <ReportTab devices={devices} />}
         {section === 'log' && <LogTab devices={devices} />}
+        {section === 'rules' && <RulesTab canEdit={canRulesEdit} />}
 
       </div>
     </PageFrame>

@@ -52,6 +52,12 @@ export function buildServiceRouter(): Router {
     return isHeadOfBranch(session.id, branchId);
   }
 
+  function canRules(session: any, action: 'view' | 'edit'): boolean {
+    if (session.role === 'admin') return true;
+    if (action === 'view') return can(session, 'service.rules') || canDo(session, 'service.rules', 'view');
+    return can(session, 'service.rules', 'edit') || canDo(session, 'service.rules', 'edit');
+  }
+
   // Evaluate all active branches; returns allRan=false if any was locked
   async function evaluateAllBranches(): Promise<{ allRan: boolean } & Omit<EvalStats, 'ran'>> {
     const { data: branches } = await (supabase as any).from('crm_branches').select('id').eq('is_active', true);
@@ -201,7 +207,11 @@ export function buildServiceRouter(): Router {
   r.get('/kviz/api/service/label-types', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (session.role !== 'admin' && !canDo(session, 'service.labels', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
+    const canSeeTypes = session.role === 'admin'
+      || canDo(session, 'service.labels', 'edit') || can(session, 'service.labels', 'edit')
+      || canRules(session, 'view')
+      || can(session, 'settings.devices');
+    if (!canSeeTypes) { res.status(403).json({ error: 'Нет прав' }); return; }
     if (!(await checkSql188())) { res.status(503).json({ error: 'Выполните SQL-188' }); return; }
     try {
       const hasEmoji = await checkSql2201();
@@ -218,7 +228,7 @@ export function buildServiceRouter(): Router {
   r.post('/kviz/api/service/label-types', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (session.role !== 'admin' && !canDo(session, 'service.labels', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
+    if (session.role !== 'admin' && !can(session, 'settings.devices', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     if (!(await checkSql188())) { res.status(503).json({ error: 'Выполните SQL-188' }); return; }
     try {
       const b = req.body as Record<string, unknown>;
@@ -246,20 +256,57 @@ export function buildServiceRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
-  // ── PATCH /kviz/api/service/label-types/:id ──────────────────────────────────
+  // ── PATCH /kviz/api/service/label-types/:id — appearance only (name/color/emoji/sort/is_active) ──
 
   r.patch('/kviz/api/service/label-types/:id', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (session.role !== 'admin' && !canDo(session, 'service.labels', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
+    if (session.role !== 'admin' && !can(session, 'settings.devices', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     if (!(await checkSql188())) { res.status(503).json({ error: 'Выполните SQL-188' }); return; }
     try {
       const b = req.body as Record<string, unknown>;
       const upd: Record<string, unknown> = {};
-      if (b.name         !== undefined) upd.name           = String(b.name);
-      if (b.color        !== undefined) upd.color          = String(b.color);
-      if (b.emoji        !== undefined && (await checkSql2201())) upd.emoji = b.emoji ? String(b.emoji).trim() || null : null;
-      if (b.device_types !== undefined) upd.device_types   = Array.isArray(b.device_types) ? b.device_types : [];
+      if (b.name      !== undefined) upd.name      = String(b.name);
+      if (b.color     !== undefined) upd.color     = String(b.color);
+      if (b.emoji     !== undefined && (await checkSql2201())) upd.emoji = b.emoji ? String(b.emoji).trim() || null : null;
+      if (b.sort      !== undefined) upd.sort      = Number(b.sort);
+      if (b.is_active !== undefined) {
+        upd.is_active = Boolean(b.is_active);
+        if (!b.is_active) {
+          const { data: affectedLabels } = await (supabase as any).from('crm_device_labels')
+            .select('id').eq('label_type_id', req.params.id).not('due_since', 'is', null);
+          for (const lbl of (affectedLabels ?? []) as any[]) {
+            await (supabase as any).from('crm_device_labels').update({ due_since: null, snoozed_until: null }).eq('id', lbl.id);
+          }
+        }
+      }
+      const { data, error } = await (supabase as any).from('crm_device_label_types')
+        .update(upd).eq('id', req.params.id).select().single();
+      if (error) { res.status(400).json({ error: 'Не удалось сохранить' }); return; }
+      await writeAuditLog({ entity_type: 'device_label_type', entity_id: req.params.id, action: 'update_appearance', actor: session.display_name, details: upd });
+      if ('is_active' in upd) {
+        const ev = await evaluateAllBranches();
+        res.json({ ...data, _eval: { burning: ev.burning, blocked: ev.blocked, tasks_created: ev.tasks_created } });
+      } else {
+        res.json(data);
+      }
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── PATCH /kviz/api/service/label-types/:id/rules — rules only (by_days/by_sessions/block_after_hours/device_types) ──
+
+  r.patch('/kviz/api/service/label-types/:id/rules', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!canRules(session, 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
+    if (!(await checkSql188())) { res.status(503).json({ error: 'Выполните SQL-188' }); return; }
+    try {
+      const b = req.body as Record<string, unknown>;
+      const { data: before } = await (supabase as any).from('crm_device_label_types')
+        .select('by_days,by_sessions,block_after_hours,device_types').eq('id', req.params.id).single();
+      if (!before) { res.status(404).json({ error: 'Тип не найден' }); return; }
+      const upd: Record<string, unknown> = {};
+      if (b.device_types !== undefined) upd.device_types = Array.isArray(b.device_types) ? b.device_types : [];
       if (b.by_days !== undefined) {
         const v = b.by_days !== '' && b.by_days != null ? Number(b.by_days) : null;
         if (v != null && (v < 0 || !Number.isFinite(v))) { res.status(400).json({ error: 'Дней: число от 0' }); return; }
@@ -275,23 +322,70 @@ export function buildServiceRouter(): Router {
         if (v < 0 || !Number.isFinite(v)) { res.status(400).json({ error: 'Часов блокировки: число от 0' }); return; }
         upd.block_after_hours = v;
       }
-      if (b.sort         !== undefined) upd.sort           = Number(b.sort);
-      if (b.is_active    !== undefined) {
-        upd.is_active = Boolean(b.is_active);
-        if (!b.is_active) {
-          const { data: affectedLabels } = await (supabase as any).from('crm_device_labels')
-            .select('id,device_id').eq('label_type_id', req.params.id).not('due_since', 'is', null);
-          for (const lbl of (affectedLabels ?? []) as any[]) {
-            await (supabase as any).from('crm_device_labels').update({ due_since: null, snoozed_until: null }).eq('id', lbl.id);
-          }
-        }
-      }
+      if (!Object.keys(upd).length) { res.json({ ok: true }); return; }
       const { data, error } = await (supabase as any).from('crm_device_label_types')
         .update(upd).eq('id', req.params.id).select().single();
       if (error) { res.status(400).json({ error: 'Не удалось сохранить' }); return; }
-      await writeAuditLog({ entity_type: 'device_label_type', entity_id: req.params.id, action: 'update', actor: session.display_name, details: upd });
+      await writeAuditLog({ entity_type: 'device_label_type', entity_id: req.params.id, action: 'update_rules', actor: session.display_name, details: { before, after: upd } });
       const ev = await evaluateAllBranches();
       res.json({ ...data, _eval: { burning: ev.burning, blocked: ev.blocked, tasks_created: ev.tasks_created } });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── GET /kviz/api/service/label-types/:id/impact — preview effect of rule change ──
+
+  r.get('/kviz/api/service/label-types/:id/impact', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!canRules(session, 'view')) { res.status(403).json({ error: 'Нет прав' }); return; }
+    if (!(await checkSql188())) { res.json({ current_overdue: 0, after_overdue: null, would_block_now: 0 }); return; }
+    try {
+      const byDays = req.query.by_days != null && req.query.by_days !== '' ? Number(req.query.by_days) : null;
+      const blockHours = req.query.block_after_hours != null ? Number(req.query.block_after_hours) : 24;
+      const { data: labels } = await (supabase as any).from('crm_device_labels')
+        .select('counted_from,due_since,snoozed_until,done_at').eq('label_type_id', req.params.id);
+      const active = (labels ?? []).filter((l: any) => !l.done_at);
+      const current_overdue = active.filter((l: any) => l.due_since).length;
+      let after_overdue: number | null = null;
+      let would_block_now = 0;
+      if (byDays != null && byDays >= 0) {
+        const now = Date.now();
+        const wouldFire = active.filter((l: any) => {
+          if (!l.counted_from) return false;
+          return (now - new Date(l.counted_from).getTime()) / 86400000 >= byDays;
+        });
+        after_overdue = wouldFire.length;
+        would_block_now = wouldFire.filter((l: any) => {
+          const snoozed = l.snoozed_until && new Date(l.snoozed_until) > new Date();
+          if (snoozed) return false;
+          const fireAt = new Date(l.counted_from).getTime() + byDays * 86400000;
+          return (now - fireAt) / 3600000 >= blockHours;
+        }).length;
+      }
+      res.json({ current_overdue, after_overdue, would_block_now });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── GET /kviz/api/service/label-types/:id/device-overrides ──
+
+  r.get('/kviz/api/service/label-types/:id/device-overrides', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!canRules(session, 'view')) { res.status(403).json({ error: 'Нет прав' }); return; }
+    if (!(await checkSql208())) { res.json([]); return; }
+    try {
+      const { data } = await (supabase as any).from('crm_device_label_settings')
+        .select('device_id,is_enabled,by_days,by_sessions,block_after_hours,crm_devices(type_code,number)')
+        .eq('label_type_id', req.params.id);
+      res.json((data ?? []).map((s: any) => ({
+        device_id: s.device_id,
+        is_enabled: s.is_enabled,
+        by_days: s.by_days,
+        by_sessions: s.by_sessions,
+        block_after_hours: s.block_after_hours,
+        type_code: s.crm_devices?.type_code,
+        number: s.crm_devices?.number,
+      })));
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -320,6 +414,20 @@ export function buildServiceRouter(): Router {
       await writeAuditLog({ entity_type: 'device_label', entity_id: req.params.id, action: 'manual', actor: session.display_name, details: { date } });
       await evaluateDevices((label.crm_devices as any)?.branch_id);
       res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── GET /kviz/api/service/device-types ──────────────────────────────────────
+
+  r.get('/kviz/api/service/device-types', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin' && !canRules(session, 'view') && !can(session, 'settings.devices')) {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    try {
+      const { data } = await supabase.from('crm_device_types').select('code,name').order('name');
+      res.json(data ?? []);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
