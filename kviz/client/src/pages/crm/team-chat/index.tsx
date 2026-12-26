@@ -11,7 +11,7 @@ import { CreatePoll } from './CreatePoll';
 import { ForwardModal } from './ForwardModal';
 import { PinnedBar } from './PinnedBar';
 import { ChatAvatar } from './ui';
-import { apiFetch } from './helpers';
+import { apiFetch, presenceText } from './helpers';
 import type { Message } from './helpers';
 import './team-chat.css';
 
@@ -43,15 +43,15 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, initia
   const [chatSearch, setChatSearch] = useState('');
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
   const [chatSearchResults, setChatSearchResults] = useState<{ id: number; body: string | null; sender_name: string; created_at: string }[]>([]);
-  const [chatMembers, setChatMembers] = useState<{ user_id: string; display_name: string }[]>([]);
+  const [chatMembers, setChatMembers] = useState<{ user_id: string; display_name: string; last_seen_at?: string | null }[]>([]);
 
   useEffect(() => {
-    if (!selectedId || !selectedChat || selectedChat.kind === 'dm' || selectedChat.kind === 'notes') {
+    if (!selectedId || !selectedChat || selectedChat.kind === 'notes') {
       setChatMembers([]); return;
     }
     apiFetch(`/kviz/api/team-chat/chats/${selectedId}`)
       .then(({ ok, data }) => {
-        if (ok) setChatMembers(((data.members as { user_id: string; display_name: string }[]) ?? []).filter(m => m.user_id !== userId));
+        if (ok) setChatMembers(((data.members as { user_id: string; display_name: string; last_seen_at?: string | null }[]) ?? []).filter(m => m.user_id !== userId));
       });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId]);
@@ -131,7 +131,9 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, initia
                     </b>
                     {typingText
                       ? <small className="tc-a">{typingText}</small>
-                      : <small>{selectedChat.member_count > 0 ? `${selectedChat.member_count} участников` : ''}</small>
+                      : selectedChat.kind === 'dm'
+                        ? <small>{presenceText(chatMembers[0]?.last_seen_at ?? null)}</small>
+                        : <small>{selectedChat.member_count > 0 ? `${selectedChat.member_count} участников` : ''}</small>
                     }
                   </button>
                 </>
@@ -148,7 +150,7 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, initia
                 </button>
               )}
               {selectedChat && (
-                <button className={`tc-ic${selectedChat.is_muted ? ' tc-on' : ''}`}
+                <button className={`tc-ic tc-mute${selectedChat.is_muted ? ' tc-on' : ''}`}
                   aria-label={selectedChat.is_muted ? 'Включить звук' : 'Без звука'}
                   title={selectedChat.is_muted ? 'Включить звук' : 'Без звука'}
                   onClick={async () => {

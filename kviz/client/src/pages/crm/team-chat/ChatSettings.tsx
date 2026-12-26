@@ -55,14 +55,14 @@ export function CreateChatModal({ onClose, onCreated, userId }: {
             <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
           </button>
         </div>
+        <div className="tc-tabs">
+          {(['dm', 'group', 'channel', 'notes'] as ChatKind[]).map(k => (
+            <button key={k} className={kind === k ? 'tc-on' : ''} onClick={() => setKind(k)}>
+              {k === 'dm' ? 'Личное' : k === 'group' ? 'Группа' : k === 'channel' ? 'Канал' : 'Заметки'}
+            </button>
+          ))}
+        </div>
         <div className="tc-mbody">
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {(['dm', 'group', 'channel', 'notes'] as ChatKind[]).map(k => (
-              <button key={k} className={`tc-chip${kind === k ? ' tc-on' : ''}`} onClick={() => setKind(k)}>
-                {k === 'dm' ? 'Личное' : k === 'group' ? 'Группа' : k === 'channel' ? 'Канал' : 'Заметки'}
-              </button>
-            ))}
-          </div>
           {kind === 'notes' && <p style={{ fontSize: 14, color: 'var(--ink2)', margin: 0 }}>Личные заметки — только вы видите.</p>}
           {(kind === 'group' || kind === 'channel') && (
             <input value={name} onChange={e => setName(e.target.value)} placeholder="Название" className="tc-inp" />

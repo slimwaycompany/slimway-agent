@@ -13,10 +13,10 @@ try {
 }
 
 const lines = out.split('\n');
-const fatal = lines.filter(l => /TS(2304|2552)/.test(l));
-const other = lines.filter(l => /error TS\d+/.test(l) && !/TS(2304|2552)/.test(l));
+const fatal = lines.filter(l => /TS(2304|2448|2449|2454|2552)/.test(l));
+const other = lines.filter(l => /error TS\d+/.test(l) && !/TS(2304|2448|2449|2454|2552)/.test(l));
 
-if (other.length) console.log(`check:names — ${other.length} type error(s) ignored (not TS2304/TS2552)`);
+if (other.length) console.log(`check:names — ${other.length} type error(s) ignored (not fatal name/init codes)`);
 
 if (fatal.length) {
   console.error('check:names — FAIL: undeclared names found:');

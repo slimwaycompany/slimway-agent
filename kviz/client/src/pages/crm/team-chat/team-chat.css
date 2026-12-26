@@ -171,6 +171,7 @@
   .tc .tc-m { max-width:92% }
   .tc .tc-ch .tc-h { display:none }
   .tc-win.tc-over .tc-info { inset:0; width:auto; border-radius:0 }
+  .tc .tc-mute { display:none }
 }
 
 /* ── Дополнительные стили для экранов без макета ── */
@@ -190,11 +191,12 @@
 .tc-mhead { display:flex; align-items:center; padding:14px 16px 10px; border-bottom:1px solid var(--line); gap:8px }
 .tc-mhead b { flex:1; font-size:16px; font-weight:700 }
 .tc-mbody { padding:16px; display:flex; flex-direction:column; gap:12px }
-.tc-chip { padding:5px 12px; border-radius:20px; border:1px solid var(--line); background:transparent; color:var(--ink); font-size:13px }
-.tc-chip.tc-on { background:var(--pri); color:var(--onpri); border-color:var(--pri) }
+.tc .tc-chip { padding:5px 12px; border-radius:20px; border:1px solid var(--line); background:transparent; color:var(--ink); font-size:13px }
+.tc .tc-chip.tc-on { background:var(--pri); color:var(--onpri); border-color:var(--pri) }
 .tc-inp { padding:8px 12px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font-size:14px; outline:none; width:100%; box-sizing:border-box }
-.tc-btn { background:var(--pri); color:var(--onpri); border:none; border-radius:10px; padding:10px 0; font-size:15px; font-weight:600; cursor:pointer; width:100% }
-.tc-btn:disabled { opacity:.6; cursor:not-allowed }
-.tc-urow { display:flex; align-items:center; gap:8px; padding:7px 10px; border-radius:8px; border:1px solid transparent; width:100%; background:none; cursor:pointer; text-align:left }
-.tc-urow:hover { background:var(--panel2) }
-.tc-urow.tc-on { background:color-mix(in srgb,var(--pri) 12%,transparent); border-color:var(--pri) }
+.tc .tc-btn { background:var(--pri); color:var(--onpri); border:none; border-radius:10px; padding:10px 0; font-size:15px; font-weight:600; cursor:pointer; width:100% }
+.tc .tc-btn:disabled { opacity:.6; cursor:not-allowed }
+.tc .tc-urow { display:flex; align-items:center; gap:8px; padding:7px 10px; border-radius:8px; border:1px solid transparent; width:100%; background:none; cursor:pointer; text-align:left }
+.tc .tc-urow:hover { background:var(--panel2) }
+.tc .tc-urow.tc-on { background:color-mix(in srgb,var(--pri) 12%,transparent); border-color:var(--pri) }
+.tc .tc-info .tc-tabs button { font-size:12px; padding:7px 6px 9px }
