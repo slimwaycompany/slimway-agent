@@ -861,12 +861,19 @@ export function buildSkladRouter(): Router {
     const branchId = getActiveBranchId(session);
     try {
       const { data, error } = await supabase.from('sklad_moves')
-        .select('id,type,qty,supply_id,crm_product_supplies(id,product_id,purchase_price,crm_products(name)),sklad_warehouses(id,name)')
+        .select('id,qty,supply_id,created_at,crm_product_supplies(id,product_id,purchase_price,crm_products(name),sklad_warehouses(id,name))')
         .eq('doc_id', req.params.id)
         .order('id');
       if (error) { res.status(500).json({ error: error.message }); return; }
       void branchId;
-      res.json(data ?? []);
+      const mapped = (data ?? []).map((m: any) => ({
+        id: m.id,
+        qty: m.qty,
+        type: m.qty > 0 ? 'Приход' : 'Расход',
+        crm_product_supplies: m.crm_product_supplies,
+        sklad_warehouses: m.crm_product_supplies?.sklad_warehouses ?? null,
+      }));
+      res.json(mapped);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

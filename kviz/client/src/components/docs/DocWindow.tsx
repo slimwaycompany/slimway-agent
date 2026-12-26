@@ -89,6 +89,7 @@ export function DocWindow({
   const [movements, setMovements] = useState<MovRow[]>([]);
   const [skladMovements, setSkladMovements] = useState<SkladMovRow[]>([]);
   const [movLoading, setMovLoading] = useState(false);
+  const [movError, setMovError] = useState<string | null>(null);
   const [showMore, setShowMore] = useState(false);
   const [dirtyOpen, setDirtyOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
@@ -109,13 +110,19 @@ export function DocWindow({
   const loadMovements = useCallback(async () => {
     if (!movementsUrl) return;
     setMovLoading(true);
-    const data = await apiGet(movementsUrl).catch(() => []);
-    setMovLoading(false);
-    if (!Array.isArray(data)) return;
-    if (movementsKind === 'sklad') {
-      setSkladMovements(data as SkladMovRow[]);
-    } else {
-      setMovements(data as MovRow[]);
+    setMovError(null);
+    try {
+      const data = await apiGet(movementsUrl);
+      setMovLoading(false);
+      if (!Array.isArray(data)) { setMovError(String((data as any)?.error ?? 'Ошибка загрузки')); return; }
+      if (movementsKind === 'sklad') {
+        setSkladMovements(data as SkladMovRow[]);
+      } else {
+        setMovements(data as MovRow[]);
+      }
+    } catch (e) {
+      setMovLoading(false);
+      setMovError(String(e));
     }
   }, [movementsUrl, movementsKind]);
 
@@ -266,7 +273,7 @@ export function DocWindow({
 
         {tab === 'movements' && (
           <div style={{ padding: '12px 16px' }}>
-            {movLoading ? <div style={{ color: 'var(--text-2)', fontSize: 13 }}>Загрузка…</div> : movementsKind === 'sklad' ? (
+            {movLoading ? <div style={{ color: 'var(--text-2)', fontSize: 13 }}>Загрузка…</div> : movError ? <div style={{ color: 'var(--danger)', fontSize: 13 }}>{movError}</div> : movementsKind === 'sklad' ? (
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                 <thead>
                   <tr style={{ background: 'var(--surface)', borderBottom: '2px solid var(--border)' }}>

@@ -4,6 +4,10 @@
 
 ## Сделано
 
+### 27.12.2026 · task 242 · метки в 09:00 — правильный фильтр филиалов
+
+**`src/core/scheduler.ts`**, слот `client-labels-morning`: `.eq('is_archived', false)` заменено на `.eq('is_active', true)` (колонка `is_archived` не существует → 0 обновлений). Добавлена проверка `error` из суpabase с `throw bErr` — сбой теперь виден в журнале планировщика.
+
 ### 26.12.2026 · task 234 · ежедневное обновление меток клиентов
 
 **`src/core/scheduler.ts`**: новый ежедневный слот `client-labels-morning` — запускается при `utcHours >= 4` (09:00 UTC+5), итерирует все активные `crm_branches`, для каждой вызывает `refreshLabelCacheFull(branchId)`.

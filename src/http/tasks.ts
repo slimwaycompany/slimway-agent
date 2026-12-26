@@ -1178,7 +1178,12 @@ export function mountTasksRoutes(app: Application): void {
       }
     }
 
-    await moveCard(req.params.id, column_id, sort, session.id, session.display_name ?? session.login);
+    try {
+      await moveCard(req.params.id, column_id, sort, session.id, session.display_name ?? session.login);
+    } catch (e) {
+      console.error('[tasks/move] moveCard error:', (e as Error).message);
+      return res.status(500).json({ error: 'Не удалось переместить карточку: ' + (e as Error).message });
+    }
     const { data: upd } = await supabase.from('staff_cards').select('is_done').eq('id', req.params.id).maybeSingle();
     if ((upd as Record<string, unknown>)?.is_done) {
       closeDeviceLabelByTaskCard(req.params.id, session.id, session.display_name).catch(() => {});

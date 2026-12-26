@@ -27,6 +27,15 @@
 
 ## Сделано
 
+### 27.12.2026 · b660213 · task 242 · касса открывает продажу, находит клиента, долг в карточке
+
+- **`KassaPage.tsx` строки 707–708 (catalogPath):** `typeof null === 'object'` → краш при открытии продажи. Исправлено: `catalogPath === null ? null : typeof === 'string' ? ... : catalogPath.group`. Теперь «Новая продажа» открывается.
+- **`useSale.ts` setClient:** убрана строка `if (v === null) setClientSearch('')` — она сбрасывала поисковый запрос при каждом нажатии клавиши. Поиск клиента снова работает.
+- **`KassaPage.tsx` clientManagerRow:** результаты поиска (`ClientSearchResult`) имеют поле `name`, а не `full_name`. Исправлено: в список `c.name`, при выборе `setClient({ id, full_name: c.name, ... })`.
+- **`KassaPage.tsx` clientCard:** читались несуществующие `balanceInfo.full_name/bonus_balance/deposit_balance/debt_amount` → теперь `sale.client.full_name`, `balanceInfo.bonus/deposit/debt`.
+- **`src/http/crm.ts` GET /clients/:id/balance:** добавлено поле `debt` = сумма `crm_sales.debt_amount > 0` по клиенту (параллельный запрос). Строка «Долг» видна если > 0.
+- **`useSale.ts` тип balanceInfo:** добавлен `debt?: number`.
+
 ### 26.12.2026 · task 239 · акции, ограничения покупки, промокоды
 
 - **`src/core/promoCode.ts`** (новый) — `applyPromoCode()`: чистая функция валидации и применения промокода. Проверяет is_active, starts_at, expires_at (date-only → 23:59:59 UTC+5 = 18:59:59 UTC), max_uses, клиентские ограничения, weekdays, branch_ids, item_kinds, targets include/exclude, allow_promo_plans, min_total; распределяет скидку пропорционально с ограничением max_discount.

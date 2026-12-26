@@ -68,7 +68,8 @@ const JOBS: JobDef[] = [
     slot: (now) => dateSlot(now),
     shouldRun: (now) => now.getUTCHours() >= 4, // 09:00 UTC+5
     run: async () => {
-      const { data: branches } = await (supabase as any).from('crm_branches').select('id').eq('is_archived', false);
+      const { data: branches, error: bErr } = await (supabase as any).from('crm_branches').select('id').eq('is_active', true);
+      if (bErr) throw bErr;
       const branchIds = (branches ?? []).map((b: any) => b.id as string).filter(Boolean);
       await Promise.all(branchIds.map((id: string) => refreshLabelCacheFull(id)));
       return { branches: branchIds.length };

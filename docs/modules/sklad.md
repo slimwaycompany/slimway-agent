@@ -31,6 +31,11 @@
 
 ## Сделано
 
+### 27.12.2026 · task 242 · вкладка «Движения» в документе
+
+- **`src/http/sklad.ts` GET /docs/:id/movements:** прежний select тянул `sklad_moves.type` и `sklad_moves.sklad_warehouses` — таких колонок нет. Новый select: `id,qty,supply_id,created_at,crm_product_supplies(id,product_id,purchase_price,crm_products(name),sklad_warehouses(id,name))`. Склад берётся из партии. `type` вычисляется: `qty > 0 → 'Приход'`, иначе `'Расход'`. `sklad_warehouses` выносится на верхний уровень для `DocWindow`.
+- **`kviz/client/src/components/docs/DocWindow.tsx`:** `loadMovements` теперь показывает текст ошибки вместо «Движений нет». Добавлен state `movError`.
+
 ### 26.12.2026 · task 226 · единый вид документов (1С-стандарт) — SkladPage
 
 - `kviz/client/src/pages/crm/SkladPage.tsx`: журнал переведён на `DocList` (колонки с `DocListCol<SkladDoc>`, статус-иконка, контекстное меню, быстрый фильтр `quickFilter`); форма документа обёрнута в `DocWindow` с кнопками Провести/Записать/Принять/Удалить.
