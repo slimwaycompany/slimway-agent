@@ -765,7 +765,8 @@ export function ClientPopup({ clientId, adSources, role, activeBranchId, onClose
   const [refundStatementOpen, setRefundStatementOpen] = useState(false);
   const canRefundStatement = usePerm('kassa.refund_statement', 'edit');
 
-  const canEdit = role === 'admin' || role === 'manager';
+  const canEditList = usePerm('clients.list', 'edit');
+  const canEdit = role === 'admin' || canEditList;
   const isOtherBranch = !!(activeBranchId && client?.branch_id && client.branch_id !== activeBranchId);
   const canAssignDietitian = usePerm('clients.dietitian', 'edit');
   const canSignAnketa = usePerm('clients.anketa', 'edit');

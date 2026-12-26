@@ -1157,8 +1157,8 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
           <button style={{ ...S.saveBtn, width: '100%' }} onClick={onNewSale}>+ Новая продажа</button>
           {!isSalesMode && (canRko || canPko) && (
             <div style={{ display: 'flex', gap: 6 }}>
-              {canPko && <Tip id="kassa.pko" pos="top"><button style={{ ...S.outlineBtn, flex: 1, fontSize: 12 }} onClick={() => setCashDocKind('pko')}>+ ПКО</button></Tip>}
-              {canRko && <Tip id="kassa.rko" pos="top"><button style={{ ...S.outlineBtn, flex: 1, fontSize: 12 }} onClick={() => setCashDocKind('rko')}>− РКО</button></Tip>}
+              {canPko && <Tip id="finance.pko" pos="top"><button style={{ ...S.outlineBtn, flex: 1, fontSize: 12 }} onClick={() => setCashDocKind('pko')}>+ ПКО</button></Tip>}
+              {canRko && <Tip id="finance.rko" pos="top"><button style={{ ...S.outlineBtn, flex: 1, fontSize: 12 }} onClick={() => setCashDocKind('rko')}>− РКО</button></Tip>}
             </div>
           )}
           {!isSalesMode && canSafe && canRko && (

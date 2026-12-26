@@ -93,8 +93,8 @@ export function buildImportantRouter(): Router {
     const hasTasks    = can(session, 'manager.tasks')   || session.role === 'admin';
     const hasKanban   = can(session, 'tasks.cards')     || session.role === 'admin';
     const hasSchedule = can(session, 'schedule.main')   || session.role === 'admin';
-    const hasClients  = can(session, 'crm.clients')     || session.role === 'admin';
-    const hasBp       = can(session, 'bp.refunds')      || can(session, 'bp.trial') || session.role === 'admin';
+    const hasClients  = can(session, 'clients.list')    || session.role === 'admin';
+    const hasBp       = can(session, 'bp.refunds')      || can(session, 'bp.client_statement') || session.role === 'admin';
     const hasRefunds  = can(session, 'kassa.refunds')   || session.role === 'admin';
     const hasService  = can(session, 'service.labels')  || session.role === 'admin';
 

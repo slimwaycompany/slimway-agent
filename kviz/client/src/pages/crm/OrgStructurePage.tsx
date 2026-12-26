@@ -3,6 +3,7 @@ import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
 import { usePerm } from '../../lib/permContext';
 import { ACTION_COLUMNS } from '../../lib/accessLabels';
+import { Tip } from '../../components/Tip';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -22,6 +23,7 @@ interface AccessBlockDef { key: string; label: string; icon: string }
 interface AccessItemDef { label: string; block: string; actions: Record<string, string>; parent?: string }
 interface AccessRule { item_key: string; action: string; scope: AccessScope }
 interface AccessTemplate { id: string; name: string }
+interface PreviewRule { item_key: string; action: string; scope: AccessScope; source: 'unit' | 'personal'; unit_name?: string }
 
 async function api(method: string, url: string, body?: unknown) {
   const opts: RequestInit = { method, credentials: 'include' };
@@ -375,7 +377,7 @@ const SCOPE_OPTS: { value: AccessScope; label: string; color: string }[] = [
 ];
 const SCOPE_RANK: Record<AccessScope, number> = { none: 0, own: 1, branch: 2, city: 3, network: 4 };
 
-function AccessTab({ node, canEdit }: { node: OrgUnit; canEdit: boolean }) {
+function AccessTab({ node, canEdit, grantedItems }: { node: OrgUnit; canEdit: boolean; grantedItems: Set<string> }) {
   const [blocks, setBlocks] = useState<AccessBlockDef[]>([]);
   const [catalog, setCatalog] = useState<Record<string, AccessItemDef>>({});
   const [activeBlock, setActiveBlock] = useState('');
@@ -392,6 +394,12 @@ function AccessTab({ node, canEdit }: { node: OrgUnit; canEdit: boolean }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [copyFrom, setCopyFrom] = useState(false);
   const [allUnits, setAllUnits] = useState<OrgUnit[]>([]);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
+  const [previewUserId, setPreviewUserId] = useState('');
+  const [previewData, setPreviewData] = useState<PreviewRule[] | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [staffForPreview, setStaffForPreview] = useState<StaffOption[]>([]);
 
   useEffect(() => {
     const onResize = () => setIsMobile(window.innerWidth <= 640);
@@ -564,8 +572,30 @@ function AccessTab({ node, canEdit }: { node: OrgUnit; canEdit: boolean }) {
     return def.label.toLowerCase().includes(searchLow) || itemKey.toLowerCase().includes(searchLow);
   });
 
-  function blockHasRules(bk: string) {
-    return Object.keys(catalog).filter(k => catalog[k]?.block === bk).some(ik => Object.keys(rules).some(r => r.startsWith(ik + ':')));
+  function blockGrantedCount(bk: string): [number, number] {
+    const items = Object.keys(catalog).filter(k => catalog[k]?.block === bk);
+    const N = items.filter(ik => Object.keys(savedRules).some(r => r.startsWith(ik + ':'))).length;
+    return [N, items.length];
+  }
+
+  async function openPreview() {
+    if (staffForPreview.length === 0) {
+      const r = await api('GET', '/api/org/staff');
+      if (r.ok) setStaffForPreview(r.data as StaffOption[]);
+    }
+    setShowPreview(true);
+    setPreviewData(null);
+    setPreviewUserId('');
+  }
+
+  async function loadPreview(userId: string) {
+    setPreviewUserId(userId);
+    if (!userId) { setPreviewData(null); return; }
+    setPreviewLoading(true);
+    const r = await api('GET', `/api/access/preview/${userId}`);
+    setPreviewLoading(false);
+    if (r.ok) setPreviewData(r.data as PreviewRule[]);
+    else toast.error('Не удалось загрузить права');
   }
 
   return (
@@ -575,16 +605,29 @@ function AccessTab({ node, canEdit }: { node: OrgUnit; canEdit: boolean }) {
           {blocks.map(b => <option key={b.key} value={b.key}>{b.icon} {b.label}</option>)}
         </select>
       ) : (
-        <div style={{ width: 150, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-          {blocks.map(b => (
-            <button key={b.key}
-              style={{ ...S.btn, textAlign: 'left' as const, padding: '6px 10px', fontSize: 12, width: '100%', display: 'flex', alignItems: 'center', gap: 6, ...(b.key === activeBlock ? S.btnPrimary : S.btnSecondary) }}
-              onClick={() => switchBlock(b.key)}>
-              <span>{b.icon}</span>
-              <span style={{ flex: 1 }}>{b.label}</span>
-              {blockHasRules(b.key) && <span style={{ width: 6, height: 6, borderRadius: '50%', background: b.key === activeBlock ? '#fff' : '#02BDB6', flexShrink: 0 }} />}
-            </button>
-          ))}
+        <div style={{ flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+          {blocks.map(b => {
+            const [N, M] = blockGrantedCount(b.key);
+            const isActive = b.key === activeBlock;
+            return (
+              <button key={b.key} title={sidebarCollapsed ? b.label : undefined}
+                style={{ ...S.btn, textAlign: 'left' as const, padding: '6px 10px', fontSize: 12, width: sidebarCollapsed ? 36 : 150, display: 'flex', alignItems: 'center', gap: 6, ...(isActive ? S.btnPrimary : S.btnSecondary) }}
+                onClick={() => switchBlock(b.key)}>
+                <span>{b.icon}</span>
+                {!sidebarCollapsed && <>
+                  <span style={{ flex: 1 }}>{b.label}</span>
+                  <Tip id="org.block_count">
+                    <span style={{ fontSize: 10, opacity: 0.7, flexShrink: 0 }}>{N}/{M}</span>
+                  </Tip>
+                </>}
+              </button>
+            );
+          })}
+          <button title={sidebarCollapsed ? 'Развернуть' : 'Свернуть'}
+            style={{ ...S.btn, ...S.btnSecondary, padding: '4px', fontSize: 11, width: sidebarCollapsed ? 36 : 150, marginTop: 4, textAlign: 'center' as const }}
+            onClick={() => setSidebarCollapsed(v => !v)}>
+            {sidebarCollapsed ? '▶' : '◀'}
+          </button>
         </div>
       )}
 
@@ -597,6 +640,9 @@ function AccessTab({ node, canEdit }: { node: OrgUnit; canEdit: boolean }) {
             <button style={{ ...S.btn, ...S.btnSecondary, padding: '4px 8px', fontSize: 11 }} onClick={() => setBlockAll('none')}>Сбросить</button>
             <button style={{ ...S.btn, ...S.btnSecondary, padding: '4px 8px', fontSize: 11 }} onClick={openCopyFrom}>Скопировать из…</button>
           </>)}
+          <Tip id="org.preview_user">
+            <button style={{ ...S.btn, ...S.btnSecondary, padding: '4px 8px', fontSize: 11 }} onClick={openPreview}>Проверить как сотрудник…</button>
+          </Tip>
         </div>
 
         {displayItems.length === 0 ? (
@@ -628,7 +674,12 @@ function AccessTab({ node, canEdit }: { node: OrgUnit; canEdit: boolean }) {
                           {isCollapsed ? '▶' : '▼'}
                         </button>
                       )}
-                      {def.label}
+                      <Tip text={itemKey}><span>{def.label}</span></Tip>
+                      {!grantedItems.has(itemKey) && (
+                        <Tip id="org.new_item">
+                          <span style={{ marginLeft: 5, padding: '1px 5px', background: '#22c55e', color: '#fff', borderRadius: 4, fontSize: 10, fontWeight: 700, verticalAlign: 'middle' }}>новое</span>
+                        </Tip>
+                      )}
                     </td>
                     {visibleCols.map(col => {
                       if (!(col.key in def.actions)) return <td key={col.key} style={{ padding: '4px 8px', textAlign: 'center', color: 'var(--text-3)', borderBottom: '1px solid var(--border)' }}>—</td>;
@@ -706,6 +757,64 @@ function AccessTab({ node, canEdit }: { node: OrgUnit; canEdit: boolean }) {
                 Сохранить как шаблон…
               </button>
             )}
+          </div>
+        )}
+
+        {showPreview && (
+          <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.4)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            onClick={() => setShowPreview(false)}>
+            <div style={{ background: 'var(--surface)', borderRadius: 10, padding: 20, width: 540, maxWidth: '95vw', maxHeight: '80vh', overflowY: 'auto', boxShadow: '0 8px 32px rgba(0,0,0,.2)' }}
+              onClick={e => e.stopPropagation()}>
+              <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--text)', marginBottom: 10 }}>Проверить как сотрудник</div>
+              <div style={{ display: 'flex', gap: 8, marginBottom: 12, alignItems: 'center' }}>
+                <select style={{ ...S.select, flex: 1 }} value={previewUserId} onChange={e => loadPreview(e.target.value)}>
+                  <option value="">— выбрать сотрудника —</option>
+                  {staffForPreview.map(s => <option key={s.id} value={s.id}>{s.display_name}{s.position_name ? ` (${s.position_name})` : ''}</option>)}
+                </select>
+              </div>
+              {previewLoading && <div style={{ color: 'var(--text-2)', fontSize: 12 }}>Загрузка…</div>}
+              {previewData && (
+                previewData.length === 0
+                  ? <div style={{ color: 'var(--text-3)', fontSize: 12 }}>Нет прав</div>
+                  : (() => {
+                    const byBlock: Record<string, PreviewRule[]> = {};
+                    for (const rule of previewData) {
+                      const blk = catalog[rule.item_key]?.block ?? 'other';
+                      if (!byBlock[blk]) byBlock[blk] = [];
+                      byBlock[blk].push(rule);
+                    }
+                    return blocks.filter(b => byBlock[b.key]).map(b => (
+                      <div key={b.key} style={{ marginBottom: 12 }}>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-2)', textTransform: 'uppercase' as const, letterSpacing: '.05em', marginBottom: 4 }}>{b.icon} {b.label}</div>
+                        {Object.entries(
+                          byBlock[b.key].reduce<Record<string, PreviewRule[]>>((acc, r) => {
+                            if (!acc[r.item_key]) acc[r.item_key] = [];
+                            acc[r.item_key].push(r);
+                            return acc;
+                          }, {})
+                        ).map(([ik, rows]) => (
+                          <div key={ik} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '4px 0', borderBottom: '1px solid var(--border)', fontSize: 12 }}>
+                            <span style={{ flex: 1, color: 'var(--text)', fontWeight: 500 }}>{catalog[ik]?.label ?? ik}</span>
+                            <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap' as const, justifyContent: 'flex-end' }}>
+                              {rows.map(r => {
+                                const col = SCOPE_OPTS.find(o => o.value === r.scope);
+                                return (
+                                  <span key={r.action} style={{ padding: '1px 5px', border: `1px solid ${col?.color ?? 'var(--border)'}`, borderRadius: 4, fontSize: 11, color: col?.color ?? 'var(--text-2)', background: (col?.color ?? '') + '18' }}>
+                                    {ACTION_COLUMNS.find(c => c.key === r.action)?.label ?? r.action}: {col?.label}
+                                    {r.source === 'personal' && <span title="личное право" style={{ marginLeft: 3, opacity: 0.6 }}>★</span>}
+                                    {r.source === 'unit' && r.unit_name && <span title={r.unit_name} style={{ marginLeft: 3, opacity: 0.5 }}>({r.unit_name})</span>}
+                                  </span>
+                                );
+                              })}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ));
+                  })()
+              )}
+              <button style={{ ...S.btn, ...S.btnSecondary, marginTop: 12, width: '100%' }} onClick={() => setShowPreview(false)}>Закрыть</button>
+            </div>
           </div>
         )}
 
@@ -833,6 +942,7 @@ export default function OrgStructurePage() {
   const [crmBranches, setCrmBranches] = useState<CrmBranch[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
+  const [grantedItems, setGrantedItems] = useState<Set<string>>(new Set());
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -846,6 +956,7 @@ export default function OrgStructurePage() {
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     api('GET', '/api/org/branches').then(r => { if (r.ok) setCrmBranches(r.data as CrmBranch[]); });
+    api('GET', '/api/access/granted-items').then(r => { if (r.ok) setGrantedItems(new Set(r.data as string[])); });
   }, []);
 
   const allFlat = flattenTree(tree);
@@ -930,7 +1041,7 @@ export default function OrgStructurePage() {
             <MembersTab key={selectedNode.id + '-members'} node={selectedNode} canEdit={canEdit} onRefresh={load} />
           )}
           {activeTab === 'perms' && (
-            <AccessTab key={selectedNode.id + '-perms'} node={selectedNode} canEdit={canEdit} />
+            <AccessTab key={selectedNode.id + '-perms'} node={selectedNode} canEdit={canEdit} grantedItems={grantedItems} />
           )}
         </div>
       ) : (

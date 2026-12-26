@@ -1155,7 +1155,8 @@ export function buildCrmRouter(): Router {
 
   r.post('/kviz/api/crm/plans', async (req, res) => {
     const session = await getSessionWithPerms(req);
-    if (!session || session.role !== 'admin') { res.status(403).json({ error: 'Нет прав' }); return; }
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin' && !canDo(session, 'settings.abonements', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
@@ -1218,7 +1219,8 @@ export function buildCrmRouter(): Router {
 
   r.patch('/kviz/api/crm/plans/:id', async (req, res) => {
     const session = await getSessionWithPerms(req);
-    if (!session || session.role !== 'admin') { res.status(403).json({ error: 'Нет прав' }); return; }
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (session.role !== 'admin' && !canDo(session, 'settings.abonements', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;

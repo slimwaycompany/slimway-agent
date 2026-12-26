@@ -1,5 +1,5 @@
 import assert from 'assert';
-import { legacyPermsFromAccess, AccessScope } from './permissions';
+import { legacyPermsFromAccess, AccessScope, ACCESS_CATALOG, ACCESS_BLOCKS, LEGACY_TO_V3 } from './permissions';
 const s = (scope: string) => ({ scope: scope as AccessScope });
 
 let pass = 0, fail = 0;
@@ -109,6 +109,82 @@ test('task 140.4.2: только create → остальные false', () => {
   assert.ok(!has('post'));
   assert.ok(!has('edit'));
   assert.ok(!has('delete'));
+});
+
+// ── Catalog integrity checks ──────────────────────────────────────────────────
+
+const VALID_ACTIONS = new Set(['view','create','edit','post','unpost','delete','status','print','export']);
+const blockKeys = new Set(ACCESS_BLOCKS.map(b => b.key));
+
+test('all ACCESS_CATALOG items reference a known block', () => {
+  const bad = Object.entries(ACCESS_CATALOG).filter(([, v]) => !blockKeys.has(v.block));
+  assert.deepEqual(bad.map(([k]) => k), [], `items with unknown block`);
+});
+
+test('all ACCESS_CATALOG items use only valid actions', () => {
+  const bad: string[] = [];
+  for (const [key, def] of Object.entries(ACCESS_CATALOG)) {
+    for (const act of Object.keys(def.actions)) {
+      if (!VALID_ACTIONS.has(act)) bad.push(`${key}.${act}`);
+    }
+  }
+  assert.deepEqual(bad, [], `items with invalid action`);
+});
+
+// Keys that code (src/, kviz/client/src/, public/) actively checks.
+// canDo / can / requirePerm / permKey / useCan / usePerm / perms?.[ checks.
+const CODE_CHECKED_KEYS: string[] = [
+  // kassa
+  'kassa.window', 'kassa.shift', 'kassa.shift_open_close', 'kassa.shift_close_override',
+  'kassa.sale_abonement', 'kassa.sale_topup', 'kassa.sale_prepay', 'kassa.sale_installment',
+  'kassa.refunds', 'kassa.refund_minus', 'kassa.closings', 'kassa.safe',
+  'kassa.backdate', 'kassa.receipt_reprint', 'kassa.bonus', 'kassa.discount',
+  'kassa.refund_statement',
+  // finance
+  'finance.rko', 'finance.pko',
+  // clients
+  'clients.list', 'clients.phone', 'clients.documents', 'clients.dietitian',
+  'clients.plans', 'clients.freeze', 'clients.anketa', 'clients.import',
+  // funnel
+  'funnel.leads', 'funnel.assign', 'funnel.lost',
+  // schedule
+  'schedule.main', 'schedule.reschedule', 'schedule.attend',
+  'schedule.cancel_early', 'schedule.noshow_popup_minimize', 'schedule.reschedule_task',
+  // bp
+  'bp.refunds', 'bp.checkin', 'bp.z_report', 'bp.shift_accept', 'bp.expense', 'bp.client_statement',
+  'bp.refunds.approved', 'bp.checkin.review', 'bp.z_report.review', 'bp.shift_accept.review',
+  'bp.expense.approved', 'bp.client_statement.in_work',
+  // sklad
+  'sklad.main', 'sklad.receipt', 'sklad.writeoff_confirm', 'sklad.interbranch',
+  // reports
+  'reports.sales', 'reports.refunds', 'reports.sales_cashier', 'reports.cash_opening',
+  'reports.shift_plan_fact', 'reports.prepayments', 'reports.installments', 'reports.variants_shared',
+  // tasks
+  'tasks.cards', 'tasks.boards', 'tasks.columns', 'tasks.calendar',
+  'tasks.archive', 'tasks.templates', 'tasks.cards.delete',
+  // settings
+  'settings.docs', 'settings.vault', 'settings.tasks', 'settings.abonements',
+  'settings.sklad_warehouses', 'settings.control_schedule', 'settings.control_schedule_edit',
+  'settings.control_schedule_past', 'settings.control_schedule_fact',
+  'settings.control_review',
+  // staff / service / measure
+  'service.labels', 'service.passport', 'service.labels.status',
+  'staff.print_acts', 'staff.profile_view', 'staff.profile_admin',
+  'measure.new',
+  // other
+  'infra.monitoring', 'feed.main', 'feed.moderate', 'feed.event_create',
+  'ideas.main', 'ideas.manage',
+  'team_chat.main', 'team_chat.create', 'team_chat.edit', 'team_chat.channel',
+  'shell.important', 'shell.summary',
+  'kb.edit', 'docs.templates',
+  // permKey for settings sections
+  'settings.org', 'settings.staff', 'settings.service', 'settings.finance',
+  'settings.important', 'settings.sounds', 'settings.control', 'settings.pbx', 'settings.tv',
+];
+
+test('all code-checked keys exist in ACCESS_CATALOG or LEGACY_TO_V3', () => {
+  const missing = CODE_CHECKED_KEYS.filter(k => !ACCESS_CATALOG[k] && !LEGACY_TO_V3[k]);
+  assert.deepEqual(missing, [], `keys missing from catalog/legacy`);
 });
 
 if (fail > 0) { console.error(`\n${fail} test(s) failed`); process.exit(1); }

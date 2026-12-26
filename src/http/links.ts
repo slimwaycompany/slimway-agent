@@ -72,7 +72,7 @@ export function mountLinksRoutes(app: Application): void {
             label = NO_ACCESS;
           }
         } else if (kind === 'lead') {
-          if (session.role === 'admin' || can(session, 'crm.leads', 'view')) {
+          if (session.role === 'admin' || can(session, 'funnel.leads', 'view')) {
             const { data } = await supabase.from('crm_leads').select('name,title,created_at').eq('id', id).eq('branch_id', branchId).maybeSingle();
             if (data) {
               const r = data as Row;
@@ -85,7 +85,7 @@ export function mountLinksRoutes(app: Application): void {
             label = NO_ACCESS;
           }
         } else if (kind === 'client') {
-          if (session.role === 'admin' || can(session, 'crm.clients', 'view')) {
+          if (session.role === 'admin' || can(session, 'clients.list', 'view')) {
             const { data } = await supabase.from('crm_clients').select('full_name').eq('id', id).eq('branch_id', branchId).maybeSingle();
             if (data) label = `Клиент: ${String((data as Row).full_name ?? '').slice(0, 40)}`;
             else label = NO_ACCESS;
@@ -120,7 +120,7 @@ export function mountLinksRoutes(app: Application): void {
             label = NO_ACCESS;
           }
         } else if (kind === 'sale') {
-          if (session.role === 'admin' || can(session, 'kassa.view', 'view') || can(session, 'reports.sales', 'view')) {
+          if (session.role === 'admin' || can(session, 'kassa.window', 'view') || can(session, 'reports.sales', 'view')) {
             const { data } = await supabase.from('crm_sales').select('number,created_at').eq('id', id).eq('branch_id', branchId).maybeSingle();
             if (data) {
               const r = data as Row;
@@ -152,7 +152,7 @@ export function mountLinksRoutes(app: Application): void {
             label = NO_ACCESS;
           }
         } else if (kind === 'booking') {
-          if (session.role === 'admin' || can(session, 'crm.schedule', 'view')) {
+          if (session.role === 'admin' || can(session, 'schedule.main', 'view')) {
             const { data } = await supabase.from('crm_bookings').select('id,starts_at').eq('id', id).eq('branch_id', branchId).maybeSingle();
             if (data) label = `Запись ${fmtDate((data as Row).starts_at as string)}`;
             else label = `Запись`;

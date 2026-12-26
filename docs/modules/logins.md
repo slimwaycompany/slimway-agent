@@ -60,6 +60,14 @@
 
 ## Сделано
 
+### 26.12.2026 · task 232 · Каталог доступов: новые блоки и пункты, превью сотрудника, счётчик, «новое», подсказки
+
+- `src/core/permissions.ts`: добавлены блоки `tasks / feed / team_chat / documents / security / system` в `ACCESS_BLOCKS`; 20+ новых пунктов (`tasks.cards/boards/columns/calendar/templates/repeat/archive`, `settings.tasks`, `kassa.sale_prepay/installment/topup/shift_close_override/refund_statement`, `clients.anketa`, `schedule.cancel_early/noshow_popup_minimize/reschedule_task`, `feed.event_create`, `reports.prepayments/installments/shift_plan_fact`, `service.labels` action `status`, `settings.vault` view); `settings.service` переименован в «Данные InBody»; `LEGACY_TO_V3` дополнен (team_chat.edit, service.labels.status, tasks.*); 18 тестов в `permissions.test.ts`.
+- `src/http/staff.ts`: два новых эндпоинта — `GET /api/access/granted-items` (ключи с хотя бы одним правилом в любом узле), `GET /api/access/preview/:userId` (эффективные права: правила узлов max-scope + личные переопределения).
+- `src/http/docs.ts`, `links.ts`, `important.ts`, `crm.ts`, `service.ts`: старые ключи `crm.leads/schedule/clients`, `kassa.view`, `kassa.rko/pko`, `bp.trial` заменены на v3-ключи.
+- `kviz/client/src/pages/crm/OrgStructurePage.tsx`: поиск по названию пункта; сворачиваемый сайдбар (◀/▶); счётчик «N/M» у блока (выдано в этом узле / всего в блоке); ключ пункта только в тултипе; кнопка «Проверить как сотрудник» — модальное окно с эффективными правами по блокам; метка «новое» у пунктов без правил ни в одном узле.
+- `kviz/client/src/tips/tips.ts`, `public/ui/tips.js`: 4 подсказки — `org.block_count`, `org.preview_user`, `org.scope`, `org.new_item`.
+
 ### 26.12.2026 · task 230-3 · Сейф: группировка сессий, устройство, online, «Завершить все»
 
 - `src/core/parseUserAgent.ts` (новый): `parseUserAgent(ua)` — OS + браузер из UA; `escapeHtml(s)` — экранирование HTML. Тест: `src/core/parseUserAgent.test.ts`.

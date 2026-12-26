@@ -1444,6 +1444,63 @@ export function mountStaffRoutes(app: Application): void {
     res.json({ ok: true, applied: rules.length });
   });
 
+  // GET /api/access/granted-items — item keys that have at least one rule in any unit
+  app.get('/api/access/granted-items', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'view');
+    if (!r) return;
+    const { data, error } = await supabase.from('app_org_unit_access').select('item_key');
+    if (error?.code === '42P01') { res.json([]); return; }
+    if (error) { res.status(500).json({ error: error.message }); return; }
+    const keys = [...new Set((data || []).map((row: any) => row.item_key as string))];
+    res.json(keys);
+  });
+
+  // GET /api/access/preview/:userId — user's effective access for preview
+  app.get('/api/access/preview/:userId', async (req, res) => {
+    const r = await requireOrgAccess(req, res, 'view');
+    if (!r) return;
+    const { userId } = req.params;
+    const [memberRes, headRes] = await Promise.all([
+      supabase.from('app_org_unit_members').select('unit_id').eq('user_id', userId),
+      supabase.from('app_org_units').select('id, name').eq('head_user_id', userId).eq('is_archived', false),
+    ]);
+    const memberUnitIds = (memberRes.data || []).map((row: any) => row.unit_id as string);
+    const headUnits = (headRes.data || []) as any[];
+    const headUnitIds = headUnits.map((u: any) => u.id as string);
+    const allUnitIds = [...new Set([...memberUnitIds, ...headUnitIds])];
+    const unitNames: Record<string, string> = {};
+    if (allUnitIds.length > 0) {
+      const { data: unitRows } = await supabase.from('app_org_units').select('id, name').in('id', allUnitIds);
+      for (const u of (unitRows || []) as any[]) unitNames[u.id] = u.name;
+    }
+    const unitRuleRows = allUnitIds.length > 0
+      ? ((await supabase.from('app_org_unit_access').select('item_key, action, scope, unit_id').in('unit_id', allUnitIds)).data || []) as any[]
+      : [];
+    const { data: personalData } = await supabase.from('app_user_access').select('item_key, action, scope').eq('user_id', userId);
+    const personalRules = (personalData || []) as any[];
+    // Merge unit rules (max scope wins per item+action)
+    const unitMerged: Record<string, { scope: AccessScope; unit_name: string }> = {};
+    for (const rule of unitRuleRows) {
+      const key = `${rule.item_key}:${rule.action}`;
+      const ex = unitMerged[key];
+      if (!ex || scopeRank(rule.scope as AccessScope) > scopeRank(ex.scope)) {
+        unitMerged[key] = { scope: rule.scope as AccessScope, unit_name: unitNames[rule.unit_id] || rule.unit_id };
+      }
+    }
+    const personalKeys = new Set(personalRules.map((row: any) => `${row.item_key}:${row.action}`));
+    const result: Array<{ item_key: string; action: string; scope: AccessScope; source: string; unit_name?: string }> = [];
+    for (const [key, v] of Object.entries(unitMerged)) {
+      if (!personalKeys.has(key) && v.scope !== 'none') {
+        const [item_key, action] = key.split(':');
+        result.push({ item_key, action, scope: v.scope, source: 'unit', unit_name: v.unit_name });
+      }
+    }
+    for (const rule of personalRules) {
+      if (rule.scope !== 'none') result.push({ item_key: rule.item_key, action: rule.action, scope: rule.scope as AccessScope, source: 'personal' });
+    }
+    res.json(result);
+  });
+
   // ── Cities ─────────────────────────────────────────────────────────────────────
 
   // GET /api/settings/cities

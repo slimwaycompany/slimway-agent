@@ -604,11 +604,11 @@ export function buildDocsRouter(): Router {
     res.json(FORM_FIELDS[code] ?? []);
   });
 
-  // Save template (admin only) — accepts html or sheet_json; kind determined by what is provided
+  // Save template — accepts html or sheet_json; kind determined by what is provided
   r.put('/kviz/api/docs/templates/:code', async (req, res) => {
-    const session = getSession(req);
+    const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (session.role !== 'admin') { res.status(403).json({ error: 'Документы может менять только Разработчик' }); return; }
+    if (session.role !== 'admin' && !canDo(session, 'settings.docs', 'edit')) { res.status(403).json({ error: 'Нет прав на изменение шаблонов документов' }); return; }
     const { code } = req.params;
     if (!CODE_META[code]) { res.status(404).json({ error: 'Шаблон не найден' }); return; }
     const { html, sheet_json } = req.body as { html?: string; sheet_json?: unknown };
@@ -640,11 +640,11 @@ export function buildDocsRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
-  // List versions (admin only)
+  // List versions
   r.get('/kviz/api/docs/templates/:code/versions', async (req, res) => {
-    const session = getSession(req);
+    const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (session.role !== 'admin') { res.status(403).json({ error: 'Только Разработчик' }); return; }
+    if (session.role !== 'admin' && !canDo(session, 'settings.docs', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     const { code } = req.params;
     try {
       const { data } = await supabase.from('crm_doc_template_versions')
@@ -653,11 +653,11 @@ export function buildDocsRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
-  // Restore version (admin only) — restores whichever kind the version had
+  // Restore version — restores whichever kind the version had
   r.post('/kviz/api/docs/templates/:code/restore/:version', async (req, res) => {
-    const session = getSession(req);
+    const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (session.role !== 'admin') { res.status(403).json({ error: 'Только Разработчик' }); return; }
+    if (session.role !== 'admin' && !canDo(session, 'settings.docs', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     const { code, version } = req.params;
     try {
       const { data: ver } = await supabase.from('crm_doc_template_versions').select('html,sheet_json,version').eq('version', Number(version)).eq('template_id', code).maybeSingle();
@@ -686,11 +686,11 @@ export function buildDocsRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
-  // Reset to file (admin only)
+  // Reset to file
   r.post('/kviz/api/docs/templates/:code/reset', async (req, res) => {
-    const session = getSession(req);
+    const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (session.role !== 'admin') { res.status(403).json({ error: 'Только Разработчик' }); return; }
+    if (session.role !== 'admin' && !canDo(session, 'settings.docs', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     const { code } = req.params;
     if (!CODE_META[code]) { res.status(404).json({ error: 'Шаблон не найден' }); return; }
     try {
@@ -699,11 +699,11 @@ export function buildDocsRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
-  // Unified import: accepts .docx or .xlsx for any form (admin only)
+  // Unified import: accepts .docx or .xlsx for any form
   r.post('/kviz/api/docs/templates/:code/import', upload.single('file'), async (req, res) => {
-    const session = getSession(req);
+    const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (session.role !== 'admin') { res.status(403).json({ error: 'Только Разработчик' }); return; }
+    if (session.role !== 'admin' && !canDo(session, 'settings.docs', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     const { code } = req.params;
     if (!CODE_META[code]) { res.status(404).json({ error: 'Шаблон не найден' }); return; }
     if (!req.file) { res.status(400).json({ error: 'Файл не передан' }); return; }
@@ -778,11 +778,11 @@ export function buildDocsRouter(): Router {
     }
   });
 
-  // Import xlsx from user upload → SheetModel JSON (sheet forms only, admin)
+  // Import xlsx from user upload → SheetModel JSON (sheet forms only)
   r.post('/kviz/api/docs/templates/:code/import-xlsx', upload.single('file'), async (req, res) => {
-    const session = getSession(req);
+    const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (session.role !== 'admin') { res.status(403).json({ error: 'Только Разработчик' }); return; }
+    if (session.role !== 'admin' && !canDo(session, 'settings.docs', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     const { code } = req.params;
     if (!CODE_META[code] || (KIND_META[code] ?? 'html') !== 'sheet') {
       res.status(400).json({ error: 'Не табличная форма' }); return;
@@ -812,11 +812,11 @@ export function buildDocsRouter(): Router {
     } catch (e) { res.status(500).json({ error: 'Не удалось прочитать xlsx: ' + String(e) }); }
   });
 
-  // Import docx → HTML (html forms only, admin)
+  // Import docx → HTML (html forms only)
   r.post('/kviz/api/docs/templates/:code/import-docx', upload.single('file'), async (req, res) => {
-    const session = getSession(req);
+    const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (session.role !== 'admin') { res.status(403).json({ error: 'Только Разработчик' }); return; }
+    if (session.role !== 'admin' && !canDo(session, 'settings.docs', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     const { code } = req.params;
     if (!CODE_META[code] || (KIND_META[code] ?? 'html') !== 'html') {
       res.status(400).json({ error: 'Не текстовая форма' }); return;

@@ -81,6 +81,10 @@
 ## Сделано
 <!-- новые записи сверху -->
 
+### 26.12.2026 · task 232 · Пункты задач в каталоге доступов, право на вкладку
+- `src/core/permissions.ts`: добавлены `tasks.cards` (view/create/edit/status/delete, охваты own–network), `tasks.boards` (view/create/edit/delete), `tasks.columns` (edit), `tasks.calendar` (view), `tasks.templates` (view/edit), `tasks.repeat` (edit), `tasks.archive` (view/edit), `settings.tasks` (view/edit).
+- `src/http/shell.ts` `hasTasks`: вкладка «Задачи» показывается при `tasks.cards view`; охват собственных записей зависит от scope (`own` = свои и назначенные, `branch`/`city`/`network` шире); для пользователей без новых прав — прежняя логика.
+
 ### 25.12.2026 · task 231 · closeLabelDone переносит карточку в колонку «Готово»
 `src/core/deviceService.ts`: `closeLabelDone` ищет `is_done=true`-колонку через `column_id → staff_board_columns.board_id`, затем вызывает `moveCard()` и `emitLive({topic:'tasks'})`. Если доска не имеет done-колонки, делает прямой update (прежнее поведение) и пишет warn в лог.
 

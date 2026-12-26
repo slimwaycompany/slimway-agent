@@ -4,6 +4,9 @@
 
 ## Сделано
 
+### 26.12.2026 · task 232 · Действие status у service.labels в каталоге доступов
+- `src/core/permissions.ts`: действие `status` добавлено к пункту `service.labels` («Снять с блокировки на сутки»). `LEGACY_TO_V3` дополнен ключом `service.labels.status`.
+
 ### 26.12.2026 · task 230-3 · snoozeLabelUnblock с проверкой ошибки, emitLive, имена меток, фото: порядок
 
 **`src/core/deviceService.ts`**:

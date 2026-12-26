@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { supabase } from '../db/supabase';
-import { getSessionWithPerms, can } from './auth';
+import { getSessionWithPerms, can, canDo } from './auth';
 import { getActiveBranchId } from '../core/branch';
 import ExcelJS from 'exceljs';
 import { checkSql188, checkSql189, checkSql208, evaluateDevices, closeLabelDone, snoozeLabelUnblock, EvalStats } from '../core/deviceService';
@@ -201,7 +201,7 @@ export function buildServiceRouter(): Router {
   r.get('/kviz/api/service/label-types', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (session.role !== 'admin') { res.status(403).json({ error: 'Только для администратора' }); return; }
+    if (session.role !== 'admin' && !canDo(session, 'service.labels', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     if (!(await checkSql188())) { res.status(503).json({ error: 'Выполните SQL-188' }); return; }
     try {
       const hasEmoji = await checkSql2201();
@@ -218,7 +218,7 @@ export function buildServiceRouter(): Router {
   r.post('/kviz/api/service/label-types', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (session.role !== 'admin') { res.status(403).json({ error: 'Только для администратора' }); return; }
+    if (session.role !== 'admin' && !canDo(session, 'service.labels', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     if (!(await checkSql188())) { res.status(503).json({ error: 'Выполните SQL-188' }); return; }
     try {
       const b = req.body as Record<string, unknown>;
@@ -251,7 +251,7 @@ export function buildServiceRouter(): Router {
   r.patch('/kviz/api/service/label-types/:id', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (session.role !== 'admin') { res.status(403).json({ error: 'Только для администратора' }); return; }
+    if (session.role !== 'admin' && !canDo(session, 'service.labels', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     if (!(await checkSql188())) { res.status(503).json({ error: 'Выполните SQL-188' }); return; }
     try {
       const b = req.body as Record<string, unknown>;

@@ -209,7 +209,7 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'settings.classes',      label: 'Занятия',             kind: 'row' },
       { key: 'settings.branches',     label: 'Филиалы (сеть)',      kind: 'row' },
       { key: 'settings.branch',       label: 'Филиал',              kind: 'row' },
-      { key: 'settings.service',      label: 'Сервис',              kind: 'row' },
+      { key: 'settings.service',      label: 'Данные InBody',       kind: 'row' },
       { key: 'settings.finance',      label: 'Финансы',             kind: 'row' },
       { key: 'settings.funnels',      label: 'Воронки CRM',         kind: 'row' },
       { key: 'settings.lead_tags',    label: 'Теги заявок',         kind: 'row' },
@@ -627,24 +627,31 @@ export interface AccessItemDef {
   actions: Partial<Record<AccessAction, string>>;
   owner?: string; // DB column for 'own' scope (table.column)
   parent?: string; // parent item key (for sub-items in UI)
+  hidden?: boolean; // true = feature not yet implemented, hide in org structure UI
 }
 
 export interface AccessBlockDef { key: string; label: string; icon: string }
 
 export const ACCESS_BLOCKS: AccessBlockDef[] = [
-  { key: 'kassa',    label: 'Касса',           icon: '💰' },
-  { key: 'finance',  label: 'Финансы',         icon: '💵' },
-  { key: 'bp',       label: 'Бизнес-процессы', icon: '🔄' },
-  { key: 'service',  label: 'Сервис',          icon: '🔧' },
-  { key: 'sklad',    label: 'Склад',           icon: '📦' },
-  { key: 'clients',  label: 'Клиенты',         icon: '👥' },
-  { key: 'funnel',   label: 'Воронка',         icon: '📈' },
-  { key: 'schedule', label: 'Расписание',      icon: '📅' },
-  { key: 'measure',  label: 'Замеры',          icon: '📏' },
-  { key: 'manager',  label: 'Менеджер',        icon: '👔' },
-  { key: 'reports',  label: 'Отчёты',          icon: '📊' },
-  { key: 'settings', label: 'Настройки',       icon: '⚙️' },
-  { key: 'other',    label: 'Остальное',       icon: '🔧' },
+  { key: 'schedule',  label: 'Расписание',          icon: '📅' },
+  { key: 'clients',   label: 'Клиенты',             icon: '👥' },
+  { key: 'funnel',    label: 'Воронка',             icon: '📈' },
+  { key: 'kassa',     label: 'Касса',               icon: '💰' },
+  { key: 'finance',   label: 'Финансы',             icon: '💵' },
+  { key: 'bp',        label: 'Бизнес-процессы',     icon: '🔄' },
+  { key: 'sklad',     label: 'Склад',               icon: '📦' },
+  { key: 'measure',   label: 'Замеры',              icon: '📏' },
+  { key: 'tasks',     label: 'Задачи',              icon: '☑️' },
+  { key: 'reports',   label: 'Отчёты',              icon: '📊' },
+  { key: 'feed',      label: 'Лента и идеи',        icon: '📰' },
+  { key: 'team_chat', label: 'Чат сотрудников',     icon: '💬' },
+  { key: 'service',   label: 'Сервис',              icon: '🔧' },
+  { key: 'documents', label: 'Документы и печать',  icon: '📄' },
+  { key: 'security',  label: 'Сейф и безопасность', icon: '🔒' },
+  { key: 'manager',   label: 'Менеджер',            icon: '👔' },
+  { key: 'settings',  label: 'Настройки',           icon: '⚙️' },
+  { key: 'system',    label: 'Система',             icon: '🖥️' },
+  { key: 'other',     label: 'Остальное',           icon: '🔧' },
 ];
 
 // BP stage definitions (source of truth for server + client)
@@ -672,6 +679,11 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'kassa.shift_open_close':{ label: 'Открыть и закрыть смену',      block: 'kassa',    actions: { create: 'Открыть или закрыть смену' } },
   'kassa.refunds':         { label: 'Возвраты к выплате',           block: 'kassa',    owner: 'crm_refund_requests.created_by_user_id', actions: { view: 'Видеть', print: 'Печать бланков возврата', post: 'Выплатить согласованный возврат' } },
   'kassa.refund_minus':    { label: 'Разрешить возврат в минус',    block: 'kassa',    actions: { create: 'Нажать «Разрешить в минус»' } },
+  'kassa.sale_prepay':          { label: 'Предоплата',                  block: 'kassa',    actions: { create: 'Провести продажу с предоплатой' } },
+  'kassa.sale_installment':     { label: 'Рассрочка',                   block: 'kassa',    actions: { create: 'Провести продажу в рассрочку' } },
+  'kassa.sale_topup':           { label: 'Доплата',                     block: 'kassa',    actions: { create: 'Принять доплату или платёж рассрочки' } },
+  'kassa.shift_close_override': { label: 'Закрыть чужую смену',         block: 'kassa',    parent: 'kassa.shift', actions: { edit: 'Закрыть смену без проверки' } },
+  'kassa.refund_statement':     { label: 'Печать заявления на возврат', block: 'kassa',    actions: { print: 'Напечатать бланк заявления' } },
   'kassa.closings':        { label: 'Закрытия смены',               block: 'kassa',    actions: { view: 'Видеть', export: 'Выгрузка' } },
   'kassa.safe':            { label: 'Сейф',                         block: 'kassa',    actions: { view: 'Видеть остаток и движения', edit: 'Ручная корректировка' } },
   // ── Финансы ───────────────────────────────────────────────────────────────
@@ -700,6 +712,7 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'clients.tab_bookings':  { label: 'Карточка: Записи',   block: 'clients', parent: 'clients.list', actions: { view: 'Видеть вкладку' } },
   'clients.tab_bp':        { label: 'Карточка: БП',       block: 'clients', parent: 'clients.list', actions: { view: 'Видеть вкладку' } },
   'clients.tab_feed':      { label: 'Карточка: Лента и комментарии', block: 'clients', parent: 'clients.list', actions: { view: 'Видеть', create: 'Добавить комментарий или задачу' } },
+  'clients.anketa':        { label: 'Анкета клиента',      block: 'clients', parent: 'clients.list', actions: { view: 'Видеть', edit: 'Заполнить анкету', print: 'Печать анкеты' } },
   'clients.plans':         { label: 'Абонементы',         block: 'clients', actions: { view: 'Видеть абонементы клиента' } },
   'clients.freeze':        { label: 'Заморозка',          block: 'clients', parent: 'clients.plans', actions: { create: 'Заморозить', delete: 'Разморозить' } },
   'clients.extend':        { label: 'Продление срока',    block: 'clients', parent: 'clients.plans', actions: { create: 'Продлить или добавить срок' } },
@@ -715,16 +728,27 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'funnel.lost':        { label: 'Потерянные: Отказ и Архив',  block: 'funnel', parent: 'funnel.leads', actions: { view: 'Видеть Отказ и Архив', status: 'Вернуть в работу / отправить в Отказ' } },
   'funnel.assign':      { label: 'Назначить ответственного',   block: 'funnel', parent: 'funnel.leads', actions: { edit: 'Назначить ответственного' } },
   // ── Расписание ────────────────────────────────────────────────────────────
-  'schedule.main':       { label: 'Расписание',              block: 'schedule', owner: 'crm_bookings.created_by_user_id', actions: { view: 'Видеть расписание', create: 'Записать', edit: 'Перенести в пределах дня', delete: 'Отменить запись' } },
-  'schedule.reschedule': { label: 'Перенос на другой день',  block: 'schedule', parent: 'schedule.main', actions: { edit: 'Перенести на другой день' } },
-  'schedule.attend':     { label: 'Отметка «Пришёл»',        block: 'schedule', parent: 'schedule.main', actions: { create: 'Отметить посещение' } },
+  'schedule.main':                  { label: 'Расписание',              block: 'schedule', owner: 'crm_bookings.created_by_user_id', actions: { view: 'Видеть расписание', create: 'Записать', edit: 'Перенести в пределах дня', delete: 'Отменить запись' } },
+  'schedule.reschedule':            { label: 'Перенос на другой день',  block: 'schedule', parent: 'schedule.main', actions: { edit: 'Перенести на другой день' } },
+  'schedule.attend':                { label: 'Отметка «Пришёл»',        block: 'schedule', parent: 'schedule.main', actions: { create: 'Отметить посещение' } },
+  'schedule.cancel_early':          { label: 'Ранняя отмена',           block: 'schedule', parent: 'schedule.main', actions: { edit: 'Отменить до начала сеанса' } },
+  'schedule.noshow_popup_minimize': { label: 'Свернуть окно неявки',    block: 'schedule', parent: 'schedule.main', actions: { create: 'Свернуть без исхода' } },
+  'schedule.reschedule_task':       { label: 'Задача при переносе',     block: 'schedule', parent: 'schedule.main', actions: { create: 'Создать задачу при переносе' } },
   // ── Замеры ────────────────────────────────────────────────────────────────
   'measure.new':          { label: 'Замеры',           block: 'measure', actions: { view: 'Видеть', create: 'Создать', edit: 'Изменить', delete: 'Удалить', print: 'Печать' } },
   'measure.inbody_import':{ label: 'Импорт InBody',    block: 'measure', actions: { create: 'Импортировать данные InBody' } },
   'measure.client':       { label: 'Карточка клиента', block: 'measure', actions: { view: 'Видеть' } },
   // ── Менеджер ──────────────────────────────────────────────────────────────
-  'manager.tasks':     { label: 'Задачи',         block: 'manager', actions: { view: 'Видеть', create: 'Создать', edit: 'Изменить', delete: 'Удалить' } },
-  'manager.templates': { label: 'Шаблоны задач',  block: 'manager', actions: { view: 'Видеть', edit: 'Редактировать' } },
+  'manager.tasks':     { label: 'Старые задачи менеджера',   block: 'manager', actions: { view: 'Видеть', create: 'Создать', edit: 'Изменить', delete: 'Удалить' } },
+  'manager.templates': { label: 'Старые шаблоны задач',       block: 'manager', actions: { view: 'Видеть', edit: 'Редактировать' } },
+  // ── Задачи ────────────────────────────────────────────────────────────────
+  'tasks.cards':        { label: 'Карточки задач',          block: 'tasks', owner: 'staff_cards.author_user_id', actions: { view: 'Видеть', create: 'Создать', edit: 'Изменить', status: 'Перевести в колонку', delete: 'Удалить' } },
+  'tasks.boards':       { label: 'Доски задач',             block: 'tasks', actions: { view: 'Видеть', create: 'Создать', edit: 'Изменить', delete: 'Удалить' } },
+  'tasks.columns':      { label: 'Колонки досок',           block: 'tasks', parent: 'tasks.boards', actions: { edit: 'Добавить, переименовать или удалить колонку' } },
+  'tasks.calendar':     { label: 'Вид «Календарь»',         block: 'tasks', parent: 'tasks.cards', actions: { view: 'Видеть' } },
+  'tasks.templates':    { label: 'Шаблоны задач',           block: 'tasks', actions: { view: 'Видеть', edit: 'Редактировать' } },
+  'tasks.archive':      { label: 'Архив задач',             block: 'tasks', parent: 'tasks.cards', actions: { view: 'Видеть', edit: 'Восстановить из архива' } },
+  'tasks.repeat':       { label: 'Повторяющиеся задачи',    block: 'tasks', parent: 'tasks.cards', actions: { edit: 'Настроить повторение' } },
   // ── Отчёты ────────────────────────────────────────────────────────────────
   'reports.tasks':              { label: 'Задачи',                   block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'reports.shifts':             { label: 'Смены',                    block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
@@ -759,6 +783,9 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'reports.cash_statement':     { label: 'Ведомость по кассе',        block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка', print: 'Печать' } },
   'reports.cash_opening':       { label: 'Нач. остатки кассы',        block: 'reports', parent: 'reports.cash_statement', actions: { edit: 'Изменить' } },
   'reports.sklad_moves':        { label: 'Движение товаров',          block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка', print: 'Печать' } },
+  'reports.prepayments':          { label: 'Предоплаты',               block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
+  'reports.installments':         { label: 'Рассрочки',                block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
+  'reports.shift_plan_fact':      { label: 'Смены: план-факт',         block: 'reports', actions: { view: 'Видеть', export: 'Выгрузка' } },
   'reports.variants_shared':    { label: 'Общие варианты отчётов',    block: 'reports', actions: { edit: 'Создавать и менять общие варианты' } },
   // ── Настройки ─────────────────────────────────────────────────────────────
   'settings.staff':              { label: 'Сотрудники',              block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
@@ -778,7 +805,7 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'settings.classes':            { label: 'Занятия',                 block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
   'settings.branches':           { label: 'Филиалы (сеть)',           block: 'settings', actions: { view: 'Видеть', create: 'Создать', edit: 'Изменить' } },
   'settings.branch':             { label: 'Филиал',                  block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
-  'settings.service':            { label: 'Сервис',                  block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
+  'settings.service':            { label: 'Данные InBody',           block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
   'settings.finance':            { label: 'Финансы',                 block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
   'settings.funnels':            { label: 'Воронки CRM',             block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
   'settings.lead_tags':          { label: 'Теги заявок',             block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
@@ -791,6 +818,10 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'settings.control':            { label: 'Контроль менеджеров',     block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
   'settings.control_review':     { label: 'Проверки ОКК',            block: 'settings', parent: 'settings.control', actions: { create: 'Проводить проверки ОКК' } },
   'settings.control_schedule':   { label: 'График смен',             block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
+  'settings.control_schedule_edit':     { label: 'Редактировать график',      block: 'settings', parent: 'settings.control_schedule', actions: { edit: 'Изменить смену' } },
+  'settings.control_schedule_past':     { label: 'Править прошедшие дни',     block: 'settings', parent: 'settings.control_schedule', actions: { edit: 'Изменить прошедшую смену' } },
+  'settings.control_schedule_fact':     { label: 'Править факт смен',         block: 'settings', parent: 'settings.control_schedule', actions: { edit: 'Изменить фактические смены' } },
+  'settings.control_schedule_flexible': { label: 'Ставить «Ненормированный»', block: 'settings', parent: 'settings.control_schedule', actions: { edit: 'Назначить тип «Ненормированный»' } },
   'settings.control_devices':    { label: 'Доверенные компьютеры',   block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
   'settings.pbx':                { label: 'АТС',                     block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
   'settings.tv':                 { label: 'ТВ-экран',                block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
@@ -798,28 +829,36 @@ export const ACCESS_CATALOG: Record<string, AccessItemDef> = {
   'settings.fb_sync':            { label: 'Синк с Fitbase',          block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
   'settings.aggregator':         { label: 'Агрегатор',               block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
   'settings.departments':        { label: 'Отделы',                  block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
-  'kb.edit':                     { label: 'База знаний (редакт.)',   block: 'settings', actions: { view: 'Видеть', edit: 'Редактировать' } },
-  'docs.templates':              { label: 'Шаблоны документов',     block: 'settings', actions: { view: 'Видеть' } },
-  'staff.print_acts':            { label: 'Печать актов сотрудника', block: 'settings', actions: { view: 'Видеть', print: 'Печать' } },
+  'kb.edit':                     { label: 'База знаний (редакт.)',   block: 'documents', actions: { view: 'Видеть', edit: 'Редактировать' } },
+  'docs.templates':              { label: 'Шаблоны документов',     block: 'documents', actions: { view: 'Видеть', create: 'Создать', edit: 'Изменить', delete: 'Удалить', print: 'Печатать' } },
+  'staff.print_acts':            { label: 'Печать актов сотрудника', block: 'documents', actions: { view: 'Видеть', print: 'Печать' } },
   'staff.profile_view':          { label: 'Видеть профили коллег',   block: 'settings', actions: { view: 'Видеть профиль коллеги' } },
   'staff.profile_admin':         { label: 'Изменять должность и город', block: 'settings', actions: { edit: 'Изменить должность, город, дату приёма' } },
+  'settings.tasks':              { label: 'Доски и автозадачи',      block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
+  'settings.docs':               { label: 'Печатные формы',           block: 'documents', actions: { view: 'Видеть', create: 'Создать', edit: 'Изменить', delete: 'Удалить', print: 'Печатать' } },
+  'settings.vault':              { label: 'Сейф',                     block: 'security',  actions: { view: 'Видеть' } },
   'settings.important':          { label: 'Важное (что видит отдел)', block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
   'settings.sounds':             { label: 'Звуки по отделам',         block: 'settings', actions: { view: 'Видеть', edit: 'Изменить' } },
   // ── Система ───────────────────────────────────────────────────────────────
   'infra.monitoring': { label: 'Мониторинг',               block: 'system', actions: { view: 'Видеть экран мониторинга' } },
   // ── Остальное ─────────────────────────────────────────────────────────────
+  // ── Лента и идеи ─────────────────────────────────────────────────────────
+  'feed.main':         { label: 'Лента',                       block: 'feed', actions: { view: 'Видеть', create: 'Публиковать' } },
+  'feed.moderate':     { label: 'Модерация ленты',             block: 'feed', parent: 'feed.main', actions: { edit: 'Модерировать посты' } },
+  'feed.event_create': { label: 'Создавать события',           block: 'feed', parent: 'feed.main', actions: { create: 'Создать событие в ленте' } },
+  'ideas.main':        { label: 'Идеи',                        block: 'feed', actions: { view: 'Видеть', create: 'Создавать идеи' } },
+  'ideas.manage':      { label: 'Управление идеями',           block: 'feed', parent: 'ideas.main', actions: { edit: 'Управлять идеями' } },
+  // ── Чат сотрудников ───────────────────────────────────────────────────────
+  'team_chat.main':    { label: 'Пользоваться чатом',          block: 'team_chat', actions: { view: 'Видеть чат сотрудников' } },
+  'team_chat.create':  { label: 'Создавать группы в чате',     block: 'team_chat', parent: 'team_chat.main', actions: { create: 'Создать группу' } },
+  'team_chat.channel': { label: 'Создавать каналы в чате',     block: 'team_chat', parent: 'team_chat.main', actions: { create: 'Создать канал' } },
+  // ── Остальное ─────────────────────────────────────────────────────────────
   'agent.window':      { label: 'Агент',                       block: 'other', actions: { view: 'Видеть', edit: 'Управлять' } },
   'chats.main':        { label: 'Чаты',                        block: 'other', actions: { view: 'Видеть', create: 'Писать' } },
-  'feed.main':         { label: 'Лента',                       block: 'other', actions: { view: 'Видеть', create: 'Публиковать' } },
-  'feed.moderate':     { label: 'Модерация ленты',             block: 'other', parent: 'feed.main',  actions: { edit: 'Модерировать посты' } },
-  'ideas.main':        { label: 'Идеи',                        block: 'other', actions: { view: 'Видеть', create: 'Создавать идеи' } },
-  'ideas.manage':      { label: 'Управление идеями',           block: 'other', parent: 'ideas.main', actions: { edit: 'Управлять идеями' } },
   'kviz.new':          { label: 'Квалификация (новая)',         block: 'other', actions: { view: 'Видеть', create: 'Создать' } },
   'kviz.history':      { label: 'Квалификация (история)',      block: 'other', actions: { view: 'Видеть' } },
   'shell.important':   { label: 'Панель «Важное»',             block: 'other', actions: { view: 'Видеть' } },
   'shell.summary':     { label: 'Сводка',                      block: 'other', actions: { view: 'Видеть' } },
-  'team_chat.create':  { label: 'Создавать группы в чате',     block: 'other', actions: { create: 'Создать группу' } },
-  'team_chat.channel': { label: 'Создавать каналы в чате',     block: 'other', actions: { create: 'Создать канал' } },
 };
 
 // Generate BP process items + stage sub-items
@@ -881,8 +920,13 @@ export const LEGACY_TO_V3: Record<string, LegacyV3Map> = {
   'settings.staff_passwords':    { item: 'settings.staff_passwords', viewActions: ['view'],    editActions: ['view'] },
   'shell.important':             { item: 'shell.important',         viewActions: ['view'],     editActions: [] },
   'shell.summary':               { item: 'shell.summary',           viewActions: ['view'],     editActions: [] },
+  'team_chat.main':              { item: 'team_chat.main',          viewActions: ['view'],     editActions: ['view'] },
   'team_chat.create':            { item: 'team_chat.create',        viewActions: ['create'],   editActions: ['create'] },
   'team_chat.edit':              { item: 'team_chat.channel',       viewActions: ['create'],   editActions: ['create'] },
+  'feed.event_create':           { item: 'feed.event_create',       viewActions: ['create'],   editActions: ['create'] },
+  'service.labels.status':       { item: 'service.labels',          viewActions: ['status'],   editActions: ['status'] },
+  'settings.docs_templates':     { item: 'settings.docs',           viewActions: ['view'],     editActions: ['edit'] },
+  'tasks.cards.delete':          { item: 'tasks.cards',             viewActions: ['delete'],   editActions: ['delete'] },
 };
 
 /** Converts v3 access map to legacy perms map so old canTab/can/usePerm paths work for tree users. */
