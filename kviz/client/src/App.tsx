@@ -43,6 +43,7 @@ const TasksPage         = lazy(() => import('./pages/crm/tasks/TasksPage'));
 const ProfilePage       = lazy(() => import('./pages/crm/ProfilePage'));
 const CheckinModal      = lazy(() => import('./pages/crm/bp/CheckinModal'));
 const TeamChatWindow    = lazy(() => import('./pages/crm/TeamChatWindow'));
+const TeamChatJoinPage  = lazy(() => import('./pages/crm/team-chat/JoinPage'));
 const SaleViewModal     = lazy(() => import('./components/SaleViewModal'));
 
 function PageSkeleton() {
@@ -208,6 +209,15 @@ function MeasureLandingPage() {
   return <MeasureLayout />;
 }
 
+function TeamChatPageWrapper() {
+  const [sp] = useSearchParams();
+  const initialChatId = sp.get('chat_id') ?? undefined;
+  return (
+    <TeamChatWindow open page initialChatId={initialChatId}
+      onClose={() => { try { window.parent.postMessage({ type: 'sw-team-chat-close' }, '*'); } catch {} }} />
+  );
+}
+
 export default function App() {
   const [checkinOpen, setCheckinOpen] = useState(false);
   const closeCheckin = useCallback(() => setCheckinOpen(false), []);
@@ -333,7 +343,8 @@ export default function App() {
       <Route path="/crm/feed" element={<ErrorBoundary name="feed"><RequireAuth><FeedPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/ideas" element={<ErrorBoundary name="ideas"><RequireAuth><IdeasPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/tasks" element={<ErrorBoundary name="tasks"><RequireAuth><TasksPage /></RequireAuth></ErrorBoundary>} />
-      <Route path="/team-chat" element={<ErrorBoundary name="team-chat"><RequireAuth><TeamChatWindow open page onClose={() => { try { window.parent.postMessage({ type: 'sw-team-chat-close' }, '*'); } catch {} }} /></RequireAuth></ErrorBoundary>} />
+      <Route path="/team-chat" element={<ErrorBoundary name="team-chat"><RequireAuth><TeamChatPageWrapper /></RequireAuth></ErrorBoundary>} />
+      <Route path="/team-chat/join/:token" element={<ErrorBoundary name="team-chat-join"><RequireAuth><TeamChatJoinPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/crm/profile/:userId" element={<ErrorBoundary name="profile"><RequireAuth><ProfilePage /></RequireAuth></ErrorBoundary>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

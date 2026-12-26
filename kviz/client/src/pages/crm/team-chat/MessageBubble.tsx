@@ -91,6 +91,12 @@ export function MessageBubble({ msg, isMine, isFirst, isLast, chatId, chatKind, 
         {msg.is_deleted
           ? <span className="tc-tx" style={{ fontStyle: 'italic', opacity: .6 }}>Сообщение удалено</span>
           : <>
+              {msg.fwd_sender_name && (
+                <div style={{ fontSize: 12, color: 'var(--ink3)', marginBottom: 2, display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <svg viewBox="0 0 24 24" width={12} height={12} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><polyline points="15 10 20 15 15 20"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/></svg>
+                  Переслано от {msg.fwd_sender_name}
+                </div>
+              )}
               {msg.reply_to_body != null && (
                 <div className="tc-q">
                   <b>{msg.reply_to_sender ?? 'Вы'}</b>

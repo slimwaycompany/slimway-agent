@@ -4,9 +4,9 @@ import { getCurrentUser } from '../../../lib/currentUser';
 import { toast } from '../../../lib/toast';
 import { apiFetch, ChatItem, Message, MemberRole, Topic } from './helpers';
 
-interface Opts { open: boolean; page?: boolean; initialPartnerId?: string | null; }
+interface Opts { open: boolean; page?: boolean; initialPartnerId?: string | null; initialChatId?: string; }
 
-export function useTeamChat({ open, page, initialPartnerId }: Opts) {
+export function useTeamChat({ open, page, initialPartnerId, initialChatId }: Opts) {
   const { userId: ctxUserId } = useContext(PermContext);
   const userId = ctxUserId || getCurrentUser();
 
@@ -112,6 +112,13 @@ export function useTeamChat({ open, page, initialPartnerId }: Opts) {
     void createDm(initialPartnerId);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialPartnerId, loadingChats]);
+
+  useEffect(() => {
+    if (!page || !initialChatId || loadingChats) return;
+    setSelectedId(initialChatId);
+    if (isPhone) setMobileView('chat');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, initialChatId, loadingChats]);
 
   useEffect(() => {
     if (!page) return;

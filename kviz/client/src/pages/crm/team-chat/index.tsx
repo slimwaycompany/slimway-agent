@@ -8,15 +8,16 @@ import { CreateChatModal, MembersPanel, SettingsPanel } from './ChatSettings';
 import { CommentThread } from './CommentThread';
 import { ScheduledList, SchedulePicker } from './ScheduledList';
 import { CreatePoll } from './CreatePoll';
+import { ForwardModal } from './ForwardModal';
 import { ChatAvatar } from './ui';
 import { apiFetch } from './helpers';
 import type { Message } from './helpers';
 import './team-chat.css';
 
-interface Props { open: boolean; onClose(): void; initialPartnerId?: string | null; page?: boolean; }
+interface Props { open: boolean; onClose(): void; initialPartnerId?: string | null; initialChatId?: string; page?: boolean; }
 
-export default function TeamChatWindow({ open, onClose, initialPartnerId, page }: Props) {
-  const tc = useTeamChat({ open, page, initialPartnerId });
+export default function TeamChatWindow({ open, onClose, initialPartnerId, initialChatId, page }: Props) {
+  const tc = useTeamChat({ open, page, initialPartnerId, initialChatId });
   const [showCreate, setShowCreate] = useState(false);
   const [showMembers, setShowMembers] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -24,6 +25,7 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
   const [showScheduled, setShowScheduled] = useState(false);
   const [scheduledPayload, setScheduledPayload] = useState<Record<string, unknown> | null>(null);
   const [showCreatePoll, setShowCreatePoll] = useState(false);
+  const [forwardMsg, setForwardMsg] = useState<Message | null>(null);
 
   useEffect(() => {
     if (!open && !page) return;
@@ -156,7 +158,7 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
                   onReply={setReplyTo}
                   onEdit={m => { setEditMsg(m); setInputText(m.body ?? ''); textareaRef.current?.focus(); }}
                   onDelete={deleteMessage} onPin={pinMessage}
-                  onForward={m => setInputText('[Переслано] ' + (m.body ?? ''))}
+                  onForward={m => setForwardMsg(m)}
                   onReact={reactToMessage} onImageClick={url => setLightboxUrl(url)}
                   topics={topics} selectedTopic={selectedTopic} onTopicSelect={setSelectedTopic}
                   onComment={setCommentPost}
@@ -213,7 +215,9 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
                       ? <CommentThread post={commentPost} chatId={selectedChat.id} userId={userId} myRole={myRole} isPhone={isPhone} onClose={() => setCommentPost(null)} />
                       : <InfoPanel chat={selectedChat} myRole={myRole} userId={userId}
                           onClose={() => setShowInfo(false)}
-                          onLeave={(selectedChat.kind === 'group' || selectedChat.kind === 'channel') ? () => leaveChat(selectedChat.id) : undefined} />
+                          onLeave={(selectedChat.kind === 'group' || selectedChat.kind === 'channel') ? () => leaveChat(selectedChat.id) : undefined}
+                          onAddMember={() => setShowMembers(true)}
+                          onReload={loadChats} />
                     }
                   </div>
                 )}
@@ -228,7 +232,9 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
             ? <CommentThread post={commentPost} chatId={selectedChat.id} userId={userId} myRole={myRole} isPhone={false} onClose={() => setCommentPost(null)} />
             : <InfoPanel chat={selectedChat} myRole={myRole} userId={userId}
                 onClose={() => setShowInfo(false)}
-                onLeave={(selectedChat.kind === 'group' || selectedChat.kind === 'channel') ? () => leaveChat(selectedChat.id) : undefined} />
+                onLeave={(selectedChat.kind === 'group' || selectedChat.kind === 'channel') ? () => leaveChat(selectedChat.id) : undefined}
+                onAddMember={() => setShowMembers(true)}
+                onReload={loadChats} />
         )}
       </div>
 
@@ -254,6 +260,11 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, page }
         <CreatePoll chatId={selectedId}
           onDone={() => { setShowCreatePoll(false); void loadMessages(selectedId); }}
           onCancel={() => setShowCreatePoll(false)} />
+      )}
+      {forwardMsg && (
+        <ForwardModal msg={forwardMsg} chats={chats}
+          onClose={() => setForwardMsg(null)}
+          onDone={() => setForwardMsg(null)} />
       )}
     </>
   );

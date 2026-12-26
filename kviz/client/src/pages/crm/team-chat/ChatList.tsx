@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { CtxMenu, type CtxItem } from '../../../components/ui/CtxMenu';
 import type { ChatItem, ChatKind } from './helpers';
 import { fmtTime, apiFetch } from './helpers';
@@ -31,6 +32,7 @@ interface Props {
 
 export function ChatList({ chats, selectedId, search, tab, loadingChats, sqlMissing,
   onSearch, onTabChange, onSelect, onNew, onPin, onLeave, onReload, onClose }: Props) {
+  const [showArchive, setShowArchive] = useState(false);
 
   async function patchChat(chatId: string, body: Record<string, unknown>) {
     await apiFetch(`/kviz/api/team-chat/chats/${chatId}`, {
@@ -40,7 +42,9 @@ export function ChatList({ chats, selectedId, search, tab, loadingChats, sqlMiss
     onReload();
   }
 
+  const archivedChats = chats.filter(c => c.is_archived);
   const filtered = chats.filter(c => {
+    if (c.is_archived) return false;
     if (tab !== 'all' && c.kind !== tab) return false;
     if (!search) return true;
     const q = search.toLowerCase();
@@ -175,6 +179,31 @@ export function ChatList({ chats, selectedId, search, tab, loadingChats, sqlMiss
             </CtxMenu>
           );
         })}
+        {archivedChats.length > 0 && (
+          <>
+            <button className="tc-row" style={{ color: 'var(--ink3)', fontSize: 13 }}
+              onClick={() => setShowArchive(v => !v)}>
+              <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
+              <span style={{ flex: 1 }}>Архив ({archivedChats.length})</span>
+              <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+                {showArchive ? <polyline points="18 15 12 9 6 15"/> : <polyline points="6 9 12 15 18 9"/>}
+              </svg>
+            </button>
+            {showArchive && archivedChats.map(chat => (
+              <button key={chat.id} className={`tc-row${chat.id === selectedId ? ' tc-on' : ''}`}
+                onClick={() => onSelect(chat.id)}>
+                <ChatAvatar name={chat.display_name ?? chat.kind} size={46} className="tc-av" />
+                <span style={{ flex: 1 }}>
+                  <span className="tc-n"><s>{chat.display_name ?? '—'}</s></span>
+                </span>
+                <button className="tc-ic" style={{ fontSize: 11, width: 'auto', padding: '0 6px' }}
+                  onClick={e => { e.stopPropagation(); void patchChat(chat.id, { is_archived: false }); }}>
+                  Из архива
+                </button>
+              </button>
+            ))}
+          </>
+        )}
       </div>
     </>
   );

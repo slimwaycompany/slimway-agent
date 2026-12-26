@@ -24,6 +24,8 @@ interface Props {
   userId: string;
   onClose(): void;
   onLeave?(): void;
+  onAddMember?(): void;
+  onReload?(): void;
 }
 
 function fmtSize(b: number): string {
@@ -41,7 +43,7 @@ function MediaThumb({ chatId, filePath }: { chatId: string; filePath: string }) 
   );
 }
 
-export function InfoPanel({ chat, myRole, userId, onClose, onLeave }: Props) {
+export function InfoPanel({ chat, myRole, userId, onClose, onLeave, onAddMember, onReload }: Props) {
   const [members, setMembers] = useState<Member[]>([]);
   const [mediaMessages, setMediaMessages] = useState<MediaMsg[]>([]);
   const [loadingMedia, setLoadingMedia] = useState(false);
@@ -126,32 +128,52 @@ export function InfoPanel({ chat, myRole, userId, onClose, onLeave }: Props) {
       </div>
 
       <div className="tc-act">
-        <button title="Звук">
-          <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
-          Звук
+        <button title={chat.is_muted ? 'Включить звук' : 'Без звука'}
+          onClick={async () => {
+            await apiFetch(`/kviz/api/team-chat/chats/${chat.id}`, {
+              method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ is_muted: !chat.is_muted }),
+            });
+            onReload?.();
+          }}>
+          {chat.is_muted
+            ? <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+            : <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+          }
+          {chat.is_muted ? 'Звук вкл.' : 'Звук выкл.'}
         </button>
-        <button title="Поиск">
+        <button title="Поиск" disabled>
           <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
           Поиск
         </button>
         {chat.kind === 'dm' ? (
           <>
-            <button title="Профиль">
+            <button title="Профиль сотрудника" onClick={() => {
+              if (partner) try { window.parent.postMessage({ type: 'sw-open-profile', userId: partner.user_id }, '*'); } catch {}
+            }}>
               <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
               Профиль
             </button>
-            <button title="Задача">
+            <button title="Поставить задачу" onClick={() => {
+              if (partner) try { window.parent.postMessage({ type: 'sw-create-task', assignee_id: partner.user_id }, '*'); } catch {}
+            }}>
               <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
               Задача
             </button>
           </>
         ) : (
           <>
-            <button title="Добавить участника">
+            <button title="Добавить участника" onClick={() => onAddMember?.()}>
               <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg>
               Добавить
             </button>
-            <button title="Ссылка на чат">
+            <button title="Ссылка-приглашение" onClick={async () => {
+              const { ok, data } = await apiFetch(`/kviz/api/team-chat/chats/${chat.id}/invite`, { method: 'POST' });
+              if (!ok) { toast.error('Не удалось создать ссылку'); return; }
+              const link = `${window.location.origin}/kviz/team-chat/join/${(data as { token?: string }).token ?? ''}`;
+              try { await navigator.clipboard.writeText(link); toast.success('Ссылка скопирована'); }
+              catch { toast.info(link); }
+            }}>
               <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
               Ссылка
             </button>
