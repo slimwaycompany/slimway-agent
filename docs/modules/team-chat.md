@@ -57,6 +57,14 @@
 
 ## Сделано
 
+### 26.12.2026 · d29bccc + 060fbc8 · task 230.5 · Хотфикс: TDZ краш, tsc строже, UI мелочи
+
+**Ч.1 (краш):** `index.tsx` — `const { userId, chats, … } = tc` перенесена сразу после `useTeamChat()` перед всеми `useState`/`useEffect`. В старом коде dependency array `[selectedId]` ссылался на переменную до её объявления (TDZ → «Cannot access before initialization»).
+
+**Ч.2 (tsc):** `scripts/check-client-names.js` — добавлены коды TS2448/2449/2454 в фатальные, чтобы build падал на «use before init».
+
+**Ч.3 (UI):** DM-шапка показывает «в сети» / «был в HH:MM» (`presenceText`); useEffect загрузки участников теперь работает и для DM (убран ранний выход `kind==='dm'`), `chatMembers` хранит `last_seen_at`. Кнопка звука скрыта на ≤700px (`tc-mute`). CSS: `.tc-btn/.tc-chip/.tc-urow` подняты до `.tc .tc-*` (фикс перекрытия `.tc button` reset); вкладки InfoPanel `font-size:12px` — 4 таба влезают в 290px. `ChatSettings.tsx` `CreateChatModal`: вид выбора типа сменён с чипов (`tc-chip`) на `tc-tabs`.
+
 ### 26.12.2026 · c4bbd6b+023ccb6+43ace38+56ab707 · task 230.4 · Финализация чата: поломки, пересылка, галочки, вид, размер окна
 
 **Ч.1 (поломки):** `index.tsx` — исправлены `display:flex` на `.tc-ch`, `zIndex` меню, `msgsError`/retry, `chat_id` в событиях файловых сообщений, счётчики вкладок, крестик закрытия, видимость `markRead`, ошибки в `sendMessage`/`delete`/`pin`/`react`, аватар в шапке, аватар только в группах.
