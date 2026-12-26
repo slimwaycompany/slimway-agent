@@ -6,8 +6,10 @@ import { usePerm, useAllow, useCanOnDoc, useScope } from '../../lib/permContext'
 import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
 import { Tip } from '../../components/Tip';
-import Modal from '../../components/ui/Modal';
 import { copyDocLink } from '../../components/DocLinkChip';
+import { DocWindow } from '../../components/docs/DocWindow';
+import { DocList } from '../../components/docs/DocList';
+import type { DocListCol } from '../../components/docs/DocList';
 
 type CashDoc = {
   id: string;
@@ -18,19 +20,15 @@ type CashDoc = {
   person_name: string;
   basis: string;
   status: 'draft' | 'posted' | 'deleted';
-  posted_by?: string;
+  posted_by?: string | null;
+  posted_at?: string | null;
+  deleted_by?: string | null;
+  deleted_at?: string | null;
   expense_card_id?: string | null;
   created_by_id?: string;
-  created_by?: string;
+  created_by?: string | null;
   branch_id?: string;
   crm_branches?: { name: string } | null;
-};
-
-const STATUS_LABEL: Record<string, string> = {
-  draft: 'Черновик', posted: 'Проведён', deleted: 'Помечен на удаление',
-};
-const STATUS_COLOR: Record<string, string> = {
-  draft: 'var(--text-2)', posted: 'var(--success)', deleted: 'var(--danger)',
 };
 
 const RKO_BASIS = ['Инкассация', 'Выдача под отчёт', 'Выплата заработной платы', 'Оплата поставщику', 'Расход по ЗРС', 'Прочее'];
@@ -75,6 +73,7 @@ export function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost,
   const [saving, setSaving] = useState(false);
   const [posting, setPosting] = useState(false);
   const [showExtra, setShowExtra] = useState(false);
+  const [isDirty, setIsDirty] = useState(false);
   const [expenseItems, setExpenseItems] = useState<{ id: string; name: string; code?: string | null }[]>([]);
   const [branches, setBranches] = useState<{ id: string; name: string }[]>([]);
   const [selectedItem, setSelectedItem] = useState('');
@@ -110,6 +109,7 @@ export function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost,
     setLoading(false);
     if (data?.error) { toast.error(data.error); onClose(); return; }
     setDoc(data);
+    setIsDirty(false);
   }
 
   useEffect(() => { load(); }, [docId]);
@@ -154,6 +154,7 @@ export function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost,
     }
     setSaving(false);
     setDoc(saved as CashDoc & Record<string, unknown>);
+    setIsDirty(false);
     if (!andPost) { toast.success('Сохранено'); onSaved(saved); }
     return saved;
   }
@@ -262,23 +263,38 @@ export function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost,
     ? `РКО ${current ? `№ ${current.number}` : '— новый'}`
     : `ПКО ${current ? `№ ${current.number}` : '— новый'}`;
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      {/* Header */}
-      <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 10 }}>
-        <div style={{ flex: 1 }}>
-          <div style={{ fontWeight: 700, fontSize: 15 }}>{title}</div>
-          {current && (
-            <span style={{ fontSize: 12, color: STATUS_COLOR[status] }}>{STATUS_LABEL[status]}</span>
-          )}
-        </div>
-        {docId && <button onClick={() => void copyDocLink(kind, docId).then(() => toast.success('Ссылка скопирована'))}
-          style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: 'var(--text-3)', fontFamily: 'inherit', padding: '4px 8px' }}>🔗</button>}
-        <button onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', color: 'var(--text-2)', lineHeight: 1 }}>×</button>
-      </div>
+  const busy = saving || posting;
+  const docIdStr = docId ?? undefined;
 
-      {/* Form */}
-      <form ref={form} style={{ flex: 1, overflowY: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+  return (
+    <DocWindow
+      title={title}
+      status={status}
+      saving={busy}
+      isDirty={isDirty}
+      onSaveAndClose={isDraft && canPost && canPostDoc ? () => post(true) : undefined}
+      onSave={isDraft && (canCreate || canEdit) ? async () => { await save(false); } : undefined}
+      onPost={isDraft && canPost && canPostDoc ? () => post(false) : undefined}
+      onUnpost={isPosted && canUnpost && canUnpostDoc ? unpost : undefined}
+      onHardDelete={!isPosted && canDelete && canDeleteDoc && doc ? deleteDoc : undefined}
+      onPrint={canPrint && doc ? () => void printDoc(doc.id) : undefined}
+      onExport={canExport && doc ? () => void downloadXlsx(doc.id) : undefined}
+      onCopyLink={docId ? () => void copyDocLink(kind, docId).then(() => toast.success('Ссылка скопирована')) : undefined}
+      onClose={onClose}
+      docType="cash_doc"
+      docId={docIdStr}
+      movementsUrl={docId ? `/api/finance/cash-docs/${docId}/movements` : undefined}
+      movementsKind="cash"
+      createdBy={current?.created_by}
+      createdAt={current?.created_at}
+      postedBy={current?.posted_by}
+      postedAt={current?.posted_at}
+      deletedBy={current?.deleted_by}
+      mainTabLabel="Основание"
+    >
+      {/* Form fields — no header/footer here, DocWindow provides those */}
+      <form ref={form} onChange={() => setIsDirty(true)}
+        style={{ flex: 1, overflowY: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
         {current?.created_at && (
           <div style={{ fontSize: 13, color: 'var(--text-2)' }}>Дата: {fmtDT(String(current.created_at))}</div>
         )}
@@ -297,9 +313,7 @@ export function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost,
           <Tip id="finance.doc.item">
             <label style={Sf.label}>
               Статья
-              <select style={Sf.inp} value={selectedItem} onChange={e => {
-                setSelectedItem(e.target.value);
-              }}>
+              <select style={Sf.inp} value={selectedItem} onChange={e => setSelectedItem(e.target.value)}>
                 <option value="">— выберите —</option>
                 {expenseItems.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
               </select>
@@ -386,58 +400,8 @@ export function DocForm({ kind, docId, initialData, canCreate, canEdit, canPost,
         )}
       </form>
 
-      {/* Actions */}
-      <div style={{ padding: '12px 20px', borderTop: '1px solid var(--border)', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        {isDraft && (canCreate || canEdit) && (
-          <>
-            <button disabled={saving} onClick={() => save(false)} style={Sf.btnOutline}>
-              {saving ? 'Сохранение…' : 'Записать'}
-            </button>
-            {canPost && canPostDoc && (
-              <>
-                <button disabled={saving || posting} onClick={() => post(false)} style={Sf.btnPrimary}>
-                  {posting ? 'Проведение…' : 'Провести'}
-                </button>
-                <button disabled={saving || posting} onClick={() => post(true)} style={Sf.btnPrimary}>
-                  Провести и закрыть
-                </button>
-              </>
-            )}
-            {canPrint && doc && <button onClick={() => printDoc(doc.id)} style={Sf.btnOutline}>Печать</button>}
-          </>
-        )}
-        {isDraft && canDelete && canDeleteDoc && doc && (
-          <button onClick={deleteDoc} style={{ ...Sf.btnOutline, color: 'var(--danger)', borderColor: 'var(--danger)' }}>
-            Удалить
-          </button>
-        )}
-        {isPosted && (
-          <>
-            {canPrint && doc && <button onClick={() => printDoc(doc.id)} style={Sf.btnOutline}>Печать</button>}
-            {canExport && doc && <button onClick={() => downloadXlsx(doc.id)} style={Sf.btnOutline}>Скачать Excel</button>}
-            {canUnpost && canUnpostDoc && (
-              <button onClick={unpost} style={{ ...Sf.btnOutline, color: 'var(--danger)', borderColor: 'var(--danger)' }}>
-                Отменить проведение
-              </button>
-            )}
-          </>
-        )}
-        {!isDraft && !isPosted && doc && (
-          <>
-            {canPrint && <button onClick={() => printDoc(doc.id)} style={Sf.btnOutline}>Печать</button>}
-            {canExport && <button onClick={() => downloadXlsx(doc.id)} style={Sf.btnOutline}>Скачать Excel</button>}
-            {canDelete && canDeleteDoc && (
-              <button onClick={deleteDoc} style={{ ...Sf.btnOutline, color: 'var(--danger)', borderColor: 'var(--danger)' }}>
-                Удалить
-              </button>
-            )}
-          </>
-        )}
-        <button onClick={onClose} style={Sf.btnOutline}>Закрыть</button>
-      </div>
-
       <iframe ref={printRef} style={{ display: 'none' }} title="print-cash-doc" />
-    </div>
+    </DocWindow>
   );
 }
 
@@ -464,6 +428,7 @@ export default function CashDocsJournal({ kind, initialNew }: { kind: 'rko' | 'p
   const [loading, setLoading] = useState(false);
   const { selRow: selId, setSelRow: setSelId } = useRowSelect();
   const [openDoc, setOpenDoc] = useState<string | null | 'new'>(initialNew ? 'new' : null);
+  const [quickFilter, setQuickFilter] = useState<{ col: string; val: string; mode: 'eq' | 'ne' } | null>(null);
 
   const load = useCallback(async () => {
     if (!canView) return;
@@ -494,101 +459,154 @@ export default function CashDocsJournal({ kind, initialNew }: { kind: 'rko' | 'p
 
   const kindLabel = kind === 'rko' ? 'РКО' : 'ПКО';
 
-  const TH: React.CSSProperties = { padding: '7px 10px', textAlign: 'left', fontSize: 12, fontWeight: 600, color: 'var(--text-2)', background: 'var(--surface)', borderBottom: '2px solid var(--border)', whiteSpace: 'nowrap', position: 'sticky', top: 0, zIndex: 1 };
-  const TD: React.CSSProperties = { padding: '7px 10px', fontSize: 13, borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap', maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis' };
+  // Apply quick filter client-side (server endpoint doesn't support col filters yet)
+  const visibleDocs = quickFilter
+    ? docs.filter(d => {
+        const val = String((d as Record<string, unknown>)[quickFilter.col] ?? '');
+        return quickFilter.mode === 'eq' ? val === quickFilter.val : val !== quickFilter.val;
+      })
+    : docs;
+
+  const cols: DocListCol<CashDoc>[] = [
+    {
+      key: 'number',
+      label: '№',
+      render: d => <span style={{ color: 'var(--primary)', fontWeight: 700 }}>{kindLabel} {d.number}</span>,
+      getValue: d => d.number,
+      width: '80px',
+    },
+    {
+      key: 'created_at',
+      label: 'Дата',
+      render: d => fmtDT(d.created_at),
+      getValue: d => fmtDT(d.created_at),
+      width: '90px',
+    },
+    {
+      key: 'person_name',
+      label: kind === 'rko' ? 'Кому' : 'От кого',
+      render: d => d.person_name,
+      getValue: d => d.person_name,
+    },
+    {
+      key: 'basis',
+      label: 'Основание',
+      render: d => d.basis,
+      getValue: d => d.basis,
+    },
+    {
+      key: 'expense_card_id',
+      label: 'Статья',
+      render: d => d.expense_card_id ? (expenseMap[d.expense_card_id] ?? '') : '',
+      getValue: d => d.expense_card_id ? (expenseMap[d.expense_card_id] ?? '') : '',
+    },
+    {
+      key: 'branch',
+      label: 'Филиал',
+      render: d => (d.crm_branches as { name?: string } | null)?.name ?? '',
+      getValue: d => (d.crm_branches as { name?: string } | null)?.name ?? '',
+    },
+    {
+      key: 'created_by',
+      label: 'Автор',
+      render: d => d.created_by ?? '',
+      getValue: d => d.created_by ?? '',
+    },
+    {
+      key: 'amount',
+      label: 'Сумма',
+      render: d => <span style={{ fontWeight: 600 }}>{fmtMoney(d.amount)} ₸</span>,
+      getValue: d => String(d.amount),
+      align: 'right',
+      width: '110px',
+    },
+  ];
+
+  const printIfrRef = useRef<HTMLIFrameElement>(null);
+  function printRow(id: string) {
+    const iframe = printIfrRef.current;
+    if (!iframe) return;
+    fetch(`/kviz/api/finance/cash-docs/${id}/print?format=html`, { credentials: 'include' })
+      .then(r => r.ok ? r.text() : Promise.reject())
+      .then(html => { iframe.srcdoc = html; iframe.onload = () => { iframe.contentWindow?.print(); iframe.onload = null; }; })
+      .catch(() => toast.error('Ошибка печати'));
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, fontFamily: "'Manrope',system-ui,sans-serif" }}>
-      {/* Filters */}
-      <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', flexShrink: 0 }}>
-        <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} style={Sf.inp} />
-        <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} style={Sf.inp} />
-        <input type="text" placeholder="Поиск…" value={q} onChange={e => setQ(e.target.value)} style={{ ...Sf.inp, minWidth: 120 }} />
-        <select value={status} onChange={e => setStatus(e.target.value)} style={Sf.inp}>
-          <option value="">Все (кроме удалённых)</option>
-          <option value="draft">Черновики</option>
-          <option value="posted">Проведённые</option>
-          <option value="deleted">Удалённые</option>
-        </select>
-        {canCreate && <button onClick={() => setOpenDoc('new')} style={Sf.btnPrimary}>+ Новый</button>}
-      </div>
+      <DocList
+        rows={visibleDocs}
+        cols={cols}
+        loading={loading}
+        selectedId={selId}
+        onSelect={setSelId}
+        onOpen={id => setOpenDoc(id)}
+        onPrint={canPrint ? printRow : undefined}
+        onFilterBy={(col, val) => setQuickFilter({ col, val, mode: 'eq' })}
+        onExclude={(col, val) => setQuickFilter({ col, val, mode: 'ne' })}
+        onClearFilter={() => setQuickFilter(null)}
+        hasActiveFilter={!!quickFilter}
+        header={
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} style={Sf.inp} />
+            <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} style={Sf.inp} />
+            <input type="text" placeholder="Поиск…" value={q} onChange={e => setQ(e.target.value)} style={{ ...Sf.inp, minWidth: 120 }} />
+            <select value={status} onChange={e => setStatus(e.target.value)} style={Sf.inp}>
+              <option value="">Все (кроме удалённых)</option>
+              <option value="draft">Черновики</option>
+              <option value="posted">Проведённые</option>
+              <option value="deleted">Удалённые</option>
+            </select>
+            {quickFilter && (
+              <button onClick={() => setQuickFilter(null)} style={{ ...Sf.btnOutline, fontSize: 12, padding: '4px 10px', color: 'var(--primary)' }}>
+                Снять отбор ✕
+              </button>
+            )}
+            {canCreate && (
+              <Tip id="finance.journal.new">
+                <button onClick={() => setOpenDoc('new')} style={Sf.btnPrimary}>+ Новый</button>
+              </Tip>
+            )}
+          </div>
+        }
+        footer={totalPosted > 0 ? (
+          <div style={{ fontSize: 13, color: 'var(--text-2)' }}>
+            Итог проведённых: <strong>{fmtMoney(totalPosted)} ₸</strong>
+          </div>
+        ) : undefined}
+      />
 
-      {/* Table */}
-      <div style={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
-        {loading && <div style={{ padding: 20, color: 'var(--text-2)', textAlign: 'center' }}>Загрузка…</div>}
-        {!loading && docs.length === 0 && <div style={{ padding: 20, color: 'var(--text-2)', textAlign: 'center' }}>Нет документов</div>}
-        {!loading && docs.length > 0 && (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-            <thead>
-              <tr>
-                <th style={TH}>№</th>
-                <th style={TH}>Дата</th>
-                <th style={TH}>{kind === 'rko' ? 'Кому' : 'От кого'}</th>
-                <th style={TH}>Основание</th>
-                <th style={TH}>Статья</th>
-                <th style={TH}>Филиал</th>
-                <th style={TH}>Автор</th>
-                <th style={{ ...TH, textAlign: 'right' }}>Сумма</th>
-                <th style={TH}>Статус</th>
-              </tr>
-            </thead>
-            <tbody>
-              {docs.map(d => {
-                const isSel = d.id === selId;
-                const rowBg = isSel ? 'color-mix(in srgb, var(--primary) 10%, var(--surface))' : 'var(--surface)';
-                return (
-                  <tr key={d.id}
-                    className="cdj-row"
-                    onClick={() => setSelId(d.id)}
-                    onDoubleClick={() => setOpenDoc(d.id)}
-                    onMouseDown={e => { if (e.detail > 1) e.preventDefault(); }}
-                    style={{ background: rowBg, cursor: 'pointer', textDecoration: d.status === 'deleted' ? 'line-through' : 'none' }}
-                  >
-                    <td style={{ ...TD, color: 'var(--primary)', fontWeight: 700 }}>{kindLabel} {d.number}</td>
-                    <td style={TD}>{fmtDT(d.created_at)}</td>
-                    <td style={TD}>{d.person_name}</td>
-                    <td style={TD}>{d.basis}</td>
-                    <td style={TD}>{d.expense_card_id ? (expenseMap[d.expense_card_id] ?? '') : ''}</td>
-                    <td style={TD}>{(d.crm_branches as { name?: string } | null)?.name ?? ''}</td>
-                    <td style={TD}>{d.created_by ?? ''}</td>
-                    <td style={{ ...TD, textAlign: 'right', fontWeight: 600 }}>{fmtMoney(d.amount)} ₸</td>
-                    <td style={{ ...TD, color: STATUS_COLOR[d.status] }}>{STATUS_LABEL[d.status]}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-      </div>
-
-      {/* Footer total */}
-      {totalPosted > 0 && (
-        <div style={{ padding: '10px 16px', borderTop: '1px solid var(--border)', fontSize: 13, color: 'var(--text-2)', flexShrink: 0 }}>
-          Итог проведённых: <strong>{fmtMoney(totalPosted)} ₸</strong>
+      {/* Doc overlay */}
+      {openDoc && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          onClick={() => { setOpenDoc(null); load(); }}>
+          <div style={{ background: 'var(--surface)', borderRadius: 16, width: 860, maxWidth: '95vw', maxHeight: '90vh', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}
+            onClick={e => e.stopPropagation()}>
+            <DocForm
+              kind={kind}
+              docId={openDoc === 'new' ? null : openDoc}
+              initialData={openDoc === 'new' ? initialNew : undefined}
+              canCreate={canCreate}
+              canEdit={canEdit}
+              canPost={canPost}
+              canUnpost={canUnpost}
+              canDelete={canDelete}
+              canPrint={canPrint}
+              canExport={canExport}
+              onSaved={saved => { setOpenDoc(saved.id); load(); }}
+              onClose={() => { setOpenDoc(null); load(); }}
+            />
+          </div>
         </div>
       )}
 
-      {/* Modal overlay for DocForm */}
-      {openDoc && (
-        <Modal title={openDoc === 'new' ? `Новый ${kindLabel}` : kindLabel} onClose={() => { setOpenDoc(null); load(); }} wide>
-          <DocForm
-            kind={kind}
-            docId={openDoc === 'new' ? null : openDoc}
-            initialData={openDoc === 'new' ? initialNew : undefined}
-            canCreate={canCreate}
-            canEdit={canEdit}
-            canPost={canPost}
-            canUnpost={canUnpost}
-            canDelete={canDelete}
-            canPrint={canPrint}
-            canExport={canExport}
-            onSaved={saved => { setOpenDoc(saved.id); load(); }}
-            onClose={() => { setOpenDoc(null); load(); }}
-          />
-        </Modal>
-      )}
+      <iframe ref={printIfrRef} style={{ display: 'none' }} title="print-cash-doc-list" />
 
-      <style>{`.cdj-row:hover td { background: var(--row-hover) !important; }`}</style>
+      <style>{`
+        @media (max-width: 640px) {
+          .cdj-overlay > div { max-height: 100dvh !important; border-radius: 16px 16px 0 0 !important; }
+        }
+      `}</style>
     </div>
   );
 }

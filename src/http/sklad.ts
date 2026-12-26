@@ -844,8 +844,29 @@ export function buildSkladRouter(): Router {
       }
 
       const html = await renderDoc(kind === 'transfer' ? 'transfer' : 'writeoff_act', vars);
+      await writeAudit('sklad_doc', req.params.id, 'print', session.display_name, branchId);
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.send(html);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Movements (партии по документу) ─────────────────────────────────────────
+
+  r.get('/kviz/api/sklad/docs/:id/movements', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!can(session, 'sklad.main', 'view') && session.role !== 'admin') {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    const branchId = getActiveBranchId(session);
+    try {
+      const { data, error } = await supabase.from('sklad_moves')
+        .select('id,type,qty,supply_id,crm_product_supplies(id,product_id,purchase_price,crm_products(name)),sklad_warehouses(id,name)')
+        .eq('doc_id', req.params.id)
+        .order('id');
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      void branchId;
+      res.json(data ?? []);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

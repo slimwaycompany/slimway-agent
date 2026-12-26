@@ -27,6 +27,16 @@
 
 ## Сделано
 
+### 26.12.2026 · task 226 · единый вид документов (1С-стандарт) — CashDocsJournal
+
+- `kviz/client/src/pages/finance/CashDocsJournal.tsx`: журнал переведён на `DocList` (колонки, статус-иконка, контекстное меню, отбор); форма документа обёрнута в `DocWindow` (заголовок, кнопки Провести/Записать/Снять, вкладки Движения/История).
+- Добавлены поля `posted_at`, `deleted_by`, `deleted_at` в тип `CashDoc` и пробрасываются в `DocWindow` (кто провёл, кто удалил).
+- `isDirty` отслеживает несохранённые изменения через `<form onChange>`; `DocWindow` показывает 3-кнопочный оверлей «Записать / Не записывать / Отмена» при закрытии с несохранёнными данными.
+- Вкладка «Движения» показывает строки из `crm_cash_movements` + `crm_safe_movements` по `doc_id`.
+- Журнал поддерживает быстрый клиентский фильтр (`quickFilter`) через контекстное меню «Отобрать по» / «Кроме» / «Снять отбор».
+- Оверлей документа — чистый `div` (не `Modal`), чтобы не было двойного заголовка с `DocWindow`.
+- `src/http/finance.ts`: хотфикс типизации `created_at` в сортировке движений (`.sort` теперь получает `MovRowTyped`).
+
 ### 26.12.2026 · task 235 · finance.changed + CashDocsJournal useLive
 
 - `src/http/kviz.ts`: `/finance/` пути теперь возвращают `['finance.changed', 'kassa.changed']`; прямые вызовы `emitLive` из `finance.ts` удалены (middleware покрывает).

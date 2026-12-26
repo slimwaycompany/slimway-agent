@@ -8,16 +8,27 @@ import { Card } from '../../components/ui/Card';
 import { PageFrame } from '../../components/ui/PageFrame';
 import { toast } from '../../lib/toast';
 import { showConfirm } from '../../lib/confirm';
-import Modal from '../../components/ui/Modal';
 import { transferDocHtml } from '../../lib/print/transferDocHtml';
 import { writeoffActHtml } from '../../lib/print/writeoffActHtml';
 import { receiptDocHtml } from '../../lib/print/receiptDocHtml';
 import { copyDocLink } from '../../components/DocLinkChip';
 import { repriceActHtml } from '../../lib/print/repriceActHtml';
+import { DocWindow } from '../../components/docs/DocWindow';
+import { DocList } from '../../components/docs/DocList';
+import type { DocListCol } from '../../components/docs/DocList';
 
 type Warehouse = { id: string; code: string; kind: string; name: string; sort: number; label: string };
 type Product = { id: string; name: string; barcode: string | null; nomenclature: string | null; unit: string | null; retail_price: number | null; purchase_price: number | null };
-type SkladDoc = { id: string; kind: string; number: string; doc_date: string; status: string; comment: string | null; wh_id?: string; wh_from_id?: string; wh_to_id?: string; supplier_id?: string; from_branch_name?: string | null; from_wh_name?: string | null; to_branch_name?: string | null; to_wh_name?: string | null };
+type SkladDoc = {
+  id: string; kind: string; number: string; doc_date: string; status: string; comment: string | null;
+  wh_id?: string; wh_from_id?: string; wh_to_id?: string; supplier_id?: string;
+  from_branch_name?: string | null; from_wh_name?: string | null;
+  to_branch_name?: string | null; to_wh_name?: string | null;
+  created_by?: string | null; created_at?: string | null;
+  posted_by?: string | null; posted_at?: string | null;
+  accepted_by?: string | null; accepted_at?: string | null;
+  deleted_by?: string | null; deleted_at?: string | null;
+};
 type DocLine = { id?: string; product_id: string; product_name?: string; qty: number; price_in?: number | null; price_out?: number | null; price_new?: number | null; unit?: string };
 
 const KIND_LABEL: Record<string, string> = {
@@ -124,7 +135,7 @@ function Journal({ kind, warehouses, allWarehouses, canPost, canDelete }: {
   const [docs, setDocs] = useState<SkladDoc[]>([]);
   const [loading, setLoading] = useState(false);
   const [openDoc, setOpenDoc] = useState<string | null>(null);
-  const [formDirty, setFormDirty] = useState(false);
+  const [quickFilter, setQuickFilter] = useState<{ col: string; val: string; mode: 'eq' | 'ne' } | null>(null);
   const { selRow: selDocId, setSelRow: setSelDocId } = useRowSelect();
 
   const { printHtml, iframe: printIframe } = usePrintDoc();
@@ -142,8 +153,7 @@ function Journal({ kind, warehouses, allWarehouses, canPost, canDelete }: {
   }, [kind, dateFrom, dateTo, q, showDeleted, filterWh, filterStatus, filterAuthor]);
 
   const canPrintKind = kind === 'transfer' || kind === 'writeoff' || kind === 'receipt' || kind === 'reprice';
-  async function printDoc(docId: string, e: React.MouseEvent) {
-    e.stopPropagation();
+  async function printRow(docId: string) {
     if (kind === 'transfer' || kind === 'writeoff') {
       const r = await fetch(`/kviz/api/sklad/docs/${docId}/print`, { credentials: 'include' });
       if (!r.ok) { const d = await r.json().catch(() => ({})) as { error?: string }; toast.error(d.error || 'Ошибка печати'); return; }
@@ -159,133 +169,144 @@ function Journal({ kind, warehouses, allWarehouses, canPost, canDelete }: {
 
   const whLabel = (id: string | undefined) => warehouses.find(w => w.id === id)?.label ?? id ?? '—';
 
-  async function handleCloseModal() {
-    if (formDirty) {
-      const ok = await showConfirm({ text: 'Закрыть документ? Несохранённые изменения будут потеряны.', ok: 'Закрыть', cancel: 'Остаться' });
-      if (!ok) return;
-    }
-    setOpenDoc(null); setFormDirty(false); load();
-  }
+  // Apply quick filter client-side
+  const visibleDocs = quickFilter
+    ? docs.filter(d => {
+        const val = String((d as Record<string, unknown>)[quickFilter.col] ?? '');
+        return quickFilter.mode === 'eq' ? val === quickFilter.val : val !== quickFilter.val;
+      })
+    : docs;
+
+  const cols: DocListCol<SkladDoc>[] = [
+    {
+      key: 'number',
+      label: '№',
+      render: d => <span style={{ fontWeight: 700 }}>{KIND_PREFIX[d.kind] || d.kind}-{d.number}</span>,
+      getValue: d => d.number,
+      width: '80px',
+    },
+    {
+      key: 'doc_date',
+      label: 'Дата',
+      render: d => d.doc_date,
+      getValue: d => d.doc_date,
+      width: '90px',
+    },
+    {
+      key: 'from',
+      label: kind === 'transfer' ? 'Откуда' : 'Склад',
+      render: d => {
+        const fromLabel = d.from_branch_name
+          ? `${d.from_branch_name} · ${d.from_wh_name ?? ''}`
+          : (d.wh_from_id ? whLabel(d.wh_from_id) : whLabel(d.wh_id));
+        return fromLabel;
+      },
+      getValue: d => d.from_branch_name ?? (d.wh_from_id ? whLabel(d.wh_from_id) : whLabel(d.wh_id)),
+    },
+    ...(kind === 'transfer' ? [{
+      key: 'to',
+      label: 'Куда',
+      render: (d: SkladDoc) => {
+        const toLabel = d.to_branch_name
+          ? `${d.to_branch_name} · ${d.to_wh_name ?? ''}`
+          : (d.wh_to_id ? whLabel(d.wh_to_id) : '—');
+        return toLabel;
+      },
+      getValue: (d: SkladDoc) => d.to_branch_name ?? (d.wh_to_id ? whLabel(d.wh_to_id) : '—'),
+    } as DocListCol<SkladDoc>] : []),
+    {
+      key: 'comment',
+      label: 'Комментарий',
+      render: d => d.comment ?? '—',
+      getValue: d => d.comment ?? '',
+    },
+    {
+      key: 'created_by',
+      label: 'Создал',
+      render: d => d.created_by ?? '',
+      getValue: d => d.created_by ?? '',
+    },
+    {
+      key: 'actions',
+      label: '',
+      render: d => (
+        <div style={{ display: 'flex', gap: 4 }} onClick={e => e.stopPropagation()}>
+          {d.status === 'in_transit' && canPost && (
+            <button onClick={async () => {
+              try { await apiPost(`/api/sklad/docs/${d.id}/accept`, {}); toast.success('Принято'); load(); }
+              catch (e) { toast.error(e instanceof ApiError ? e.message : String(e)); }
+            }} style={{ ...btnPrimary, padding: '2px 8px', fontSize: 12 }}>Принять</button>
+          )}
+          {canPrintKind && (
+            <button onClick={() => printRow(d.id)}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 14, color: 'var(--text-2)', padding: '2px 4px' }}>🖨️</button>
+          )}
+        </div>
+      ),
+      width: '90px',
+    },
+  ];
 
   return (
-    <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <span style={{ fontWeight: 700, fontSize: 15 }}>{KIND_LABEL[kind]}</span>
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} style={inp} />
-          <span style={{ color: 'var(--text-2)', fontSize: 13 }}>—</span>
-          <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} style={inp} />
-          <input placeholder="Поиск" value={q} onChange={e => setQ(e.target.value)} style={{ ...inp, width: 140 }} />
-          <select value={filterWh} onChange={e => setFilterWh(e.target.value)} style={{ ...inp, width: 150 }}>
-            <option value="">Все склады</option>
-            {warehouses.map(w => <option key={w.id} value={w.id}>{w.label}</option>)}
-          </select>
-          <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)} style={{ ...inp, width: 130 }}>
-            <option value="">Все статусы</option>
-            <option value="draft">Черновик</option>
-            <option value="posted">Проведён</option>
-            {kind === 'transfer' && <option value="in_transit">В пути</option>}
-            <option value="deleted">Помечен</option>
-          </select>
-          <input placeholder="Автор" value={filterAuthor} onChange={e => setFilterAuthor(e.target.value)} style={{ ...inp, width: 120 }} />
-          <label style={{ fontSize: 12, color: 'var(--text-2)', display: 'flex', gap: 4, alignItems: 'center', cursor: 'pointer' }}>
-            <input type="checkbox" checked={showDeleted} onChange={e => setShowDeleted(e.target.checked)} /> Помеченные
-          </label>
-          <button onClick={() => { setOpenDoc(''); setFormDirty(false); }} style={{ ...btnPrimary, background: 'var(--act)', color: 'var(--on-act)' }}>+ Новая</button>
-        </div>
-      </div>
-
-      {loading && <div style={{ color: 'var(--text-2)', fontSize: 13 }}>Загрузка…</div>}
-
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
       {printIframe}
-      <div style={{ overflowX: 'auto' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-          <thead>
-            <tr style={{ background: 'var(--surface)', borderBottom: '1px solid var(--border)' }}>
-              <th style={th}>Номер</th>
-              <th style={th}>Дата</th>
-              <th style={th}>{kind === 'transfer' ? 'Откуда' : 'Склад'}</th>
-              {kind === 'transfer' && <th style={th}>Куда</th>}
-              <th style={th}>Комментарий</th>
-              <th style={th}>Статус</th>
-              <th style={th}></th>
-            </tr>
-          </thead>
-          <tbody>
-            {docs.map(d => {
-              const statusColor = d.status === 'posted' ? { bg: '#D1FAE5', fg: '#065F46' }
-                : d.status === 'in_transit' ? { bg: '#DBEAFE', fg: '#1E40AF' }
-                : d.status === 'deleted' ? { bg: '#F3F4F6', fg: '#6B7280' }
-                : { bg: '#FEF3C7', fg: '#92400E' };
-              const fromLabel = d.from_branch_name
-                ? `${d.from_branch_name} · ${d.from_wh_name ?? ''}`
-                : (d.wh_from_id ? whLabel(d.wh_from_id) : whLabel(d.wh_id));
-              const toLabel = d.to_branch_name
-                ? `${d.to_branch_name} · ${d.to_wh_name ?? ''}`
-                : (d.wh_to_id ? whLabel(d.wh_to_id) : '—');
-              return (
-                <tr key={d.id}
-                  onClick={() => setSelDocId(d.id)}
-                  onDoubleClick={() => setOpenDoc(d.id)}
-                  onMouseDown={e => { if (e.detail > 1) e.preventDefault(); }}
-                  style={{ cursor: 'pointer', borderBottom: '1px solid var(--border)', opacity: d.status === 'deleted' ? 0.5 : 1, background: selDocId === d.id ? 'color-mix(in srgb, var(--primary) 10%, var(--surface))' : '' }}>
-                  <td style={{ ...td, fontWeight: 600, textDecoration: d.status === 'deleted' ? 'line-through' : 'none' }}>{d.number}</td>
-                  <td style={td}>{d.doc_date}</td>
-                  <td style={td}>{fromLabel}</td>
-                  {kind === 'transfer' && <td style={td}>{toLabel}</td>}
-                  <td style={td}>{d.comment ?? '—'}</td>
-                  <td style={td}>
-                    <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 6px', borderRadius: 4,
-                      background: statusColor.bg, color: statusColor.fg }}>
-                      {STATUS_LABEL[d.status] ?? d.status}
-                    </span>
-                  </td>
-                  <td style={td} onClick={e => e.stopPropagation()}>
-                    <div style={{ display: 'flex', gap: 4 }}>
-                      {d.status === 'in_transit' && canPost && (
-                        <button onClick={async () => {
-                          try { await apiPost(`/api/sklad/docs/${d.id}/accept`, {}); toast.success('Принято'); load(); }
-                          catch (e) { toast.error(e instanceof ApiError ? e.message : String(e)); }
-                        }} style={{ ...btnPrimary, padding: '2px 8px', fontSize: 12 }}>Принять</button>
-                      )}
-                      {canPrintKind && (
-                        <button onClick={e => printDoc(d.id, e)}
-                          style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 14, color: 'var(--text-2)', padding: '2px 4px' }}>🖨️</button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-            {!docs.length && !loading && (
-              <tr><td colSpan={kind === 'transfer' ? 7 : 6} style={{ padding: '24px 0', textAlign: 'center', color: 'var(--text-2)' }}>Документов нет</td></tr>
+      <DocList
+        rows={visibleDocs}
+        cols={cols}
+        loading={loading}
+        selectedId={selDocId}
+        onSelect={setSelDocId}
+        onOpen={id => setOpenDoc(id)}
+        onPrint={canPrintKind ? printRow : undefined}
+        onFilterBy={(col, val) => setQuickFilter({ col, val, mode: 'eq' })}
+        onExclude={(col, val) => setQuickFilter({ col, val, mode: 'ne' })}
+        onClearFilter={() => setQuickFilter(null)}
+        hasActiveFilter={!!quickFilter}
+        header={
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} style={inp} />
+            <span style={{ color: 'var(--text-2)', fontSize: 13 }}>—</span>
+            <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} style={inp} />
+            <input placeholder="Поиск" value={q} onChange={e => setQ(e.target.value)} style={{ ...inp, width: 140 }} />
+            <select value={filterWh} onChange={e => setFilterWh(e.target.value)} style={{ ...inp, width: 150 }}>
+              <option value="">Все склады</option>
+              {warehouses.map(w => <option key={w.id} value={w.id}>{w.label}</option>)}
+            </select>
+            <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)} style={{ ...inp, width: 130 }}>
+              <option value="">Все статусы</option>
+              <option value="draft">Черновик</option>
+              <option value="posted">Проведён</option>
+              {kind === 'transfer' && <option value="in_transit">В пути</option>}
+              <option value="deleted">Помечен</option>
+            </select>
+            <input placeholder="Автор" value={filterAuthor} onChange={e => setFilterAuthor(e.target.value)} style={{ ...inp, width: 120 }} />
+            <label style={{ fontSize: 12, color: 'var(--text-2)', display: 'flex', gap: 4, alignItems: 'center', cursor: 'pointer' }}>
+              <input type="checkbox" checked={showDeleted} onChange={e => setShowDeleted(e.target.checked)} /> Помеченные
+            </label>
+            {quickFilter && (
+              <button onClick={() => setQuickFilter(null)} style={{ ...btnSecondary, fontSize: 12, padding: '4px 10px', color: 'var(--primary)' }}>Снять отбор ✕</button>
             )}
-          </tbody>
-        </table>
-      </div>
-
-      <style>{`
-        @media (max-width: 640px) {
-          table { display: block; }
-          thead { display: none; }
-          tbody tr { display: flex; flex-direction: column; gap: 2; padding: 10px 0; border-bottom: 1px solid var(--border) !important; }
-          tbody td { border: none !important; padding: 1px 0 !important; }
+            <button onClick={() => setOpenDoc('')} style={{ ...btnPrimary, background: 'var(--act)', color: 'var(--on-act)' }}>+ Новая</button>
+          </div>
         }
-      `}</style>
+      />
 
       {openDoc !== null && (
-        <Modal title={KIND_LABEL[kind] ?? kind} onClose={handleCloseModal} wide>
-          <DocForm
-            docId={openDoc || undefined}
-            kind={kind}
-            warehouses={warehouses}
-            allWarehouses={allWarehouses}
-            canPost={canPost}
-            canDelete={canDelete}
-            onDirtyChange={setFormDirty}
-            onClose={() => { setOpenDoc(null); setFormDirty(false); load(); }}
-          />
-        </Modal>
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          onClick={() => { setOpenDoc(null); load(); }}>
+          <div style={{ background: 'var(--surface)', borderRadius: 16, width: 900, maxWidth: '95vw', maxHeight: '90vh', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}
+            onClick={e => e.stopPropagation()}>
+            <DocForm
+              docId={openDoc || undefined}
+              kind={kind}
+              warehouses={warehouses}
+              allWarehouses={allWarehouses}
+              canPost={canPost}
+              canDelete={canDelete}
+              onClose={() => { setOpenDoc(null); load(); }}
+            />
+          </div>
+        </div>
       )}
     </div>
   );
@@ -293,9 +314,9 @@ function Journal({ kind, warehouses, allWarehouses, canPost, canDelete }: {
 
 // ── Document form ─────────────────────────────────────────────────────────────
 
-function DocForm({ docId, kind, warehouses, allWarehouses, canPost, canDelete, onClose, onDirtyChange }: {
+function DocForm({ docId, kind, warehouses, allWarehouses, canPost, canDelete, onClose }: {
   docId?: string; kind: string; warehouses: Warehouse[]; allWarehouses: Warehouse[]; canPost: boolean; canDelete: boolean;
-  onClose: () => void; onDirtyChange?: (d: boolean) => void;
+  onClose: () => void;
 }) {
   const { printHtml, iframe: printIframe } = usePrintDoc();
   const loadedRef = useRef(false);
@@ -312,10 +333,11 @@ function DocForm({ docId, kind, warehouses, allWarehouses, canPost, canDelete, o
   const [stockMap, setStockMap] = useState<Map<string, Record<string, number>>>(new Map());
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [isDirty, setIsDirty] = useState(false);
   const [err, setErr] = useState('');
 
-  function markDirty() { if (loadedRef.current) onDirtyChange?.(true); }
-  function markClean() { onDirtyChange?.(false); }
+  function markDirty() { if (loadedRef.current) setIsDirty(true); }
+  function markClean() { setIsDirty(false); }
 
   useEffect(() => {
     apiGet('/api/crm/products').then(r => {
@@ -408,147 +430,133 @@ function DocForm({ docId, kind, warehouses, allWarehouses, canPost, canDelete, o
 
   if (loading) return <div style={{ padding: 32, color: 'var(--text-2)' }}>Загрузка…</div>;
 
+  const title = docId
+    ? `${KIND_PREFIX[kind] || kind}-${doc.number ?? '...'}`
+    : `Новое: ${KIND_LABEL[kind]}`;
+
+  const canPrint = docId != null && (kind === 'transfer' || kind === 'writeoff' || kind === 'receipt' || kind === 'reprice');
+
+  async function doPrint() {
+    if (kind === 'transfer' || kind === 'writeoff') {
+      const r = await fetch(`/kviz/api/sklad/docs/${docId}/print`, { credentials: 'include' });
+      if (!r.ok) { const d = await r.json().catch(() => ({})) as { error?: string }; toast.error(d.error || 'Ошибка печати'); return; }
+      printHtml(await r.text()); return;
+    }
+    const full = await apiGet(`/api/sklad/docs/${docId}`);
+    if (full?.error) { toast.error(full.error); return; }
+    try { printHtml(buildPrintHtml(full, kind, warehouses)); } catch (ex) { toast.error(String(ex)); }
+  }
+
   return (
-    <div style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 900 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 16, color: 'var(--text-2)', padding: '4px 8px' }}>←</button>
-        <span style={{ fontWeight: 700, fontSize: 15 }}>
-          {docId ? `${KIND_PREFIX[kind] || kind}-${doc.number ?? '...'}` : `Новое: ${KIND_LABEL[kind]}`}
-        </span>
-        {doc.status && (
-          <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 6px', borderRadius: 4,
-            background: doc.status === 'posted' ? '#D1FAE5' : doc.status === 'deleted' ? '#F3F4F6' : '#FEF3C7',
-            color: doc.status === 'posted' ? '#065F46' : doc.status === 'deleted' ? '#6B7280' : '#92400E' }}>
-            {STATUS_LABEL[doc.status] ?? doc.status}
-          </span>
-        )}
-      </div>
-
-      {err && <div style={{ background: '#FEE2E2', color: '#991B1B', borderRadius: 8, padding: '8px 12px', fontSize: 13 }}>{err}</div>}
-
-      {/* Header fields */}
-      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-        <label style={fldLabel}>Дата
-          <input type="date" value={doc.doc_date ?? ''} disabled={isReadOnly} onChange={e => setDoc(d => ({ ...d, doc_date: e.target.value }))} style={{ ...inp, width: 140 }} />
-        </label>
-        {kind === 'receipt' && (
-          <label style={fldLabel}>На склад
-            <select value={doc.wh_id ?? ''} disabled={isReadOnly} onChange={e => setDoc(d => ({ ...d, wh_id: e.target.value }))} style={{ ...inp, width: 220 }}>
-              <option value="">— выбрать —</option>
-              {warehouses.map(w => <option key={w.id} value={w.id}>{w.label}</option>)}
-            </select>
-          </label>
-        )}
-        {kind === 'writeoff' && (<>
-          <label style={fldLabel}>Со склада
-            <select value={doc.wh_id ?? ''} disabled={isReadOnly} onChange={e => setDoc(d => ({ ...d, wh_id: e.target.value }))} style={{ ...inp, width: 220 }}>
-              <option value="">— выбрать —</option>
-              {warehouses.map(w => <option key={w.id} value={w.id}>{w.label}</option>)}
-            </select>
-          </label>
-          <label style={{ ...fldLabel, flex: 1, minWidth: 200 }}>Причина *
-            <input value={doc.comment ?? ''} disabled={isReadOnly} placeholder="Причина списания" onChange={e => setDoc(d => ({ ...d, comment: e.target.value }))} style={{ ...inp, width: '100%' }} />
-          </label>
-        </>)}
-        {kind === 'transfer' && (<>
-          <label style={fldLabel}>Со склада *
-            <select value={doc.wh_from_id ?? ''} disabled={isReadOnly} onChange={e => setDoc(d => ({ ...d, wh_from_id: e.target.value }))} style={{ ...inp, width: 220 }}>
-              <option value="">— выбрать —</option>
-              {(allWarehouses.length ? allWarehouses : warehouses).map(w => <option key={w.id} value={w.id}>{w.label}</option>)}
-            </select>
-          </label>
-          <label style={fldLabel}>На склад *
-            <select value={doc.wh_to_id ?? ''} disabled={isReadOnly} onChange={e => setDoc(d => ({ ...d, wh_to_id: e.target.value }))} style={{ ...inp, width: 220 }}>
-              <option value="">— выбрать —</option>
-              {(allWarehouses.length ? allWarehouses : warehouses).map(w => <option key={w.id} value={w.id}>{w.label}</option>)}
-            </select>
-          </label>
-          <label style={{ ...fldLabel, flex: 1, minWidth: 200 }}>Комментарий *
-            <input value={doc.comment ?? ''} disabled={isReadOnly} placeholder="Обязателен" onChange={e => setDoc(d => ({ ...d, comment: e.target.value }))} style={{ ...inp, width: '100%' }} />
-          </label>
-        </>)}
-        {kind === 'receipt' && (
-          <label style={{ ...fldLabel, flex: 1, minWidth: 200 }}>Комментарий
-            <input value={doc.comment ?? ''} disabled={isReadOnly} onChange={e => setDoc(d => ({ ...d, comment: e.target.value }))} style={{ ...inp, width: '100%' }} />
-          </label>
-        )}
-        {kind === 'reprice' && (
-          <label style={{ ...fldLabel, flex: 1, minWidth: 200 }}>Комментарий
-            <input value={doc.comment ?? ''} disabled={isReadOnly} onChange={e => setDoc(d => ({ ...d, comment: e.target.value }))} style={{ ...inp, width: '100%' }} />
-          </label>
-        )}
-      </div>
-
-      {/* Lines */}
-      <div>
-        <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 6 }}>Строки товаров</div>
-        {kind === 'writeoff' && (
-          <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 8 }}>Сначала переместите товар на Б2_0097</div>
-        )}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {lines.map((l, i) => (
-            <LinesRow key={i} line={l} kind={kind} products={products} stockMap={stockMap} srcWh={srcWh}
-              readOnly={isReadOnly} onChange={patch => setLine(i, patch)} onPickProduct={pid => pickProduct(i, pid)}
-              onRemove={() => removeLine(i)} />
-          ))}
-        </div>
-        {!isReadOnly && (
-          <button onClick={addLine} style={{ ...btnSecondary, marginTop: 8 }}>+ Строка</button>
-        )}
-        {kind === 'receipt' && lines.length > 0 && (
-          <div style={{ marginTop: 8, fontWeight: 600, fontSize: 13, color: 'var(--text-2)' }}>
-            Итого: {lines.reduce((s, l) => s + (l.qty || 0) * (l.price_in || 0), 0).toLocaleString('ru')} ₸
-          </div>
-        )}
-      </div>
-
-      {/* Buttons */}
-      {!isReadOnly && (
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', paddingTop: 8, borderTop: '1px solid var(--border)' }}>
-          <button onClick={() => save(false, false)} disabled={saving} style={btnSecondary}>{saving ? '…' : 'Записать'}</button>
-          {canPost && <button onClick={() => save(true, false)} disabled={saving} style={btnSecondary}>{saving ? '…' : 'Провести'}</button>}
-          {canPost && <button onClick={() => save(true, true)} disabled={saving} style={btnPrimary}>{saving ? '…' : 'Провести и закрыть'}</button>}
-        </div>
-      )}
-      {isReadOnly && doc.status === 'posted' && canDelete && (
-        <div style={{ paddingTop: 8, borderTop: '1px solid var(--border)' }}>
-          <button onClick={markDelete} disabled={saving} style={{ ...btnSecondary, color: '#DC2626', borderColor: '#DC2626' }}>{saving ? '…' : 'Пометить на удаление'}</button>
-        </div>
-      )}
-      {doc.status === 'in_transit' && kind === 'transfer' && canPost && docId && (
-        <div style={{ paddingTop: 8, borderTop: '1px solid var(--border)' }}>
-          <button onClick={async () => {
+    <DocWindow
+      title={title}
+      status={doc.status ?? 'draft'}
+      saving={saving}
+      isDirty={isDirty}
+      onSaveAndClose={!isReadOnly && canPost ? () => save(true, true) : undefined}
+      onSave={!isReadOnly ? async () => { await save(false, false); } : undefined}
+      onPost={!isReadOnly && canPost ? () => save(true, false) : undefined}
+      onAccept={doc.status === 'in_transit' && kind === 'transfer' && canPost && !!docId
+        ? async () => {
             setSaving(true);
             try { await apiPost(`/api/sklad/docs/${docId}/accept`, {}); toast.success('Перемещение принято'); onClose(); }
-            catch (e) { setSaving(false); setErr(e instanceof ApiError ? e.message : String(e)); return; }
+            catch (e) { setSaving(false); setErr(e instanceof ApiError ? e.message : String(e)); }
             setSaving(false);
-          }} disabled={saving} style={btnPrimary}>{saving ? '…' : 'Принять перемещение'}</button>
-        </div>
-      )}
+          }
+        : undefined}
+      onMarkDeleted={isReadOnly && doc.status === 'posted' && canDelete ? markDelete : undefined}
+      onPrint={canPrint ? doPrint : undefined}
+      onCopyLink={docId ? () => void copyDocLink('sklad_doc', docId).then(() => toast.success('Ссылка скопирована')) : undefined}
+      onClose={onClose}
+      docType="sklad_doc"
+      docId={docId}
+      movementsUrl={docId ? `/api/sklad/docs/${docId}/movements` : undefined}
+      movementsKind="sklad"
+      createdBy={doc.created_by}
+      createdAt={doc.created_at}
+      postedBy={doc.posted_by}
+      postedAt={doc.posted_at}
+      acceptedBy={doc.accepted_by}
+      acceptedAt={doc.accepted_at}
+      deletedBy={doc.deleted_by}
+      mainTabLabel="Товары"
+    >
+      <div style={{ flex: 1, overflowY: 'auto', padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {err && <div style={{ background: 'var(--danger-bg, #FEE2E2)', color: 'var(--danger, #991B1B)', borderRadius: 8, padding: '8px 12px', fontSize: 13 }}>{err}</div>}
 
-      {/* Print button for transfer, writeoff, receipt, surplus, reprice */}
-      {docId && (kind === 'transfer' || kind === 'writeoff' || kind === 'receipt' || kind === 'reprice') && (
-        <div style={{ paddingTop: 8 }}>
-          {printIframe}
-          <button onClick={async () => {
-            if (kind === 'transfer' || kind === 'writeoff') {
-              const r = await fetch(`/kviz/api/sklad/docs/${docId}/print`, { credentials: 'include' });
-              if (!r.ok) { const d = await r.json().catch(() => ({})) as { error?: string }; toast.error(d.error || 'Ошибка печати'); return; }
-              printHtml(await r.text()); return;
-            }
-            const full = await apiGet(`/api/sklad/docs/${docId}`);
-            if (full?.error) { toast.error(full.error); return; }
-            try { printHtml(buildPrintHtml(full, kind, warehouses)); } catch (ex) { toast.error(String(ex)); }
-          }} style={btnSecondary}>🖨️ Печать {kind === 'writeoff' ? 'акта' : ''}</button>
+        {/* Header fields */}
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <label style={fldLabel}>Дата
+            <input type="date" value={doc.doc_date ?? ''} disabled={isReadOnly} onChange={e => { setDoc(d => ({ ...d, doc_date: e.target.value })); markDirty(); }} style={{ ...inp, width: 140 }} />
+          </label>
+          {kind === 'receipt' && (
+            <label style={fldLabel}>На склад
+              <select value={doc.wh_id ?? ''} disabled={isReadOnly} onChange={e => { setDoc(d => ({ ...d, wh_id: e.target.value })); markDirty(); }} style={{ ...inp, width: 220 }}>
+                <option value="">— выбрать —</option>
+                {warehouses.map(w => <option key={w.id} value={w.id}>{w.label}</option>)}
+              </select>
+            </label>
+          )}
+          {kind === 'writeoff' && (<>
+            <label style={fldLabel}>Со склада
+              <select value={doc.wh_id ?? ''} disabled={isReadOnly} onChange={e => { setDoc(d => ({ ...d, wh_id: e.target.value })); markDirty(); }} style={{ ...inp, width: 220 }}>
+                <option value="">— выбрать —</option>
+                {warehouses.map(w => <option key={w.id} value={w.id}>{w.label}</option>)}
+              </select>
+            </label>
+            <label style={{ ...fldLabel, flex: 1, minWidth: 200 }}>Причина *
+              <input value={doc.comment ?? ''} disabled={isReadOnly} placeholder="Причина списания" onChange={e => { setDoc(d => ({ ...d, comment: e.target.value })); markDirty(); }} style={{ ...inp, width: '100%' }} />
+            </label>
+          </>)}
+          {kind === 'transfer' && (<>
+            <label style={fldLabel}>Со склада *
+              <select value={doc.wh_from_id ?? ''} disabled={isReadOnly} onChange={e => { setDoc(d => ({ ...d, wh_from_id: e.target.value })); markDirty(); }} style={{ ...inp, width: 220 }}>
+                <option value="">— выбрать —</option>
+                {(allWarehouses.length ? allWarehouses : warehouses).map(w => <option key={w.id} value={w.id}>{w.label}</option>)}
+              </select>
+            </label>
+            <label style={fldLabel}>На склад *
+              <select value={doc.wh_to_id ?? ''} disabled={isReadOnly} onChange={e => { setDoc(d => ({ ...d, wh_to_id: e.target.value })); markDirty(); }} style={{ ...inp, width: 220 }}>
+                <option value="">— выбрать —</option>
+                {(allWarehouses.length ? allWarehouses : warehouses).map(w => <option key={w.id} value={w.id}>{w.label}</option>)}
+              </select>
+            </label>
+            <label style={{ ...fldLabel, flex: 1, minWidth: 200 }}>Комментарий *
+              <input value={doc.comment ?? ''} disabled={isReadOnly} placeholder="Обязателен" onChange={e => { setDoc(d => ({ ...d, comment: e.target.value })); markDirty(); }} style={{ ...inp, width: '100%' }} />
+            </label>
+          </>)}
+          {(kind === 'receipt' || kind === 'reprice') && (
+            <label style={{ ...fldLabel, flex: 1, minWidth: 200 }}>Комментарий
+              <input value={doc.comment ?? ''} disabled={isReadOnly} onChange={e => { setDoc(d => ({ ...d, comment: e.target.value })); markDirty(); }} style={{ ...inp, width: '100%' }} />
+            </label>
+          )}
         </div>
-      )}
 
-      <style>{`
-        @media (max-width: 640px) {
-          .sklad-line { flex-direction: column !important; }
-        }
-      `}</style>
-    </div>
+        {/* Lines */}
+        <div>
+          <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 6 }}>Строки товаров</div>
+          {kind === 'writeoff' && (
+            <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 8 }}>Сначала переместите товар на Б2_0097</div>
+          )}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {lines.map((l, i) => (
+              <LinesRow key={i} line={l} kind={kind} products={products} stockMap={stockMap} srcWh={srcWh}
+                readOnly={isReadOnly} onChange={patch => { setLine(i, patch); markDirty(); }} onPickProduct={pid => { pickProduct(i, pid); markDirty(); }}
+                onRemove={() => { removeLine(i); markDirty(); }} />
+            ))}
+          </div>
+          {!isReadOnly && (
+            <button onClick={() => { addLine(); markDirty(); }} style={{ ...btnSecondary, marginTop: 8 }}>+ Строка</button>
+          )}
+          {kind === 'receipt' && lines.length > 0 && (
+            <div style={{ marginTop: 8, fontWeight: 600, fontSize: 13, color: 'var(--text-2)' }}>
+              Итого: {lines.reduce((s, l) => s + (l.qty || 0) * (l.price_in || 0), 0).toLocaleString('ru')} ₸
+            </div>
+          )}
+        </div>
+        {printIframe}
+      </div>
+    </DocWindow>
   );
 }
 
@@ -695,20 +703,10 @@ export function SkladDocModal({ docId, onClose, onChanged }: { docId: string; on
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={onClose}>
-      <div style={{ background: 'var(--surface)', borderRadius: 16, width: 860, maxWidth: '95vw', maxHeight: '90vh', overflow: 'auto', display: 'flex', flexDirection: 'column' }} onClick={e => e.stopPropagation()}>
+      <div style={{ background: 'var(--surface)', borderRadius: 16, width: 900, maxWidth: '95vw', maxHeight: '90vh', overflow: 'hidden', display: 'flex', flexDirection: 'column' }} onClick={e => e.stopPropagation()}>
         {!kind
           ? <div style={{ padding: 32, color: 'var(--text-2)', textAlign: 'center' }}>Загрузка…</div>
-          : (
-            <>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '8px 12px 0' }}>
-                <button onClick={() => void copyDocLink('sklad_doc', docId).then(() => toast.success('Ссылка скопирована'))}
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: 'var(--text-3)', fontFamily: 'inherit' }}>
-                  🔗 Копировать ссылку
-                </button>
-              </div>
-              <DocForm docId={docId} kind={kind} warehouses={warehouses} allWarehouses={allWarehouses} canPost={canPost} canDelete={canDelete} onClose={() => { onChanged(); onClose(); }} />
-            </>
-          )
+          : <DocForm docId={docId} kind={kind} warehouses={warehouses} allWarehouses={allWarehouses} canPost={canPost} canDelete={canDelete} onClose={() => { onChanged(); onClose(); }} />
         }
       </div>
     </div>

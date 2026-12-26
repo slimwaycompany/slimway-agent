@@ -960,6 +960,39 @@ export function buildDocsRouter(): Router {
     } catch (e) { res.status(500).send(String(e)); }
   });
 
+  // ── Document history (from crm_audit_log) ────────────────────────────────────
+  // type: cash_doc | sklad_doc | sale | refund
+  r.get('/kviz/api/docs/:type/:id/history', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const ENTITY_MAP: Record<string, string[]> = {
+      cash_doc:  ['finance_cash_doc'],
+      sklad_doc: ['sklad_doc'],
+      sale:      ['sale'],
+      refund:    ['crm_refund_requests', 'refund'],
+    };
+    const entityTypes = ENTITY_MAP[req.params.type];
+    if (!entityTypes) { res.status(400).json({ error: 'Неверный тип документа' }); return; }
+    try {
+      const { data, error } = await supabase.from('crm_audit_log')
+        .select('id,action,actor,details,created_at')
+        .in('entity_type', entityTypes)
+        .eq('entity_id', req.params.id)
+        .order('created_at', { ascending: true });
+      if (error) { res.status(500).json({ error: error.message }); return; }
+      const ACTION_LABEL: Record<string, string> = {
+        create: 'Создан', created: 'Создан', update: 'Изменён', updated: 'Изменён',
+        post: 'Проведён', posted: 'Проведён', unpost: 'Проведение отменено', unposted: 'Проведение отменено',
+        accept: 'Принят', delete: 'Помечен на удаление', hard_deleted: 'Удалён', print: 'Напечатан',
+      };
+      res.json(((data as Row[]) ?? []).map(r => ({
+        id: r.id, action: r.action,
+        label: ACTION_LABEL[String(r.action)] ?? String(r.action),
+        actor: r.actor, details: r.details, created_at: r.created_at,
+      })));
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
   // Live preview: POST with { html } for html forms or { sheet_json } for sheet forms
   r.post('/kviz/api/docs/sample/:code', async (req, res) => {
     const session = await getSessionWithPerms(req);

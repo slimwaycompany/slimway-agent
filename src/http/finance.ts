@@ -588,8 +588,36 @@ export function buildFinanceRouter(): Router {
 
       const values = await buildValues(doc, String(doc.branch_id ?? branchId));
       const html = await renderDoc(kind, values);
+      await writeAudit('finance_cash_doc', req.params.id, 'print', session.display_name, branchId);
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.send(html);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Movements (кассовые/сейфовые движения по документу) ─────────────────────
+
+  r.get('/kviz/api/finance/cash-docs/:id/movements', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(session);
+    try {
+      const { data: doc } = await supabase.from('finance_cash_docs').select('branch_id,kind').eq('id', req.params.id).maybeSingle();
+      if (!doc) { res.status(404).json({ error: 'Документ не найден' }); return; }
+      const kind = String((doc as Row).kind);
+      const permKey = kind === 'pko' ? 'finance.pko' : 'finance.rko';
+      if (!allow(session, permKey, 'view', permKey, 'view') && session.role !== 'admin') {
+        res.status(403).json({ error: 'Нет прав' }); return;
+      }
+      const [cashRes, safeRes] = await Promise.all([
+        supabase.from('crm_cash_movements').select('id,type,amount,comment,created_by,created_at').eq('doc_id', req.params.id).order('created_at'),
+        supabase.from('crm_safe_movements').select('id,type,amount,comment,created_by,created_at').eq('doc_id', req.params.id).order('created_at'),
+      ]);
+      type MovRowTyped = Row & { created_at: string };
+      const rows = [
+        ...((cashRes.data ?? []) as unknown as MovRowTyped[]).map(r => ({ ...r, source: 'cash' })),
+        ...((safeRes.data ?? []) as unknown as MovRowTyped[]).map(r => ({ ...r, source: 'safe' })),
+      ].sort((a, b) => a.created_at.localeCompare(b.created_at));
+      res.json(rows);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
