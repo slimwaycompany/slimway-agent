@@ -67,6 +67,7 @@
 | 240 | ui (feed, logins, tasks) | Профиль из 5 вкладок, достижения, звуки из файлов, «О программе» (после 236, SQL-240) | `docs/tasks/240-profile-achievements-sounds-about.md` | ✅ готово (9ea713c) |
 | 238 | feed (ui, tasks, team-chat) | Превью ссылок, крупные вложения, поиск как Spotlight (после 240, SQL-238) | `docs/tasks/238-link-previews-spotlight.md` | ✅ готово — ждёт SQL-238 (Сергей) |
 | 241 | reports (ui, logins, crm-kassa, crm-leads) | Дашборды (после 238, SQL-241) | `docs/tasks/241-dashboards.md` | ✅ готово — ждёт SQL-241 (Сергей) |
+| 242 | crm-kassa (sklad, tasks, crm-core) | СРОЧНО: касса не открывает продажу и не ищет клиента; метки в 09:00, движения склада, перенос задач (SQL-242) | `docs/tasks/242-kassa-and-fixes-after-check.md` | 🔧 в работе (Claude Code, 27.12.2026) |
 | 199.1 | team-chat | Чат сотрудников: имена в списке, проверка ошибок при создании чата | `docs/tasks/199-1-team-chat-fix.md` | ✅ готово |
 | 199 | team-chat, infra, logins | Чат сотрудников, первый этап: оболочка, типы чатов, сообщения, файлы/голос, SSE, права, подсказки | `docs/tasks/199-team-chat.md` | 🟡 частично — код готов; ждёт SQL-199 и bucket `team-chat` (Сергей) |
 | 200 | ui, crm-core, bp, zamery, sklad, service, reports | Остальные экраны в новом виде: PageFrame/Card/PageToolbar, hex→токены | `docs/tasks/200-screens-new-look.md` | ✅ готово |
