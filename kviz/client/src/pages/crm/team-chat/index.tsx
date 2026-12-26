@@ -19,6 +19,19 @@ interface Props { open: boolean; onClose(): void; initialPartnerId?: string | nu
 
 export default function TeamChatWindow({ open, onClose, initialPartnerId, initialChatId, page }: Props) {
   const tc = useTeamChat({ open, page, initialPartnerId, initialChatId });
+  const {
+    userId, chats, setChats, loadingChats, sqlMissing,
+    search, setSearch, tab, setTab, selectedId, setSelectedId,
+    selectedChat, myRole, canSend,
+    messages, loadingMsgs, hasMore,
+    inputText, setInputText, onInputChange, replyTo, setReplyTo, editMsg, setEditMsg,
+    lightboxUrl, setLightboxUrl, typingText,
+    sending, pendingVoice, pendingVoiceUrl, setPendingVoice, setPendingVoiceUrl,
+    showInfo, setShowInfo, mobileView, setMobileView, isPhone,
+    msgsEndRef, textareaRef, fileInputRef, msgsError,
+    topics, selectedTopic, setSelectedTopic, loadChats, loadMessages, loadAround, sendMessage, handleFiles,
+    deleteMessage, pinMessage, reactToMessage, pinChat, leaveChat, onScrollMessages,
+  } = tc;
   const [showCreate, setShowCreate] = useState(false);
   const [showMembers, setShowMembers] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -51,20 +64,6 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, initia
   }, [open, page, onClose]);
 
   if (!open && !page) return null;
-
-  const {
-    userId, chats, setChats, loadingChats, sqlMissing,
-    search, setSearch, tab, setTab, selectedId, setSelectedId,
-    selectedChat, myRole, canSend,
-    messages, loadingMsgs, hasMore,
-    inputText, setInputText, onInputChange, replyTo, setReplyTo, editMsg, setEditMsg,
-    lightboxUrl, setLightboxUrl, typingText,
-    sending, pendingVoice, pendingVoiceUrl, setPendingVoice, setPendingVoiceUrl,
-    showInfo, setShowInfo, mobileView, setMobileView, isPhone,
-    msgsEndRef, textareaRef, fileInputRef, msgsError,
-    topics, selectedTopic, setSelectedTopic, loadChats, loadMessages, loadAround, sendMessage, handleFiles,
-    deleteMessage, pinMessage, reactToMessage, pinChat, leaveChat, onScrollMessages,
-  } = tc;
 
   const isNarrow = typeof window !== 'undefined' && window.innerWidth <= 1180;
   const showList = !isPhone || mobileView === 'list';
