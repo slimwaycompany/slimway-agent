@@ -121,7 +121,15 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, initia
                   <ChatAvatar name={selectedChat.display_name ?? selectedChat.kind} size={38}
                     className={`tc-av${rightPanel === 'info' ? ' tc-on' : ''}`} />
                   <button className="tc-t" onClick={() => setShowInfo(v => !v)}>
-                    <b>{selectedChat.display_name ?? '—'}</b>
+                    <b>
+                      {selectedChat.kind === 'group' && (
+                        <svg viewBox="0 0 24 24" width={15} height={15} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, color: 'var(--ink3)' }}><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                      )}
+                      {selectedChat.kind === 'channel' && (
+                        <svg viewBox="0 0 24 24" width={15} height={15} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, color: 'var(--ink3)' }}><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+                      )}
+                      {selectedChat.display_name ?? '—'}
+                    </b>
                     {typingText
                       ? <small className="tc-a">{typingText}</small>
                       : <small>{selectedChat.member_count > 0 ? `${selectedChat.member_count} участников` : ''}</small>
@@ -140,22 +148,21 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, initia
                   <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
                 </button>
               )}
-              {selectedChat && (myRole === 'owner' || myRole === 'admin') && (selectedChat.kind === 'group' || selectedChat.kind === 'channel') && (
-                <button className="tc-ic tc-h" aria-label="Участники" title="Участники"
-                  onClick={() => setShowMembers(v => !v)}>
-                  <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-                </button>
-              )}
-              {selectedChat && canSend && (
-                <button className="tc-ic tc-h" aria-label="Отложенные" title="Отложенные сообщения"
-                  onClick={() => setShowScheduled(v => !v)}>
-                  <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                </button>
-              )}
-              {selectedChat && (myRole === 'owner' || myRole === 'admin') && (selectedChat.kind === 'group' || selectedChat.kind === 'channel') && (
-                <button className="tc-ic tc-h" aria-label="Настройки" title="Настройки чата"
-                  onClick={() => setShowSettings(v => !v)}>
-                  <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+              {selectedChat && (
+                <button className={`tc-ic${selectedChat.is_muted ? ' tc-on' : ''}`}
+                  aria-label={selectedChat.is_muted ? 'Включить звук' : 'Без звука'}
+                  title={selectedChat.is_muted ? 'Включить звук' : 'Без звука'}
+                  onClick={async () => {
+                    await apiFetch(`/kviz/api/team-chat/chats/${selectedChat.id}`, {
+                      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ is_muted: !selectedChat.is_muted }),
+                    });
+                    loadChats();
+                  }}>
+                  {selectedChat.is_muted
+                    ? <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+                    : <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+                  }
                 </button>
               )}
               <button className={`tc-ic${rightPanel === 'info' ? ' tc-on' : ''}`} aria-label="Информация"
@@ -282,7 +289,10 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, initia
                           onClose={() => setShowInfo(false)}
                           onLeave={(selectedChat.kind === 'group' || selectedChat.kind === 'channel') ? () => leaveChat(selectedChat.id) : undefined}
                           onAddMember={() => setShowMembers(true)}
-                          onReload={loadChats} />
+                          onReload={loadChats}
+                          onOpenSettings={() => setShowSettings(true)}
+                          onOpenScheduled={() => setShowScheduled(true)}
+                          canSend={canSend} />
                     }
                   </div>
                 )}
@@ -299,7 +309,10 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, initia
                 onClose={() => setShowInfo(false)}
                 onLeave={(selectedChat.kind === 'group' || selectedChat.kind === 'channel') ? () => leaveChat(selectedChat.id) : undefined}
                 onAddMember={() => setShowMembers(true)}
-                onReload={loadChats} />
+                onReload={loadChats}
+                onOpenSettings={() => setShowSettings(true)}
+                onOpenScheduled={() => setShowScheduled(true)}
+                canSend={canSend} />
         )}
       </div>
 
@@ -313,7 +326,7 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, initia
       )}
 
       {showCreate && (
-        <CreateChatModal onClose={() => setShowCreate(false)}
+        <CreateChatModal userId={userId} onClose={() => setShowCreate(false)}
           onCreated={chat => { setChats(cs => [chat, ...cs]); setSelectedId(chat.id); if (isPhone) setMobileView('chat'); }} />
       )}
       {scheduledPayload && selectedId && (

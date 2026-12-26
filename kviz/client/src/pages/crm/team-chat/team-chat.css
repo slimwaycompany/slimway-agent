@@ -22,8 +22,8 @@
 .tc button { background:none; border:0; cursor:pointer; padding:0 }
 .tc button:focus-visible,.tc input:focus-visible,.tc textarea:focus-visible { outline:2px solid var(--pri); outline-offset:1px }
 .tc svg { display:block; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
-.tc-win { position:relative; flex:1; display:grid; grid-template-columns:320px minmax(0,1fr) 300px; background:var(--panel); border-radius:18px; overflow:hidden; box-shadow:0 20px 60px rgba(15,31,51,.24); min-height:0 }
-.tc-win.tc-noinfo { grid-template-columns:320px minmax(0,1fr) }
+.tc-win { position:relative; flex:1; display:grid; grid-template-columns:420px minmax(0,1fr) 290px; background:var(--panel); border-radius:18px; overflow:hidden; box-shadow:0 20px 60px rgba(15,31,51,.24); min-height:0 }
+.tc-win.tc-noinfo { grid-template-columns:420px minmax(0,1fr) }
 .tc-win.tc-noinfo .tc-info { display:none }
 .tc .tc-list { display:flex; flex-direction:column; border-right:1px solid var(--line); min-height:0 }
 .tc .tc-lh { display:flex; gap:8px; padding:10px 10px 8px; align-items:center }
@@ -34,7 +34,7 @@
 .tc .tc-ic.tc-on { color:var(--pri); background:var(--soft) }
 .tc .tc-ic.tc-p { background:var(--pri); color:var(--onpri) }
 .tc .tc-tabs { display:flex; gap:2px; padding:0 10px; border-bottom:1px solid var(--line); overflow-x:auto }
-.tc .tc-tabs button { padding:7px 9px 9px; font-weight:700; font-size:13px; color:var(--ink3); white-space:nowrap; border-bottom:2px solid transparent }
+.tc .tc-tabs button { padding:7px 9px 9px; font-weight:700; font-size:13px; color:var(--ink3); white-space:nowrap; border-bottom:2px solid transparent; flex-shrink:0 }
 .tc .tc-tabs .tc-on { color:var(--pri); border-color:var(--pri) }
 .tc .tc-tabs i { font-style:normal; background:var(--pri); color:var(--onpri); border-radius:9px; padding:0 6px; font-size:11px; margin-left:4px }
 .tc .tc-rows { flex:1; overflow-y:auto; padding:6px }
@@ -56,7 +56,7 @@
 .tc .tc-conv { display:flex; flex-direction:column; min-height:0; background-color:var(--conv); background-image:radial-gradient(var(--dot) 1.2px,transparent 1.3px); background-size:18px 18px; position:relative }
 .tc .tc-ch { display:flex; align-items:center; gap:10px; background:var(--panel); padding:7px 10px 7px 14px; border-bottom:1px solid var(--line) }
 .tc .tc-ch .tc-t { flex:1; text-align:left }
-.tc .tc-ch .tc-t b { display:block; font-size:15px; font-weight:800; line-height:1.25; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.tc .tc-ch .tc-t b { display:flex; align-items:center; gap:5px; font-size:15px; font-weight:800; line-height:1.25; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .tc .tc-ch .tc-t small { font-size:12.5px; color:var(--ink3) }
 .tc .tc-ch .tc-t small.tc-a { color:var(--pri); font-weight:600 }
 .tc .tc-back { display:none }
@@ -69,7 +69,7 @@
 .tc .tc-top button { white-space:nowrap; padding:5px 11px; border-radius:9px; font-weight:700; font-size:13px; color:var(--ink2); background:var(--panel2) }
 .tc .tc-top .tc-on { background:var(--soft); color:var(--pri) }
 .tc .tc-msgs { flex:1; overflow-y:auto; padding:10px 0 }
-.tc .tc-th { max-width:800px; margin:0 auto; padding:0 14px; display:flex; flex-direction:column; gap:3px }
+.tc .tc-th { padding:0 16px; display:flex; flex-direction:column; gap:3px }
 .tc .tc-day { align-self:center; background:color-mix(in srgb,var(--panel) 82%,transparent); color:var(--ink2); border-radius:12px; padding:3px 12px; font-size:12.5px; font-weight:700; margin:8px 0 }
 .tc .tc-new { align-self:stretch; text-align:center; background:color-mix(in srgb,var(--panel) 70%,transparent); color:var(--pri); font-weight:700; font-size:13px; margin:8px -14px; padding:3px }
 .tc .tc-m { display:flex; gap:8px; align-items:flex-end; max-width:min(88%,600px) }
@@ -153,8 +153,12 @@
 .tc-menu .tc-i:hover { background:var(--panel2) }
 .tc-menu .tc-i svg { color:var(--ink3) }
 .tc-menu .tc-bad,.tc-menu .tc-bad svg { color:var(--bad) }
+@media(max-width:1300px) {
+  .tc-win { grid-template-columns:320px minmax(0,1fr) 290px }
+  .tc-win.tc-noinfo { grid-template-columns:320px minmax(0,1fr) }
+}
 @media(max-width:1180px) {
-  .tc-win,.tc-win.tc-noinfo { grid-template-columns:290px minmax(0,1fr) }
+  .tc-win,.tc-win.tc-noinfo { grid-template-columns:320px minmax(0,1fr) }
   .tc .tc-info { display:none }
   .tc-win.tc-over .tc-info { display:block; position:absolute; right:0; top:0; bottom:0; z-index:4; width:300px; background:var(--panel); border-radius:0 18px 18px 0; box-shadow:var(--pop) }
 }
@@ -177,3 +181,20 @@
 .tc .tc-empty { flex:1; display:flex; align-items:center; justify-content:center; color:var(--ink3); font-size:15px }
 .tc .tc-ro-ch { padding:11px; text-align:center; font-weight:700; color:var(--ink3); background:var(--panel); border-top:1px solid var(--line); font-size:13px }
 .tc .tc-pin-ic { flex:none; color:var(--pri) }
+/* ── Оверлей-панель (внутри tc-conv) ── */
+.tc .tc-ov { position:absolute; inset:0; background:var(--panel); z-index:5; display:flex; flex-direction:column; border-left:1px solid var(--line) }
+.tc .tc-ovh { display:flex; align-items:center; padding:12px 14px; border-bottom:1px solid var(--line); gap:8px; font-size:15px; font-weight:700 }
+/* ── Модальное окно ── */
+.tc-mw.tc { position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:9300; display:flex; align-items:center; justify-content:center }
+.tc-mbox { background:var(--panel); border-radius:16px; width:min(440px,96vw); max-height:80dvh; overflow:auto; box-shadow:0 8px 40px rgba(0,0,0,.3) }
+.tc-mhead { display:flex; align-items:center; padding:14px 16px 10px; border-bottom:1px solid var(--line); gap:8px }
+.tc-mhead b { flex:1; font-size:16px; font-weight:700 }
+.tc-mbody { padding:16px; display:flex; flex-direction:column; gap:12px }
+.tc-chip { padding:5px 12px; border-radius:20px; border:1px solid var(--line); background:transparent; color:var(--ink); font-size:13px }
+.tc-chip.tc-on { background:var(--pri); color:var(--onpri); border-color:var(--pri) }
+.tc-inp { padding:8px 12px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font-size:14px; outline:none; width:100%; box-sizing:border-box }
+.tc-btn { background:var(--pri); color:var(--onpri); border:none; border-radius:10px; padding:10px 0; font-size:15px; font-weight:600; cursor:pointer; width:100% }
+.tc-btn:disabled { opacity:.6; cursor:not-allowed }
+.tc-urow { display:flex; align-items:center; gap:8px; padding:7px 10px; border-radius:8px; border:1px solid transparent; width:100%; background:none; cursor:pointer; text-align:left }
+.tc-urow:hover { background:var(--panel2) }
+.tc-urow.tc-on { background:color-mix(in srgb,var(--pri) 12%,transparent); border-color:var(--pri) }

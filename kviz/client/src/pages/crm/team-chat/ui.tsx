@@ -34,19 +34,22 @@ export function SignedMedia({ chatId, filePath, mime, fileName, onImageClick }: 
     getSignedUrl(chatId, filePath).then(u => { if (u) setUrl(u); else setErr(true); });
   }, [chatId, filePath]);
 
-  if (err) return <span style={{ color: 'var(--text-2)', fontSize: 13 }}>Файл недоступен</span>;
-  if (!url) return <span style={{ color: 'var(--text-2)', fontSize: 12 }}>Загрузка…</span>;
+  if (err) return <span style={{ color: 'var(--ink2)', fontSize: 13 }}>Файл недоступен</span>;
+  if (!url) return <span style={{ color: 'var(--ink2)', fontSize: 12 }}>Загрузка…</span>;
   if (isAudio) return <audio controls src={url} style={{ display: 'block', maxWidth: 260, marginTop: 4 }} />;
   if (isImg) return (
     <img src={url} alt={fileName ?? 'фото'}
       style={{ maxWidth: '100%', maxHeight: 300, borderRadius: 8, cursor: 'zoom-in', display: 'block', marginTop: 4 }}
       onClick={() => onImageClick?.(url)} />
   );
+  const ext = (fileName?.split('.').pop() ?? 'FILE').toUpperCase().slice(0, 4);
   return (
-    <a href={url} download={fileName ?? true as unknown as string} target="_blank" rel="noreferrer"
-      style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--accent)',
-        textDecoration: 'none', fontSize: 13, marginTop: 4 }}>
-      📎 {fileName ?? 'Файл'}
+    <a href={url} download={fileName ?? ''} target="_blank" rel="noreferrer" className="tc-file" style={{ textDecoration: 'none', color: 'inherit', marginTop: 4 }}>
+      <i>{ext}</i>
+      <div>
+        <b style={{ display: 'block', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fileName ?? 'Файл'}</b>
+        <small>Скачать</small>
+      </div>
     </a>
   );
 }

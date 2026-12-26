@@ -1125,6 +1125,7 @@
       ov.id = 'team-chat-overlay';
       // backdrop — click to close; on mobile (≤700px) fill full screen
       var isMob = window.innerWidth <= 700;
+      var isNarrow = !isMob && window.innerWidth <= 1180;
       ov.style.cssText = 'position:fixed;inset:0;z-index:9100;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45)';
       ov.addEventListener('click', function (e) {
         if (e.target === ov) {
@@ -1147,7 +1148,9 @@
       fr.src = '/kviz/team-chat';
       fr.style.cssText = isMob
         ? 'width:100%;height:100%;border:none;border-radius:0'
-        : 'width:96%;height:96%;border:none;border-radius:18px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.35)';
+        : isNarrow
+          ? 'width:96vw;height:94%;border:none;border-radius:18px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.35)'
+          : 'width:min(1640px,86vw);height:94%;border:none;border-radius:18px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.35)';
       fr.setAttribute('allow', 'clipboard-write; microphone');
       fr.className = 'frame';
       ov.appendChild(fr);

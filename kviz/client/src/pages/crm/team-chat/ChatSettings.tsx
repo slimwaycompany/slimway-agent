@@ -8,9 +8,10 @@ interface AppUser { id: string; display_name: string; }
 
 // ── Create chat modal ─────────────────────────────────────────────────────────
 
-export function CreateChatModal({ onClose, onCreated }: {
+export function CreateChatModal({ onClose, onCreated, userId }: {
   onClose(): void;
   onCreated(chat: ChatItem): void;
+  userId?: string;
 }) {
   const [kind, setKind] = useState<ChatKind>('dm');
   const [name, setName] = useState('');
@@ -25,7 +26,10 @@ export function CreateChatModal({ onClose, onCreated }: {
       .then(({ data }) => setUsers((data.users as AppUser[]) ?? []));
   }, []);
 
-  const filtered = users.filter(u => !userSearch || u.display_name.toLowerCase().includes(userSearch.toLowerCase()));
+  const filtered = users.filter(u => {
+    if (kind === 'dm' && userId && u.id === userId) return false;
+    return !userSearch || u.display_name.toLowerCase().includes(userSearch.toLowerCase());
+  });
 
   async function create() {
     setError('');
@@ -43,63 +47,48 @@ export function CreateChatModal({ onClose, onCreated }: {
   }
 
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', zIndex: 9300,
-      display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-      onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div style={{ background: 'var(--surface)', borderRadius: 16, width: 'min(440px,96vw)',
-        maxHeight: '80dvh', overflow: 'auto', boxShadow: '0 8px 40px rgba(0,0,0,.3)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px 10px',
-          borderBottom: '1px solid var(--border)', gap: 8 }}>
-          <span style={{ flex: 1, fontSize: 16, fontWeight: 700, color: 'var(--text)' }}>Новый чат</span>
-          <button onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 20, cursor: 'pointer', color: 'var(--text-2)', lineHeight: 1, padding: '2px 6px' }}>✕</button>
+    <div className="tc tc-mw" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="tc-mbox">
+        <div className="tc-mhead">
+          <b>Новый чат</b>
+          <button className="tc-ic" onClick={onClose} aria-label="Закрыть">
+            <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
         </div>
-        <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="tc-mbody">
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             {(['dm', 'group', 'channel', 'notes'] as ChatKind[]).map(k => (
-              <button key={k} onClick={() => setKind(k)}
-                style={{ padding: '5px 12px', borderRadius: 20, border: '1px solid var(--border)',
-                  background: kind === k ? 'var(--accent)' : 'var(--surface)',
-                  color: kind === k ? '#fff' : 'var(--text)', cursor: 'pointer', fontSize: 13 }}>
+              <button key={k} className={`tc-chip${kind === k ? ' tc-on' : ''}`} onClick={() => setKind(k)}>
                 {k === 'dm' ? 'Личное' : k === 'group' ? 'Группа' : k === 'channel' ? 'Канал' : 'Заметки'}
               </button>
             ))}
           </div>
-          {kind === 'notes' && <p style={{ fontSize: 14, color: 'var(--text-2)', margin: 0 }}>Личные заметки — только вы видите.</p>}
+          {kind === 'notes' && <p style={{ fontSize: 14, color: 'var(--ink2)', margin: 0 }}>Личные заметки — только вы видите.</p>}
           {(kind === 'group' || kind === 'channel') && (
-            <input value={name} onChange={e => setName(e.target.value)} placeholder="Название"
-              style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border)',
-                background: 'var(--surface)', color: 'var(--text)', fontSize: 14, outline: 'none' }} />
+            <input value={name} onChange={e => setName(e.target.value)} placeholder="Название" className="tc-inp" />
           )}
           {kind !== 'notes' && <>
             <input value={userSearch} onChange={e => setUserSearch(e.target.value)} placeholder="Поиск сотрудников"
-              style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border)',
-                background: 'var(--surface)', color: 'var(--text)', fontSize: 16, outline: 'none' }} />
+              className="tc-inp" style={{ fontSize: 16 }} />
             <div style={{ maxHeight: 200, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
               {filtered.map(u => {
                 const sel = selected.includes(u.id);
                 return (
-                  <button key={u.id}
-                    onClick={() => { if (kind === 'dm') { setSelected([u.id]); return; } setSelected(s => sel ? s.filter(x => x !== u.id) : [...s, u.id]); }}
-                    style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px',
-                      background: sel ? 'color-mix(in srgb, var(--accent) 12%, transparent)' : 'none',
-                      border: '1px solid ' + (sel ? 'var(--accent)' : 'transparent'),
-                      borderRadius: 8, cursor: 'pointer', textAlign: 'left', color: 'var(--text)', fontSize: 14 }}>
-                    <span style={{ width: 32, height: 32, borderRadius: '50%', background: 'var(--border)',
-                      display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 14, flexShrink: 0 }}>
+                  <button key={u.id} className={`tc-urow${sel ? ' tc-on' : ''}`}
+                    onClick={() => { if (kind === 'dm') { setSelected([u.id]); return; } setSelected(s => sel ? s.filter(x => x !== u.id) : [...s, u.id]); }}>
+                    <span style={{ width: 32, height: 32, borderRadius: '50%', background: 'var(--line)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 14, flexShrink: 0, color: 'var(--ink)' }}>
                       {u.display_name[0]?.toUpperCase()}
                     </span>
                     {u.display_name}
-                    {sel && <span style={{ marginLeft: 'auto', color: 'var(--accent)' }}>✓</span>}
+                    {sel && <span style={{ marginLeft: 'auto', color: 'var(--pri)' }}>✓</span>}
                   </button>
                 );
               })}
-              {!filtered.length && <p style={{ color: 'var(--text-2)', fontSize: 13, padding: '8px 10px' }}>Нет сотрудников</p>}
+              {!filtered.length && <p style={{ color: 'var(--ink2)', fontSize: 13, padding: '8px 10px', margin: 0 }}>Нет сотрудников</p>}
             </div>
           </>}
-          {error && <p style={{ color: 'var(--error, #ef4444)', fontSize: 13, margin: 0 }}>{error}</p>}
-          <button onClick={create} disabled={loading}
-            style={{ background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: 10,
-              padding: '10px 0', fontSize: 15, fontWeight: 600, cursor: loading ? 'not-allowed' : 'pointer', opacity: loading ? .6 : 1 }}>
+          {error && <p style={{ color: 'var(--bad)', fontSize: 13, margin: 0 }}>{error}</p>}
+          <button className="tc-btn" onClick={create} disabled={loading}>
             {loading ? 'Создаём…' : 'Создать'}
           </button>
         </div>
@@ -149,26 +138,24 @@ export function MembersPanel({ chatId, myRole, onClose }: {
   }
 
   return (
-    <div style={{ position: 'absolute', inset: 0, background: 'var(--surface)', zIndex: 5,
-      display: 'flex', flexDirection: 'column', borderLeft: '1px solid var(--border)' }}>
-      <div style={{ display: 'flex', alignItems: 'center', padding: '12px 14px', borderBottom: '1px solid var(--border)', gap: 8 }}>
-        <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 18, color: 'var(--text-2)', padding: 2 }}>←</button>
-        <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>Участники ({members.length})</span>
+    <div className="tc-ov">
+      <div className="tc-ovh">
+        <button className="tc-ic" onClick={onClose} aria-label="Назад" style={{ fontSize: 18 }}>←</button>
+        <span>Участники ({members.length})</span>
       </div>
       <div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
         {members.map(m => (
           <div key={m.user_id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 8 }}>
-            <span style={{ width: 30, height: 30, borderRadius: '50%', background: 'var(--border)',
-              display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 700 }}>
+            <span style={{ width: 30, height: 30, borderRadius: '50%', background: 'var(--line)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 700, color: 'var(--ink)', flexShrink: 0 }}>
               {m.display_name[0]?.toUpperCase()}
             </span>
-            <span style={{ flex: 1, fontSize: 14, color: 'var(--text)' }}>{m.display_name}</span>
-            <span style={{ fontSize: 11, color: 'var(--text-2)' }}>
+            <span style={{ flex: 1, fontSize: 14 }}>{m.display_name}</span>
+            <span style={{ fontSize: 11, color: 'var(--ink2)' }}>
               {m.role === 'owner' ? 'Владелец' : m.role === 'admin' ? 'Адм.' : 'Участник'}
             </span>
             {canManage && m.role !== 'owner' && (
               <button onClick={() => removeMember(m.user_id)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--error, #ef4444)', fontSize: 13, padding: '2px 6px' }}>
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--bad)', fontSize: 13, padding: '2px 6px' }}>
                 ✕
               </button>
             )}
@@ -176,25 +163,21 @@ export function MembersPanel({ chatId, myRole, onClose }: {
         ))}
       </div>
       {canManage && nonMembers.length > 0 && (
-        <div style={{ padding: 12, borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)' }}>Добавить участников</div>
+        <div style={{ padding: 12, borderTop: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink2)' }}>Добавить участников</div>
           <div style={{ maxHeight: 120, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
             {nonMembers.map(u => {
               const sel = addIds.includes(u.id);
               return (
-                <button key={u.id} onClick={() => setAddIds(s => sel ? s.filter(x => x !== u.id) : [...s, u.id])}
-                  style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 8px',
-                    background: sel ? 'color-mix(in srgb, var(--accent) 12%, transparent)' : 'none',
-                    border: 'none', borderRadius: 6, cursor: 'pointer', textAlign: 'left', color: 'var(--text)', fontSize: 13 }}>
-                  {sel && <span style={{ color: 'var(--accent)' }}>✓</span>}
+                <button key={u.id} className={`tc-urow${sel ? ' tc-on' : ''}`}
+                  onClick={() => setAddIds(s => sel ? s.filter(x => x !== u.id) : [...s, u.id])}>
+                  {sel && <span style={{ color: 'var(--pri)' }}>✓</span>}
                   {u.display_name}
                 </button>
               );
             })}
           </div>
-          <button onClick={addMembers} disabled={!addIds.length || loading}
-            style={{ background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: 8,
-              padding: '7px 0', fontSize: 13, cursor: 'pointer', opacity: loading ? .6 : 1 }}>
+          <button className="tc-btn" style={{ fontSize: 13, padding: '7px 0' }} onClick={addMembers} disabled={!addIds.length || loading}>
             Добавить
           </button>
         </div>
@@ -219,7 +202,6 @@ export function SettingsPanel({ chatId, myRole, chatKind, onClose, onUpdated }: 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  // Topics management state
   const [topics, setTopics] = useState<Topic[]>([]);
   const [newTopicName, setNewTopicName] = useState('');
   const [addingTopic, setAddingTopic] = useState(false);
@@ -291,35 +273,32 @@ export function SettingsPanel({ chatId, myRole, chatKind, onClose, onUpdated }: 
   const canEdit = myRole === 'owner' || myRole === 'admin';
 
   return (
-    <div style={{ position: 'absolute', inset: 0, background: 'var(--surface)', zIndex: 5,
-      display: 'flex', flexDirection: 'column', borderLeft: '1px solid var(--border)' }}>
-      <div style={{ display: 'flex', alignItems: 'center', padding: '12px 14px', borderBottom: '1px solid var(--border)', gap: 8 }}>
-        <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 18, color: 'var(--text-2)', padding: 2 }}>←</button>
-        <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>Настройки чата</span>
+    <div className="tc-ov">
+      <div className="tc-ovh">
+        <button className="tc-ic" onClick={onClose} aria-label="Назад" style={{ fontSize: 18 }}>←</button>
+        <span>Настройки чата</span>
       </div>
       {loading ? (
-        <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-2)', fontSize: 13 }}>Загрузка…</div>
+        <div style={{ padding: 24, textAlign: 'center', color: 'var(--ink2)', fontSize: 13 }}>Загрузка…</div>
       ) : (
         <div style={{ flex: 1, overflowY: 'auto', padding: 16, display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div>
-            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 6 }}>Название</div>
+            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink2)', marginBottom: 6 }}>Название</div>
             <input value={name} onChange={e => setName(e.target.value)} disabled={!canEdit}
-              style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border)',
-                background: 'var(--surface)', color: 'var(--text)', fontSize: 14, outline: 'none',
-                boxSizing: 'border-box', opacity: canEdit ? 1 : .6 }} />
+              className="tc-inp" style={{ opacity: canEdit ? 1 : .6 }} />
           </div>
           {hasSql206 && (
             <div>
-              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 6 }}>Кто видит чат</div>
+              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink2)', marginBottom: 6 }}>Кто видит чат</div>
               {(['all', 'units', 'members'] as Audience[]).map(a => (
                 <label key={a} style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: canEdit ? 'pointer' : 'default',
                   padding: '8px 10px', borderRadius: 8, marginBottom: 4,
-                  border: '1px solid ' + (audience === a ? 'var(--accent)' : 'var(--border)'),
-                  background: audience === a ? 'color-mix(in srgb, var(--accent) 10%, transparent)' : 'transparent' }}>
+                  border: '1px solid ' + (audience === a ? 'var(--pri)' : 'var(--line)'),
+                  background: audience === a ? 'color-mix(in srgb, var(--pri) 10%, transparent)' : 'transparent' }}>
                   <input type="radio" name="audience" value={a} checked={audience === a}
                     disabled={!canEdit} onChange={() => setAudience(a)}
-                    style={{ accentColor: 'var(--accent)' }} />
-                  <span style={{ fontSize: 14, color: 'var(--text)' }}>
+                    style={{ accentColor: 'var(--pri)' }} />
+                  <span style={{ fontSize: 14 }}>
                     {a === 'all' ? 'Все сотрудники' : a === 'units' ? 'По подразделениям' : 'Только участники'}
                   </span>
                 </label>
@@ -328,46 +307,41 @@ export function SettingsPanel({ chatId, myRole, chatKind, onClose, onUpdated }: 
           )}
           {hasSql222 && canEdit && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)' }}>Возможности</div>
+              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink2)' }}>Возможности</div>
               <Toggle label="Открытый — любой сотрудник может вступить" checked={isOpen} onChange={v => toggleSetting('open', v)} />
               {kind === 'group' && <Toggle label="Темы сообщений" checked={topicsEnabled} onChange={v => toggleSetting('topics', v)} />}
               {kind === 'channel' && <Toggle label="Комментарии к постам" checked={commentsEnabled} onChange={v => toggleSetting('comments', v)} />}
             </div>
           )}
-          {error && <p style={{ color: 'var(--error, #ef4444)', fontSize: 13, margin: 0 }}>{error}</p>}
+          {error && <p style={{ color: 'var(--bad)', fontSize: 13, margin: 0 }}>{error}</p>}
           {canEdit && (
-            <button onClick={save} disabled={saving}
-              style={{ background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: 10,
-                padding: '10px 0', fontSize: 14, fontWeight: 600, cursor: saving ? 'not-allowed' : 'pointer', opacity: saving ? .6 : 1 }}>
+            <button className="tc-btn" style={{ fontSize: 14, padding: '10px 0' }} onClick={save} disabled={saving}>
               {saving ? 'Сохраняем…' : 'Сохранить'}
             </button>
           )}
 
-          {/* Topics management — group only, admin only */}
           {hasSql222 && topicsEnabled && kind === 'group' && canEdit && (
             <div>
-              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 8 }}>Темы</div>
+              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink2)', marginBottom: 8 }}>Темы</div>
               {topics.map(t => (
-                <div key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 0', borderBottom: '1px solid color-mix(in srgb, var(--border) 40%, transparent)' }}>
-                  <span style={{ flex: 1, fontSize: 13, color: t.is_closed ? 'var(--text-2)' : 'var(--text)' }}>
+                <div key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 0', borderBottom: '1px solid color-mix(in srgb, var(--line) 40%, transparent)' }}>
+                  <span style={{ flex: 1, fontSize: 13, color: t.is_closed ? 'var(--ink2)' : 'var(--ink)' }}>
                     {t.is_closed ? '🔒 ' : ''}{t.name}
                   </span>
                   <button onClick={() => void toggleTopicClosed(t)}
-                    style={{ background: 'none', border: '1px solid var(--border)', borderRadius: 6, padding: '2px 7px', fontSize: 11, cursor: 'pointer', color: 'var(--text-2)' }}>
+                    style={{ background: 'none', border: '1px solid var(--line)', borderRadius: 6, padding: '2px 7px', fontSize: 11, cursor: 'pointer', color: 'var(--ink2)' }}>
                     {t.is_closed ? 'Открыть' : 'Закрыть'}
                   </button>
                   <button onClick={() => void deleteTopic(t.id)}
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--error, #ef4444)', fontSize: 15, padding: '2px 4px' }}>✕</button>
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--bad)', fontSize: 15, padding: '2px 4px' }}>✕</button>
                 </div>
               ))}
               <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
                 <input value={newTopicName} onChange={e => setNewTopicName(e.target.value)}
                   onKeyDown={e => { if (e.key === 'Enter') void addTopic(); }}
-                  placeholder="Новая тема" maxLength={60}
-                  style={{ flex: 1, padding: '7px 10px', borderRadius: 8, border: '1px solid var(--border)',
-                    background: 'var(--surface)', color: 'var(--text)', fontSize: 13, outline: 'none' }} />
+                  placeholder="Новая тема" maxLength={60} className="tc-inp" style={{ fontSize: 13 }} />
                 <button onClick={() => void addTopic()} disabled={addingTopic || !newTopicName.trim()}
-                  style={{ background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: 8,
+                  style={{ background: 'var(--pri)', color: 'var(--onpri)', border: 'none', borderRadius: 8,
                     padding: '7px 12px', fontSize: 13, cursor: 'pointer', opacity: !newTopicName.trim() ? .4 : 1 }}>+</button>
               </div>
             </div>
@@ -380,8 +354,8 @@ export function SettingsPanel({ chatId, myRole, chatKind, onClose, onUpdated }: 
 
 function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange(v: boolean): void }) {
   return (
-    <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13, color: 'var(--text)' }}>
-      <input type="checkbox" checked={checked} onChange={e => onChange(e.target.checked)} style={{ accentColor: 'var(--accent)', width: 16, height: 16 }} />
+    <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}>
+      <input type="checkbox" checked={checked} onChange={e => onChange(e.target.checked)} style={{ accentColor: 'var(--pri)', width: 16, height: 16 }} />
       {label}
     </label>
   );
