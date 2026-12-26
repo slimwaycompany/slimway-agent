@@ -23,11 +23,11 @@
 - `crm_client_comments` — id, client_id, text, author, created_at, updated_at (task 86)
 - `crm_payment_methods` — kind: cash / cashless / deposit / bonus (депозит и бонусы системные)
 - `crm_device_types` (vacuactiv, infrastep, infrashape, rollshape), `crm_devices` — №, default_phase active/finishing, session_minutes, status working/repair/disabled/broken
-- `crm_plans` — kind abonement/service; цена, is_promo («Акция»), is_free_booking, is_system, validity_days, extra_days, freeze_days, guest_visits, auto_activate_days, max_deferred_start_days; **+ allowed_weekdays int[], time_from time, time_to time (ограничение «Когда действует», task 89)**
+- `crm_plans` — kind abonement/service; цена, is_promo («Акция»), is_free_booking, is_system, validity_days, extra_days, freeze_days, guest_visits, auto_activate_days, max_deferred_start_days; **+ allowed_weekdays, time_from, time_to (task 89)**; **+ max_per_client, max_total, rebuy_after_refund, only_new, only_returning, sale_from, sale_to (SQL-239)**
 - `crm_client_plans` — **+ allowed_weekdays, time_from, time_to: копируются из crm_plans по триггеру при продаже** (task 89)
 - `crm_plan_items` — состав: вид аппарата + фаза + сеансы; **+ device_type_codes text[] для Cross-пула, is_unlimited bool, daily_limit int** (task 89)
 - `crm_suppliers` (+ link), `crm_products`, `crm_product_supplies` (партии: quantity, remaining, закуп, розница, дата), вью `crm_product_stock`
-- `crm_promo_codes` (percent/fixed, лимиты, applies_to_all) + `crm_promo_targets` (plan/product)
+- `crm_promo_codes` (percent/fixed, лимиты, applies_to_all) + `crm_promo_targets` (plan/product); **новые поля (SQL-239): name, starts_at, targets_exclude, item_kinds, only_new, only_returning, min_total, max_discount, weekdays, branch_ids, allow_promo_plans**
 - `crm_audit_log`
 - `crm_visit_history` — визиты из Fitbase: fitbase_reg_id (unique), client_id, fitbase_contract_id, status (строка 'attended'|...), **visit_at** (не visit_date), training_name
 - `crm_fitbase_import_runs` — прогресс и чекпоинты импорта истории: kind, status, total_clients, processed, планы/продажи/возвраты/визиты, errors, last_client_fitbase_id
@@ -61,6 +61,13 @@
 - Запрет записи без подписанной анкеты — решить с Сергеем (ТЗ 157, пометка: пока не делать)
 
 ## Сделано
+
+### 26.12.2026 · task 239 · акции, ограничения покупки, промокоды
+
+- **`kviz/client/src/pages/crm/SettingsPage.tsx`**: `PlansSection` — вкладки «Абонементы» / «Акции» (фильтр по `is_promo`); карточки акций показывают бейджи (`only_new`, `only_returning`, `max_per_client`, даты); форма акции автопроставляет `is_promo=true`. Новые поля в форме плана: `max_per_client`, `max_total`, `rebuy_after_refund`, `only_new`, `only_returning`, `sale_from`, `sale_to`. `PromoCodesSection` полностью переписан: 4 режима targets (`all`/`kinds`/`selected`/`except`), выбор категорий, список планов/товаров, аудитория клиентов, даты, дни недели, лимиты. Право `settings.promo_plans` добавлено; nav-пункт «Абонементы» видим при любом из двух прав.
+- **`src/core/permissions.ts`**: `settings.promo_plans` в `PERM_CATALOG`, `ACCESS_CATALOG`, `branch_manager` preset.
+- **`src/core/promoCode.ts`** (новый): `applyPromoCode()` — shared логика промокодов сервер+сервер.
+- **`src/core/promoCode.test.ts`** (новый): 8 тестов, `npm test`.
 
 ### 26.12.2026 · task 235 · GET /clients/:id/card — быстрая параллельная загрузка
 

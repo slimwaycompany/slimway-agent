@@ -42,17 +42,17 @@ import {
 interface DeviceType { code: string; name: string; short_name?: string | null; sort: number; grid_step_minutes?: number }
 interface Device { id: string; branch_id: string; type_code: string; number: string; default_phase: string | null; session_minutes: number | null; status: string; notes: string | null }
 interface PlanBranch { branch_id: string; is_active: boolean; price: number | null }
-interface Plan { id: string; kind: string; name: string; description: string | null; price: number; is_promo: boolean; is_free_booking: boolean; validity_days: number | null; extra_days: number | null; freeze_days: number | null; guest_visits: number | null; auto_activate_days: number | null; max_deferred_start_days: number | null; is_active: boolean; is_system: boolean; sort: number; items?: PlanItem[]; allowed_weekdays?: number[] | null; time_from?: string | null; time_to?: string | null; branch_price?: number | null; branch_active?: boolean; branches?: PlanBranch[] }
+interface Plan { id: string; kind: string; name: string; description: string | null; price: number; is_promo: boolean; is_free_booking: boolean; validity_days: number | null; extra_days: number | null; freeze_days: number | null; guest_visits: number | null; auto_activate_days: number | null; max_deferred_start_days: number | null; is_active: boolean; is_system: boolean; sort: number; items?: PlanItem[]; allowed_weekdays?: number[] | null; time_from?: string | null; time_to?: string | null; branch_price?: number | null; branch_active?: boolean; branches?: PlanBranch[]; max_per_client?: number | null; max_total?: number | null; rebuy_after_refund?: boolean; only_new?: boolean; only_returning?: boolean; sale_from?: string | null; sale_to?: string | null }
 interface PlanItem { id: string; plan_id: string; device_type_code: string | null; device_type_codes?: string[] | null; phase: string | null; sessions: number; is_unlimited?: boolean; daily_limit?: number | null; sort: number }
 interface Supplier { id: string; name: string; phone: string | null; link: string | null; notes: string | null; is_active: boolean }
 interface Warehouse { id: string; code: string; kind: string; name: string; sort: number }
 interface Product { id: string; name: string; barcode: string | null; is_active: boolean; stock: number; retail_price: number | null; nomenclature: string | null; unit: string | null; purchase_price: number | null; stock_by_wh: Record<string, number>; prices_locked: boolean }
 interface Supply { id: string; product_id: string; supplier_id: string | null; quantity: number; remaining: number; purchase_price: number; retail_price: number | null; supplied_at: string; notes: string | null; created_by: string }
-interface PromoCode { id: string; code: string; discount_type: string; discount_value: number; max_uses: number | null; max_uses_per_client: number | null; uses_count: number; expires_at: string | null; applies_to_all: boolean; is_active: boolean }
+interface PromoCode { id: string; code: string; name: string | null; discount_type: string; discount_value: number; max_uses: number | null; max_uses_per_client: number | null; uses_count: number; starts_at: string | null; expires_at: string | null; applies_to_all: boolean; targets_exclude: boolean | null; item_kinds: string[] | null; only_new: boolean; only_returning: boolean; min_total: number | null; max_discount: number | null; weekdays: number[] | null; branch_ids: string[] | null; allow_promo_plans: boolean; is_active: boolean; targets?: { target_type: string; target_id: string }[] }
 interface PaymentMethod { id: string; name: string; kind: string; is_system: boolean; is_active: boolean; sort: number }
 interface AdSource { id: string; name: string; requires_referrer: boolean; is_active: boolean; sort: number }
 
-type Section = 'appearance' |'sounds' | 'summary' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'branches' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'labels' | 'task-types' | 'tasks' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'kassa-cards' | 'kassa-bonus' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs' | 'monitoring' | 'holidays' | 'important' | 'sounds-policy' | 'lead-fields';
+type Section = 'appearance' |'sounds' | 'summary' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'promo_plans' | 'payments' | 'sources' | 'classes' | 'branch' | 'branches' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'labels' | 'task-types' | 'tasks' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'kassa-cards' | 'kassa-bonus' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs' | 'monitoring' | 'holidays' | 'important' | 'sounds-policy' | 'lead-fields';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -550,6 +550,8 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
   const [timeTo, setTimeTo]     = useState('');
   const [applyToSold, setApplyToSold] = useState(false);
   const [branchOverrides, setBranchOverrides] = useState<BranchOverride[]>([]);
+  // Promo tabs (ТЗ 239): tabs within abonement kind
+  const [promoTab, setPromoTab] = useState<'base' | 'promo'>('base');
 
   const load = useCallback(async () => {
     const [p, t, d, br] = await Promise.all([
@@ -580,6 +582,7 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
       setTimeFrom('');
       setTimeTo('');
       setBranchOverrides(initBranchOverrides(undefined));
+      // is_promo will be pre-checked in form based on promoTab
     } else {
       const expanded: LocalItem[] = [];
       let cs = 16;
@@ -677,6 +680,13 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
       is_promo: fd.get('is_promo') === 'on', is_free_booking: fd.get('is_free_booking') === 'on',
       validity_days: fd.get('validity_days') || null,
       extra_days: Number(fd.get('extra_days') || 0),
+      max_per_client: fd.get('max_per_client') || null,
+      max_total: fd.get('max_total') || null,
+      rebuy_after_refund: fd.get('rebuy_after_refund') === 'on',
+      only_new: fd.get('only_new') === 'on',
+      only_returning: fd.get('only_returning') === 'on',
+      sale_from: fd.get('sale_from') || null,
+      sale_to: fd.get('sale_to') || null,
       freeze_days: Number(fd.get('freeze_days') || 0),
       guest_visits: Number(fd.get('guest_visits') || 0),
       auto_activate_days: fd.get('auto_activate_days') || null,
@@ -729,8 +739,9 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
     }
   }
 
-  const title = kind === 'abonement' ? 'Абонементы' : 'Услуги';
-  const visible = showArchived ? plans : plans.filter(p => p.is_active);
+  const title = kind === 'abonement' ? (promoTab === 'promo' ? 'Акции' : 'Абонементы') : 'Услуги';
+  const tabFiltered = kind !== 'abonement' ? plans : plans.filter(p => promoTab === 'promo' ? p.is_promo : !p.is_promo);
+  const visible = showArchived ? tabFiltered : tabFiltered.filter(p => p.is_active);
   const dtNameMap = Object.fromEntries(types.map(t => [t.code, t.name]));
 
   const crossIdxs = localItems.map((_, i) => i).filter(i => localItems[i].is_cross);
@@ -738,6 +749,17 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
 
   return (
     <div style={S.section}>
+      {kind === 'abonement' && (
+        <div style={{ display: 'flex', gap: 4, marginBottom: 12 }}>
+          {(['base', 'promo'] as const).map(t => (
+            <button key={t} type="button"
+              style={{ padding: '5px 14px', borderRadius: 6, fontSize: 13, fontWeight: promoTab === t ? 700 : 400, border: '1px solid var(--border)', cursor: 'pointer', background: promoTab === t ? 'var(--primary)' : 'var(--surface)', color: promoTab === t ? '#fff' : 'var(--text)', fontFamily: 'inherit' }}
+              onClick={() => setPromoTab(t)}>
+              {t === 'base' ? 'Абонементы' : 'Акции'}
+            </button>
+          ))}
+        </div>
+      )}
       <div style={S.subheader}>
         <span style={S.subTitle}>{title}</span>
         <div style={{ display: 'flex', gap: 8 }}>
@@ -748,6 +770,16 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
       <div style={S.list}>
         {visible.map(p => {
           const compStr = (p.items || []).map(it => itemLabel(it, dtNameMap)).join(' · ');
+          const promoBadges: string[] = [];
+          if (p.only_new && p.only_returning) promoBadges.push('Новые и вернувшиеся');
+          else if (p.only_new) promoBadges.push('Только новым');
+          else if (p.only_returning) promoBadges.push('Только вернувшимся');
+          if (p.max_per_client === 1) promoBadges.push('1 на клиента');
+          else if (p.max_per_client) promoBadges.push(`До ${p.max_per_client} на клиента`);
+          if (p.max_total != null) promoBadges.push(`Осталось ${p.max_total}`);
+          const today = new Date().toISOString().slice(0, 10);
+          if (p.sale_to && p.sale_to < today) promoBadges.push(`Закончилась ${p.sale_to.slice(5).replace('-', '.')}`);
+          else if (p.sale_from && p.sale_from > today) promoBadges.push(`С ${p.sale_from.slice(5).replace('-', '.')}`);
           return (
             <div key={p.id} className="cp-plan-row"
               style={{ ...S.row, opacity: p.is_active ? 1 : 0.6, flexDirection: 'column', alignItems: 'flex-start' }}
@@ -756,8 +788,9 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
                 <div>
                   <span style={{ fontWeight: 600 }}>{p.name}</span>
                   {!p.is_active && <span style={S.badge}>архив</span>}
-                  {p.is_promo  && <span style={{ ...S.badge, background: 'var(--warning-soft)', color: 'var(--warning)' }}>Акция</span>}
+                  {p.is_promo  && promoTab !== 'promo' && <span style={{ ...S.badge, background: 'var(--warning-soft)', color: 'var(--warning)' }}>Акция</span>}
                   <span style={S.meta}>{fmtPrice(p.price)}{p.validity_days ? ` · ${p.validity_days} дн` : ''}</span>
+                  {promoBadges.map(b => <span key={b} style={{ ...S.badge, background: 'var(--accent-soft, var(--primary-soft))', color: 'var(--accent, var(--primary))' }}>{b}</span>)}
                 </div>
                 <div style={S.rowActions} onClick={e => e.stopPropagation()}>
                   {!p.is_system && <button style={S.editBtn} onClick={() => openEdit(p)}>✎</button>}
@@ -818,7 +851,7 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
             </Field>
             <div style={{ display: 'flex', gap: 16, marginBottom: 12, flexWrap: 'wrap' }}>
               <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }}>
-                <input type="checkbox" name="is_promo" defaultChecked={editPlan !== 'new' && (editPlan as Plan).is_promo} /> Акция
+                <input type="checkbox" name="is_promo" defaultChecked={editPlan === 'new' ? promoTab === 'promo' : (editPlan as Plan).is_promo} /> Акция
               </label>
               <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }}>
                 <input type="checkbox" name="is_free_booking" defaultChecked={editPlan !== 'new' && (editPlan as Plan).is_free_booking} /> Бесплатная — запись без кассы
@@ -830,6 +863,53 @@ function PlansSection({ kind }: { kind: 'abonement' | 'service' }) {
               )}
             </div>
             <Field label="Порядок"><input style={S.inp} name="sort" type="number" defaultValue={editPlan === 'new' ? 0 : (editPlan as Plan).sort} /></Field>
+
+            {/* Ограничения покупки (ТЗ 239) */}
+            <div style={{ marginBottom: 12, background: 'var(--surface-2)', padding: 10, borderRadius: 8 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', marginBottom: 8 }}>Ограничения покупки</div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
+                <Tip id="plans.max_per_client">
+                  <Field label="Раз на клиента (пусто = ∞)">
+                    <input style={S.inp} name="max_per_client" type="number" min="1" placeholder="без ограничений"
+                      defaultValue={editPlan === 'new' ? '' : ((editPlan as Plan).max_per_client ?? '')} />
+                  </Field>
+                </Tip>
+                <Field label="Всего можно продать (пусто = ∞)">
+                  <input style={S.inp} name="max_total" type="number" min="1" placeholder="без ограничений"
+                    defaultValue={editPlan === 'new' ? '' : ((editPlan as Plan).max_total ?? '')} />
+                </Field>
+              </div>
+              <Tip id="plans.rebuy">
+                <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, marginBottom: 6, cursor: 'pointer' }}>
+                  <input type="checkbox" name="rebuy_after_refund"
+                    defaultChecked={editPlan === 'new' ? true : ((editPlan as Plan).rebuy_after_refund !== false)} />
+                  После возврата можно купить снова
+                </label>
+              </Tip>
+              <div style={{ fontSize: 11, color: 'var(--text-3)', marginBottom: 8 }}>Снято: возвращённая покупка тоже считается</div>
+              <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 8 }}>
+                <Tip id="plans.only_new">
+                  <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, cursor: 'pointer' }}>
+                    <input type="checkbox" name="only_new"
+                      defaultChecked={editPlan !== 'new' && Boolean((editPlan as Plan).only_new)} />
+                    Только для новых
+                  </label>
+                </Tip>
+                <Tip id="plans.only_returning">
+                  <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, cursor: 'pointer' }}>
+                    <input type="checkbox" name="only_returning"
+                      defaultChecked={editPlan !== 'new' && Boolean((editPlan as Plan).only_returning)} />
+                    Только для вернувшихся
+                  </label>
+                </Tip>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <Field label="Продаётся с"><input style={S.inp} name="sale_from" type="date"
+                  defaultValue={editPlan === 'new' ? '' : ((editPlan as Plan).sale_from ?? '')} /></Field>
+                <Field label="Продаётся по"><input style={S.inp} name="sale_to" type="date"
+                  defaultValue={editPlan === 'new' ? '' : ((editPlan as Plan).sale_to ?? '')} /></Field>
+              </div>
+            </div>
 
             {/* Состав */}
             <div style={{ marginBottom: 12 }}>
@@ -1367,38 +1447,111 @@ function WarehousesSection() {
 
 // ── Promo codes ────────────────────────────────────────────────────────────────
 
+type TargetMode = 'all' | 'kinds' | 'selected' | 'except';
+type ClientWho = 'all' | 'new' | 'returning';
+
+function promoStatus(r: PromoCode): { label: string; color: string } {
+  if (!r.is_active) return { label: 'Выключен', color: 'var(--text-3)' };
+  const now = new Date().toISOString();
+  if (r.starts_at && r.starts_at > now) return { label: 'Ещё не начался', color: 'var(--warning)' };
+  if (r.expires_at && r.expires_at < now.slice(0, 10)) return { label: 'Закончился', color: 'var(--danger)' };
+  if (r.max_uses != null && r.uses_count >= r.max_uses) return { label: 'Исчерпан', color: 'var(--danger)' };
+  return { label: 'Действует', color: 'var(--success, #22c55e)' };
+}
+
 function PromoCodesSection() {
   const [rows, setRows]   = useState<PromoCode[]>([]);
+  const [plans, setPlans] = useState<Plan[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
   const [edit, setEdit]   = useState<PromoCode | null | 'new'>(null);
-  const [unlimited, setUnlimited] = useState(false);
   const [confirm, setConfirm] = useState<{ message: string; action: () => void } | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [err, setErr]     = useState('');
   const [loading, setLoading] = useState(false);
+  // Form state
+  const [targetMode, setTargetMode] = useState<TargetMode>('all');
+  const [selKinds, setSelKinds] = useState<Set<string>>(new Set(['abonement', 'service', 'product']));
+  const [selTargets, setSelTargets] = useState<{ target_type: string; target_id: string }[]>([]);
+  const [clientWho, setClientWho] = useState<ClientWho>('all');
+  const [useStarts, setUseStarts] = useState(false);
+  const [useExpires, setUseExpires] = useState(false);
+  const [useWeekdays, setUseWeekdays] = useState(false);
+  const [weekdays, setWeekdays] = useState<Set<number>>(new Set());
+  const [useMaxUses, setUseMaxUses] = useState(false);
+  const [useMaxPerClient, setUseMaxPerClient] = useState(false);
+  const [useMinTotal, setUseMinTotal] = useState(false);
+  const [useMaxDiscount, setUseMaxDiscount] = useState(false);
+  const [allowPromoPlans, setAllowPromoPlans] = useState(false);
 
   const load = useCallback(async () => {
-    const d = await fetch('/kviz/api/crm/promo-codes', { credentials: 'include' }).then(r => r.json());
+    const [d, p, pr] = await Promise.all([
+      fetch('/kviz/api/crm/promo-codes', { credentials: 'include' }).then(r => r.json()),
+      fetch('/kviz/api/crm/plans', { credentials: 'include' }).then(r => r.json()),
+      fetch('/kviz/api/crm/products', { credentials: 'include' }).then(r => r.json()),
+    ]);
     setRows(Array.isArray(d) ? d : []);
+    setPlans(Array.isArray(p) ? p.filter((x: Plan) => x.is_active) : []);
+    setProducts(Array.isArray(pr) ? (pr as any[]).filter((x: any) => x.is_active).map((x: any) => x) : (pr as any)?.products?.filter((x: any) => x.is_active) ?? []);
   }, []);
   useEffect(() => { load(); }, [load]);
+
+  function openEdit(r: PromoCode | 'new') {
+    setErr('');
+    if (r === 'new') {
+      setTargetMode('all'); setSelKinds(new Set(['abonement', 'service', 'product']));
+      setSelTargets([]); setClientWho('all');
+      setUseStarts(false); setUseExpires(false); setUseWeekdays(false);
+      setWeekdays(new Set()); setUseMaxUses(false); setUseMaxPerClient(false);
+      setUseMinTotal(false); setUseMaxDiscount(false); setAllowPromoPlans(false);
+    } else {
+      const tm: TargetMode = !r.applies_to_all ? (r.targets_exclude ? 'except' : 'selected') : (r.item_kinds?.length ? 'kinds' : 'all');
+      setTargetMode(tm);
+      setSelKinds(r.item_kinds?.length ? new Set(r.item_kinds) : new Set(['abonement', 'service', 'product']));
+      setSelTargets(r.targets ?? []);
+      setClientWho(r.only_new && r.only_returning ? 'all' : r.only_new ? 'new' : r.only_returning ? 'returning' : 'all');
+      setUseStarts(!!r.starts_at); setUseExpires(!!r.expires_at);
+      setUseWeekdays(!!(r.weekdays?.length));
+      setWeekdays(r.weekdays?.length ? new Set(r.weekdays) : new Set());
+      setUseMaxUses(r.max_uses != null); setUseMaxPerClient(r.max_uses_per_client != null);
+      setUseMinTotal(r.min_total != null); setUseMaxDiscount(r.max_discount != null);
+      setAllowPromoPlans(r.allow_promo_plans);
+    }
+    setEdit(r);
+  }
 
   async function save(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault(); setErr(''); setLoading(true);
     const fd = new FormData(e.currentTarget);
+    if ((targetMode === 'selected' || targetMode === 'except') && selTargets.length === 0) {
+      setErr('Выберите хотя бы одну позицию'); setLoading(false); return;
+    }
     const body: Record<string, unknown> = {
-      code: fd.get('code'), discount_type: fd.get('discount_type'),
+      code: fd.get('code'), name: fd.get('name') || null,
+      discount_type: fd.get('discount_type'),
       discount_value: Number(fd.get('discount_value') || 0),
-      max_uses: unlimited ? null : (fd.get('max_uses') || null),
-      max_uses_per_client: unlimited ? null : (fd.get('max_uses_per_client') || null),
-      expires_at: unlimited ? null : (fd.get('expires_at') || null),
-      applies_to_all: unlimited ? true : fd.get('applies_to_all') === 'on',
+      target_mode: targetMode,
+      item_kinds: targetMode === 'kinds' ? [...selKinds] : null,
+      targets: (targetMode === 'selected' || targetMode === 'except') ? selTargets : [],
+      only_new: clientWho === 'new' || clientWho === 'all' && false,
+      only_returning: clientWho === 'returning' || clientWho === 'all' && false,
+      starts_at: useStarts ? (fd.get('starts_at') || null) : null,
+      expires_at: useExpires ? (fd.get('expires_at') || null) : null,
+      weekdays: useWeekdays && weekdays.size > 0 ? [...weekdays].sort((a,b)=>a-b) : null,
+      max_uses: useMaxUses ? (fd.get('max_uses') || null) : null,
+      max_uses_per_client: useMaxPerClient ? (fd.get('max_uses_per_client') || null) : null,
+      min_total: useMinTotal ? (fd.get('min_total') || null) : null,
+      max_discount: useMaxDiscount ? (fd.get('max_discount') || null) : null,
+      allow_promo_plans: allowPromoPlans,
     };
+    // Map clientWho
+    body.only_new = clientWho === 'new';
+    body.only_returning = clientWho === 'returning';
     if (edit !== 'new') body.is_active = fd.get('is_active') === 'on';
     const { ok, data } = await api(edit === 'new' ? 'POST' : 'PATCH',
       edit === 'new' ? '/kviz/api/crm/promo-codes' : `/kviz/api/crm/promo-codes/${(edit as PromoCode).id}`, body);
     setLoading(false);
     if (!ok) { setErr(data.error || 'Ошибка'); return; }
-    setUnlimited(false); setEdit(null); load();
+    setEdit(null); load();
   }
 
   async function doDelete(id: string) {
@@ -1407,7 +1560,32 @@ function PromoCodesSection() {
     setConfirm(null);
   }
 
+  function toggleTarget(type: string, id: string) {
+    const key = `${type}:${id}`;
+    setSelTargets(prev => {
+      const has = prev.some(t => t.target_type === type && t.target_id === id);
+      return has ? prev.filter(t => !(t.target_type === type && t.target_id === id))
+                 : [...prev, { target_type: type, target_id: id }];
+    });
+  }
+
+  function promoSummary(): string {
+    const parts: string[] = [];
+    const dv = (edit && edit !== 'new') ? (edit as PromoCode).discount_value : 0;
+    const dt = (edit && edit !== 'new') ? (edit as PromoCode).discount_type : 'percent';
+    if (dv) parts.push(`Скидка ${dt === 'percent' ? dv + '%' : fmtPrice(dv)}`);
+    if (targetMode === 'kinds') parts.push([...selKinds].map(k => k === 'abonement' ? 'абонементы' : k === 'service' ? 'услуги' : 'товары').join(', '));
+    else if (targetMode === 'selected') parts.push(`${selTargets.length} позиций`);
+    else if (targetMode === 'except') parts.push(`всё кроме ${selTargets.length} позиций`);
+    if (clientWho === 'new') parts.push('только новым');
+    else if (clientWho === 'returning') parts.push('только вернувшимся');
+    if (useExpires && (edit && edit !== 'new' && (edit as PromoCode).expires_at)) parts.push(`до ${(edit as PromoCode).expires_at!.slice(0,10)}`);
+    if (useMaxUses && edit !== 'new' && (edit as PromoCode).max_uses) parts.push(`${(edit as PromoCode).max_uses} раз`);
+    return parts.join(', ');
+  }
+
   const visible = showArchived ? rows : rows.filter(r => r.is_active);
+  const tgStyle: React.CSSProperties = { padding: '4px 8px', borderRadius: 4, fontSize: 11, fontWeight: 600, cursor: 'pointer', border: '1px solid var(--border)', minWidth: 32, fontFamily: 'inherit' };
 
   return (
     <div style={S.section}>
@@ -1415,74 +1593,211 @@ function PromoCodesSection() {
         <span style={S.subTitle}>Промокоды</span>
         <div style={{ display: 'flex', gap: 8 }}>
           <ArchiveToggle show={showArchived} onToggle={() => setShowArchived(p => !p)} />
-          <button style={S.addBtn} onClick={() => setEdit('new')}>+ Добавить</button>
+          <button style={S.addBtn} onClick={() => openEdit('new')}>+ Добавить</button>
         </div>
       </div>
       <div style={S.list}>
-        {visible.map(r => (
-          <div key={r.id} style={{ ...S.row, opacity: r.is_active ? 1 : 0.6 }}>
-            <div>
-              <span style={{ fontWeight: 700, letterSpacing: 1 }}>{r.code}</span>
-              {!r.is_active && <span style={S.badge}>неактивен</span>}
-              {r.max_uses === null && r.max_uses_per_client === null && r.expires_at === null && r.applies_to_all && (
-                <span style={{ ...S.badge, background: 'var(--primary)', color: '#fff', marginLeft: 6 }}>Без ограничений</span>
-              )}
-              <span style={S.meta}>
-                {r.discount_type === 'percent' ? `${r.discount_value}%` : fmtPrice(r.discount_value)}
-                {r.uses_count > 0 ? ` · использован ${r.uses_count} раз` : ''}
-                {r.expires_at ? ` · до ${r.expires_at.slice(0, 10)}` : ''}
-              </span>
+        {visible.map(r => {
+          const st = promoStatus(r);
+          return (
+            <div key={r.id} style={{ ...S.row, opacity: r.is_active ? 1 : 0.6, flexDirection: 'column', alignItems: 'flex-start' }}>
+              <div style={{ display: 'flex', width: '100%', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                <div>
+                  <span style={{ fontWeight: 700, letterSpacing: 1 }}>{r.code}</span>
+                  {r.name && <span style={{ ...S.meta, fontWeight: 400 }}> — {r.name}</span>}
+                  <span style={{ ...S.badge, color: st.color, background: 'transparent', border: `1px solid ${st.color}` }}>{st.label}</span>
+                  <span style={S.meta}>
+                    {r.discount_type === 'percent' ? `${r.discount_value}%` : fmtPrice(r.discount_value)}
+                    {r.max_uses != null ? ` · ${r.uses_count}/${r.max_uses}` : (r.uses_count > 0 ? ` · ${r.uses_count} раз` : '')}
+                    {r.expires_at ? ` · до ${r.expires_at.slice(0, 10)}` : ''}
+                  </span>
+                </div>
+                <div style={S.rowActions}>
+                  <button style={S.editBtn} onClick={() => openEdit(r)}>✎</button>
+                  <button style={S.editBtn} onClick={() => api('PATCH', `/kviz/api/crm/promo-codes/${r.id}`, { is_active: !r.is_active }).then(load)}>
+                    {r.is_active ? 'В архив' : 'Восстановить'}
+                  </button>
+                  <button style={S.delBtn} onClick={() => setConfirm({ message: `Удалить «${r.code}» навсегда?`, action: () => doDelete(r.id) })}>Удалить</button>
+                </div>
+              </div>
             </div>
-            <div style={S.rowActions}>
-              <button style={S.editBtn} onClick={() => {
-                const isUnlimited = r.max_uses === null && r.max_uses_per_client === null && r.expires_at === null && r.applies_to_all;
-                setUnlimited(isUnlimited); setEdit(r);
-              }}>✎</button>
-              <button style={S.editBtn} onClick={() => api('PATCH', `/kviz/api/crm/promo-codes/${r.id}`, { is_active: !r.is_active }).then(load)}>
-                {r.is_active ? 'В архив' : 'Восстановить'}
-              </button>
-              <button style={S.delBtn} onClick={() => setConfirm({ message: `Удалить промокод «${r.code}» навсегда?`, action: () => doDelete(r.id) })}>Удалить</button>
-            </div>
-          </div>
-        ))}
+          );
+        })}
         {!visible.length && <div style={S.empty}>Промокоды не добавлены</div>}
       </div>
+
       {edit && (
-        <Modal title={edit === 'new' ? 'Новый промокод' : 'Редактировать'} onClose={() => { setUnlimited(false); setEdit(null); setErr(''); }}>
-          <form onSubmit={save}>
+        <Modal title={edit === 'new' ? 'Новый промокод' : 'Редактировать'} onClose={() => { setEdit(null); setErr(''); }}>
+          <form onSubmit={save} style={{ maxHeight: '80vh', overflowY: 'auto', paddingRight: 4 }}>
             {err && <div style={S.errBox}>{err}</div>}
-            {edit === 'new' && <Field label="Код *"><input style={S.inp} name="code" required placeholder="PROMO2025" /></Field>}
-            <Field label="Тип скидки">
-              <select style={S.inp} name="discount_type" defaultValue={edit === 'new' ? 'percent' : (edit as PromoCode).discount_type}>
-                <option value="percent">Процент (%)</option>
-                <option value="fixed">Фиксированная (₸)</option>
-              </select>
-            </Field>
-            <Field label="Размер скидки *"><input style={S.inp} name="discount_value" type="number" min="0" required defaultValue={edit === 'new' ? '' : (edit as PromoCode).discount_value} /></Field>
-            <Tip id="settings.promo.unlimited">
-              <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, marginBottom: 10 }}>
-                <input type="checkbox" checked={unlimited} onChange={e => setUnlimited(e.target.checked)} /> Без ограничений (нет срока, лимитов, применяется ко всем)
-              </label>
-            </Tip>
-            {!unlimited && (
-              <>
-                <Field label="Макс. использований"><input style={S.inp} name="max_uses" type="number" defaultValue={edit === 'new' ? '' : ((edit as PromoCode).max_uses ?? '')} /></Field>
-                <Field label="Макс. на клиента"><input style={S.inp} name="max_uses_per_client" type="number" defaultValue={edit === 'new' ? '' : ((edit as PromoCode).max_uses_per_client ?? '')} /></Field>
-                <Field label="Действует до"><input style={S.inp} name="expires_at" type="date" defaultValue={edit === 'new' ? '' : ((edit as PromoCode).expires_at?.slice(0, 10) ?? '')} /></Field>
-                <div style={{ display: 'flex', gap: 16, marginBottom: 12 }}>
-                  <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }}>
-                    <input type="checkbox" name="applies_to_all" defaultChecked={edit === 'new' ? true : (edit as PromoCode).applies_to_all} /> На все планы
-                  </label>
-                </div>
-              </>
-            )}
-            {edit !== 'new' && (
-              <div style={{ marginBottom: 12 }}>
-                <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }}>
-                  <input type="checkbox" name="is_active" defaultChecked={(edit as PromoCode).is_active} /> Активен
-                </label>
+            <Field label="Код *">
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input style={{ ...S.inp, flex: 1 }} name="code" required placeholder="PROMO2025"
+                  defaultValue={edit === 'new' ? '' : (edit as PromoCode).code}
+                  readOnly={edit !== 'new'} />
+                {edit === 'new' && (
+                  <button type="button" style={{ ...S.addBtn, whiteSpace: 'nowrap' }}
+                    onClick={() => {
+                      const inp = document.querySelector<HTMLInputElement>('input[name="code"]');
+                      if (inp) inp.value = Math.random().toString(36).slice(2, 8).toUpperCase();
+                    }}>Сгенерировать</button>
+                )}
               </div>
+            </Field>
+            <Field label="Название (необязательно)">
+              <input style={S.inp} name="name" placeholder="Летняя акция"
+                defaultValue={edit === 'new' ? '' : ((edit as PromoCode).name ?? '')} />
+            </Field>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <Field label="Тип скидки">
+                <select style={S.inp} name="discount_type" defaultValue={edit === 'new' ? 'percent' : (edit as PromoCode).discount_type}>
+                  <option value="percent">Процент (%)</option>
+                  <option value="fixed">Фиксированная (₸)</option>
+                </select>
+              </Field>
+              <Field label="Размер скидки *">
+                <input style={S.inp} name="discount_value" type="number" min="0" required
+                  defaultValue={edit === 'new' ? '' : (edit as PromoCode).discount_value} />
+              </Field>
+            </div>
+
+            {/* На что действует */}
+            <div style={{ marginBottom: 12, background: 'var(--surface-2)', padding: 10, borderRadius: 8 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', marginBottom: 6 }}>
+                <Tip id="promo.targets">На что действует</Tip>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                {(['all', 'kinds', 'selected', 'except'] as TargetMode[]).map(m => (
+                  <button key={m} type="button" style={{ ...tgStyle, background: targetMode === m ? 'var(--primary)' : 'var(--surface)', color: targetMode === m ? '#fff' : 'var(--text)' }}
+                    onClick={() => setTargetMode(m)}>
+                    {m === 'all' ? 'Всё' : m === 'kinds' ? 'Виды' : m === 'selected' ? 'Выбранные' : 'Всё кроме'}
+                  </button>
+                ))}
+              </div>
+              {targetMode === 'kinds' && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                  {[['abonement', 'Абонементы'], ['service', 'Услуги'], ['product', 'Товары']].map(([k, lbl]) => (
+                    <label key={k} style={{ display: 'flex', gap: 4, alignItems: 'center', fontSize: 13, cursor: 'pointer' }}>
+                      <input type="checkbox" checked={selKinds.has(k)}
+                        onChange={e => setSelKinds(prev => { const s = new Set(prev); e.target.checked ? s.add(k) : s.delete(k); return s; })} />
+                      {lbl}
+                    </label>
+                  ))}
+                </div>
+              )}
+              {(targetMode === 'selected' || targetMode === 'except') && (
+                <div style={{ maxHeight: 200, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 6, padding: 6 }}>
+                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-3)', marginBottom: 4 }}>Абонементы и услуги</div>
+                  {plans.map(p => {
+                    const checked = selTargets.some(t => t.target_id === p.id);
+                    return (
+                      <label key={p.id} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, cursor: 'pointer', marginBottom: 3 }}>
+                        <input type="checkbox" checked={checked} onChange={() => toggleTarget('plan', p.id)} />
+                        {p.name}
+                        <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{fmtPrice(p.price)}</span>
+                      </label>
+                    );
+                  })}
+                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-3)', marginTop: 6, marginBottom: 4 }}>Товары</div>
+                  {products.map(p => {
+                    const checked = selTargets.some(t => t.target_id === p.id);
+                    return (
+                      <label key={p.id} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, cursor: 'pointer', marginBottom: 3 }}>
+                        <input type="checkbox" checked={checked} onChange={() => toggleTarget('product', p.id)} />
+                        {p.name}
+                      </label>
+                    );
+                  })}
+                  <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                    <button type="button" style={{ ...S.addBtn, fontSize: 11 }} onClick={() => setSelTargets([...plans.map(p => ({ target_type: 'plan', target_id: p.id })), ...products.map(p => ({ target_type: 'product', target_id: p.id }))])}>Выбрать все</button>
+                    <button type="button" style={{ ...S.cancelBtn, fontSize: 11 }} onClick={() => setSelTargets([])}>Снять все</button>
+                  </div>
+                </div>
+              )}
+              <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, marginTop: 8, cursor: 'pointer' }}>
+                <input type="checkbox" checked={allowPromoPlans} onChange={e => setAllowPromoPlans(e.target.checked)} />
+                Действует и на акции
+              </label>
+            </div>
+
+            {/* Кому */}
+            <div style={{ marginBottom: 12, background: 'var(--surface-2)', padding: 10, borderRadius: 8 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', marginBottom: 6 }}>Кому</div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {(['all', 'new', 'returning'] as ClientWho[]).map(w => (
+                  <button key={w} type="button" style={{ ...tgStyle, background: clientWho === w ? 'var(--primary)' : 'var(--surface)', color: clientWho === w ? '#fff' : 'var(--text)' }}
+                    onClick={() => setClientWho(w)}>
+                    {w === 'all' ? 'Всем' : w === 'new' ? 'Только новым' : 'Только вернувшимся'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Когда / Где */}
+            <div style={{ marginBottom: 12, background: 'var(--surface-2)', padding: 10, borderRadius: 8 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', marginBottom: 8 }}>Когда</div>
+              <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, marginBottom: useStarts ? 6 : 10, cursor: 'pointer' }}>
+                <input type="checkbox" checked={useStarts} onChange={e => setUseStarts(e.target.checked)} /> С даты
+              </label>
+              {useStarts && <input style={{ ...S.inp, marginBottom: 10 }} name="starts_at" type="date"
+                defaultValue={edit === 'new' ? '' : ((edit as PromoCode).starts_at?.slice(0,10) ?? '')} />}
+              <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, marginBottom: useExpires ? 6 : 10, cursor: 'pointer' }}>
+                <input type="checkbox" checked={useExpires} onChange={e => setUseExpires(e.target.checked)} /> По дату
+              </label>
+              {useExpires && <input style={{ ...S.inp, marginBottom: 10 }} name="expires_at" type="date"
+                defaultValue={edit === 'new' ? '' : ((edit as PromoCode).expires_at?.slice(0,10) ?? '')} />}
+              <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, marginBottom: 6, cursor: 'pointer' }}>
+                <input type="checkbox" checked={useWeekdays} onChange={e => setUseWeekdays(e.target.checked)} /> Дни недели
+              </label>
+              {useWeekdays && (
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                  {([['пн',1],['вт',2],['ср',3],['чт',4],['пт',5],['сб',6],['вс',7]] as [string,number][]).map(([lbl,d]) => (
+                    <button key={d} type="button" style={{ ...tgStyle, background: weekdays.has(d) ? 'var(--primary)' : 'var(--surface)', color: weekdays.has(d) ? '#fff' : 'var(--text)' }}
+                      onClick={() => setWeekdays(prev => { const s = new Set(prev); s.has(d) ? s.delete(d) : s.add(d); return s; })}>
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Сколько */}
+            <div style={{ marginBottom: 12, background: 'var(--surface-2)', padding: 10, borderRadius: 8 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', marginBottom: 8 }}>Сколько</div>
+              <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, marginBottom: useMaxUses ? 6 : 10, cursor: 'pointer' }}>
+                <input type="checkbox" checked={useMaxUses} onChange={e => setUseMaxUses(e.target.checked)} /> Всего использований
+              </label>
+              {useMaxUses && <input style={{ ...S.inp, marginBottom: 10 }} name="max_uses" type="number" min="1"
+                defaultValue={edit === 'new' ? '' : ((edit as PromoCode).max_uses ?? '')} />}
+              <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, marginBottom: useMaxPerClient ? 6 : 10, cursor: 'pointer' }}>
+                <input type="checkbox" checked={useMaxPerClient} onChange={e => setUseMaxPerClient(e.target.checked)} /> На одного клиента
+              </label>
+              {useMaxPerClient && <input style={{ ...S.inp, marginBottom: 10 }} name="max_uses_per_client" type="number" min="1"
+                defaultValue={edit === 'new' ? '' : ((edit as PromoCode).max_uses_per_client ?? '')} />}
+              <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, marginBottom: useMinTotal ? 6 : 10, cursor: 'pointer' }}>
+                <input type="checkbox" checked={useMinTotal} onChange={e => setUseMinTotal(e.target.checked)} /> Сумма корзины от (₸)
+              </label>
+              {useMinTotal && <input style={{ ...S.inp, marginBottom: 10 }} name="min_total" type="number" min="1"
+                defaultValue={edit === 'new' ? '' : ((edit as PromoCode).min_total ?? '')} />}
+              <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, marginBottom: useMaxDiscount ? 6 : 0, cursor: 'pointer' }}>
+                <input type="checkbox" checked={useMaxDiscount} onChange={e => setUseMaxDiscount(e.target.checked)} /> Скидка не больше (₸)
+              </label>
+              {useMaxDiscount && <input style={{ ...S.inp }} name="max_discount" type="number" min="1"
+                defaultValue={edit === 'new' ? '' : ((edit as PromoCode).max_discount ?? '')} />}
+            </div>
+
+            {edit !== 'new' && (
+              <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, marginBottom: 12, cursor: 'pointer' }}>
+                <input type="checkbox" name="is_active" defaultChecked={(edit as PromoCode).is_active} /> Активен
+              </label>
             )}
+
+            <Tip id="promo.summary">
+              {promoSummary() && <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 12, padding: '6px 10px', background: 'var(--surface-2)', borderRadius: 6 }}>
+                {promoSummary()}
+              </div>}
+            </Tip>
+
             <div style={S.mBtns}>
               <button type="button" style={S.cancelBtn} onClick={() => { setEdit(null); setErr(''); }}>Отмена</button>
               <button type="submit" style={S.saveBtn} disabled={loading}>{loading ? '…' : 'Сохранить'}</button>
@@ -8063,7 +8378,7 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
     { id: 'holidays', label: 'Праздники',              Icon: CalendarDays, permKey: 'feed.moderate',      tip: 'Даты праздников для автоматических поздравлений в ленте.' },
   ]},
   { id: 'sell',   label: 'Что продаём',   sections: [
-    { id: 'abonements', label: 'Абонементы',    Icon: Ticket,   permKey: 'settings.abonements' },
+    { id: 'abonements', label: 'Абонементы',    Icon: Ticket,   anyPermKeys: ['settings.abonements', 'settings.promo_plans'] },
     { id: 'services',   label: 'Услуги',         Icon: Sparkles, permKey: 'settings.services' },
     { id: 'promos',     label: 'Промокоды',      Icon: Tag,      permKey: 'settings.promos' },
     { id: 'products',      label: 'Товары',               Icon: Package,  permKey: 'settings.products' },

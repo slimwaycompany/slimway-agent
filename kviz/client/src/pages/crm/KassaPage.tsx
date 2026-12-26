@@ -556,6 +556,7 @@ function SaleScreen({ shift, role, displayName, branchId, payMethods, users, kas
   const [selected, setSelected] = useState<{ type: 'plan'; plan: Plan } | { type: 'product'; product: Product } | null>(null);
   const [winW, setWinW] = useState(() => typeof window !== 'undefined' ? window.innerWidth : 1440);
   const [mobileView, setMobileView] = useState<'catalog' | 'cart'>('catalog');
+  const [buyErrors, setBuyErrors] = useState<Record<string, string>>({});
   const isSalesMode = kassaMode === 'sales';
 
   useEffect(() => {
@@ -576,6 +577,27 @@ function SaleScreen({ shift, role, displayName, branchId, payMethods, users, kas
     api('GET', '/kviz/api/crm/kassa-cards', undefined, kassaToken).then(({ data }) => { if (Array.isArray(data)) setCards(data); });
     api('GET', '/kviz/api/crm/kassa/popular', undefined, kassaToken).then(({ data }) => { if (Array.isArray(data)) setPopular(data); });
   }, [kassaToken]);
+
+  useEffect(() => {
+    if (!sale.clientId || plans.length === 0) { setBuyErrors({}); return; }
+    api('POST', '/kviz/api/crm/plans/buy-check', { client_id: sale.clientId, checks: plans.map(p => ({ plan_id: p.id, qty: 1 })) }, kassaToken)
+      .then(({ ok, data }) => { if (ok && data) setBuyErrors(data as Record<string, string>); else setBuyErrors({}); });
+  }, [sale.clientId, plans, kassaToken]);
+
+  async function handleSubmit() {
+    if (sale.clientId) {
+      const cartPlans = sale.cart.filter(it => it.type === 'plan') as { plan: Plan }[];
+      if (cartPlans.length > 0) {
+        const { ok, data } = await api('POST', '/kviz/api/crm/plans/buy-check', { client_id: sale.clientId, checks: cartPlans.map(it => ({ plan_id: it.plan.id, qty: 1 })) }, kassaToken);
+        if (ok && data) {
+          const errs = data as Record<string, string>;
+          const bad = cartPlans.find(it => errs[it.plan.id]);
+          if (bad) { sale.setErr(errs[bad.plan.id]); return; }
+        }
+      }
+    }
+    sale.submit();
+  }
 
   // Key press: Esc goes back
   useEffect(() => {
@@ -787,7 +809,7 @@ function SaleScreen({ shift, role, displayName, branchId, payMethods, users, kas
       {sale.err && <div style={{ ...S.err, marginBottom: 6 }}>{sale.err}</div>}
       <button type="button"
         style={{ ...S.saveBtn, width: '100%', padding: '12px', fontSize: 15, background: 'var(--act)', color: 'var(--on-act)', border: 'none', minHeight: 48 }}
-        disabled={sale.saving || sale.cart.length === 0 || (sale.payMode === 'full' && !sale.saving && sale.cart.length > 0 && sale.payments[0]?.methodId === '' && sale.payUi === 'single')} onClick={sale.submit}>
+        disabled={sale.saving || sale.cart.length === 0 || (sale.payMode === 'full' && !sale.saving && sale.cart.length > 0 && sale.payments[0]?.methodId === '' && sale.payUi === 'single')} onClick={handleSubmit}>
         {sale.saving ? '…' : `Оплатить ${sale.total > 0 ? fmtMoney(sale.total) : ''}`}
       </button>
     </div>
@@ -946,17 +968,20 @@ function SaleScreen({ shift, role, displayName, branchId, payMethods, users, kas
           const col = item.card?.color;
           const price = item.plan ? item.plan.price : (item.product?.retail_price ?? 0);
           const outOfStock = item.product && item.product.stock <= 0;
+          const planBuyErr = item.plan ? buyErrors[item.plan.id] : undefined;
+          const disabled = !!outOfStock || !!planBuyErr;
           return (
             <div key={i}
               onClick={() => {
-                if (outOfStock) return;
+                if (disabled) return;
                 if (item.plan) setSelected({ type: 'plan', plan: item.plan });
                 else if (item.product) setSelected({ type: 'product', product: item.product });
               }}
-              style={{ aspectRatio: '1', borderRadius: 12, border: `2px solid ${isSelected ? 'var(--accent)' : 'var(--border)'}`, cursor: outOfStock ? 'not-allowed' : 'pointer', background: outOfStock ? 'var(--surface-2)' : (col ? (COLOR_VAR[col] ?? 'var(--surface)') : 'var(--surface)'), color: outOfStock ? 'var(--text-3)' : 'var(--text)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, padding: 8, position: 'relative', boxShadow: isSelected ? '0 0 0 2px var(--accent)' : undefined }}>
+              style={{ aspectRatio: '1', borderRadius: 12, border: `2px solid ${isSelected ? 'var(--accent)' : 'var(--border)'}`, cursor: disabled ? 'not-allowed' : 'pointer', background: disabled ? 'var(--surface-2)' : (col ? (COLOR_VAR[col] ?? 'var(--surface)') : 'var(--surface)'), color: disabled ? 'var(--text-3)' : 'var(--text)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, padding: 8, position: 'relative', boxShadow: isSelected ? '0 0 0 2px var(--accent)' : undefined, opacity: disabled ? 0.55 : 1 }}>
               <div style={{ fontSize: 12, fontWeight: 600, textAlign: 'center', lineHeight: 1.3 }}>{item.label}</div>
               <div style={{ fontSize: 11, color: 'var(--text-2)' }}>{fmtMoney(price)}</div>
               {item.product && <div style={{ fontSize: 10, color: 'var(--text-3)' }}>Ост. {item.product.stock}</div>}
+              {planBuyErr && <div style={{ fontSize: 10, color: 'var(--danger)', textAlign: 'center' }}>{planBuyErr}</div>}
               {isSelected && (isMobile ? (
                 <button style={{ position: 'absolute', bottom: 4, right: 4, background: 'var(--accent)', color: 'var(--surface)', border: 'none', borderRadius: 6, fontSize: 10, padding: '2px 6px', cursor: 'pointer' }}
                   onClick={e => { e.stopPropagation(); if (selected?.type === 'plan' && item.plan) sale.addPlan(item.plan); else if (selected?.type === 'product' && item.product) sale.addProduct(item.product); }}>
@@ -996,6 +1021,7 @@ function SaleScreenLegacy({ shift, role, displayName, branchId, payMethods, user
   const [leftOpen, setLeftOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth > 1280);
   const [mobileTab, setMobileTab] = useState<'catalog' | 'cart' | 'shift'>('catalog');
   const [winW, setWinW] = useState(() => typeof window !== 'undefined' ? window.innerWidth : 1440);
+  const [buyErrors, setBuyErrors] = useState<Record<string, string>>({});
   // Load plans, products and device types
   useEffect(() => {
     api('GET', '/kviz/api/crm/plans').then(({ data }) => { if (Array.isArray(data)) setPlans(data); });
@@ -1019,6 +1045,27 @@ function SaleScreenLegacy({ shift, role, displayName, branchId, payMethods, user
     window.addEventListener('resize', h);
     return () => window.removeEventListener('resize', h);
   }, []);
+
+  useEffect(() => {
+    if (!sale.clientId || plans.length === 0) { setBuyErrors({}); return; }
+    api('POST', '/kviz/api/crm/plans/buy-check', { client_id: sale.clientId, checks: plans.map(p => ({ plan_id: p.id, qty: 1 })) }, kassaToken)
+      .then(({ ok, data }) => { if (ok && data) setBuyErrors(data as Record<string, string>); else setBuyErrors({}); });
+  }, [sale.clientId, plans, kassaToken]);
+
+  async function handleSubmitLegacy() {
+    if (sale.clientId) {
+      const cartPlans = sale.cart.filter(it => it.type === 'plan') as { plan: Plan }[];
+      if (cartPlans.length > 0) {
+        const { ok, data } = await api('POST', '/kviz/api/crm/plans/buy-check', { client_id: sale.clientId, checks: cartPlans.map(it => ({ plan_id: it.plan.id, qty: 1 })) }, kassaToken);
+        if (ok && data) {
+          const errs = data as Record<string, string>;
+          const bad = cartPlans.find(it => errs[it.plan.id]);
+          if (bad) { sale.setErr(errs[bad.plan.id]); return; }
+        }
+      }
+    }
+    sale.submit();
+  }
 
   async function submitBonusOp() {
     if (!sale.clientId) return;
@@ -1173,9 +1220,11 @@ function SaleScreenLegacy({ shift, role, displayName, branchId, payMethods, user
             <div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(160px,1fr))', gap: 10, alignContent: 'start' }}>
               {(tab === 'abonement' || tab === 'service') && activePlans.map(p => {
                 const zeroPriceBanned = p.price === 0 && !p.is_free_booking;
+                const planBuyErr = buyErrors[p.id];
+                const planDisabled = zeroPriceBanned || !!planBuyErr;
                 return (
-                  <div key={p.id} style={{ ...S.catalogCard, marginBottom: 0, opacity: zeroPriceBanned ? 0.45 : 1, cursor: zeroPriceBanned ? 'not-allowed' : undefined }}
-                    onClick={() => { if (!zeroPriceBanned && !sale.isGuest && sale.client !== null) sale.addPlan(p); }}>
+                  <div key={p.id} style={{ ...S.catalogCard, marginBottom: 0, opacity: planDisabled ? 0.5 : 1, cursor: planDisabled ? 'not-allowed' : undefined }}
+                    onClick={() => { if (!planDisabled && !sale.isGuest && sale.client !== null) sale.addPlan(p); }}>
                     <div style={{ fontWeight: 600, fontSize: 14 }}>{p.name}</div>
                     <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>
                       {p.validity_days ? `${p.validity_days} дн.` : '∞'} · {p.items.map(i => itemLabel(i, dtNameMap)).join(' · ')}
@@ -1183,7 +1232,8 @@ function SaleScreenLegacy({ shift, role, displayName, branchId, payMethods, user
                     {formatPlanRestriction(p) && <div style={{ fontSize: 11, color: 'var(--warning)', marginTop: 1 }}>{formatPlanRestriction(p)}</div>}
                     <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--primary)', marginTop: 4 }}>{fmtMoney(p.price)}</div>
                     {zeroPriceBanned && <div style={{ fontSize: 11, color: 'var(--danger)', marginTop: 1 }}>Продажа за 0 ₸ запрещена</div>}
-                    {!zeroPriceBanned && (sale.isGuest || sale.client === null) && <div style={{ fontSize: 11, color: 'var(--text-3)' }}>Нужен клиент</div>}
+                    {planBuyErr && <div style={{ fontSize: 11, color: 'var(--danger)', marginTop: 1 }}>{planBuyErr}</div>}
+                    {!planDisabled && (sale.isGuest || sale.client === null) && <div style={{ fontSize: 11, color: 'var(--text-3)' }}>Нужен клиент</div>}
                   </div>
                 );
               })}
@@ -1236,7 +1286,7 @@ function SaleScreenLegacy({ shift, role, displayName, branchId, payMethods, user
             <div className="kassa-sale-submit" style={{ padding: '8px 12px', borderTop: '1px solid var(--border)' }}>
               <button type="button"
                 style={{ ...S.saveBtn, width: '100%', padding: '12px', fontSize: 15, background: 'var(--act)', color: 'var(--on-act)', border: 'none' }}
-                disabled={sale.saving || sale.cart.length === 0} onClick={sale.submit}>
+                disabled={sale.saving || sale.cart.length === 0} onClick={handleSubmitLegacy}>
                 {sale.saving ? '…' : sale.payMode === 'full'
                   ? `Оплатить${sale.total > 0 ? ' · ' + fmtMoney(sale.total) : ''}`
                   : sale.payMode === 'prepay'

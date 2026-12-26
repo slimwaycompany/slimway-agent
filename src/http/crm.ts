@@ -31,6 +31,7 @@ import { assertShiftForMoney, ShiftError } from '../core/cashShift';
 import { getRefundAvailable, validateRefundPayments, splitRefundProportional } from '../core/refundPayments';
 import { freezeClient, unfreezeClient, runFreezeTick } from '../core/freeze';
 import { getPlanBalances } from '../core/planBalance';
+import { applyPromoCode } from '../core/promoCode';
 
 const BRANCH_ID         = FIRST_BRANCH_ID; // legacy — being replaced per-handler; ASTANA-ONLY uses stay
 const GENERIC_CRM_ERROR = 'Ошибка кассы, сообщите администратору';
@@ -351,6 +352,13 @@ const RPC_ERROR_MAP: Record<string, string> = {
   PROMO_LIMIT:               'Лимит использований промокода исчерпан',
   PROMO_CLIENT_LIMIT:        'Вы уже использовали этот промокод',
   PROMO_NEEDS_CLIENT:        'Для этого промокода нужен клиент',
+  PLAN_ONLY_NEW:             'Только для новых клиентов',
+  PLAN_ONLY_RETURNING:       'Только для вернувшихся: прошлый абонемент закончился больше месяца назад',
+  PLAN_ONLY_NEW_OR_RETURNING:'Только для новых и вернувшихся',
+  PLAN_LIMIT_CLIENT:         'Клиент уже покупал эту акцию',
+  PLAN_LIMIT_TOTAL:          'Акция распродана',
+  PLAN_SALE_NOT_STARTED:     'Продажа ещё не началась',
+  PLAN_SALE_ENDED:           'Акция закончилась',
   PARTIAL_ONLY_PLANS:        'Предоплата и рассрочка доступны только для абонементов',
   PREPAY_TOO_SMALL:          'Первый взнос меньше минимальной суммы',
   PREPAY_NOT_PARTIAL:        'Для предоплаты первый взнос должен быть меньше суммы',
@@ -1144,7 +1152,7 @@ export function buildCrmRouter(): Router {
   r.post('/kviz/api/crm/plans', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (session.role !== 'admin' && !canDo(session, 'settings.abonements', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
+    if (session.role !== 'admin' && !canDo(session, 'settings.promo_plans', 'edit') && !canDo(session, 'settings.abonements', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
@@ -1157,6 +1165,9 @@ export function buildCrmRouter(): Router {
       if (itemErr) { res.status(400).json({ error: itemErr }); return; }
       const restrictErr = validateRestriction(b);
       if (restrictErr) { res.status(400).json({ error: restrictErr }); return; }
+      if (b.sale_from && b.sale_to && String(b.sale_from) > String(b.sale_to)) {
+        res.status(400).json({ error: 'Дата «по» не может быть раньше «с»' }); return;
+      }
 
       const { data: plan, error: planErr } = await supabase.from('crm_plans').insert({
         branch_id: branchId, kind: b.kind, name: String(b.name).trim(),
@@ -1171,6 +1182,13 @@ export function buildCrmRouter(): Router {
         allowed_weekdays: Array.isArray(b.allowed_weekdays) ? (b.allowed_weekdays as number[]).slice().sort((a,b)=>a-b) : null,
         time_from: b.time_from ? String(b.time_from).slice(0,5) : null,
         time_to: b.time_to ? String(b.time_to).slice(0,5) : null,
+        max_per_client: b.max_per_client != null && b.max_per_client !== '' ? Number(b.max_per_client) : null,
+        max_total:      b.max_total      != null && b.max_total      !== '' ? Number(b.max_total)      : null,
+        rebuy_after_refund: b.rebuy_after_refund !== undefined ? Boolean(b.rebuy_after_refund) : true,
+        only_new:       Boolean(b.only_new),
+        only_returning: Boolean(b.only_returning),
+        sale_from: b.sale_from || null,
+        sale_to:   b.sale_to   || null,
       }).select().single();
       if (planErr) { res.status(500).json({ error: planErr.message }); return; }
 
@@ -1208,7 +1226,7 @@ export function buildCrmRouter(): Router {
   r.patch('/kviz/api/crm/plans/:id', async (req, res) => {
     const session = await getSessionWithPerms(req);
     if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
-    if (session.role !== 'admin' && !canDo(session, 'settings.abonements', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
+    if (session.role !== 'admin' && !canDo(session, 'settings.promo_plans', 'edit') && !canDo(session, 'settings.abonements', 'edit')) { res.status(403).json({ error: 'Нет прав' }); return; }
     const branchId = getActiveBranchId(session);
     try {
       const b = req.body as Record<string, unknown>;
@@ -1220,6 +1238,16 @@ export function buildCrmRouter(): Router {
       if (b.is_free_booking !== undefined) upd.is_free_booking = Boolean(b.is_free_booking);
       if (b.is_active       !== undefined) upd.is_active       = Boolean(b.is_active);
       if (b.sort            !== undefined) upd.sort            = n0(b.sort);
+      if (b.max_per_client  !== undefined) upd.max_per_client  = b.max_per_client != null && b.max_per_client !== '' ? Number(b.max_per_client) : null;
+      if (b.max_total       !== undefined) upd.max_total       = b.max_total      != null && b.max_total      !== '' ? Number(b.max_total)      : null;
+      if (b.rebuy_after_refund !== undefined) upd.rebuy_after_refund = Boolean(b.rebuy_after_refund);
+      if (b.only_new        !== undefined) upd.only_new        = Boolean(b.only_new);
+      if (b.only_returning  !== undefined) upd.only_returning  = Boolean(b.only_returning);
+      if (b.sale_from       !== undefined) upd.sale_from       = b.sale_from || null;
+      if (b.sale_to         !== undefined) upd.sale_to         = b.sale_to   || null;
+      if (b.sale_from !== undefined && b.sale_to !== undefined && b.sale_from && b.sale_to && String(b.sale_from) > String(b.sale_to)) {
+        res.status(400).json({ error: 'Дата «по» не может быть раньше «с»' }); return;
+      }
       if (b.validity_days        !== undefined) upd.validity_days        = nNull(b.validity_days);
       if (b.extra_days           !== undefined) upd.extra_days           = n0(b.extra_days);
       if (b.freeze_days          !== undefined) upd.freeze_days          = n0(b.freeze_days);
@@ -1356,6 +1384,29 @@ export function buildCrmRouter(): Router {
       if (error) { res.status(500).json({ error: error.message }); return; }
       await writeAudit('plan', req.params.id, 'delete', session.display_name);
       res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  // ── Plan buy-check (ТЗ 239) ───────────────────────────────────────────────────
+  r.post('/kviz/api/crm/plans/buy-check', async (req, res) => {
+    if (!requireAuth(req, res)) return;
+    try {
+      const b = req.body as { client_id?: string; checks?: { plan_id: string; qty: number }[] };
+      if (!b.client_id || !Array.isArray(b.checks) || b.checks.length === 0) {
+        res.json({}); return;
+      }
+      const errors: Record<string, string> = {};
+      await Promise.all(b.checks.map(async (c) => {
+        try {
+          const { data, error } = await (supabase as any).rpc('crm_plan_buy_error', {
+            p_client_id: b.client_id, p_plan_id: c.plan_id, p_qty: c.qty ?? 1,
+          });
+          if (error?.message?.includes('does not exist')) return; // SQL-239 not yet run
+          const code = data as string | null;
+          if (code) errors[c.plan_id] = translateRpcError(code) || code;
+        } catch {}
+      }));
+      res.json(errors);
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -1633,7 +1684,14 @@ export function buildCrmRouter(): Router {
     try {
       const { data, error } = await supabase.from('crm_promo_codes').select('*').order('created_at', { ascending: false });
       if (error) { res.status(500).json({ error: error.message }); return; }
-      res.json(data);
+      // Attach targets to each promo for the settings UI
+      const promoIds = (data as any[]).map((p: any) => p.id);
+      const targets: any[] = promoIds.length
+        ? (await supabase.from('crm_promo_targets').select('*').in('promo_id', promoIds)).data ?? []
+        : [];
+      const targetsByPromo: Record<string, any[]> = {};
+      for (const t of targets) targetsByPromo[t.promo_id] = [...(targetsByPromo[t.promo_id] ?? []), t];
+      res.json((data as any[]).map(p => ({ ...p, targets: targetsByPromo[p.id] ?? [] })));
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
@@ -1647,14 +1705,38 @@ export function buildCrmRouter(): Router {
       const b = req.body as Record<string, unknown>;
       if (!b.code)          { res.status(400).json({ error: 'Укажите код промокода' }); return; }
       if (!b.discount_type) { res.status(400).json({ error: 'Укажите тип скидки' }); return; }
-      const { data, error } = await supabase.from('crm_promo_codes').insert({
+      const targetMode = String(b.target_mode ?? 'all'); // 'all' | 'kinds' | 'selected' | 'except'
+      const appliesToAll = targetMode === 'all' || targetMode === 'kinds';
+      const targetsExclude = targetMode === 'except';
+      const rawTargets = Array.isArray(b.targets) ? b.targets as { target_type: string; target_id: string }[] : [];
+      if ((targetMode === 'selected' || targetMode === 'except') && rawTargets.length === 0) {
+        res.status(400).json({ error: 'Выберите хотя бы одну позицию' }); return;
+      }
+      const promoInsert: Record<string, unknown> = {
         code: String(b.code).toUpperCase().trim(),
+        name: b.name ? String(b.name).trim() : null,
         discount_type: b.discount_type, discount_value: n0(b.discount_value),
-        max_uses: b.max_uses ?? null, max_uses_per_client: b.max_uses_per_client ?? null,
-        expires_at: b.expires_at ?? null, applies_to_all: Boolean(b.applies_to_all),
+        max_uses: b.max_uses != null && b.max_uses !== '' ? Number(b.max_uses) : null,
+        max_uses_per_client: b.max_uses_per_client != null && b.max_uses_per_client !== '' ? Number(b.max_uses_per_client) : null,
+        expires_at: b.expires_at || null,
+        starts_at: b.starts_at || null,
+        applies_to_all: appliesToAll,
+        targets_exclude: targetsExclude,
+        item_kinds: (targetMode === 'kinds' && Array.isArray(b.item_kinds)) ? b.item_kinds : null,
+        only_new: Boolean(b.only_new),
+        only_returning: Boolean(b.only_returning),
+        min_total: b.min_total != null && b.min_total !== '' ? Number(b.min_total) : null,
+        max_discount: b.max_discount != null && b.max_discount !== '' ? Number(b.max_discount) : null,
+        weekdays: Array.isArray(b.weekdays) && (b.weekdays as number[]).length > 0 ? b.weekdays : null,
+        branch_ids: Array.isArray(b.branch_ids) && (b.branch_ids as string[]).length > 0 ? b.branch_ids : null,
+        allow_promo_plans: Boolean(b.allow_promo_plans),
         is_active: true, uses_count: 0, created_by: session.display_name,
-      }).select().single();
+      };
+      const { data, error } = await supabase.from('crm_promo_codes').insert(promoInsert).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
+      if (rawTargets.length > 0) {
+        await supabase.from('crm_promo_targets').insert(rawTargets.map(t => ({ promo_id: data.id, ...t })));
+      }
       await writeAudit('promo_code', data.id, 'create', session.display_name);
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -1669,11 +1751,30 @@ export function buildCrmRouter(): Router {
     try {
       const b = req.body as Record<string, unknown>;
       const upd: Record<string, unknown> = {};
-      for (const k of ['discount_type', 'discount_value', 'max_uses', 'max_uses_per_client', 'expires_at', 'applies_to_all', 'is_active']) {
+      for (const k of ['discount_type', 'discount_value', 'is_active', 'name', 'starts_at', 'expires_at',
+        'applies_to_all', 'targets_exclude', 'item_kinds', 'only_new', 'only_returning',
+        'allow_promo_plans', 'weekdays', 'branch_ids']) {
         if (b[k] !== undefined) upd[k] = b[k];
+      }
+      for (const k of ['max_uses', 'max_uses_per_client', 'min_total', 'max_discount']) {
+        if (b[k] !== undefined) upd[k] = b[k] != null && b[k] !== '' ? Number(b[k]) : null;
+      }
+      if (b.target_mode !== undefined) {
+        const tm = String(b.target_mode);
+        upd.applies_to_all = tm === 'all' || tm === 'kinds';
+        upd.targets_exclude = tm === 'except';
+        upd.item_kinds = (tm === 'kinds' && Array.isArray(b.item_kinds)) ? b.item_kinds : null;
       }
       const { data, error } = await supabase.from('crm_promo_codes').update(upd).eq('id', req.params.id).select().single();
       if (error) { res.status(500).json({ error: error.message }); return; }
+      // Update targets if provided
+      if (Array.isArray(b.targets)) {
+        await supabase.from('crm_promo_targets').delete().eq('promo_id', req.params.id);
+        const rawTargets = b.targets as { target_type: string; target_id: string }[];
+        if (rawTargets.length > 0) {
+          await supabase.from('crm_promo_targets').insert(rawTargets.map(t => ({ promo_id: req.params.id, ...t })));
+        }
+      }
       await writeAudit('promo_code', req.params.id, 'update', session.display_name);
       res.json(data);
     } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -2975,11 +3076,13 @@ export function buildCrmRouter(): Router {
       const productIds = rawItems.filter(it => it.item_type === 'product').map(it => String(it.product_id)).filter(Boolean);
 
       const [planRes, stockRes] = await Promise.all([
-        planIds.length ? supabase.from('crm_plans').select('id,price,is_free_booking').in('id', planIds) : { data: [] as any[], error: null },
+        planIds.length ? supabase.from('crm_plans').select('id,price,is_free_booking,kind,is_promo').in('id', planIds) : { data: [] as any[], error: null },
         productIds.length ? supabase.from('crm_products').select('id,name,retail_price').in('id', productIds).eq('branch_id', branchId) : { data: [] as any[], error: null },
       ]);
       const planPriceMap    = new Map((planRes.data || []).map((p: any) => [String(p.id), n0(p.price)]));
       const planFreeMap     = new Map((planRes.data || []).map((p: any) => [String(p.id), Boolean(p.is_free_booking)]));
+      const planKindMap     = new Map((planRes.data || []).map((p: any) => [String(p.id), String(p.kind ?? 'abonement')]));
+      const planIsPromoMap  = new Map((planRes.data || []).map((p: any) => [String(p.id), Boolean(p.is_promo)]));
       const productPriceMap = new Map((stockRes.data || []).map((p: any) => [String(p.id), n0(p.retail_price)]));
       const productNameMap  = new Map((stockRes.data || []).map((p: any) => [String(p.id), String(p.name ?? '')]));
 
@@ -3030,7 +3133,7 @@ export function buildCrmRouter(): Router {
             res.status(400).json({ error: 'Продажа абонемента за 0 ₸ запрещена. Если запись бесплатная — отметьте это в настройках абонемента.' }); return;
           }
           const startDate = it.start_mode === 'date' ? (it.start_date || null) : null;
-          items.push({ type: 'plan', plan_id: pid, qty: 1, unit_price: planPriceMap.get(pid), start_date: startDate });
+          items.push({ type: 'plan', plan_id: pid, qty: 1, unit_price: planPriceMap.get(pid), start_date: startDate, plan_kind: planKindMap.get(pid), plan_is_promo: planIsPromoMap.get(pid) });
         } else if (itemType === 'product') {
           const pid = String(it.product_id || '');
           if (!productPriceMap.has(pid)) { res.status(400).json({ error: 'Товар недоступен для продажи' }); return; }
@@ -3044,33 +3147,41 @@ export function buildCrmRouter(): Router {
 
       // Server-side discount: populate item.discount before RPC so total matches payments
       if (b.discount_kind === 'promo' && b.promo_code_id) {
-        const { data: promo } = await supabase.from('crm_promo_codes')
-          .select('id,is_active,expires_at,max_uses,uses_count,discount_type,discount_value,applies_to_all')
-          .eq('id', String(b.promo_code_id)).maybeSingle();
-        if (!promo || !promo.is_active) {
-          res.status(400).json({ error: 'Промокод неактивен' }); return;
+        const [promoRow, targetsRow, usagesRow, clientKindRow] = await Promise.all([
+          supabase.from('crm_promo_codes').select('*').eq('id', String(b.promo_code_id)).maybeSingle(),
+          supabase.from('crm_promo_targets').select('target_type,target_id').eq('promo_id', String(b.promo_code_id)),
+          b.client_id
+            ? supabase.from('crm_promo_usages').select('id', { count: 'exact', head: true }).eq('promo_id', String(b.promo_code_id)).eq('client_id', String(b.client_id))
+            : Promise.resolve({ count: 0, error: null }),
+          b.client_id
+            ? (supabase as any).rpc('crm_client_kind', { p_client_id: String(b.client_id) }).catch(() => ({ data: null }))
+            : Promise.resolve({ data: null }),
+        ]);
+        const promo = promoRow.data as Record<string,unknown> | null;
+        if (!promo) { res.status(400).json({ error: 'Промокод не найден' }); return; }
+        const promoItems = items.map(it => ({
+          type: it.type as 'plan' | 'product' | 'deposit',
+          plan_id: it.plan_id as string | undefined,
+          product_id: it.product_id as string | undefined,
+          plan_kind: it.plan_kind as string | undefined,
+          plan_is_promo: it.plan_is_promo as boolean | undefined,
+          unit_price: Number(it.unit_price),
+          qty: Number(it.qty ?? 1),
+        }));
+        const promoResult = applyPromoCode({
+          promo: promo as any,
+          targets: (targetsRow.data || []) as any[],
+          usagesCount: usagesRow.count ?? 0,
+          items: promoItems,
+          clientId: b.client_id ? String(b.client_id) : null,
+          clientKind: clientKindRow.data as any ?? null,
+          branchId,
+        });
+        if (promoResult.error) {
+          res.status(400).json({ error: promoResult.error }); return;
         }
-        if ((promo as Record<string,unknown>).expires_at && new Date(String((promo as Record<string,unknown>).expires_at)) < new Date()) {
-          res.status(400).json({ error: 'Срок действия промокода истёк' }); return;
-        }
-        if ((promo as Record<string,unknown>).max_uses && Number((promo as Record<string,unknown>).uses_count) >= Number((promo as Record<string,unknown>).max_uses)) {
-          res.status(400).json({ error: 'Лимит использований промокода исчерпан' }); return;
-        }
-        // Determine applicable items (non-deposit; filter by targets if not applies_to_all)
-        let targetIds: Set<string> | null = null;
-        if (!(promo as Record<string,unknown>).applies_to_all) {
-          const { data: targets } = await supabase.from('crm_promo_targets')
-            .select('target_type,target_id').eq('promo_id', promo.id as string);
-          if (targets?.length) {
-            targetIds = new Set((targets as Record<string,unknown>[]).map(t => String(t.target_id)));
-          }
-        }
-        const discountable = items.filter(it => it.type !== 'deposit' && (
-          targetIds === null ||
-          (it.type === 'plan' && targetIds.has(String(it.plan_id))) ||
-          (it.type === 'product' && targetIds.has(String(it.product_id)))
-        ));
-        applyDiscountToItems(discountable, String((promo as Record<string,unknown>).discount_type), Number((promo as Record<string,unknown>).discount_value));
+        // Apply discounts from promoCode.ts result
+        promoResult.discounts.forEach((disc, i) => { if (disc > 0) items[i].discount = disc; });
       } else if (b.discount_kind === 'admin' && b.admin_discount_type && Number(b.admin_discount_value) > 0) {
         const discountable = items.filter(it => it.type !== 'deposit');
         applyDiscountToItems(discountable, String(b.admin_discount_type), Number(b.admin_discount_value));
@@ -3983,31 +4094,41 @@ export function buildCrmRouter(): Router {
       const b = req.body as Record<string, unknown>;
       const code = String(b.code || '').toUpperCase().trim();
       if (!code) { res.status(400).json({ error: 'Укажите промокод' }); return; }
-      const { data: promo, error } = await supabase.from('crm_promo_codes')
-        .select('*').eq('code', code).maybeSingle();
+      const { data: promo, error } = await supabase.from('crm_promo_codes').select('*').eq('code', code).maybeSingle();
       if (error || !promo) { res.status(404).json({ error: 'Промокод не найден' }); return; }
-      if (!promo.is_active) { res.status(400).json({ error: 'Промокод неактивен' }); return; }
-      if (promo.expires_at && new Date(promo.expires_at) < new Date()) {
-        res.status(400).json({ error: 'Срок действия промокода истёк' }); return;
+
+      const [targetsRow, usagesRow, clientKindRow] = await Promise.all([
+        supabase.from('crm_promo_targets').select('target_type,target_id').eq('promo_id', promo.id),
+        b.client_id
+          ? supabase.from('crm_promo_usages').select('id', { count: 'exact', head: true }).eq('promo_id', promo.id).eq('client_id', String(b.client_id))
+          : Promise.resolve({ count: 0, error: null }),
+        b.client_id
+          ? (supabase as any).rpc('crm_client_kind', { p_client_id: String(b.client_id) }).catch(() => ({ data: null }))
+          : Promise.resolve({ data: null }),
+      ]);
+
+      // Validate without items (just the access conditions)
+      const validateResult = applyPromoCode({
+        promo: promo as any,
+        targets: (targetsRow.data || []) as any[],
+        usagesCount: usagesRow.count ?? 0,
+        items: [{ type: 'plan', plan_id: 'dummy', unit_price: 99999, qty: 1, plan_kind: 'abonement', plan_is_promo: false }],
+        clientId: b.client_id ? String(b.client_id) : null,
+        clientKind: clientKindRow.data as any ?? null,
+        branchId: b.branch_id ? String(b.branch_id) : FIRST_BRANCH_ID,
+      });
+      if (validateResult.error && !validateResult.error.includes('не распространяется')) {
+        res.status(400).json({ error: validateResult.error }); return;
       }
-      if (promo.max_uses && promo.uses_count >= promo.max_uses) {
-        res.status(400).json({ error: 'Лимит использований промокода исчерпан' }); return;
-      }
-      if (promo.max_uses_per_client && b.client_id) {
-        const { count } = await supabase.from('crm_promo_usages')
-          .select('id', { count: 'exact', head: true })
-          .eq('promo_id', promo.id).eq('client_id', b.client_id as string);
-        if (count && count >= promo.max_uses_per_client) {
-          res.status(400).json({ error: 'Вы уже использовали этот промокод' }); return;
-        }
-      }
-      // Get applicable targets
-      let targets: { target_type: string; target_id: string }[] = [];
-      if (!promo.applies_to_all) {
-        const { data: t } = await supabase.from('crm_promo_targets').select('target_type,target_id').eq('promo_id', promo.id);
-        targets = t || [];
-      }
-      res.json({ id: promo.id, code: promo.code, discount_type: promo.discount_type, discount_value: promo.discount_value, applies_to_all: promo.applies_to_all, targets });
+      res.json({
+        id: promo.id, code: promo.code,
+        discount_type: promo.discount_type, discount_value: promo.discount_value,
+        applies_to_all: promo.applies_to_all, targets_exclude: promo.targets_exclude,
+        item_kinds: promo.item_kinds, min_total: promo.min_total, max_discount: promo.max_discount,
+        allow_promo_plans: promo.allow_promo_plans,
+        targets: (targetsRow.data || []) as any[],
+        needs_client: !!(promo.only_new || promo.only_returning || promo.max_uses_per_client),
+      });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

@@ -27,6 +27,14 @@
 
 ## Сделано
 
+### 26.12.2026 · task 239 · акции, ограничения покупки, промокоды
+
+- **`src/core/promoCode.ts`** (новый) — `applyPromoCode()`: чистая функция валидации и применения промокода. Проверяет is_active, starts_at, expires_at (date-only → 23:59:59 UTC+5 = 18:59:59 UTC), max_uses, клиентские ограничения, weekdays, branch_ids, item_kinds, targets include/exclude, allow_promo_plans, min_total; распределяет скидку пропорционально с ограничением max_discount.
+- **`src/core/promoCode.test.ts`** (новый) — 8 тестов, подключены к `npm test`.
+- **`src/http/crm.ts`**: новый эндпоинт `POST /kviz/api/crm/plans/buy-check` — вызывает `crm_plan_buy_error` RPC для каждого плана, возвращает `{plan_id: errorMsg}`. Graceful-degradation если функция не существует. Эндпоинт checkout переведён на `applyPromoCode`. Эндпоинт validate возвращает расширенный результат (`needs_client`, `item_kinds`, `max_discount`, `min_total`, `allow_promo_plans`). RPC_ERROR_MAP добавлены 7 новых кодов (`PLAN_ONLY_NEW`, `PLAN_ONLY_RETURNING`, `PLAN_LIMIT_CLIENT`, `PLAN_LIMIT_TOTAL`, `PLAN_SALE_NOT_STARTED`, `PLAN_SALE_ENDED`, `PLAN_ONLY_NEW_OR_RETURNING`). Планы POST/PATCH: добавлены поля `max_per_client`, `max_total`, `rebuy_after_refund`, `only_new`, `only_returning`, `sale_from`, `sale_to`; права — `settings.promo_plans` или `settings.abonements`.
+- **`kviz/client/src/pages/crm/KassaPage.tsx`**: `buyErrors` state в `SaleScreen` и `SaleScreenLegacy`. При изменении `sale.clientId` — POST /plans/buy-check по всем планам; план с ошибкой приглушён, причина на карточке. Перед оплатой (`handleSubmit`/`handleSubmitLegacy`) — повторная проверка только плана из корзины.
+- **Исправлены 3 бага**: пустой список целей промокода теперь возвращает ошибку; expires_at date-only учитывает UTC+5 (не UTC); per-client лимит проверяется при checkout.
+
 ### 26.12.2026 · task 228 · кешбэк и возврат тем же способом оплаты
 
 - **`src/core/refundPayments.ts`** — `getRefundAvailable(saleId)` из `crm_sale_payments − crm_refund_payments` по методу; `validateRefundPayments(available, proposed)` — проверка «не превышает доступное по каждому методу»; `splitRefundProportional(available, amount)` — пропорциональное разбиение суммы возврата.
