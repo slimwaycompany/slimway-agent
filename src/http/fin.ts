@@ -377,7 +377,7 @@ async function computeTbuPeriods(mode: 'week' | 'month', salaryMode: 'max' | 'cu
 
 // ── TBU summary for Settings panel ───────────────────────────────────────────
 
-async function computeTbuSummary() {
+export async function computeTbuSummary() {
   const yekNow = new Date(Date.now() + 5 * 3600_000);
   const mo = yekNow.getUTCMonth() + 1;
   const yr = yekNow.getUTCFullYear();

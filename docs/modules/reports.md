@@ -37,6 +37,16 @@
 
 ## Сделано (верхние записи)
 
+### 27.12.2026 · task 241 · Дашборды
+
+- `src/http/dashboards.ts` (новый): `fetchKpis()` — чистая выручка, средний чек, ROAS, ROI за произвольный период из `crm_sales`/`crm_refunds`/`fin_expense_items`; 60-секундный кэш в Map; `NON_EXPENSE_CODES` исключает `safe_in`/`safe_out`; эндпоинты `GET /kpis`, `GET /tbu-summary` (проксирует `computeTbuSummary` из `fin.ts`), CRUD `/saved` (`app_dashboards`, guard 42P01).
+- `src/core/permissions.ts`: блок `dashboards` — `dashboards.main` (view) и `dashboards.money` (view/see_all); пресеты fin_director/rop/branch_manager.
+- `src/http/fin.ts`: экспортирована `computeTbuSummary()`.
+- `src/http/shell.ts` + `public/shell-app.js`: иконка, плейсхолдеры, `hasDashboards`, полная разводка вкладки (TAB_HOME/FRAME/BLOCK, showTab, onclick, applyPermissions, hash).
+- `kviz/client/src/App.tsx`: lazy `DashboardsPage` + маршрут `/dashboards`.
+- `kviz/client/src/pages/reports/DashboardsPage.tsx` (новый): период-пикер, 4 KPI-карточки (выручка/ср.чек/ROAS/ROI), ТБУ (месяц/неделя/день), BarChart расходов/затрат, LineChart выручки по дням, прогноз, canMoney-гейт, Excel-экспорт.
+- `tips.ts`: 8 подсказок `dash.*`. Ждёт SQL-241 (Сергей).
+
 ### 26.12.2026 · task 228 · отчёт «Бонусы»
 
 - `kviz/client/src/pages/reports/ReportsPage.tsx`: тип `Section` расширен `'bonuses'`; в REPORT_COLUMNS группа «Отдел финансов» дополнена пунктом `{id:'bonuses', permKey:'reports.bonuses'}`; добавлена функция `BonusReportSection` — период, таблица (клиент/начислено/оплачено/возврат/сгорело/остаток), итоговая строка, CSV, двойной клик → навигация к последней продаже. Graceful-degradation: при 404/пустом ответе просто пусто.

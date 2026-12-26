@@ -262,7 +262,8 @@ const ICONS: Record<string, string> = {
   bp:       `<svg ${_S}><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/><path d="M15 3v18"/></svg>`,
   kviz:     `<svg ${_S}><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>`,
   measure:  `<svg ${_S}><path d="M21.3 8.7 8.7 21.3c-1 1-2.5 1-3.4 0l-2.6-2.6c-1-1-1-2.5 0-3.4L15.3 2.7c1-1 2.5-1 3.4 0l2.6 2.6c1 1 1 2.5 0 3.4Z"/><path d="m7.5 10.5 2 2"/><path d="m10.5 7.5 2 2"/><path d="m13.5 4.5 2 2"/><path d="m4.5 13.5 2 2"/></svg>`,
-  reports:  `<svg ${_S}><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>`,
+  reports:    `<svg ${_S}><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>`,
+  dashboards: `<svg ${_S}><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg>`,
   settings: `<svg ${_S}><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>`,
   chats:    `<svg ${_S}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`,
   warehouse: `<svg ${_S}><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 2 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" x2="12" y1="22" y2="12"/></svg>`,
@@ -900,6 +901,7 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
       <!--KVIZ_TAB_BTN-->
       <button class="tab-btn" id="tab-btn-measure">${ICONS.measure}<span class="tab-label"> Замеры</span></button>
       <!--REPORTS_TAB_BTN-->
+      <!--DASHBOARDS_TAB_BTN-->
       <!--METRICS_TAB_BTN-->
       <!--SETTINGS_TAB_BTN-->
     </div>
@@ -947,6 +949,7 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
       <!--KVIZ_PANE-->
       <div class="pane hidden" id="measure-pane"></div>
       <!--REPORTS_PANE-->
+      <!--DASHBOARDS_PANE-->
       <!--METRICS_PANE-->
       <!--SETTINGS_PANE-->
       <!--IDEAS_PANE-->
@@ -1062,6 +1065,7 @@ body.sw-lite #idle-screen::before{backdrop-filter:none;-webkit-backdrop-filter:n
         <span class="choice-label">Замеры</span>
       </button>
       <!--REPORTS_CHOICE_BTN-->
+      <!--DASHBOARDS_CHOICE_BTN-->
       <!--METRICS_CHOICE_BTN-->
       <!--SETTINGS_CHOICE_BTN-->
     </div>
@@ -1410,6 +1414,11 @@ export function mountShellRoutes(app: Application): void {
     const kvizPane       = KVIZ_TAB_VISIBLE ? `<div class="pane hidden" id="kviz-pane"></div>` : '';
     const kvizChoiceBtn  = KVIZ_TAB_VISIBLE ? `<button class="choice-btn" id="choice-kviz"><span class="cbadge" id="badge-choice-kviz">0</span><span class="choice-icon">${ICONS.kviz}</span><span class="choice-label">Квалификация</span></button>` : '';
 
+    const hasDashboards = isAdmin || canDo(session, 'dashboards.main', 'view');
+    const dashboardsTabBtn    = hasDashboards ? `<button class="tab-btn" id="tab-btn-dashboards">${ICONS.dashboards}<span class="tab-label"> Дашборды</span></button>` : '';
+    const dashboardsPane      = hasDashboards ? `<div class="pane hidden" id="dashboards-pane"></div>` : '';
+    const dashboardsChoiceBtn = hasDashboards ? `<button class="choice-btn" id="choice-dashboards"><span class="choice-icon">${ICONS.dashboards}</span><span class="choice-label">Дашборды</span></button>` : '';
+
     const hasChats    = isAdmin || can(session, 'chats.main', 'view');
     const chatsTabBtn    = hasChats ? `<button class="tab-btn" id="tab-btn-chats">${ICONS.chats}<span class="tab-label"> Чаты</span><span class="tbadge" id="badge-tab-chats">0</span></button>` : '';
     const chatsPane      = hasChats ? `<div class="pane hidden" id="chats-pane"></div>` : '';
@@ -1426,6 +1435,9 @@ export function mountShellRoutes(app: Application): void {
       .replace('<!--REPORTS_TAB_BTN-->', `<button class="tab-btn" id="tab-btn-reports">${ICONS.reports}<span class="tab-label"> Отчёты</span></button>`)
       .replace('<!--REPORTS_PANE-->', reportsPane)
       .replace('<!--REPORTS_CHOICE_BTN-->', `<button class="choice-btn" id="choice-reports"><span class="choice-icon">${ICONS.reports}</span><span class="choice-label">Отчёты</span></button>`)
+      .replace('<!--DASHBOARDS_TAB_BTN-->', dashboardsTabBtn)
+      .replace('<!--DASHBOARDS_PANE-->', dashboardsPane)
+      .replace('<!--DASHBOARDS_CHOICE_BTN-->', dashboardsChoiceBtn)
       .replace('<!--FEED_TAB_BTN-->',       feedTabBtn)
       .replace('<!--FEED_PANE-->',          feedPane)
       .replace('<!--FEED_CHOICE_BTN-->',   feedChoiceBtn)

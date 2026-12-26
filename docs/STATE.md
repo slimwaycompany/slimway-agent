@@ -19,7 +19,7 @@
 | Менеджер (чек-лист, смены) | `modules/manager.md` | Менеджер и квалификация | 🟢 | 24.12.2026 | task 196: вкладка «Менеджер» удалена; migrate-checklists; agent-events; права hidden |
 | Квалификация (звонки) | `modules/kviz.md` | Менеджер и квалификация | ⚪ | 21.11.2026 | task 80: вкладка скрыта (KVIZ_TAB_VISIBLE=false), логика qualify перенесена в этапы CRM |
 | Замеры и InBody | `modules/zamery.md` | Замеры | 🟢 | 26.12.2026 | task 234: после замера → refreshLabelCacheForClient, метка has_result обновляется сразу |
-| Отчёты | `modules/reports.md` | Отчёты | 🟡 | 26.12.2026 | task 228: отчёт «Бонусы» в «Отдел финансов» (начислено/оплачено/возврат/сгорело/остаток, CSV) |
+| Отчёты | `modules/reports.md` | Отчёты | 🟡 | 27.12.2026 | task 241: новая вкладка «Дашборды» — KPI-карточки, ТБУ, расходы, прогноз; ждёт SQL-241 |
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 24.12.2026 | task 213: branch_ids на слайдах (SQL-213), вращение всегда, branch_id в studio_results из сессии/bulk |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
 | CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 26.12.2026 | task 236: SheetEditor рерайт (ColorPicker, группировка, Ctrl+C/V, undo 100, format painter, AA/AB, unsaved-guard) |

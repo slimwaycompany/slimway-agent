@@ -185,6 +185,14 @@ export const PERM_CATALOG: PermBlock[] = [
       { key: 'reports.bonuses',                   label: 'Бонусы',                       kind: 'row' },
     ],
   },
+  {
+    key: 'dashboards', label: 'Дашборды', icon: '📈',
+    rows: [
+      { key: 'dashboards.main',   label: 'Дашборды — просмотр',                           kind: 'row' },
+      { key: 'dashboards.money',  label: 'Дашборды — расходы, затраты, ТБУ, ROI и ROAS', kind: 'row' },
+      { key: 'dashboards.shared', label: 'Общие дашборды — редактировать',                        kind: 'action', parent: 'dashboards.main' },
+    ],
+  },
   ...(KVIZ_TAB_VISIBLE ? [{
     key: 'kviz', label: 'Квалификация', icon: '📝',
     rows: [

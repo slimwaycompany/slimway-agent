@@ -26,6 +26,7 @@ const InBodyScanPage    = lazy(() => import('./pages/measure/InBodyScanPage'));
 const ManagerPage       = lazy(() => import('./pages/manager/ManagerPage'));
 const AdminPage         = lazy(() => import('./pages/manager/AdminPage'));
 const AdminReportsPage  = lazy(() => import('./pages/reports/ReportsPage'));
+const DashboardsPage    = lazy(() => import('./pages/reports/DashboardsPage'));
 const ResultsPage       = lazy(() => import('./pages/ResultsPage'));
 const SharePage         = lazy(() => import('./pages/measure/SharePage'));
 const SchedulePage      = lazy(() => import('./pages/crm/SchedulePage'));
@@ -329,6 +330,7 @@ export default function App() {
       <Route path="/manager" element={<ErrorBoundary name="manager"><RequireAuth><ManagerPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/manager/admin" element={<RequireAuth><AdminPage /></RequireAuth>} />
       <Route path="/reports" element={<ErrorBoundary name="reports"><RequireAuth><AdminReportsPage /></RequireAuth></ErrorBoundary>} />
+      <Route path="/dashboards" element={<ErrorBoundary name="dashboards"><RequireAuth><DashboardsPage /></RequireAuth></ErrorBoundary>} />
       <Route path="/reports/client/:id" element={<RequireAuth><ClientPage /></RequireAuth>} />
       <Route path="/metrics" element={<Navigate to="/reports" replace />} />
       <Route path="/crm/clients" element={<ErrorBoundary name="clients"><RequireAuth><ClientsPage /></RequireAuth></ErrorBoundary>} />
