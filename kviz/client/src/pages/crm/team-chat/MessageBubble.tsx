@@ -3,11 +3,13 @@ import { useState, useRef, useEffect } from 'react';
 import { showConfirm } from '../../../lib/confirm';
 import { DocLinkText } from '../../../components/DocLinkChip';
 import type { Message, MemberRole, ChatKind } from './helpers';
-import { fmtMsgTime, nameToColor } from './helpers';
+import { fmtMsgTime, nameToColor, apiFetch } from './helpers';
 import { ChatAvatar, SignedMedia } from './ui';
 import { PollCard } from './PollCard';
 
 const QUICK_EMOJI = ['👍', '❤️', '🔥', '👏', '😁', '🙏'];
+const EMOJI_LIST = ['😀','😂','🥰','😎','🤔','😢','😡','👍','👎','❤️','🔥','🎉','👏','🙏','✅','❌','💯','🚀','⭐','💪','😁','🫡','🤝','👀','💬'];
+
 
 interface Props {
   msg: Message;
@@ -18,6 +20,7 @@ interface Props {
   chatKind: ChatKind;
   myRole: MemberRole;
   userId: string;
+  othersReadId?: number;
   onReply(m: Message): void;
   onEdit(m: Message): void;
   onDelete(id: number, forAll: boolean): void;
@@ -30,10 +33,11 @@ interface Props {
   onRemind?(msgId: number): void;
 }
 
-export function MessageBubble({ msg, isMine, isFirst, isLast, chatId, chatKind, myRole, userId,
+export function MessageBubble({ msg, isMine, isFirst, isLast, chatId, chatKind, myRole, userId, othersReadId,
   onReply, onEdit, onDelete, onPin, onForward, onReact, onImageClick, onComment, onPollChanged, onRemind }: Props) {
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
   const [delMode, setDelMode] = useState(false);
+  const [readers, setReaders] = useState<{ user_id: string; display_name: string }[] | null>(null);
   const longTimerRef = useRef<ReturnType<typeof setTimeout>>();
   const touchMovedRef = useRef(false);
   const touchStartRef = useRef({ x: 0, y: 0 });
@@ -77,8 +81,9 @@ export function MessageBubble({ msg, isMine, isFirst, isLast, chatId, chatKind, 
   const cls = ['tc-m', isFirst ? 'tc-f' : '', isLast ? 'tc-l' : '', isMine ? 'tc-me' : ''].filter(Boolean).join(' ');
 
   return (
-    <div className={cls}
+    <div className={cls} data-msg-id={msg.id}
       onContextMenu={e => { const tag = (e.target as HTMLElement).tagName; if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement).isContentEditable) return; e.preventDefault(); openMenu(e.clientX, e.clientY); }}
+      onDoubleClick={() => { if (!msg.is_deleted) onReply(msg); }}
       onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd}>
       {!isMine && chatKind === 'group' && <ChatAvatar name={msg.sender_name} size={32} className="tc-av" />}
       <div className="tc-b">
@@ -122,6 +127,14 @@ export function MessageBubble({ msg, isMine, isFirst, isLast, chatId, chatKind, 
         <span className="tc-mt">
           {msg.is_edited && 'изм. '}
           {fmtMsgTime(msg.created_at)}
+          {isMine && !msg.is_deleted && (
+            <span style={{ marginLeft: 3, opacity: .7, lineHeight: 1 }}>
+              {(othersReadId ?? 0) >= msg.id
+                ? <svg viewBox="0 0 16 10" width={16} height={10} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><polyline points="1 5 4 8 9 2"/><polyline points="6 5 9 8 14 2"/></svg>
+                : <svg viewBox="0 0 12 9" width={12} height={9} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><polyline points="1 4 4 7 10 1"/></svg>
+              }
+            </span>
+          )}
         </span>
         {msg.reactions && Object.keys(msg.reactions).length > 0 && (
           <div className="tc-rx" style={{ clear: 'both' }}>
@@ -143,6 +156,19 @@ export function MessageBubble({ msg, isMine, isFirst, isLast, chatId, chatKind, 
         )}
       </div>
 
+      {readers !== null && createPortal(
+        <>
+          <div style={{ position: 'fixed', inset: 0, zIndex: 9998 }} onClick={() => setReaders(null)} />
+          <div className="tc tc-menu" role="dialog" style={{ position: 'fixed', left: '50%', top: '50%', transform: 'translate(-50%,-50%)', zIndex: 9999, minWidth: 200, padding: '10px 0' }}>
+            <div style={{ padding: '4px 14px 8px', fontSize: 12, color: 'var(--ink3)', fontWeight: 600 }}>Прочитали</div>
+            {readers.length === 0
+              ? <div className="tc-i" style={{ color: 'var(--ink3)' }}>Никто не прочитал</div>
+              : readers.map(r => <div key={r.user_id} className="tc-i">{r.display_name}</div>)
+            }
+          </div>
+        </>,
+        document.body,
+      )}
       {menuPos && createPortal(
         <>
           <div style={{ position: 'fixed', inset: 0, zIndex: 9998 }}
@@ -174,6 +200,13 @@ export function MessageBubble({ msg, isMine, isFirst, isLast, chatId, chatKind, 
                     )}
                     {canEdit && <button className="tc-i" onClick={() => { setMenuPos(null); onEdit(msg); }}>Изменить</button>}
                     <button className="tc-i" onClick={() => { setMenuPos(null); onPin(msg); }}>{msg.is_pinned ? 'Открепить' : 'Закрепить'}</button>
+                    {isMine && (
+                      <button className="tc-i" onClick={async () => {
+                        setMenuPos(null);
+                        const { ok, data } = await apiFetch(`/kviz/api/team-chat/chats/${chatId}/messages/${msg.id}/readers`);
+                        setReaders(ok ? (data as { readers?: { user_id: string; display_name: string }[] }).readers ?? [] : []);
+                      }}>Кто прочитал</button>
+                    )}
                     {chatKind === 'channel' && onRemind && (myRole === 'admin' || myRole === 'owner') && (
                       <button className="tc-i" onClick={() => { setMenuPos(null); onRemind(msg.id); }}>Напомнить непрочитавшим</button>
                     )}

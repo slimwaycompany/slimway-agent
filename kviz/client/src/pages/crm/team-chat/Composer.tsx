@@ -48,6 +48,8 @@ function useVoiceRecorder(onDone: (blob: Blob) => void) {
   return { recording, seconds, start, stop: stopRec, cancel };
 }
 
+interface MemberHint { user_id: string; display_name: string; }
+
 interface Props {
   inputText: string;
   replyTo: Message | null;
@@ -57,6 +59,7 @@ interface Props {
   textareaRef: React.RefObject<HTMLTextAreaElement>;
   fileInputRef: React.RefObject<HTMLInputElement>;
   isPhone: boolean;
+  members?: MemberHint[];
   onChange(val: string): void;
   onSend(): void;
   onSendSilent?(): void;
@@ -71,6 +74,8 @@ interface Props {
   onCreatePoll?(): void;
 }
 
+const EMOJI_GRID = ['😀','😂','🥰','😎','🤔','😢','😡','🥳','🤯','😴','👍','👎','❤️','🔥','🎉','👏','🙏','✅','❌','💯','🚀','⭐','💪','🫡','🤝','👀','💬','😁','🫶','🙌'];
+
 const IcClose = () => <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>;
 const IcClip = () => <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66L9.41 17.41a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>;
 const IcMic = () => <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a3 3 0 0 1 3 3v7a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>;
@@ -80,12 +85,15 @@ const IcPoll = () => <svg viewBox="0 0 24 24" width={20} height={20} fill="none"
 
 export function Composer({
   inputText, replyTo, editMsg, pendingVoiceUrl, sending,
-  textareaRef, fileInputRef, isPhone, onChange, onSend, onSendSilent, onSchedule, onFiles,
+  textareaRef, fileInputRef, isPhone, members, onChange, onSend, onSendSilent, onSchedule, onFiles,
   onPaste, onDrop, onCancelReply, onCancelEdit, onVoiceDone, onCancelVoice, onCreatePoll,
 }: Props) {
   const voiceRecorder = useVoiceRecorder(onVoiceDone);
   const [showClipMenu, setShowClipMenu] = useState(false);
+  const [showEmoji, setShowEmoji] = useState(false);
+  const [mentionQ, setMentionQ] = useState<string | null>(null);
   const clipBtnRef = useRef<HTMLButtonElement>(null);
+  const emojiRef = useRef<HTMLButtonElement>(null);
 
   const hasContent = inputText.trim() || !!pendingVoiceUrl;
   const isEdit = !!editMsg;
@@ -121,6 +129,22 @@ export function Composer({
         </div>
       )}
 
+      {mentionQ !== null && members && members.length > 0 && (() => {
+        const hits = members.filter(m => m.display_name.toLowerCase().includes(mentionQ));
+        return hits.length > 0 ? (
+          <div className="tc tc-menu" style={{ marginBottom: 4, maxHeight: 160, overflowY: 'auto' }}>
+            {hits.map(m => (
+              <button key={m.user_id} className="tc-i" onClick={() => {
+                const atIdx = inputText.lastIndexOf('@');
+                onChange(inputText.slice(0, atIdx) + '@' + m.display_name + ' ');
+                setMentionQ(null);
+                textareaRef.current?.focus();
+              }}>{m.display_name}</button>
+            ))}
+          </div>
+        ) : null;
+      })()}
+
       <div className="tc-in">
         <button ref={clipBtnRef} className="tc-ic" aria-label="Прикрепить"
           onClick={() => setShowClipMenu(v => !v)}>
@@ -134,14 +158,29 @@ export function Composer({
           </button>
         ) : null}
 
-        <textarea ref={textareaRef} value={inputText} onChange={e => onChange(e.target.value)} onPaste={onPaste}
-          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSend(); } }}
+        <textarea ref={textareaRef} value={inputText} onChange={e => {
+          const val = e.target.value;
+          onChange(val);
+          // detect @mention trigger: last word starts with @
+          const atIdx = val.lastIndexOf('@');
+          if (atIdx >= 0 && !val.slice(atIdx).includes(' ')) {
+            setMentionQ(val.slice(atIdx + 1).toLowerCase());
+          } else {
+            setMentionQ(null);
+          }
+        }} onPaste={onPaste}
+          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSend(); } if (e.key === 'Escape') setMentionQ(null); }}
           placeholder={voiceRecorder.recording ? `${voiceRecorder.seconds} сек…` : 'Сообщение'}
           rows={1} style={{ fontSize: isPhone ? '16px' : undefined }}
           onInput={e => {
             const t = e.currentTarget; t.style.height = 'auto';
             t.style.height = Math.min(t.scrollHeight, 168) + 'px';
           }} />
+
+        <button ref={emojiRef} className={`tc-ic${showEmoji ? ' tc-on' : ''}`} aria-label="Эмодзи"
+          onClick={() => setShowEmoji(v => !v)}>
+          <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+        </button>
 
         {hasContent || isEdit ? (
           <button className={`tc-ic tc-p`} id="send" aria-label={isEdit ? 'Сохранить' : 'Отправить'}
@@ -171,6 +210,32 @@ export function Composer({
         </>,
         document.body,
       )}
+      {showEmoji && createPortal(
+        <>
+          <div style={{ position: 'fixed', inset: 0, zIndex: 9998 }} onClick={() => setShowEmoji(false)} />
+          <EmojiPicker anchorRef={emojiRef} onPick={e => {
+            onChange(inputText + e);
+            textareaRef.current?.focus();
+          }} />
+        </>,
+        document.body,
+      )}
+    </div>
+  );
+}
+
+function EmojiPicker({ anchorRef, onPick }: { anchorRef: React.RefObject<HTMLButtonElement>; onPick(e: string): void }) {
+  const rect = anchorRef.current?.getBoundingClientRect();
+  const bottom = rect ? window.innerHeight - rect.top + 4 : 60;
+  const left = rect ? Math.max(4, rect.left - 100) : 4;
+  return (
+    <div className="tc tc-menu" style={{ position: 'fixed', bottom, left, zIndex: 9999,
+      display: 'grid', gridTemplateColumns: 'repeat(6,1fr)', padding: 6, gap: 2 }}>
+      {EMOJI_GRID.map(e => (
+        <button key={e} style={{ background: 'none', border: 'none', fontSize: 20, cursor: 'pointer', padding: 4,
+          borderRadius: 6, lineHeight: 1 }}
+          onClick={() => onPick(e)}>{e}</button>
+      ))}
     </div>
   );
 }

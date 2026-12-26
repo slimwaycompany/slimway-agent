@@ -183,6 +183,8 @@ export function useTeamChat({ open, page, initialPartnerId, initialChatId }: Opt
       setTopics([]); setSelectedTopic(null);
       loadMessages(selectedId);
       void loadTopics(selectedId);
+      // restore draft
+      try { const d = localStorage.getItem(`tc-draft-${userId}-${selectedId}`); setInputText(d ?? ''); } catch { setInputText(''); }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, loadMessages, loadTopics]);
@@ -259,9 +261,12 @@ export function useTeamChat({ open, page, initialPartnerId, initialChatId }: Opt
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, page, loadChats, loadMessages]);
 
+  function draftKey(chatId: string) { return `tc-draft-${userId}-${chatId}`; }
+
   function onInputChange(val: string) {
     setInputText(val);
     if (!selectedId || editMsg) return;
+    try { if (val) localStorage.setItem(draftKey(selectedId), val); else localStorage.removeItem(draftKey(selectedId)); } catch {}
     clearTimeout(typingSignalRef.current);
     typingSignalRef.current = setTimeout(() => {
       apiFetch(`/kviz/api/team-chat/chats/${selectedId}/typing`, { method: 'POST' }).catch(() => {});
@@ -310,6 +315,7 @@ export function useTeamChat({ open, page, initialPartnerId, initialChatId }: Opt
       setSending(false);
     }
     setInputText(''); setReplyTo(null);
+    try { localStorage.removeItem(`tc-draft-${userId}-${selectedId}`); } catch {}
     if (textareaRef.current) textareaRef.current.style.height = 'auto';
     loadMessages(selectedId); markRead(selectedId);
   }
@@ -372,6 +378,20 @@ export function useTeamChat({ open, page, initialPartnerId, initialChatId }: Opt
     setSelectedId(null); setMobileView('list'); loadChats();
   }
 
+  async function loadAround(chatId: string, msgId: number) {
+    setLoadingMsgs(true);
+    const url = `/kviz/api/team-chat/chats/${chatId}/messages?around=${msgId}`;
+    const { ok, data } = await apiFetch(url);
+    setLoadingMsgs(false);
+    if (!ok) return;
+    setMessages((data.messages as Message[]) ?? []);
+    setHasMore(false);
+    setTimeout(() => {
+      const el = document.querySelector(`[data-msg-id="${msgId}"]`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 100);
+  }
+
   function onScrollMessages(e: React.UIEvent<HTMLDivElement>) {
     const el = e.currentTarget;
     if (el.scrollTop < 80 && hasMore && !loadingMsgs && selectedId && messages.length) {
@@ -390,7 +410,7 @@ export function useTeamChat({ open, page, initialPartnerId, initialChatId }: Opt
     showInfo, setShowInfo, mobileView, setMobileView, isPhone,
     msgsEndRef, textareaRef, fileInputRef, msgsError,
     topics, selectedTopic, setSelectedTopic, loadTopics,
-    loadChats, loadMessages, markRead, sendMessage, uploadAndSend, handleFiles,
+    loadChats, loadMessages, loadAround, markRead, sendMessage, uploadAndSend, handleFiles,
     deleteMessage, pinMessage, reactToMessage, pinChat, leaveChat, onScrollMessages,
   };
 }

@@ -563,6 +563,7 @@ export function mountTeamChatRoutes(app: Application): void {
 
     const before   = req.query.before   as string | undefined; // numeric message id
     const after    = req.query.after    as string | undefined; // numeric message id
+    const around   = req.query.around   as string | undefined; // load ±25 around this id
     const topicId  = req.query.topic_id as string | undefined;
     const sql222   = await checkSql222();
     const sql2221  = await checkSql2221();
@@ -576,18 +577,36 @@ export function mountTeamChatRoutes(app: Application): void {
       sql2301 ? 'is_silent' : null,
     ].filter(Boolean).join(', ');
 
-    let q = supabase.from('team_messages')
-      .select(selectFields)
-      .eq('chat_id', req.params.id)
-      .order('id', { ascending: after ? true : false })
-      .limit(50);
-    if (before) q = (q as any).lt('id', Number(before));
-    if (after)  q = (q as any).gt('id', Number(after));
-    if (sql2221) q = (q as any).is('comment_of', null);
-    if (sql2221 && topicId) q = (q as any).eq('topic_id', topicId);
-    const { data: rawMessages, error } = await q;
-    if (error) return res.status(500).json({ error: error.message });
-    const messages = (rawMessages ?? []) as unknown as Row[];
+    let rawMessages: Row[] = [];
+    if (around) {
+      const aroundId = Number(around);
+      const baseQ = supabase.from('team_messages').select(selectFields).eq('chat_id', req.params.id);
+      const addFilters = (q: any) => {
+        if (sql2221) q = q.is('comment_of', null);
+        if (sql2221 && topicId) q = q.eq('topic_id', topicId);
+        return q;
+      };
+      const [{ data: before25 }, { data: after25 }] = await Promise.all([
+        addFilters(baseQ.lt('id', aroundId).order('id', { ascending: false }).limit(25)),
+        addFilters(baseQ.gte('id', aroundId).order('id', { ascending: true }).limit(26)),
+      ]);
+      const combined = [...(before25 ?? []).reverse(), ...(after25 ?? [])];
+      rawMessages = combined as unknown as Row[];
+    } else {
+      let q = supabase.from('team_messages')
+        .select(selectFields)
+        .eq('chat_id', req.params.id)
+        .order('id', { ascending: after ? true : false })
+        .limit(50);
+      if (before) q = (q as any).lt('id', Number(before));
+      if (after)  q = (q as any).gt('id', Number(after));
+      if (sql2221) q = (q as any).is('comment_of', null);
+      if (sql2221 && topicId) q = (q as any).eq('topic_id', topicId);
+      const { data, error } = await q;
+      if (error) return res.status(500).json({ error: error.message });
+      rawMessages = (data ?? []) as unknown as Row[];
+    }
+    const messages = rawMessages;
 
     // Collect all user IDs (senders + reaction users)
     const senderIdSet = new Set(messages.map((m: Row) => m.sender_id as string).filter(Boolean));

@@ -9,6 +9,7 @@ import { CommentThread } from './CommentThread';
 import { ScheduledList, SchedulePicker } from './ScheduledList';
 import { CreatePoll } from './CreatePoll';
 import { ForwardModal } from './ForwardModal';
+import { PinnedBar } from './PinnedBar';
 import { ChatAvatar } from './ui';
 import { apiFetch } from './helpers';
 import type { Message } from './helpers';
@@ -26,6 +27,21 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, initia
   const [scheduledPayload, setScheduledPayload] = useState<Record<string, unknown> | null>(null);
   const [showCreatePoll, setShowCreatePoll] = useState(false);
   const [forwardMsg, setForwardMsg] = useState<Message | null>(null);
+  const [chatSearch, setChatSearch] = useState('');
+  const [chatSearchOpen, setChatSearchOpen] = useState(false);
+  const [chatSearchResults, setChatSearchResults] = useState<{ id: number; body: string | null; sender_name: string; created_at: string }[]>([]);
+  const [chatMembers, setChatMembers] = useState<{ user_id: string; display_name: string }[]>([]);
+
+  useEffect(() => {
+    if (!selectedId || !selectedChat || selectedChat.kind === 'dm' || selectedChat.kind === 'notes') {
+      setChatMembers([]); return;
+    }
+    apiFetch(`/kviz/api/team-chat/chats/${selectedId}`)
+      .then(({ ok, data }) => {
+        if (ok) setChatMembers(((data.members as { user_id: string; display_name: string }[]) ?? []).filter(m => m.user_id !== userId));
+      });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId]);
 
   useEffect(() => {
     if (!open && !page) return;
@@ -46,7 +62,7 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, initia
     sending, pendingVoice, pendingVoiceUrl, setPendingVoice, setPendingVoiceUrl,
     showInfo, setShowInfo, mobileView, setMobileView, isPhone,
     msgsEndRef, textareaRef, fileInputRef, msgsError,
-    topics, selectedTopic, setSelectedTopic, loadChats, loadMessages, sendMessage, handleFiles,
+    topics, selectedTopic, setSelectedTopic, loadChats, loadMessages, loadAround, sendMessage, handleFiles,
     deleteMessage, pinMessage, reactToMessage, pinChat, leaveChat, onScrollMessages,
   } = tc;
 
@@ -82,6 +98,7 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, initia
               chats={chats} selectedId={selectedId} search={search}
               tab={tab as 'all' | 'dm' | 'group' | 'channel'}
               loadingChats={loadingChats} sqlMissing={sqlMissing}
+              userId={userId}
               onSearch={setSearch} onTabChange={setTab}
               onSelect={handleSelect} onNew={() => setShowCreate(true)}
               onPin={pinChat} onLeave={leaveChat} onReload={loadChats}
@@ -117,6 +134,12 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, initia
                 </button>
               )}
 
+              {selectedChat && (
+                <button className={`tc-ic${chatSearchOpen ? ' tc-on' : ''}`} aria-label="Поиск" title="Поиск в чате"
+                  onClick={() => { setChatSearchOpen(v => !v); if (chatSearchOpen) { setChatSearch(''); setChatSearchResults([]); } }}>
+                  <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                </button>
+              )}
               {selectedChat && (myRole === 'owner' || myRole === 'admin') && (selectedChat.kind === 'group' || selectedChat.kind === 'channel') && (
                 <button className="tc-ic tc-h" aria-label="Участники" title="Участники"
                   onClick={() => setShowMembers(v => !v)}>
@@ -148,11 +171,52 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, initia
               <div className="tc-empty" style={{ flex: 1 }}>Выберите чат</div>
             ) : (
               <>
+                <PinnedBar chatId={selectedId} onScrollTo={msgId => {
+                  const el = document.querySelector(`[data-msg-id="${msgId}"]`);
+                  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  else void loadAround(selectedId, msgId);
+                }} />
+
+                {chatSearchOpen && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 8px', borderBottom: '1px solid var(--line)', background: 'var(--panel)' }}>
+                    <label className="tc-find" style={{ flex: 1 }}>
+                      <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                      <input autoFocus value={chatSearch} onChange={async e => {
+                        const q = e.target.value; setChatSearch(q);
+                        if (q.length < 2) { setChatSearchResults([]); return; }
+                        const { ok, data } = await apiFetch(`/kviz/api/team-chat/chats/${selectedId}/search?q=${encodeURIComponent(q)}`);
+                        if (ok) setChatSearchResults((data as { messages?: { id: number; body: string | null; sender_name: string; created_at: string }[] }).messages ?? []);
+                      }} placeholder="Поиск в чате" />
+                    </label>
+                    <button className="tc-ic" onClick={() => { setChatSearchOpen(false); setChatSearch(''); setChatSearchResults([]); }}>
+                      <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                    </button>
+                  </div>
+                )}
+                {chatSearchOpen && chatSearchResults.length > 0 && (
+                  <div style={{ maxHeight: 200, overflowY: 'auto', borderBottom: '1px solid var(--line)', background: 'var(--panel)' }}>
+                    {chatSearchResults.map(r => (
+                      <button key={r.id} className="tc-row" onClick={() => {
+                        const el = document.querySelector(`[data-msg-id="${r.id}"]`);
+                        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        else void loadAround(selectedId, r.id);
+                        setChatSearchOpen(false); setChatSearch(''); setChatSearchResults([]);
+                      }}>
+                        <span style={{ flex: 1, overflow: 'hidden' }}>
+                          <span className="tc-n"><s>{r.sender_name}</s></span>
+                          <span style={{ display: 'block', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--ink2)' }}>{r.body}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 <Conversation
                   messages={messages} loadingMsgs={loadingMsgs} hasMore={hasMore}
                   msgsError={msgsError} onRetry={() => void loadMessages(selectedId)}
                   chatId={selectedId} chatKind={selectedChat?.kind ?? 'dm'} myRole={myRole}
                   userId={userId} typingText={typingText} lastReadId={lastReadId}
+                  othersReadId={selectedChat?.others_read_id ?? 0}
                   msgsEndRef={msgsEndRef} onScrollMessages={onScrollMessages}
                   onLoadMore={() => { if (messages.length) void loadMessages(selectedId, String(messages[0].id)); }}
                   onReply={setReplyTo}
@@ -171,6 +235,7 @@ export default function TeamChatWindow({ open, onClose, initialPartnerId, initia
                     inputText={inputText} replyTo={replyTo} editMsg={editMsg}
                     pendingVoiceUrl={pendingVoiceUrl} sending={sending}
                     textareaRef={textareaRef} fileInputRef={fileInputRef} isPhone={isPhone}
+                    members={chatMembers}
                     onChange={onInputChange} onSend={() => void sendMessage()} onFiles={handleFiles}
                     onSendSilent={() => void sendMessage({ isSilent: true })}
                     onSchedule={() => {

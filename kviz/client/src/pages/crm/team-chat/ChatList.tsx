@@ -20,6 +20,7 @@ interface Props {
   tab: Tab;
   loadingChats: boolean;
   sqlMissing: boolean;
+  userId?: string;
   onSearch(q: string): void;
   onTabChange(t: Tab): void;
   onSelect(id: string): void;
@@ -30,7 +31,7 @@ interface Props {
   onClose?(): void;
 }
 
-export function ChatList({ chats, selectedId, search, tab, loadingChats, sqlMissing,
+export function ChatList({ chats, selectedId, search, tab, loadingChats, sqlMissing, userId,
   onSearch, onTabChange, onSelect, onNew, onPin, onLeave, onReload, onClose }: Props) {
   const [showArchive, setShowArchive] = useState(false);
 
@@ -141,6 +142,7 @@ export function ChatList({ chats, selectedId, search, tab, loadingChats, sqlMiss
           ];
           const lm = chat.last_message;
           const lmSender = lm?.sender_name ? lm.sender_name.split(' ')[0] : '';
+          const draft = userId ? (() => { try { return localStorage.getItem(`tc-draft-${userId}-${chat.id}`) ?? ''; } catch { return ''; } })() : '';
           const lmText = !lm ? ''
             : lm.kind === 'image' ? 'Фото'
             : lm.kind === 'file' ? 'Файл'
@@ -163,8 +165,10 @@ export function ChatList({ chats, selectedId, search, tab, loadingChats, sqlMiss
                     )}
                   </span>
                   <span className="tc-p" style={{ display: 'block' }}>
-                    {lmSender && <b>{lmSender}: </b>}
-                    {lmText}
+                    {draft
+                      ? <><b style={{ color: 'var(--pri)' }}>Черновик: </b>{draft}</>
+                      : <>{lmSender && <b>{lmSender}: </b>}{lmText}</>
+                    }
                   </span>
                 </span>
                 <span className="tc-r">

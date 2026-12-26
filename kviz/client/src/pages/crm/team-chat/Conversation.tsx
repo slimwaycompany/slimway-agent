@@ -15,6 +15,7 @@ interface Props {
   userId: string;
   typingText: string;
   lastReadId: number;
+  othersReadId?: number;
   msgsEndRef: React.RefObject<HTMLDivElement>;
   topics?: Topic[];
   selectedTopic?: string | null;
@@ -36,7 +37,7 @@ interface Props {
 const GROUP_GAP_MS = 10 * 60 * 1000;
 
 export function Conversation({
-  messages, loadingMsgs, hasMore, msgsError, onRetry, chatId, chatKind, myRole, userId, typingText, lastReadId,
+  messages, loadingMsgs, hasMore, msgsError, onRetry, chatId, chatKind, myRole, userId, typingText, lastReadId, othersReadId,
   msgsEndRef, topics, selectedTopic, onTopicSelect, onScrollMessages, onLoadMore,
   onReply, onEdit, onDelete, onPin, onForward, onReact, onImageClick,
   onComment, onPollChanged, onRemind,
@@ -82,6 +83,7 @@ export function Conversation({
         isMine={msg.sender_id === userId}
         isFirst={isFirst} isLast={isLast}
         chatId={chatId} chatKind={chatKind} myRole={myRole} userId={userId}
+        othersReadId={othersReadId}
         onReply={onReply} onEdit={onEdit} onDelete={onDelete}
         onPin={onPin} onForward={onForward} onReact={onReact} onImageClick={onImageClick}
         onComment={onComment} onPollChanged={onPollChanged} onRemind={onRemind} />,
