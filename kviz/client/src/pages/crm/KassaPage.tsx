@@ -704,8 +704,8 @@ function SaleScreen({ shift, role, displayName, branchId, payMethods, users, kas
   }
 
   const catalogItems = getCatalogItems();
-  const groupCode = typeof catalogPath === 'string' ? catalogPath : typeof catalogPath === 'object' ? catalogPath.group : null;
-  const inFolder = typeof catalogPath === 'object';
+  const groupCode = catalogPath === null ? null : typeof catalogPath === 'string' ? catalogPath : catalogPath.group;
+  const inFolder = catalogPath !== null && typeof catalogPath === 'object';
 
   // Plan description renderer
   function renderPlanDesc(plan: Plan) {
@@ -738,10 +738,10 @@ function SaleScreen({ shift, role, displayName, branchId, payMethods, users, kas
   // Client card (shown when nothing selected)
   const clientCard = sale.client && sale.client !== 'guest' && sale.balanceInfo ? (
     <div style={{ padding: '10px 12px', fontSize: 13 }}>
-      <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>{sale.balanceInfo.full_name}</div>
-      {sale.balanceInfo.bonus_balance != null && <div style={S.infoRow}><span style={S.infoKey}>Бонусы</span><span>{fmtMoney(sale.balanceInfo.bonus_balance)}</span></div>}
-      {sale.balanceInfo.deposit_balance != null && <div style={S.infoRow}><span style={S.infoKey}>Депозит</span><span>{fmtMoney(sale.balanceInfo.deposit_balance)}</span></div>}
-      {Number(sale.balanceInfo.debt_amount) > 0 && <div style={{ ...S.infoRow, color: 'var(--danger)' }}><span>Долг</span><span>{fmtMoney(Number(sale.balanceInfo.debt_amount))}</span></div>}
+      <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>{(sale.client as { full_name: string }).full_name}</div>
+      {sale.balanceInfo.bonus != null && <div style={S.infoRow}><span style={S.infoKey}>Бонусы</span><span>{fmtMoney(sale.balanceInfo.bonus)}</span></div>}
+      {sale.balanceInfo.deposit != null && <div style={S.infoRow}><span style={S.infoKey}>Депозит</span><span>{fmtMoney(sale.balanceInfo.deposit)}</span></div>}
+      {Number(sale.balanceInfo.debt) > 0 && <div style={{ ...S.infoRow, color: 'var(--danger)' }}><span>Долг</span><span>{fmtMoney(Number(sale.balanceInfo.debt))}</span></div>}
     </div>
   ) : null;
 
@@ -784,8 +784,8 @@ function SaleScreen({ shift, role, displayName, branchId, payMethods, users, kas
               <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, zIndex: 10, maxHeight: 160, overflowY: 'auto', boxShadow: '0 4px 16px rgba(0,0,0,.12)' }}>
                 {sale.clientResults.map(c => (
                   <div key={c.id} style={{ padding: '7px 10px', cursor: 'pointer', fontSize: 13 }}
-                    onClick={() => { sale.setClient(c); sale.setClientSearch(c.full_name); }}>
-                    {c.full_name} {c.phone ? `· ${c.phone}` : ''}
+                    onClick={() => { sale.setClient({ id: c.id as string, full_name: c.name, phone: c.phone, profile_complete: false }); sale.setClientSearch(c.name); }}>
+                    {c.name} {c.phone ? `· ${c.phone}` : ''}
                   </div>
                 ))}
               </div>

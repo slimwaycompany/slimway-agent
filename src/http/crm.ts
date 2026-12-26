@@ -3466,10 +3466,14 @@ export function buildCrmRouter(): Router {
   r.get('/kviz/api/crm/clients/:id/balance', async (req, res) => {
     if (!requireAuth(req, res)) return;
     try {
-      const { data, error } = await supabase.from('crm_client_balances')
-        .select('deposit,bonus').eq('client_id', req.params.id).maybeSingle();
-      if (error) { res.status(500).json({ error: error.message }); return; }
-      res.json(data ?? { deposit: 0, bonus: 0 });
+      const [balRes, debtRes] = await Promise.all([
+        supabase.from('crm_client_balances').select('deposit,bonus').eq('client_id', req.params.id).maybeSingle(),
+        supabase.from('crm_sales').select('debt_amount').eq('client_id', req.params.id).gt('debt_amount', 0),
+      ]);
+      if (balRes.error) { res.status(500).json({ error: balRes.error.message }); return; }
+      const bal = balRes.data ?? { deposit: 0, bonus: 0 };
+      const debt = (debtRes.data ?? []).reduce((s: number, r: { debt_amount: number }) => s + Number(r.debt_amount), 0);
+      res.json({ ...bal, debt });
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 

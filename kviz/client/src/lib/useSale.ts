@@ -108,7 +108,7 @@ export function useSale(opts: UseSaleOpts) {
   const [client, setClientRaw] = useState<ClientSearch | null | 'guest'>(null);
   const { query: clientSearch, setQuery: setClientSearch, results: clientResults } = useClientSearch(fetchCrmClients);
   const [manager, setManager] = useState('');
-  const [balanceInfo, setBalanceInfo] = useState<{ deposit: number; bonus: number } | null>(null);
+  const [balanceInfo, setBalanceInfo] = useState<{ deposit: number; bonus: number; debt?: number } | null>(null);
 
   // ── Discount ───────────────────────────────────────────────────────────────
   const [discountKind, setDiscountKindRaw] = useState<'none' | 'promo' | 'admin'>('none');
@@ -284,7 +284,6 @@ export function useSale(opts: UseSaleOpts) {
   // ── Client actions ────────────────────────────────────────────────────────
   const setClient = useCallback((v: ClientSearch | null | 'guest') => {
     setClientRaw(v);
-    if (v === null) setClientSearch('');
     if (v === 'guest') setClientSearch('Гость');
   }, [setClientSearch]);
 
