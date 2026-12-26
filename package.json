@@ -13,7 +13,7 @@
     "import:trial-state": "tsx scripts/importTrialState.ts",
     "check-tree": "node scripts/check-tree.js",
     "check:mobile": "node scripts/check-mobile.js",
-    "test": "tsx src/telegram/phone.test.ts && tsx src/telegram/inbodyView.test.ts && tsx src/http/studioResults.test.ts && tsx src/core/clientAutoLabels.test.ts && tsx src/http/asyncErrors.test.ts && tsx src/http/tasks.test.ts && tsx src/core/cashShift.test.ts && tsx src/core/scheduler.test.ts && tsx src/http/teamChatDto.test.ts && tsx src/http/teamChatLogic.test.ts && tsx src/core/authCodes.test.ts && tsx src/core/bpCardRights.test.ts && tsx src/core/branchControl.test.ts && tsx src/core/permissions.test.ts && tsx src/core/names.test.ts && tsx src/core/parseUserAgent.test.ts && tsx src/http/salesDedup.test.ts && node monitor/worker.test.js"
+    "test": "tsx src/telegram/phone.test.ts && tsx src/telegram/inbodyView.test.ts && tsx src/http/studioResults.test.ts && tsx src/core/clientAutoLabels.test.ts && tsx src/http/asyncErrors.test.ts && tsx src/http/tasks.test.ts && tsx src/core/cashShift.test.ts && tsx src/core/scheduler.test.ts && tsx src/http/teamChatDto.test.ts && tsx src/http/teamChatLogic.test.ts && tsx src/core/authCodes.test.ts && tsx src/core/bpCardRights.test.ts && tsx src/core/branchControl.test.ts && tsx src/core/permissions.test.ts && tsx src/core/names.test.ts && tsx src/core/parseUserAgent.test.ts && tsx src/http/salesDedup.test.ts && node monitor/worker.test.js && tsx kviz/client/src/lib/saleCalc.test.ts"
   },
   "engines": {
     "node": ">=22"

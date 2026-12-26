@@ -7701,5 +7701,47 @@ export function buildCrmRouter(): Router {
     } catch (e) { res.status(500).json({ error: String(e) }); }
   });
 
+  // ── Kassa cards (ТЗ 227) ──────────────────────────────────────────────────────
+
+  r.get('/kviz/api/crm/kassa-cards', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(session);
+    const { data } = await supabase.from('crm_kassa_cards')
+      .select('*').eq('branch_id', branchId).order('sort').order('title');
+    res.json(data ?? []);
+  });
+
+  r.put('/kviz/api/crm/kassa-cards', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    if (!canDo(session, 'settings.kassa_cards', 'edit') && !can(session, 'settings.kassa_cards', 'edit')) {
+      res.status(403).json({ error: 'Нет прав' }); return;
+    }
+    const branchId = getActiveBranchId(session);
+    const cards = req.body as Record<string, unknown>[];
+    if (!Array.isArray(cards)) { res.status(400).json({ error: 'Ожидается массив' }); return; }
+    try {
+      await supabase.from('crm_kassa_cards').delete().eq('branch_id', branchId);
+      if (cards.length) {
+        const rows = cards.map((c, i) => ({ ...c, branch_id: branchId, sort: i, updated_by: session.display_name, updated_at: new Date().toISOString() }));
+        await supabase.from('crm_kassa_cards').insert(rows);
+      }
+      await writeAudit('crm_kassa_cards', branchId, 'update', session.display_name);
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
+  r.get('/kviz/api/crm/kassa/popular', async (req, res) => {
+    const session = await getSessionWithPerms(req);
+    if (!session) { res.status(401).json({ error: 'Unauthorized' }); return; }
+    const branchId = getActiveBranchId(session);
+    const days = Number(req.query.days) || 30;
+    try {
+      const { data } = await supabase.rpc('crm_kassa_popular', { p_branch: branchId, p_days: days });
+      res.json(data ?? []);
+    } catch (e) { res.status(500).json({ error: String(e) }); }
+  });
+
   return r;
 }

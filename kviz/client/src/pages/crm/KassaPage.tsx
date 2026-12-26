@@ -11,6 +11,8 @@ import { usePerm, useCan } from '../../lib/permContext';
 import CashDocsJournal from '../finance/CashDocsJournal';
 import { Tip } from '../../components/Tip';
 import CashCounter from '../../components/CashCounter';
+import { useSale, type Plan, type Product, type PM, type ClientSearch, type CartItem, type PayEntry } from '../../lib/useSale';
+import SaleViewModal from '../../components/SaleViewModal';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -28,7 +30,7 @@ interface SaleRow {
   id: string; number: number; cashier: string; manager: string | null;
   total: number; paid_amount: number | null; debt_amount: number | null; pay_mode: string | null;
   discount_kind: string; status: string; created_at: string;
-  client_id: string | null;
+  client_id: string | null; client_name?: string | null;
   crm_sale_payments: { payment_method_id: string; amount: number }[];
 }
 interface ShiftPayment {
@@ -38,25 +40,8 @@ interface ShiftPayment {
 interface SaleFull extends SaleRow {
   crm_sale_items: { id: string; item_type: string; price: number; qty: number; plan_id: string | null; product_id: string | null; amount: number }[];
 }
-interface PM { id: string; name: string; kind: string; is_active: boolean }
-interface Plan {
-  id: string; name: string; kind: string; price: number; is_active: boolean; is_free_booking: boolean;
-  validity_days: number | null; max_deferred_start_days: number;
-  auto_activate_days: number | null;
-  allowed_weekdays?: number[] | null; time_from?: string | null; time_to?: string | null;
-  items: { device_type_code: string | null; device_type_codes?: string[] | null; phase: string; sessions: number; is_unlimited?: boolean; daily_limit?: number | null }[];
-}
-interface Product { id: string; name: string; stock: number; retail_price: number | null; is_active: boolean }
 interface AppUser { display_name: string }
-interface ClientSearch { id: string; full_name: string; phone: string | null; profile_complete: boolean }
 interface PromoData { id: string; discount_type: 'percent' | 'fixed'; discount_value: number; applies_to_all: boolean }
-
-type CartItem =
-  | { key: string; type: 'plan'; plan: Plan; price: number; startMode: 'first_visit' | 'date'; startDate: string }
-  | { key: string; type: 'product'; product: Product; qty: number; price: number }
-  | { key: string; type: 'deposit'; price: number };
-
-interface PayEntry { methodId: string; amount: string }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -114,6 +99,30 @@ function cartItemTotal(item: CartItem): number {
   if (item.type === 'product') return item.price * item.qty;
   return item.price;
 }
+
+// ── Kassa card colors ──────────────────────────────────────────────────────────
+
+const GRP_COLORS: Record<string, { bg: string; fg: string }> = {
+  abonement: { bg: 'var(--grp-ab-bg)', fg: 'var(--grp-ab-fg)' },
+  service:   { bg: 'var(--grp-us-bg)', fg: 'var(--grp-us-fg)' },
+  product:   { bg: 'var(--grp-me-bg)', fg: 'var(--grp-me-fg)' },
+  deposit:   { bg: 'var(--grp-de-bg)', fg: 'var(--grp-de-fg)' },
+  bonus:     { bg: 'var(--grp-bo-bg)', fg: 'var(--grp-bo-fg)' },
+};
+
+const KCARD_COLORS: Record<string, { bg: string; fg: string }> = {
+  teal:   { bg: 'var(--kcard-teal)',   fg: 'var(--kcard-teal-fg)' },
+  blue:   { bg: 'var(--kcard-blue)',   fg: 'var(--kcard-blue-fg)' },
+  violet: { bg: 'var(--kcard-violet)', fg: 'var(--kcard-violet-fg)' },
+  pink:   { bg: 'var(--kcard-pink)',   fg: 'var(--kcard-pink-fg)' },
+  orange: { bg: 'var(--kcard-orange)', fg: 'var(--kcard-orange-fg)' },
+  yellow: { bg: 'var(--kcard-yellow)', fg: 'var(--kcard-yellow-fg)' },
+  green:  { bg: 'var(--kcard-green)',  fg: 'var(--kcard-green-fg)' },
+  gray:   { bg: 'var(--kcard-gray)',   fg: 'var(--kcard-gray-fg)' },
+};
+
+interface KassaCardConfig { group_code: string; card_type: string; item_id: string | null; color: string; is_hidden: boolean; sort: number; title: string }
+interface PopularItem { item_type: string; item_id: string; cnt: number }
 
 // ── CloseShiftWithDoc ─────────────────────────────────────────────────────────
 
@@ -236,57 +245,749 @@ function PastDayShiftModal({ shift, kassaToken, canClose, onClosed, onRecheck }:
   );
 }
 
-// ── SaleScreen ─────────────────────────────────────────────────────────────────
+// ── Shared cart panel (used by both SaleScreen variants) ───────────────────────
 
-function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, kassaMode, onCancel, onDone }: {
-  shift: Shift; role: string; displayName: string;
-  payMethods: PM[]; users: AppUser[]; kassaToken: string; kassaMode: string;
-  onCancel: () => void; onDone: (num: number, receiptHtml: string, saleId: string, clientId: string | null, hasPlan: boolean, payMode: string) => void;
+function CartPanel({ sale, users, role, payMethods, kassaToken, isMobile }: {
+  sale: ReturnType<typeof useSale>;
+  users: AppUser[]; role: string; payMethods: PM[];
+  kassaToken: string; isMobile: boolean;
 }) {
+  const [cashReceived, setCashReceived] = useState('');
+  const activeMethods = payMethods.filter(m => m.is_active);
+
+  const isCash = (mId: string) => activeMethods.find(m => String(m.id) === mId)?.kind === 'cash';
+  const cashMethod = sale.payUi === 'single' ? activeMethods.find(m => String(m.id) === sale.payments[0]?.methodId && m.kind === 'cash') : null;
+  const cashChange = cashMethod ? Math.max(0, (Number(cashReceived) || 0) - sale.total) : 0;
+
+  function pickSingleMethod(mId: string) {
+    sale.setPayments([{ methodId: mId, amount: String(sale.total) }]);
+    sale.setPayUi('single');
+    if (activeMethods.find(m => String(m.id) === mId)?.kind === 'cash') setCashReceived(String(sale.total));
+    else setCashReceived('');
+  }
+
+  function setMixedAmount(i: number, val: string) {
+    sale.setPayments(ps => {
+      const updated = ps.map((x, j) => j === i ? { ...x, amount: val } : x);
+      if (ps.length === 2) {
+        const other = sale.total - (Number(val) || 0);
+        const otherIdx = i === 0 ? 1 : 0;
+        return updated.map((x, j) => j === otherIdx ? { ...x, amount: other > 0 ? String(other) : '' } : x);
+      }
+      return updated;
+    });
+  }
+
+  function setRemainder(i: number) {
+    const otherSum = sale.payments.reduce((s, x, j) => j !== i ? s + (Number(x.amount) || 0) : s, 0);
+    const rem = sale.total - otherSum;
+    sale.setPayments(ps => ps.map((x, j) => j === i ? { ...x, amount: rem > 0 ? String(rem) : '' } : x));
+  }
+
+  const { payments, payUi, payMode, remaining, paidTotal, total, subtotal, discount, prepayMin, installmentMonths, installmentDay } = sale;
+
+  return (
+    <>
+      {/* Cart items */}
+      <div style={{ flex: 1, overflowY: 'auto', padding: '10px 12px' }}>
+        <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Корзина</div>
+        {sale.cart.length === 0 && <div style={{ color: 'var(--text-3)', fontSize: 13 }}>Добавьте позиции</div>}
+        {sale.undoItem && (
+          <div style={{ background: 'var(--warning-soft)', border: '1px solid var(--warning)', borderRadius: 8, padding: '6px 10px', marginBottom: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13 }}>
+            <span>Удалено: {sale.undoItem.type === 'plan' ? sale.undoItem.plan.name : sale.undoItem.type === 'product' ? sale.undoItem.product.name : 'Депозит'}</span>
+            <Tip id="kassa.sale.undo"><button style={S.linkBtn} onClick={sale.restoreItem}>Вернуть</button></Tip>
+          </div>
+        )}
+        {sale.cart.map(item => (
+          <div key={item.key} style={{ marginBottom: 8, padding: 8, background: 'var(--surface-2)', borderRadius: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+              <span style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>
+                {item.type === 'plan' ? item.plan.name : item.type === 'product' ? item.product.name : 'Пополнение депозита'}
+              </span>
+              <button style={S.removeBtn} onClick={() => sale.removeItem(item.key)}>✕</button>
+            </div>
+            {item.type === 'product' && (
+              <div style={{ display: 'flex', gap: 6, marginTop: 4, alignItems: 'center' }}>
+                <button style={S.qtyBtn} onClick={() => sale.setProductQty(item.key, item.qty - 1)}>−</button>
+                <span style={{ fontSize: 13, minWidth: 20, textAlign: 'center' }}>{item.qty}</span>
+                <button style={S.qtyBtn} onClick={() => sale.setProductQty(item.key, item.qty + 1)}>+</button>
+                <span style={{ fontSize: 13, color: 'var(--text-2)', marginLeft: 4 }}>× {fmtMoney(item.price)}</span>
+              </div>
+            )}
+            {item.type === 'plan' && (
+              <div style={{ marginTop: 4 }}>
+                <div style={{ display: 'flex', gap: 6, fontSize: 12 }}>
+                  <label style={{ display: 'flex', gap: 4, alignItems: 'center', cursor: 'pointer' }}>
+                    <input type="radio" checked={item.startMode === 'first_visit'} onChange={() => sale.setStartMode(item.key, 'first_visit')} /> С первого визита
+                  </label>
+                  <label style={{ display: 'flex', gap: 4, alignItems: 'center', cursor: 'pointer' }}>
+                    <input type="radio" checked={item.startMode === 'date'} onChange={() => sale.setStartMode(item.key, 'date')} /> С даты
+                  </label>
+                </div>
+                {item.startMode === 'date' && (
+                  <input style={{ ...S.inp, marginTop: 4, fontSize: 16 }} type="date" value={item.startDate} onChange={e => sale.setStartDate(item.key, e.target.value)} />
+                )}
+              </div>
+            )}
+            {role === 'admin' && (
+              <input style={{ ...S.inp, marginTop: 4, fontSize: 14, width: 110 }} type="number" min="0" value={item.price}
+                onChange={e => sale.setItemPrice(item.key, Number(e.target.value))} />
+            )}
+            <div style={{ textAlign: 'right', fontSize: 14, fontWeight: 700, color: 'var(--primary)', marginTop: 4 }}>{fmtMoney(cartItemTotal(item))}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Discount collapsible */}
+      <details style={{ padding: '0 12px', borderTop: '1px solid var(--border)' }}>
+        <summary style={{ padding: '8px 0', fontSize: 12, fontWeight: 700, cursor: 'pointer', userSelect: 'none' }}>
+          Скидка{sale.discount > 0 ? ` · −${fmtMoney(sale.discount)}` : ''}
+        </summary>
+        <div style={{ paddingBottom: 8 }}>
+          <div style={{ display: 'flex', gap: 4, marginBottom: 6 }}>
+            {(['none', 'promo', ...(role === 'admin' ? ['admin'] : [])] as ('none'|'promo'|'admin')[]).map(k => (
+              <button key={k} type="button" style={{ ...S.tabBtn, ...(sale.discountKind === k ? S.tabBtnActive : {}) }}
+                onClick={() => sale.setDiscountKind(k)}>
+                {k === 'none' ? 'Нет' : k === 'promo' ? 'Промокод' : 'Скидка'}
+              </button>
+            ))}
+          </div>
+          {sale.discountKind === 'promo' && (
+            <>
+              <div style={{ display: 'flex', gap: 4 }}>
+                <input style={{ ...S.inp, flex: 1, fontSize: 16 }} placeholder="ПРОМОКОД" value={sale.promoCode}
+                  onChange={e => { sale.setPromoCode(e.target.value.toUpperCase()); }} />
+                <button type="button" style={S.saveBtn} onClick={sale.validatePromo}>Проверить</button>
+              </div>
+              {sale.promoErr && <div style={{ fontSize: 12, color: 'var(--danger)', marginTop: 2 }}>{sale.promoErr}</div>}
+              {sale.promoData && <div style={{ fontSize: 12, color: 'var(--success)', marginTop: 2 }}>✓ {sale.promoData.discount_type === 'percent' ? sale.promoData.discount_value + '%' : fmtMoney(sale.promoData.discount_value)}</div>}
+            </>
+          )}
+          {sale.discountKind === 'admin' && (
+            <div style={{ display: 'flex', gap: 4 }}>
+              <select style={{ ...S.inp, width: 'auto', flexShrink: 0 }} value={sale.adminDiscType} onChange={e => sale.setAdminDiscType(e.target.value as 'percent' | 'fixed')}>
+                <option value="percent">%</option>
+                <option value="fixed">₸</option>
+              </select>
+              <input style={{ ...S.inp, flex: 1, fontSize: 16 }} type="number" min="0" placeholder="Размер" value={sale.adminDiscVal} onChange={e => sale.setAdminDiscVal(e.target.value)} />
+            </div>
+          )}
+        </div>
+      </details>
+
+      {/* Pay mode (plans only + client required) */}
+      {sale.canSwitchPayMode && (
+        <details style={{ padding: '0 12px', borderTop: '1px solid var(--border)' }}>
+          <summary style={{ padding: '8px 0', fontSize: 12, fontWeight: 700, cursor: 'pointer', userSelect: 'none' }}>
+            {payMode === 'full' ? 'Полная оплата' : payMode === 'prepay' ? 'Предоплата' : 'Рассрочка'}
+          </summary>
+          <div style={{ paddingBottom: 8 }}>
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 6 }}>
+              {(['full', 'prepay', 'installment'] as const).map(m => (
+                <button key={m} type="button" style={{ ...S.tabBtn, ...(payMode === m ? S.tabBtnActive : {}), fontSize: 11 }} onClick={() => sale.setPayMode(m)}>
+                  {m === 'full' ? 'Полная' : m === 'prepay' ? 'Предоплата' : 'Рассрочка'}
+                </button>
+              ))}
+            </div>
+            {payMode === 'prepay' && <div style={{ fontSize: 12, color: 'var(--text-2)' }}>Мин. первый взнос: <b>{fmtMoney(prepayMin)}</b></div>}
+            {payMode === 'installment' && (
+              <div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 4 }}>
+                  <label style={{ fontSize: 12 }}>Срок:
+                    <select style={{ ...S.inp, marginLeft: 4, width: 'auto', padding: '2px 6px', fontSize: 12 }} value={installmentMonths} onChange={e => sale.setInstallmentMonths(Number(e.target.value))}>
+                      {[3, 6, 12, 24].map(m => <option key={m} value={m}>{m} мес.</option>)}
+                    </select>
+                  </label>
+                  <label style={{ fontSize: 12 }}>День:
+                    <input type="number" min="1" max="28" style={{ ...S.inp, marginLeft: 4, width: 60, padding: '2px 6px', fontSize: 12 }} value={installmentDay} onChange={e => sale.setInstallmentDay(Math.min(28, Math.max(1, Number(e.target.value))))} />
+                  </label>
+                </div>
+                {total > 0 && (
+                  <Tip id="kassa.installment_schedule">
+                    <div style={{ fontSize: 11, color: 'var(--text-2)', lineHeight: 1.6 }}>
+                      {Array.from({ length: installmentMonths }, (_, idx) => {
+                        const d = new Date(); d.setMonth(d.getMonth() + idx + 1, 1);
+                        const dim = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+                        d.setDate(Math.min(installmentDay, dim));
+                        const pp = Math.floor(total / installmentMonths);
+                        const amt = idx === installmentMonths - 1 ? total - pp * (installmentMonths - 1) : pp;
+                        return <div key={idx}>{d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })} — {fmtMoney(amt)}</div>;
+                      })}
+                    </div>
+                  </Tip>
+                )}
+              </div>
+            )}
+          </div>
+        </details>
+      )}
+
+      {/* Totals */}
+      <div style={{ padding: '6px 12px', borderTop: '1px solid var(--border)', fontSize: 13 }}>
+        {subtotal !== total && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Итого:</span><span style={{ fontWeight: 700 }}>{fmtMoney(subtotal)}</span></div>}
+        {discount > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--success)' }}><span>Скидка:</span><span>−{fmtMoney(discount)}</span></div>}
+        {sale.hasDeposit && <div style={{ fontSize: 11, color: 'var(--text-2)' }}>* на депозит скидка не применяется</div>}
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: 15, marginTop: 4 }}><span>К оплате:</span><span style={{ color: 'var(--accent)' }}>{fmtMoney(total)}</span></div>
+      </div>
+
+      {/* Payment */}
+      {payMode !== 'installment' && (
+        <div style={{ padding: '8px 12px', borderTop: '1px solid var(--border)' }}>
+          <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>Оплата</div>
+          {payUi === 'single' ? (
+            <>
+              <Tip id="kassa.sale.mixed">
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,1fr)', gap: 6, marginBottom: 6 }}>
+                  {activeMethods.map(m => (
+                    <button key={m.id} type="button"
+                      style={{ padding: '10px 6px', borderRadius: 8, border: `1.5px solid ${payments[0]?.methodId === String(m.id) ? 'var(--primary)' : 'var(--border)'}`, background: payments[0]?.methodId === String(m.id) ? 'var(--primary)' : 'var(--surface-2)', color: payments[0]?.methodId === String(m.id) ? 'var(--surface)' : 'var(--text)', fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', minHeight: 48 }}
+                      onClick={() => pickSingleMethod(String(m.id))}>
+                      {m.name}
+                    </button>
+                  ))}
+                  <button type="button"
+                    style={{ padding: '10px 6px', borderRadius: 8, border: '1.5px solid var(--border)', background: 'var(--surface-2)', color: 'var(--text)', fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', minHeight: 48, gridColumn: activeMethods.length % 2 === 0 ? '1/-1' : undefined }}
+                    onClick={() => { sale.setPayUi('mixed'); sale.setPayments([{ methodId: '', amount: '' }, { methodId: '', amount: '' }]); }}>
+                    Смешанная оплата
+                  </button>
+                </div>
+              </Tip>
+              {cashMethod && (
+                <div style={{ display: 'flex', gap: 4, alignItems: 'center', fontSize: 13 }}>
+                  <span style={{ color: 'var(--text-2)', whiteSpace: 'nowrap' }}>Получено:</span>
+                  <input style={{ ...S.inp, flex: 1, fontSize: 16 }} type="number" min="0" value={cashReceived} onChange={e => setCashReceived(e.target.value)} />
+                  <span style={{ color: 'var(--text-2)', whiteSpace: 'nowrap' }}>Сдача: <b>{fmtMoney(cashChange)}</b></span>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              {payments.map((p, i) => (
+                <div key={i} style={{ marginBottom: 8 }}>
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 4 }}>
+                    {activeMethods.map(m => (
+                      <button key={m.id} type="button"
+                        style={{ padding: '5px 10px', borderRadius: 6, border: `1.5px solid ${p.methodId === String(m.id) ? 'var(--primary)' : 'var(--border)'}`, background: p.methodId === String(m.id) ? 'var(--primary)' : 'var(--surface-2)', color: p.methodId === String(m.id) ? 'var(--surface)' : 'var(--text)', fontSize: 11, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
+                        onClick={() => sale.setPayments(ps => ps.map((x, j) => j === i ? { ...x, methodId: String(m.id) } : x))}>
+                        {m.name}
+                      </button>
+                    ))}
+                    {payments.length > 2 && <button style={S.removeBtn} onClick={() => sale.setPayments(ps => ps.filter((_, j) => j !== i))}>✕</button>}
+                  </div>
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    <input style={{ ...S.inp, flex: 1, fontSize: 16 }} type="number" min="0" placeholder="₸" value={p.amount}
+                      onChange={e => setMixedAmount(i, e.target.value)} />
+                    {payments.length >= 3 && (
+                      <button style={{ ...S.outlineBtn, fontSize: 11, whiteSpace: 'nowrap' }} onClick={() => setRemainder(i)}>Остаток</button>
+                    )}
+                  </div>
+                  {isCash(p.methodId) && (
+                    <div style={{ display: 'flex', gap: 4, alignItems: 'center', fontSize: 12, marginTop: 4 }}>
+                      <span style={{ color: 'var(--text-2)' }}>Получено:</span>
+                      <input style={{ ...S.inp, width: 80, fontSize: 16 }} type="number" min="0" value={cashReceived} onChange={e => setCashReceived(e.target.value)} />
+                      <span>Сдача: <b>{fmtMoney(Math.max(0, (Number(cashReceived)||0)-(Number(p.amount)||0)))}</b></span>
+                    </div>
+                  )}
+                </div>
+              ))}
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
+                <button style={S.linkBtn} onClick={() => sale.setPayments(ps => [...ps, { methodId: '', amount: '' }])}>+ ещё способ</button>
+                <button style={S.linkBtn} onClick={() => { sale.setPayUi('single'); sale.setPayments([{ methodId: '', amount: '' }]); }}>← Один способ</button>
+              </div>
+              {payMode === 'full' && (
+                <div style={{ fontSize: 12, color: remaining === 0 ? 'var(--success)' : remaining > 0 ? 'var(--danger)' : 'var(--warning)' }}>
+                  {remaining > 0 ? `Осталось: ${fmtMoney(remaining)}` : remaining < 0 ? `Лишнее: ${fmtMoney(-remaining)}` : '✓ Сходится'}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {sale.err && <div style={{ padding: '4px 12px' }}><div style={S.err}>{sale.err}</div></div>}
+    </>
+  );
+}
+
+// ── SaleScreen (new card-based layout) ────────────────────────────────────────
+
+interface KassaCard {
+  id: string; group_code: string; card_type: 'folder' | 'plan' | 'product';
+  item_id: string | null; parent_id: string | null;
+  title: string; color: string; image_path: string | null;
+  sort: number; is_hidden: boolean;
+}
+
+interface PopularItem { item_type: string; item_id: string; cnt: number }
+
+const GROUP_LABELS: Record<string, string> = {
+  abonement: 'Абонементы', service: 'Услуги', product: 'Мерч', deposit: 'Депозит', bonus: 'Бонусы',
+};
+const COLOR_VAR: Record<string, string> = {
+  teal: 'var(--kcard-teal)', blue: 'var(--kcard-blue)', violet: 'var(--kcard-violet)',
+  pink: 'var(--kcard-pink)', orange: 'var(--kcard-orange)', yellow: 'var(--kcard-yellow)',
+  green: 'var(--kcard-green)', gray: 'var(--kcard-gray)',
+};
+
+function SaleScreen({ shift, role, displayName, branchId, payMethods, users, kassaToken, kassaMode, onCancel, onDone, onSwitchLegacy }: {
+  shift: Shift; role: string; displayName: string; branchId: string;
+  payMethods: PM[]; users: AppUser[]; kassaToken: string; kassaMode: string;
+  onCancel: () => void; onSwitchLegacy: () => void;
+  onDone: (num: number, receiptHtml: string, saleId: string, clientId: string | null, hasPlan: boolean, payMode: string) => void;
+}) {
+  const sale = useSale({ shift, branchId, displayName, kassaToken, kassaMode, payMethods, role, onDone });
+  const [plans, setPlans] = useState<Plan[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [deviceTypes, setDeviceTypes] = useState<{ code: string; name: string }[]>([]);
+  const [cards, setCards] = useState<KassaCard[]>([]);
+  const [popular, setPopular] = useState<PopularItem[]>([]);
+  // catalog navigation: null=groups, string=group_code, {group,folder}=inside folder
+  const [catalogPath, setCatalogPath] = useState<null | string | { group: string; folderId: string }>(null);
+  const [search, setSearch] = useState('');
+  // selected card for description panel
+  const [selected, setSelected] = useState<{ type: 'plan'; plan: Plan } | { type: 'product'; product: Product } | null>(null);
+  const [winW, setWinW] = useState(() => typeof window !== 'undefined' ? window.innerWidth : 1440);
+  const [mobileView, setMobileView] = useState<'catalog' | 'cart'>('catalog');
+  const isSalesMode = kassaMode === 'sales';
+
+  useEffect(() => {
+    const onResize = () => setWinW(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const isMobile = winW < 640;
+  const isTablet = winW >= 640 && winW < 1280;
+  const leftPct = winW < 1280 ? '26%' : '30%';
+  const rightPct = winW < 1280 ? '34%' : '30%';
+
+  useEffect(() => {
+    api('GET', '/kviz/api/crm/plans', undefined, kassaToken).then(({ data }) => { if (Array.isArray(data)) setPlans(data); });
+    api('GET', '/kviz/api/crm/products', undefined, kassaToken).then(({ data }) => { if (Array.isArray(data)) setProducts(data); });
+    api('GET', '/kviz/api/crm/device-types', undefined, kassaToken).then(({ data }) => { if (Array.isArray(data)) setDeviceTypes(data); });
+    api('GET', '/kviz/api/crm/kassa-cards', undefined, kassaToken).then(({ data }) => { if (Array.isArray(data)) setCards(data); });
+    api('GET', '/kviz/api/crm/kassa/popular', undefined, kassaToken).then(({ data }) => { if (Array.isArray(data)) setPopular(data); });
+  }, [kassaToken]);
+
+  // Key press: Esc goes back
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && catalogPath !== null) setCatalogPath(typeof catalogPath === 'string' ? null : catalogPath.group); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [catalogPath]);
+
+  function dtName(code: string | null) {
+    if (!code) return '';
+    return deviceTypes.find(d => d.code === code)?.name ?? code;
+  }
+
+  // Sort items by: popular first, then card sort, then name
+  function popularScore(type: string, id: string) {
+    return popular.find(p => p.item_type === type && p.item_id === id)?.cnt ?? 0;
+  }
+
+  // Get items for the current catalog level
+  function getCatalogItems(): { kind: 'group'; code: string }[]
+    | { kind: 'folder' | 'plan' | 'product'; card: KassaCard | null; plan?: Plan; product?: Product; id: string; label: string }[] {
+
+    if (search) {
+      // Search across all groups
+      const q = search.toLowerCase();
+      const results: { kind: 'plan' | 'product'; card: KassaCard | null; plan?: Plan; product?: Product; id: string; label: string }[] = [];
+      plans.filter(p => p.is_active && p.name.toLowerCase().includes(q)).forEach(p => {
+        const c = cards.find(c => c.card_type === 'plan' && c.item_id === p.id && !c.is_hidden);
+        results.push({ kind: 'plan', card: c ?? null, plan: p, id: p.id, label: p.name });
+      });
+      products.filter(p => p.is_active && p.name.toLowerCase().includes(q)).forEach(p => {
+        const c = cards.find(c => c.card_type === 'product' && c.item_id === p.id && !c.is_hidden);
+        results.push({ kind: 'product', card: c ?? null, product: p, id: p.id, label: p.name });
+      });
+      return results.sort((a, b) => popularScore(a.kind, a.id) - popularScore(b.kind, b.id));
+    }
+
+    if (catalogPath === null) {
+      // Top level: group cards
+      return [
+        { kind: 'group', code: 'abonement' },
+        { kind: 'group', code: 'service' },
+        { kind: 'group', code: 'product' },
+        { kind: 'group', code: 'deposit' },
+        ...(!isSalesMode ? [{ kind: 'group' as const, code: 'bonus' }] : []),
+      ];
+    }
+
+    const groupCode = typeof catalogPath === 'string' ? catalogPath : catalogPath.group;
+    const folderId = typeof catalogPath === 'object' ? catalogPath.folderId : null;
+
+    if (groupCode === 'deposit' || groupCode === 'bonus') return [];
+
+    const groupCards = cards.filter(c => c.group_code === groupCode && !c.is_hidden);
+    const topFolders = groupCards.filter(c => c.card_type === 'folder' && !c.parent_id);
+    const folderItems = folderId ? groupCards.filter(c => c.parent_id === folderId) : groupCards.filter(c => !c.parent_id && c.card_type !== 'folder');
+    const folders = folderId ? [] : topFolders;
+
+    // Items from configured cards
+    const configuredIds = new Set(groupCards.filter(c => c.card_type !== 'folder').map(c => c.item_id));
+
+    // Items without a card entry (auto-added based on group)
+    const unconfiguredPlans = groupCode === 'abonement'
+      ? plans.filter(p => p.is_active && p.kind === 'abonement' && !configuredIds.has(p.id))
+      : groupCode === 'service'
+      ? plans.filter(p => p.is_active && p.kind !== 'abonement' && !configuredIds.has(p.id))
+      : [];
+    const unconfiguredProducts = groupCode === 'product'
+      ? products.filter(p => p.is_active && !configuredIds.has(p.id))
+      : [];
+
+    const result: { kind: 'folder' | 'plan' | 'product'; card: KassaCard | null; plan?: Plan; product?: Product; id: string; label: string }[] = [];
+
+    // Folders first (only at top level)
+    folders.forEach(f => result.push({ kind: 'folder', card: f, id: f.id, label: f.title }));
+
+    // Configured items in this level
+    folderItems.forEach(c => {
+      if (c.card_type === 'plan') {
+        const p = plans.find(x => x.id === c.item_id && x.is_active);
+        if (p) result.push({ kind: 'plan', card: c, plan: p, id: p.id, label: c.title || p.name });
+      } else if (c.card_type === 'product') {
+        const p = products.find(x => x.id === c.item_id && x.is_active);
+        if (p) result.push({ kind: 'product', card: c, product: p, id: p.id, label: c.title || p.name });
+      }
+    });
+
+    // Unconfigured items (not in a folder, only at root level)
+    if (!folderId) {
+      unconfiguredPlans.forEach(p => result.push({ kind: 'plan', card: null, plan: p, id: p.id, label: p.name }));
+      unconfiguredProducts.forEach(p => result.push({ kind: 'product', card: null, product: p, id: p.id, label: p.name }));
+    }
+
+    // Sort by popularity then card.sort then name
+    return result.sort((a, b) => {
+      const pa = popularScore(a.kind === 'folder' ? 'folder' : a.kind, a.id);
+      const pb = popularScore(b.kind === 'folder' ? 'folder' : b.kind, b.id);
+      if (pa !== pb) return pb - pa;
+      const sa = a.card?.sort ?? 999;
+      const sb = b.card?.sort ?? 999;
+      if (sa !== sb) return sa - sb;
+      return a.label.localeCompare(b.label, 'ru');
+    });
+  }
+
+  const catalogItems = getCatalogItems();
+  const groupCode = typeof catalogPath === 'string' ? catalogPath : typeof catalogPath === 'object' ? catalogPath.group : null;
+  const inFolder = typeof catalogPath === 'object';
+
+  // Plan description renderer
+  function renderPlanDesc(plan: Plan) {
+    const lines: string[] = [];
+    plan.items.forEach(it => {
+      const codes = it.device_type_codes?.map(c => dtName(c)).filter(Boolean) ?? (it.device_type_code ? [dtName(it.device_type_code)] : []);
+      const devStr = codes.join(', ') || 'Любой';
+      const sessStr = it.is_unlimited ? 'Безлимит' : `${it.sessions} занятий`;
+      lines.push(`${devStr}: ${sessStr}${it.daily_limit ? `, до ${it.daily_limit}/день` : ''}`);
+    });
+    const days = plan.validity_days != null ? `${plan.validity_days} дней` : null;
+    const weekdays = plan.allowed_weekdays?.length ? ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].filter((_,i) => plan.allowed_weekdays!.includes(i+1)).join(', ') : null;
+    const hours = plan.time_from && plan.time_to ? `${plan.time_from}–${plan.time_to}` : null;
+    return (
+      <div style={{ fontSize: 13, color: 'var(--text-2)', lineHeight: 1.7 }}>
+        <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text)', marginBottom: 8 }}>{plan.name}</div>
+        <div style={{ fontWeight: 700, color: 'var(--accent)', fontSize: 15, marginBottom: 6 }}>{fmtMoney(plan.price)}</div>
+        {lines.map((l, i) => <div key={i}>{l}</div>)}
+        {days && <div>Срок: {days}</div>}
+        {weekdays && <div>Дни: {weekdays}</div>}
+        {hours && <div>Время: {hours}</div>}
+        {plan.freeze_days ? <div>Заморозка: {plan.freeze_days} дней</div> : null}
+        {plan.extra_days ? <div>+{plan.extra_days} доп. дней</div> : null}
+        {plan.guest_visits ? <div>Гостевых: {plan.guest_visits}</div> : null}
+        {plan.auto_activate_days ? <div>Автозапуск через {plan.auto_activate_days} дн.</div> : null}
+      </div>
+    );
+  }
+
+  // Client card (shown when nothing selected)
+  const clientCard = sale.client && sale.client !== 'guest' && sale.balanceInfo ? (
+    <div style={{ padding: '10px 12px', fontSize: 13 }}>
+      <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>{sale.balanceInfo.full_name}</div>
+      {sale.balanceInfo.bonus_balance != null && <div style={S.infoRow}><span style={S.infoKey}>Бонусы</span><span>{fmtMoney(sale.balanceInfo.bonus_balance)}</span></div>}
+      {sale.balanceInfo.deposit_balance != null && <div style={S.infoRow}><span style={S.infoKey}>Депозит</span><span>{fmtMoney(sale.balanceInfo.deposit_balance)}</span></div>}
+      {Number(sale.balanceInfo.debt_amount) > 0 && <div style={{ ...S.infoRow, color: 'var(--danger)' }}><span>Долг</span><span>{fmtMoney(Number(sale.balanceInfo.debt_amount))}</span></div>}
+    </div>
+  ) : null;
+
+  // ── Deposit / Bonus special screens ──
+  const [depositAmt, setDepositAmt] = useState('');
+  const QUICK_DEPOSITS = [10000, 20000, 50000];
+  const depositPanel = (
+    <div style={{ padding: '12px', fontSize: 13 }}>
+      <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 10 }}>Депозит</div>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+        {QUICK_DEPOSITS.map(v => (
+          <button key={v} style={{ ...S.outlineBtn, fontWeight: 600 }} onClick={() => { setDepositAmt(String(v)); sale.addDeposit(v); }}>
+            {fmtMoney(v)}
+          </button>
+        ))}
+      </div>
+      <div style={{ display: 'flex', gap: 6 }}>
+        <input style={{ ...S.inp, flex: 1, fontSize: 16 }} type="number" min="1" placeholder="Сумма" value={depositAmt}
+          onChange={e => setDepositAmt(e.target.value)} />
+        <button style={S.saveBtn} onClick={() => { const v = Number(depositAmt); if (v > 0) sale.addDeposit(v); }}>+ Добавить</button>
+      </div>
+    </div>
+  );
+
+  // ── Layout ──
+  const isMobileCart = isMobile && mobileView === 'cart';
+
+  // Client + manager row (top of cart panel)
+  const clientManagerRow = (
+    <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
+      <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 4 }}>
+        <span style={S.infoKey}>Клиент:</span>
+        {sale.client && sale.client !== 'guest' ? (
+          <span style={{ fontWeight: 600, flex: 1 }}>{sale.clientSearch}</span>
+        ) : (
+          <div style={{ flex: 1, position: 'relative' }}>
+            <input style={{ ...S.inp, fontSize: 14, width: '100%' }} placeholder="Поиск клиента…" value={sale.clientSearch}
+              onChange={e => { sale.setClientSearch(e.target.value); sale.setClient(null); }} />
+            {sale.clientResults.length > 0 && !sale.client && (
+              <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, zIndex: 10, maxHeight: 160, overflowY: 'auto', boxShadow: '0 4px 16px rgba(0,0,0,.12)' }}>
+                {sale.clientResults.map(c => (
+                  <div key={c.id} style={{ padding: '7px 10px', cursor: 'pointer', fontSize: 13 }}
+                    onClick={() => { sale.setClient(c); sale.setClientSearch(c.full_name); }}>
+                    {c.full_name} {c.phone ? `· ${c.phone}` : ''}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        <button style={S.linkBtn} onClick={() => { sale.setClient('guest'); sale.setClientSearch('Гость'); }}>Гость</button>
+      </div>
+      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+        <span style={S.infoKey}>Менеджер:</span>
+        <select style={{ ...S.inp, flex: 1, padding: '4px 8px', fontSize: 13 }} value={sale.manager}
+          onChange={e => sale.setManager(e.target.value)}>
+          {users.map(u => <option key={u.display_name} value={u.display_name}>{u.display_name}</option>)}
+        </select>
+      </div>
+    </div>
+  );
+
+  const submitRow = (
+    <div style={{ padding: '8px 12px', borderTop: '1px solid var(--border)' }}>
+      {sale.err && <div style={{ ...S.err, marginBottom: 6 }}>{sale.err}</div>}
+      <button type="button"
+        style={{ ...S.saveBtn, width: '100%', padding: '12px', fontSize: 15, background: 'var(--act)', color: 'var(--on-act)', border: 'none', minHeight: 48 }}
+        disabled={sale.saving || sale.cart.length === 0 || (sale.payMode === 'full' && !sale.saving && sale.cart.length > 0 && sale.payments[0]?.methodId === '' && sale.payUi === 'single')} onClick={sale.submit}>
+        {sale.saving ? '…' : `Оплатить ${sale.total > 0 ? fmtMoney(sale.total) : ''}`}
+      </button>
+    </div>
+  );
+
+  if (isMobile) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', fontFamily: "'Manrope',system-ui,sans-serif" }}>
+        {/* Mobile: catalog or cart fullscreen */}
+        <div style={{ flex: 1, overflowY: 'auto', display: isMobileCart ? 'none' : 'flex', flexDirection: 'column' }}>
+          {/* Search + back */}
+          <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--border)', display: 'flex', gap: 8, alignItems: 'center' }}>
+            {catalogPath !== null && <button style={S.linkBtn} onClick={() => { setCatalogPath(typeof catalogPath === 'object' ? catalogPath.group : null); setSelected(null); }}>← Назад</button>}
+            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Поиск…"
+              style={{ ...S.inp, flex: 1, fontSize: 16 }} />
+          </div>
+          {renderCatalogGrid(catalogItems, groupCode, false)}
+        </div>
+        {isMobileCart && (
+          <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
+            {clientManagerRow}
+            <CartPanel sale={sale} users={users} role={role} payMethods={payMethods} kassaToken={kassaToken} isMobile={true} />
+          </div>
+        )}
+        {/* Bottom bar */}
+        <div style={{ display: 'flex', borderTop: '1px solid var(--border)', background: 'var(--surface)' }}>
+          <button style={{ flex: 1, padding: '12px', background: 'none', border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: !isMobileCart ? 'var(--accent)' : 'var(--text-2)' }}
+            onClick={() => setMobileView('catalog')}>Каталог</button>
+          <button style={{ flex: 1, padding: '12px', background: 'none', border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer', color: isMobileCart ? 'var(--accent)' : 'var(--text-2)' }}
+            onClick={() => setMobileView('cart')}>
+            Корзина{sale.cart.length > 0 ? ` · ${sale.cart.length} · ${fmtMoney(sale.total)}` : ''}
+          </button>
+        </div>
+        {isMobileCart && submitRow}
+      </div>
+    );
+  }
+
+  // ── Desktop / tablet ──
+  return (
+    <div style={{ display: 'flex', height: '100vh', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--surface-2)' }}>
+      {/* Left: description / client card */}
+      {!isTablet && (
+        <div style={{ width: leftPct, flexShrink: 0, background: 'var(--surface)', borderRight: '1px solid var(--border)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+          <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', display: 'flex', gap: 6, alignItems: 'center' }}>
+            <button style={{ ...S.cancelBtn, fontSize: 12 }} onClick={onCancel}>← Смена</button>
+            <Tip id="kassa.sale.legacy">
+              <button style={{ ...S.outlineBtn, fontSize: 12 }} onClick={onSwitchLegacy}>Прежний вид</button>
+            </Tip>
+          </div>
+          <div style={{ flex: 1, overflowY: 'auto', padding: '10px 0' }}>
+            {selected === null ? (
+              clientCard ?? <div style={{ padding: '12px', color: 'var(--text-3)', fontSize: 13 }}>Выберите позицию</div>
+            ) : selected.type === 'plan' ? (
+              <div style={{ padding: '10px 14px' }}>
+                {renderPlanDesc(selected.plan)}
+                <button style={{ ...S.saveBtn, width: '100%', marginTop: 12, minHeight: 48 }} onClick={() => { sale.addPlan(selected.plan); }}>
+                  + Добавить в корзину
+                </button>
+              </div>
+            ) : (
+              <div style={{ padding: '10px 14px', fontSize: 13 }}>
+                <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 6 }}>{selected.product.name}</div>
+                <div style={{ fontWeight: 700, color: 'var(--accent)', fontSize: 15, marginBottom: 6 }}>{fmtMoney(selected.product.retail_price ?? 0)}</div>
+                {selected.product.stock > 0 && <div style={{ color: 'var(--text-2)' }}>Остаток: {selected.product.stock}</div>}
+                {selected.product.barcode && <div style={{ color: 'var(--text-2)' }}>Штрихкод: {selected.product.barcode}</div>}
+                <button style={{ ...S.saveBtn, width: '100%', marginTop: 12, minHeight: 48 }} onClick={() => { sale.addProduct(selected.product); }}>
+                  + Добавить в корзину
+                </button>
+              </div>
+            )}
+          </div>
+          {/* Deposit special view */}
+          {groupCode === 'deposit' && !sale.isGuest && <div style={{ borderTop: '1px solid var(--border)' }}>{depositPanel}</div>}
+        </div>
+      )}
+
+      {/* Center: catalog */}
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', background: 'var(--surface-2)' }}>
+        {/* Toolbar */}
+        <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--border)', background: 'var(--surface)', display: 'flex', gap: 8, alignItems: 'center' }}>
+          {isTablet && <button style={{ ...S.cancelBtn, fontSize: 12 }} onClick={onCancel}>← Смена</button>}
+          {catalogPath !== null && (
+            <button style={S.linkBtn} onClick={() => { setCatalogPath(typeof catalogPath === 'object' ? catalogPath.group : null); setSelected(null); }}>
+              {inFolder ? `← ${GROUP_LABELS[groupCode ?? ''] ?? ''}` : '← Группы'}
+            </button>
+          )}
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Поиск позиции…"
+            style={{ ...S.inp, flex: 1, maxWidth: 320, fontSize: 14 }} />
+          {isTablet && <Tip id="kassa.sale.legacy"><button style={{ ...S.outlineBtn, fontSize: 12 }} onClick={onSwitchLegacy}>Прежний вид</button></Tip>}
+        </div>
+        {/* Breadcrumb */}
+        {catalogPath !== null && (
+          <div style={{ padding: '4px 12px', fontSize: 12, color: 'var(--text-3)', borderBottom: '1px solid var(--border)' }}>
+            Группы › {GROUP_LABELS[groupCode ?? ''] ?? groupCode}
+            {inFolder && ` › ${cards.find(c => c.id === (catalogPath as { folderId: string }).folderId)?.title ?? ''}`}
+          </div>
+        )}
+        <div style={{ flex: 1, overflowY: 'auto', padding: '10px 12px' }}>
+          {renderCatalogGrid(catalogItems, groupCode, false)}
+          {groupCode === 'deposit' && !sale.isGuest && (
+            <div style={{ background: 'var(--surface)', borderRadius: 10, border: '1px solid var(--border)', marginTop: 8 }}>{depositPanel}</div>
+          )}
+        </div>
+      </div>
+
+      {/* Right: cart */}
+      <div style={{ width: rightPct, flexShrink: 0, background: 'var(--surface)', borderLeft: '1px solid var(--border)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        {clientManagerRow}
+        <CartPanel sale={sale} users={users} role={role} payMethods={payMethods} kassaToken={kassaToken} isMobile={false} />
+        {submitRow}
+      </div>
+    </div>
+  );
+
+  // Helper: render the card grid
+  function renderCatalogGrid(
+    items: ReturnType<typeof getCatalogItems>,
+    currentGroup: string | null,
+    _inFolder: boolean,
+  ) {
+    if (items.length === 0 && catalogPath !== null && groupCode !== 'deposit' && groupCode !== 'bonus') {
+      return <div style={{ color: 'var(--text-3)', fontSize: 13, padding: 8 }}>Нет позиций</div>;
+    }
+    if (groupCode === 'deposit' || groupCode === 'bonus') return null;
+
+    return (
+      <div style={{ display: 'grid', gridTemplateColumns: `repeat(auto-fill, minmax(${isMobile ? 100 : 120}px, 1fr))`, gap: 10 }}>
+        {(items as { kind: string; code?: string; card?: KassaCard | null; plan?: Plan; product?: Product; id: string; label: string }[]).map((item, i) => {
+          if (item.kind === 'group') {
+            const disabled = (item.code === 'bonus' && (role !== 'admin' || sale.isGuest)) ||
+              (item.code === 'deposit' && sale.isGuest) ||
+              (isSalesMode && item.code !== 'product');
+            const col = item.code === 'abonement' ? 'teal' : item.code === 'service' ? 'blue' : item.code === 'product' ? 'orange' : item.code === 'deposit' ? 'green' : 'violet';
+            return (
+              <Tip key={item.code} id={`kassa.group.${item.code}`}>
+                <button
+                  onClick={() => !disabled && setCatalogPath(item.code!)}
+                  disabled={disabled}
+                  style={{ aspectRatio: '1', borderRadius: 12, border: 'none', cursor: disabled ? 'not-allowed' : 'pointer', background: disabled ? 'var(--surface-2)' : (COLOR_VAR[col] ?? 'var(--surface-2)'), color: disabled ? 'var(--text-3)' : 'var(--text)', fontFamily: 'inherit', fontWeight: 700, fontSize: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 4, padding: 8 }}>
+                  {GROUP_LABELS[item.code!]}
+                </button>
+              </Tip>
+            );
+          }
+          if (item.kind === 'folder') {
+            return (
+              <button key={item.id} onClick={() => setCatalogPath({ group: currentGroup!, folderId: item.id })}
+                style={{ aspectRatio: '1', borderRadius: 12, border: '2px dashed var(--border)', cursor: 'pointer', background: item.card?.color ? (COLOR_VAR[item.card.color] ?? 'var(--surface-2)') : 'var(--surface-2)', color: 'var(--text)', fontFamily: 'inherit', fontWeight: 600, fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 4, padding: 8 }}>
+                📁 {item.label}
+              </button>
+            );
+          }
+          // Plan or Product card
+          const isSelected = selected !== null && ((selected.type === 'plan' && item.plan?.id === selected.plan.id) || (selected.type === 'product' && item.product?.id === selected.product?.id));
+          const col = item.card?.color;
+          const price = item.plan ? item.plan.price : (item.product?.retail_price ?? 0);
+          const outOfStock = item.product && item.product.stock <= 0;
+          return (
+            <div key={i}
+              onClick={() => {
+                if (outOfStock) return;
+                if (item.plan) setSelected({ type: 'plan', plan: item.plan });
+                else if (item.product) setSelected({ type: 'product', product: item.product });
+              }}
+              style={{ aspectRatio: '1', borderRadius: 12, border: `2px solid ${isSelected ? 'var(--accent)' : 'var(--border)'}`, cursor: outOfStock ? 'not-allowed' : 'pointer', background: outOfStock ? 'var(--surface-2)' : (col ? (COLOR_VAR[col] ?? 'var(--surface)') : 'var(--surface)'), color: outOfStock ? 'var(--text-3)' : 'var(--text)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, padding: 8, position: 'relative', boxShadow: isSelected ? '0 0 0 2px var(--accent)' : undefined }}>
+              <div style={{ fontSize: 12, fontWeight: 600, textAlign: 'center', lineHeight: 1.3 }}>{item.label}</div>
+              <div style={{ fontSize: 11, color: 'var(--text-2)' }}>{fmtMoney(price)}</div>
+              {item.product && <div style={{ fontSize: 10, color: 'var(--text-3)' }}>Ост. {item.product.stock}</div>}
+              {isSelected && (isMobile ? (
+                <button style={{ position: 'absolute', bottom: 4, right: 4, background: 'var(--accent)', color: 'var(--surface)', border: 'none', borderRadius: 6, fontSize: 10, padding: '2px 6px', cursor: 'pointer' }}
+                  onClick={e => { e.stopPropagation(); if (selected?.type === 'plan' && item.plan) sale.addPlan(item.plan); else if (selected?.type === 'product' && item.product) sale.addProduct(item.product); }}>
+                  + Добавить
+                </button>
+              ) : null)}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+}
+
+// ── SaleScreenLegacy ───────────────────────────────────────────────────────────
+
+function SaleScreenLegacy({ shift, role, displayName, branchId, payMethods, users, kassaToken, kassaMode, onCancel, onDone, onSwitchNew }: {
+  shift: Shift; role: string; displayName: string; branchId: string;
+  payMethods: PM[]; users: AppUser[]; kassaToken: string; kassaMode: string;
+  onCancel: () => void; onSwitchNew?: () => void;
+  onDone: (num: number, receiptHtml: string, saleId: string, clientId: string | null, hasPlan: boolean, payMode: string) => void;
+}) {
+  const sale = useSale({ shift, branchId, displayName, kassaToken, kassaMode, payMethods, role, onDone });
+
   const [tab, setTab] = useState<'abonement' | 'service' | 'product' | 'deposit' | 'bonus'>('abonement');
   const [plans, setPlans] = useState<Plan[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [deviceTypes, setDeviceTypes] = useState<{ code: string; name: string }[]>([]);
   const [planSearch, setPlanSearch] = useState('');
-  const [client, setClient] = useState<ClientSearch | null | 'guest'>(null);
-  const { query: clientSearch, setQuery: setClientSearch, results: clientResults } = useClientSearch(fetchCrmClients);
-  const [manager, setManager] = useState('');
-  const [cart, setCart] = useState<CartItem[]>([]);
-  const [discountKind, setDiscountKind] = useState<'none' | 'promo' | 'admin'>('none');
-  const [promoCode, setPromoCode] = useState('');
-  const [promoData, setPromoData] = useState<PromoData | null>(null);
-  const [promoErr, setPromoErr] = useState('');
-  const [adminDiscType, setAdminDiscType] = useState<'percent' | 'fixed'>('percent');
-  const [adminDiscVal, setAdminDiscVal] = useState('');
-  const [payments, setPayments] = useState<PayEntry[]>([{ methodId: '', amount: '' }]);
-  const [payMode, setPayMode] = useState<'full' | 'prepay' | 'installment'>('full');
-  const [installmentMonths, setInstallmentMonths] = useState(3);
-  const [installmentDay, setInstallmentDay] = useState(1);
-  const [prepayMin, setPrepayMin] = useState(5000);
   const [bonusWallet, setBonusWallet] = useState<'bonus' | 'deposit'>('bonus');
   const [bonusDir, setBonusDir] = useState<'in' | 'out'>('in');
   const [bonusAmt, setBonusAmt] = useState('');
   const [bonusReason, setBonusReason] = useState('');
-  const [balanceInfo, setBalanceInfo] = useState<{ deposit: number; bonus: number } | null>(null);
-  const [err, setErr] = useState('');
-  const [saving, setSaving] = useState(false);
   const [bonusSaving, setBonusSaving] = useState(false);
   const [shiftBalance, setShiftBalance] = useState<{ cash: number; noncash: number } | null>(null);
   const [saleMovements, setSaleMovements] = useState<Movement[]>([]);
   const [leftOpen, setLeftOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth > 1280);
   const [mobileTab, setMobileTab] = useState<'catalog' | 'cart' | 'shift'>('catalog');
   const [winW, setWinW] = useState(() => typeof window !== 'undefined' ? window.innerWidth : 1440);
-  const checkoutKeyRef = useRef<string>(crypto.randomUUID());
-
-  const clientId = client !== null && client !== 'guest' ? client.id : null;
-
-  // Load kassa settings for prepay
-  useEffect(() => {
-    api('GET', '/kviz/api/crm/settings/classes').then(({ data }) => {
-      if (data?.['kassa.prepay_min_first']) setPrepayMin(Number(data['kassa.prepay_min_first']));
-    });
-  }, []);
-
   // Load plans, products and device types
   useEffect(() => {
     api('GET', '/kviz/api/crm/plans').then(({ data }) => { if (Array.isArray(data)) setPlans(data); });
@@ -297,16 +998,6 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
     });
     api('GET', '/kviz/api/crm/device-types').then(({ data }) => { if (Array.isArray(data)) setDeviceTypes(data); });
   }, []);
-
-  // Load balance and manager when client selected
-  useEffect(() => {
-    if (!clientId) { setBalanceInfo(null); return; }
-    api('GET', `/kviz/api/crm/clients/${clientId}/balance`).then(({ data }) => setBalanceInfo(data));
-    api('GET', `/kviz/api/crm/clients/${clientId}/manager`).then(({ data }) => {
-      const name = (data as Record<string, unknown>)?.manager_name as string | null;
-      if (name) setManager(name);
-    });
-  }, [clientId]);
 
   useEffect(() => {
     api('GET', `/kviz/api/crm/shifts/${shift.id}/balance`, undefined, kassaToken)
@@ -321,133 +1012,16 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
     return () => window.removeEventListener('resize', h);
   }, []);
 
-  // Cart totals
-  const subtotal = cart.reduce((s, it) => s + cartItemTotal(it), 0);
-  const depositItems = cart.filter(it => it.type === 'deposit');
-  const nonDepositTotal = cart.filter(it => it.type !== 'deposit').reduce((s, it) => s + cartItemTotal(it), 0);
-
-  let discount = 0;
-  if (discountKind === 'admin' && adminDiscVal) {
-    const v = Number(adminDiscVal);
-    if (adminDiscType === 'percent') discount = Math.round(nonDepositTotal * v / 100);
-    else discount = Math.min(v, nonDepositTotal);
-  } else if (discountKind === 'promo' && promoData) {
-    const v = promoData.discount_value;
-    if (promoData.discount_type === 'percent') discount = Math.round(nonDepositTotal * v / 100);
-    else discount = Math.min(v, nonDepositTotal);
-  }
-  const total = subtotal - discount;
-  const paidTotal = payments.reduce((s, p) => s + (p.methodId ? Number(p.amount) || 0 : 0), 0);
-  // For prepay/installment: remaining can be positive (debt)
-  const remaining = payMode === 'full' ? total - paidTotal : Math.max(0, paidTotal) - total;
-
-  // Pay mode is available only when cart has only plans and client is selected
-  const allArePlans = cart.length > 0 && cart.every(it => it.type === 'plan');
-  const canSwitchPayMode = allArePlans && clientId !== null;
-
-  function addPlan(plan: Plan) {
-    if (cart.some(it => it.type === 'plan' && it.plan.id === plan.id)) return;
-    setCart(c => [...c, { key: plan.id, type: 'plan', plan, price: plan.price, startMode: 'first_visit', startDate: '' }]);
-  }
-
-  function addProduct(product: Product) {
-    const existing = cart.find(it => it.type === 'product' && it.product.id === product.id);
-    if (existing) {
-      setCart(c => c.map(it => it.key === existing.key && it.type === 'product' ? { ...it, qty: it.qty + 1 } : it));
-    } else {
-      setCart(c => [...c, { key: product.id, type: 'product', product, qty: 1, price: product.retail_price ?? 0 }]);
-    }
-  }
-
-  function removeItem(key: string) { setCart(c => c.filter(it => it.key !== key)); }
-
-  function setItemPrice(key: string, price: number) {
-    if (role !== 'admin') return;
-    setCart(c => c.map(it => it.key === key ? { ...it, price } as CartItem : it));
-  }
-
-  function setProductQty(key: string, qty: number) {
-    if (qty < 1) { removeItem(key); return; }
-    setCart(c => c.map(it => it.key === key && it.type === 'product' ? { ...it, qty } : it));
-  }
-
-  function setStartMode(key: string, startMode: 'first_visit' | 'date') {
-    setCart(c => c.map(it => it.key === key && it.type === 'plan' ? { ...it, startMode, startDate: '' } as CartItem : it));
-  }
-
-  function setStartDate(key: string, startDate: string) {
-    setCart(c => c.map(it => it.key === key && it.type === 'plan' ? { ...it, startDate } as CartItem : it));
-  }
-
-  async function validatePromo() {
-    setPromoErr(''); setPromoData(null);
-    const { ok, data } = await api('POST', '/kviz/api/crm/promo-codes/validate', { code: promoCode, client_id: clientId });
-    if (!ok) { setPromoErr(data.error || 'Ошибка'); return; }
-    setPromoData(data);
-  }
-
   async function submitBonusOp() {
-    if (!clientId) return;
+    if (!sale.clientId) return;
     setBonusSaving(true);
-    const { ok, data } = await api('POST', `/kviz/api/crm/clients/${clientId}/balance-ops`, {
+    const { ok, data } = await api('POST', `/kviz/api/crm/clients/${sale.clientId}/balance-ops`, {
       wallet: bonusWallet, direction: bonusDir, amount: Number(bonusAmt), reason: bonusReason,
     }, kassaToken);
     setBonusSaving(false);
-    if (!ok) { setErr(data.error || 'Ошибка'); return; }
+    if (!ok) { sale.setErr(data.error || 'Ошибка'); return; }
     setBonusAmt(''); setBonusReason('');
-    api('GET', `/kviz/api/crm/clients/${clientId}/balance`).then(({ data: d }) => setBalanceInfo(d));
-  }
-
-  async function submit() {
-    setErr(''); setSaving(true);
-    if (cart.length === 0) { setErr('Корзина пуста'); setSaving(false); return; }
-    const noMethod = payments.some(p => Number(p.amount) > 0 && !p.methodId);
-    if (noMethod) { setErr('Выберите способ оплаты для каждой строки'); setSaving(false); return; }
-    if (payMode === 'full') {
-      if (Math.abs(remaining) > 1) { setErr(`Сумма оплат (${fmtMoney(paidTotal)}) не совпадает с итогом (${fmtMoney(total)})`); setSaving(false); return; }
-    } else if (payMode === 'prepay') {
-      if (paidTotal <= 0) { setErr('Укажите сумму первого взноса'); setSaving(false); return; }
-      if (paidTotal >= total) { setErr('Первый взнос должен быть меньше суммы (иначе выберите «Полная оплата»)'); setSaving(false); return; }
-      if (paidTotal < prepayMin) { setErr(`Минимальный первый взнос: ${fmtMoney(prepayMin)}`); setSaving(false); return; }
-    }
-    // installment: no payment amount required — full amount becomes debt schedule
-
-    const items = cart.map(it => {
-      if (it.type === 'plan') {
-        return { item_type: 'plan', plan_id: it.plan.id, qty: 1, price: it.price, start_mode: it.startMode, start_date: it.startDate || null };
-      } else if (it.type === 'product') {
-        return { item_type: 'product', product_id: it.product.id, qty: it.qty, price: it.price };
-      } else {
-        return { item_type: 'deposit', qty: 1, price: it.price };
-      }
-    });
-    const pays = payMode === 'installment'
-      ? []
-      : payments.filter(p => p.methodId && Number(p.amount) > 0).map(p => ({ method_id: p.methodId, amount: Number(p.amount) }));
-
-    const payload: Record<string, unknown> = {
-      shift_id: shift.id, client_id: clientId, manager, items, payments: pays,
-      discount_kind: discountKind, pay_mode: payMode,
-    };
-    if (discountKind === 'promo' && promoData) { payload.promo_code_id = promoData.id; }
-    if (discountKind === 'admin') { payload.admin_discount_type = adminDiscType; payload.admin_discount_value = Number(adminDiscVal); }
-    if (payMode === 'installment') { payload.installment_months = installmentMonths; payload.installment_day = installmentDay; }
-
-    const { ok, data } = await api('POST', '/kviz/api/crm/checkout', payload, kassaToken, checkoutKeyRef.current);
-    setSaving(false);
-    if (!ok) { setErr(data.error || 'Ошибка оформления'); return; }
-    checkoutKeyRef.current = crypto.randomUUID();
-    const receiptItems = cart.map(it => {
-      if (it.type === 'plan') return { label: it.plan.name, amount: it.price };
-      if (it.type === 'product') return { label: it.product.name, amount: it.price * it.qty };
-      return { label: 'Депозит', amount: it.price };
-    });
-    const receiptPays = pays.map(p => ({
-      methodName: payMethods.find(m => String(m.id) === String(p.method_id))?.name ?? 'Оплата',
-      amount: p.amount,
-    }));
-    const html = receiptHtml({ number: data.number as number, date: new Date().toISOString(), cashier: displayName, manager: manager !== displayName ? manager : null, items: receiptItems, payments: receiptPays, total: data.total as number });
-    onDone(data.number as number, html, data.sale_id as string, (payload.client_id as string | null) ?? null, items.some(it => it.type === 'plan'), payMode);
+    api('GET', `/kviz/api/crm/clients/${sale.clientId}/balance`).then(({ data: d }) => sale.setBalanceInfo(d));
   }
 
   const dtNameMap = Object.fromEntries(deviceTypes.map(t => [t.code, t.name]));
@@ -455,19 +1029,17 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
   const activePlans = plans.filter(p => p.is_active && p.kind === (tab === 'abonement' ? 'abonement' : 'service') &&
     (!planSearchLc || p.name.toLowerCase().includes(planSearchLc) || String(p.price).includes(planSearch)));
   const activeProducts = products.filter(p => p.is_active && p.stock > 0);
-  const isGuest = client === 'guest';
-  const noClient = client === null;
-  const showProfileWarn = client !== null && client !== 'guest' && !client.profile_complete;
+  const noClient = sale.client === null;
+  const showProfileWarn = sale.client !== null && sale.client !== 'guest' && !sale.client.profile_complete;
 
   const isMobile = winW <= 640;
-  const isTablet = winW <= 1280;
   const isSalesMode = kassaMode === 'sales';
   const TABS: { key: typeof tab; label: string; disabled: boolean }[] = [
-    { key: 'abonement', label: 'Абонементы', disabled: isGuest },
-    { key: 'service',   label: 'Услуги',     disabled: isGuest },
+    { key: 'abonement', label: 'Абонементы', disabled: sale.isGuest },
+    { key: 'service',   label: 'Услуги',     disabled: sale.isGuest },
     { key: 'product',   label: 'Товары',     disabled: false },
-    { key: 'deposit',   label: 'Депозит',    disabled: isGuest },
-    ...(!isSalesMode ? [{ key: 'bonus' as typeof tab, label: 'Бонусы', disabled: role !== 'admin' || isGuest || noClient }] : []),
+    { key: 'deposit',   label: 'Депозит',    disabled: sale.isGuest },
+    ...(!isSalesMode ? [{ key: 'bonus' as typeof tab, label: 'Бонусы', disabled: role !== 'admin' || sale.isGuest || noClient }] : []),
   ];
 
   return (
@@ -513,8 +1085,9 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
                 </div>
               ))}
             </div>
-            <div style={{ padding: '8px 14px', borderTop: '1px solid var(--border)' }}>
+            <div style={{ padding: '8px 14px', borderTop: '1px solid var(--border)', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               <button style={S.cancelBtn} onClick={onCancel}>← Назад в смену</button>
+              {onSwitchNew && <button style={{ ...S.outlineBtn, fontSize: 11 }} onClick={onSwitchNew}>Новый вид</button>}
             </div>
           </div>
         )}
@@ -538,40 +1111,38 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
               <span style={{ fontSize: 14, fontWeight: 700 }}>Новая продажа</span>
               {/* Client picker */}
               <div style={{ position: 'relative', flex: 1, minWidth: 200, maxWidth: 320 }}>
-                {client === null || client === 'guest' ? (
+                {sale.client === null || sale.client === 'guest' ? (
                   <div style={{ display: 'flex', gap: 6 }}>
-                    <input style={{ ...S.inp, flex: 1, fontSize: 16 }} placeholder="Поиск клиента..." value={clientSearch}
-                      onChange={e => { setClientSearch(e.target.value); setClient(null); }}
+                    <input style={{ ...S.inp, flex: 1, fontSize: 16 }} placeholder="Поиск клиента..." value={sale.clientSearch}
+                      onChange={e => { sale.setClientSearch(e.target.value); sale.setClient(null); }}
                     />
-                    {client !== 'guest' && <button type="button" style={S.outlineBtn} onClick={() => { setClient('guest'); setClientSearch('Гость'); }}>Гость</button>}
+                    {sale.client !== 'guest' && <button type="button" style={S.outlineBtn} onClick={() => { sale.setClient('guest'); sale.setClientSearch('Гость'); }}>Гость</button>}
                   </div>
                 ) : (
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                    <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text)' }}>{client.full_name}</span>
-                    <button type="button" style={S.linkBtn} onClick={() => { setClient(null); setClientSearch(''); }}>✕</button>
+                    <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--text)' }}>{sale.client.full_name}</span>
+                    <button type="button" style={S.linkBtn} onClick={() => { sale.setClient(null); sale.setClientSearch(''); }}>✕</button>
                   </div>
                 )}
-                {clientResults.length > 0 && client === null && (
+                {sale.clientResults.length > 0 && sale.client === null && (
                   <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, boxShadow: '0 4px 12px rgba(0,0,0,.1)', zIndex: 20 }}>
-                    {clientResults.map(c => (
+                    {sale.clientResults.map(c => (
                       <div key={c.id} style={{ padding: '7px 12px', cursor: 'pointer', fontSize: 13, borderBottom: '1px solid var(--border)' }}
-                        onMouseDown={() => { setClient({ id: c.id as string, full_name: c.name, phone: c.phone, profile_complete: false }); setClientSearch(''); }}>
+                        onMouseDown={() => { sale.setClient({ id: c.id as string, full_name: c.name, phone: c.phone, profile_complete: false }); sale.setClientSearch(''); }}>
                         {c.name} {c.phone && <span style={{ color: 'var(--text-2)' }}>{c.phone}</span>}
                       </div>
                     ))}
                   </div>
                 )}
               </div>
-              {/* Balance */}
-              {balanceInfo && (
+              {sale.balanceInfo && (
                 <div style={{ display: 'flex', gap: 8, fontSize: 13 }}>
-                  <span style={{ color: 'var(--text-2)' }}>Депозит: <b style={{ color: 'var(--primary)' }}>{fmtMoney(balanceInfo.deposit)}</b></span>
-                  <span style={{ color: 'var(--text-2)' }}>Бонусы: <b style={{ color: 'var(--accent)' }}>{balanceInfo.bonus} б</b></span>
+                  <span style={{ color: 'var(--text-2)' }}>Депозит: <b style={{ color: 'var(--primary)' }}>{fmtMoney(sale.balanceInfo.deposit)}</b></span>
+                  <span style={{ color: 'var(--text-2)' }}>Бонусы: <b style={{ color: 'var(--accent)' }}>{sale.balanceInfo.bonus} б</b></span>
                 </div>
               )}
               {showProfileWarn && <span style={{ fontSize: 12, color: 'var(--warning)', background: 'var(--warning-soft)', padding: '2px 8px', borderRadius: 4 }}>⚠ Анкета не заполнена</span>}
-              {/* Manager */}
-              <select style={{ ...S.inp, width: 160 }} value={manager} onChange={e => setManager(e.target.value)}>
+              <select style={{ ...S.inp, width: 160 }} value={sale.manager} onChange={e => sale.setManager(e.target.value)}>
                 <option value="">— Менеджер не выбран —</option>
                 {users.map(u => <option key={u.display_name} value={u.display_name}>{u.display_name}</option>)}
               </select>
@@ -596,7 +1167,7 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
                 const zeroPriceBanned = p.price === 0 && !p.is_free_booking;
                 return (
                   <div key={p.id} style={{ ...S.catalogCard, marginBottom: 0, opacity: zeroPriceBanned ? 0.45 : 1, cursor: zeroPriceBanned ? 'not-allowed' : undefined }}
-                    onClick={() => { if (!zeroPriceBanned && !isGuest && client !== null) addPlan(p); }}>
+                    onClick={() => { if (!zeroPriceBanned && !sale.isGuest && sale.client !== null) sale.addPlan(p); }}>
                     <div style={{ fontWeight: 600, fontSize: 14 }}>{p.name}</div>
                     <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>
                       {p.validity_days ? `${p.validity_days} дн.` : '∞'} · {p.items.map(i => itemLabel(i, dtNameMap)).join(' · ')}
@@ -604,36 +1175,36 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
                     {formatPlanRestriction(p) && <div style={{ fontSize: 11, color: 'var(--warning)', marginTop: 1 }}>{formatPlanRestriction(p)}</div>}
                     <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--primary)', marginTop: 4 }}>{fmtMoney(p.price)}</div>
                     {zeroPriceBanned && <div style={{ fontSize: 11, color: 'var(--danger)', marginTop: 1 }}>Продажа за 0 ₸ запрещена</div>}
-                    {!zeroPriceBanned && (isGuest || client === null) && <div style={{ fontSize: 11, color: 'var(--text-3)' }}>Нужен клиент</div>}
+                    {!zeroPriceBanned && (sale.isGuest || sale.client === null) && <div style={{ fontSize: 11, color: 'var(--text-3)' }}>Нужен клиент</div>}
                   </div>
                 );
               })}
               {tab === 'product' && activeProducts.map(p => (
                 <div key={p.id} style={{ ...S.catalogCard, marginBottom: 0, opacity: p.stock <= 0 ? 0.5 : 1 }}
-                  onClick={() => { if (p.stock > 0) addProduct(p); }}>
+                  onClick={() => { if (p.stock > 0) sale.addProduct(p); }}>
                   <div style={{ fontWeight: 600, fontSize: 14 }}>{p.name}</div>
                   <div style={{ fontSize: 12, color: p.stock <= 0 ? 'var(--danger)' : 'var(--text-2)' }}>На складе: {p.stock}</div>
                   <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--primary)', marginTop: 4 }}>{p.retail_price !== null ? fmtMoney(p.retail_price) : '—'}</div>
                 </div>
               ))}
-              {tab === 'deposit' && !isGuest && client !== null && (
+              {tab === 'deposit' && !sale.isGuest && sale.client !== null && (
                 <div style={{ ...S.catalogCard, marginBottom: 0 }}>
                   <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 8 }}>Пополнение депозита</div>
                   <input style={{ ...S.inp, fontSize: 16 }} type="number" min="1" placeholder="Сумма, ₸"
                     onKeyDown={e => {
                       if (e.key === 'Enter') {
                         const v = Number((e.target as HTMLInputElement).value);
-                        if (v > 0) { setCart(c => [...c.filter(it => it.type !== 'deposit'), { key: 'deposit', type: 'deposit', price: v }]); (e.target as HTMLInputElement).value = ''; }
+                        if (v > 0) { sale.addDeposit(v); (e.target as HTMLInputElement).value = ''; }
                       }
                     }}
                   />
                   <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 4 }}>Нажмите Enter для добавления</div>
                 </div>
               )}
-              {tab === 'bonus' && role === 'admin' && clientId && (
+              {tab === 'bonus' && role === 'admin' && sale.clientId && (
                 <div style={{ ...S.catalogCard, marginBottom: 0 }}>
                   <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 8 }}>Бонусы клиента</div>
-                  {balanceInfo && <div style={{ fontSize: 13, marginBottom: 8 }}>Остаток: <b>{balanceInfo.bonus} б.</b></div>}
+                  {sale.balanceInfo && <div style={{ fontSize: 13, marginBottom: 8 }}>Остаток: <b>{sale.balanceInfo.bonus} б.</b></div>}
                   <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
                     <button type="button" style={{ ...S.tabBtn, ...(bonusWallet === 'bonus' ? S.tabBtnActive : {}) }} onClick={() => setBonusWallet('bonus')}>Бонусы</button>
                     <button type="button" style={{ ...S.tabBtn, ...(bonusWallet === 'deposit' ? S.tabBtnActive : {}) }} onClick={() => setBonusWallet('deposit')}>Депозит</button>
@@ -651,183 +1222,18 @@ function SaleScreen({ shift, role, displayName, payMethods, users, kassaToken, k
           </div>
         )}
 
-        {/* Right: cart + payments */}
         {(!isMobile || mobileTab === 'cart') && (
           <div className="kassa-sale-right" style={{ width: isMobile ? '100%' : 460, display: 'flex', flexDirection: 'column', background: 'var(--surface)', overflow: 'hidden', flexShrink: 0 }}>
-            <div style={{ flex: 1, overflowY: 'auto', padding: '10px 12px' }}>
-              <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Корзина</div>
-              {cart.length === 0 && <div style={{ color: 'var(--text-3)', fontSize: 13 }}>Добавьте товары или абонементы</div>}
-              {cart.map(item => (
-                <div key={item.key} style={{ marginBottom: 8, padding: 8, background: 'var(--surface-2)', borderRadius: 8 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                    <span style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>
-                      {item.type === 'plan' ? item.plan.name : item.type === 'product' ? item.product.name : 'Пополнение депозита'}
-                    </span>
-                    <button style={S.removeBtn} onClick={() => removeItem(item.key)}>✕</button>
-                  </div>
-                  {item.type === 'product' && (
-                    <div style={{ display: 'flex', gap: 6, marginTop: 4, alignItems: 'center' }}>
-                      <button style={S.qtyBtn} onClick={() => setProductQty(item.key, item.qty - 1)}>−</button>
-                      <span style={{ fontSize: 13, minWidth: 20, textAlign: 'center' }}>{item.qty}</span>
-                      <button style={S.qtyBtn} onClick={() => setProductQty(item.key, item.qty + 1)}>+</button>
-                      <span style={{ fontSize: 13, color: 'var(--text-2)', marginLeft: 4 }}>× {fmtMoney(item.price)}</span>
-                    </div>
-                  )}
-                  {item.type === 'plan' && (
-                    <div style={{ marginTop: 4 }}>
-                      <div style={{ display: 'flex', gap: 6, fontSize: 12 }}>
-                        <label style={{ display: 'flex', gap: 4, alignItems: 'center', cursor: 'pointer' }}>
-                          <input type="radio" checked={item.startMode === 'first_visit'} onChange={() => setStartMode(item.key, 'first_visit')} />
-                          С первого визита
-                        </label>
-                        <label style={{ display: 'flex', gap: 4, alignItems: 'center', cursor: 'pointer' }}>
-                          <input type="radio" checked={item.startMode === 'date'} onChange={() => setStartMode(item.key, 'date')} />
-                          С даты
-                        </label>
-                      </div>
-                      {item.startMode === 'date' && (
-                        <input style={{ ...S.inp, marginTop: 4, fontSize: 16 }} type="date" value={item.startDate} onChange={e => setStartDate(item.key, e.target.value)} />
-                      )}
-                    </div>
-                  )}
-                  <div style={{ textAlign: 'right', fontSize: 14, fontWeight: 700, color: 'var(--primary)', marginTop: 4 }}>
-                    {fmtMoney(cartItemTotal(item))}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Discount */}
-            <div style={{ padding: '8px 12px', borderTop: '1px solid var(--border)' }}>
-              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Скидка</div>
-              <div style={{ display: 'flex', gap: 4, marginBottom: 4 }}>
-                {(['none', 'promo', ...(role === 'admin' ? ['admin'] : [])] as typeof discountKind[]).map(k => (
-                  <button key={k} type="button" style={{ ...S.tabBtn, ...(discountKind === k ? S.tabBtnActive : {}) }}
-                    onClick={() => { setDiscountKind(k); setPromoData(null); setPromoErr(''); }}>
-                    {k === 'none' ? 'Нет' : k === 'promo' ? 'Промокод' : 'Скидка адм.'}
-                  </button>
-                ))}
-              </div>
-              {discountKind === 'promo' && (
-                <div style={{ display: 'flex', gap: 4 }}>
-                  <input style={{ ...S.inp, flex: 1, fontSize: 16 }} placeholder="ПРОМОКОД" value={promoCode}
-                    onChange={e => { setPromoCode(e.target.value.toUpperCase()); setPromoData(null); setPromoErr(''); }} />
-                  <button type="button" style={S.saveBtn} onClick={validatePromo}>Проверить</button>
-                </div>
-              )}
-              {promoErr && <div style={{ fontSize: 12, color: 'var(--danger)', marginTop: 2 }}>{promoErr}</div>}
-              {promoData && <div style={{ fontSize: 12, color: 'var(--success)', marginTop: 2 }}>✓ {promoData.discount_type === 'percent' ? promoData.discount_value + '%' : fmtMoney(promoData.discount_value)}</div>}
-              {discountKind === 'admin' && (
-                <div style={{ display: 'flex', gap: 4 }}>
-                  <select style={{ ...S.inp, width: 'auto', flexShrink: 0, minWidth: 68 }} value={adminDiscType} onChange={e => setAdminDiscType(e.target.value as 'percent' | 'fixed')}>
-                    <option value="percent">%</option>
-                    <option value="fixed">₸</option>
-                  </select>
-                  <input style={{ ...S.inp, flex: 1, minWidth: 60, fontSize: 16 }} type="number" min="0" placeholder="Размер" value={adminDiscVal} onChange={e => setAdminDiscVal(e.target.value)} />
-                </div>
-              )}
-            </div>
-
-            {/* Totals */}
-            <div style={{ padding: '6px 12px', borderTop: '1px solid var(--border)', fontSize: 13 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Итого:</span><span style={{ fontWeight: 700 }}>{fmtMoney(subtotal)}</span></div>
-              {discount > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--success)' }}><span>Скидка:</span><span>−{fmtMoney(discount)}</span></div>}
-              {depositItems.length > 0 && <div style={{ fontSize: 11, color: 'var(--text-2)' }}>* на депозит скидка не применяется</div>}
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: 15, marginTop: 4 }}><span>К оплате:</span><span style={{ color: 'var(--accent)' }}>{fmtMoney(total)}</span></div>
-            </div>
-
-            {/* Pay mode switcher (plans only + client required) */}
-            {canSwitchPayMode && (
-              <div style={{ padding: '8px 12px', borderTop: '1px solid var(--border)' }}>
-                <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Способ оплаты</div>
-                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                  {(['full', 'prepay', 'installment'] as const).map(m => (
-                    <button key={m} type="button"
-                      style={{ ...S.tabBtn, ...(payMode === m ? S.tabBtnActive : {}), fontSize: 11 }}
-                      onClick={() => setPayMode(m)}>
-                      {m === 'full' ? 'Полная' : m === 'prepay' ? 'Предоплата' : 'Рассрочка'}
-                    </button>
-                  ))}
-                </div>
-                {payMode === 'prepay' && (
-                  <div style={{ marginTop: 6, fontSize: 12, color: 'var(--text-2)' }}>
-                    Мин. первый взнос: <b>{fmtMoney(prepayMin)}</b>. Остаток — долг клиента.
-                  </div>
-                )}
-                {payMode === 'installment' && (
-                  <div style={{ marginTop: 6 }}>
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                      <label style={{ fontSize: 12 }}>Срок:
-                        <select style={{ ...S.inp, marginLeft: 4, width: 'auto', padding: '2px 6px', fontSize: 12 }} value={installmentMonths} onChange={e => setInstallmentMonths(Number(e.target.value))}>
-                          {[3, 6, 12, 24].map(m => <option key={m} value={m}>{m} мес.</option>)}
-                        </select>
-                      </label>
-                      <label style={{ fontSize: 12 }}>День платежа:
-                        <input type="number" min="1" max="28" style={{ ...S.inp, marginLeft: 4, width: 60, padding: '2px 6px', fontSize: 12 }} value={installmentDay} onChange={e => setInstallmentDay(Math.min(28, Math.max(1, Number(e.target.value))))} />
-                      </label>
-                    </div>
-                    {total > 0 && (
-                      <Tip id="kassa.installment_schedule">
-                        <div style={{ marginTop: 6, fontSize: 11, color: 'var(--text-2)', lineHeight: 1.6 }}>
-                          {Array.from({ length: installmentMonths }, (_, i) => {
-                            const d = new Date();
-                            d.setMonth(d.getMonth() + i + 1, 1);
-                            const daysInMonth = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-                            d.setDate(Math.min(installmentDay, daysInMonth));
-                            const perPay = Math.floor(total / installmentMonths);
-                            const amt = i === installmentMonths - 1 ? total - perPay * (installmentMonths - 1) : perPay;
-                            return (
-                              <div key={i}>{d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })} — {fmtMoney(amt)}</div>
-                            );
-                          })}
-                        </div>
-                      </Tip>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Payments — hidden for installment (full amount goes to debt schedule) */}
-            {payMode !== 'installment' && <div style={{ padding: '8px 12px', borderTop: '1px solid var(--border)' }}>
-              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Оплата</div>
-              {payments.map((p, i) => (
-                <div key={i} style={{ display: 'flex', gap: 4, marginBottom: 4 }}>
-                  <select style={{ ...S.inp, flex: 2 }} value={p.methodId}
-                    onChange={e => setPayments(ps => ps.map((x, j) => j === i ? { ...x, methodId: e.target.value } : x))}>
-                    <option value="">— способ —</option>
-                    {payMethods.filter(m => m.is_active).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
-                  </select>
-                  <input style={{ ...S.inp, flex: 1, fontSize: 16 }} type="number" min="0" placeholder="₸"
-                    value={p.amount}
-                    onChange={e => setPayments(ps => ps.map((x, j) => j === i ? { ...x, amount: e.target.value } : x))} />
-                  {payments.length > 1 && <button style={S.removeBtn} onClick={() => setPayments(ps => ps.filter((_, j) => j !== i))}>✕</button>}
-                </div>
-              ))}
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <button type="button" style={S.linkBtn} onClick={() => setPayments(ps => [...ps, { methodId: '', amount: '' }])}>+ ещё</button>
-                {payMode === 'full' ? (
-                  <span style={{ fontSize: 12, color: remaining === 0 ? 'var(--success)' : remaining > 0 ? 'var(--danger)' : 'var(--warning)' }}>
-                    {remaining > 0 ? `Осталось: ${fmtMoney(remaining)}` : remaining < 0 ? `Лишнее: ${fmtMoney(-remaining)}` : '✓ Сходится'}
-                  </span>
-                ) : (
-                  <span style={{ fontSize: 12, color: 'var(--text-2)' }}>
-                    Долг: <b style={{ color: paidTotal > 0 && paidTotal < total ? 'var(--warning)' : 'var(--danger)' }}>{fmtMoney(total - paidTotal)}</b>
-                  </span>
-                )}
-              </div>
-            </div>}
-
-            {err && <div style={{ padding: '4px 12px' }}><div style={S.err}>{err}</div></div>}
+            <CartPanel sale={sale} users={users} role={role} payMethods={payMethods} kassaToken={kassaToken} isMobile={isMobile} />
             <div className="kassa-sale-submit" style={{ padding: '8px 12px', borderTop: '1px solid var(--border)' }}>
               <button type="button"
                 style={{ ...S.saveBtn, width: '100%', padding: '12px', fontSize: 15, background: 'var(--act)', color: 'var(--on-act)', border: 'none' }}
-                disabled={saving || cart.length === 0} onClick={submit}>
-                {saving ? '…' : payMode === 'full'
-                  ? `Оплатить${total > 0 ? ' · ' + fmtMoney(total) : ''}`
-                  : payMode === 'prepay'
-                    ? `Предоплата · ${fmtMoney(paidTotal || 0)}`
-                    : `Оформить рассрочку · ${fmtMoney(total)} на ${installmentMonths} мес.`}
+                disabled={sale.saving || sale.cart.length === 0} onClick={sale.submit}>
+                {sale.saving ? '…' : sale.payMode === 'full'
+                  ? `Оплатить${sale.total > 0 ? ' · ' + fmtMoney(sale.total) : ''}`
+                  : sale.payMode === 'prepay'
+                    ? `Предоплата · ${fmtMoney(sale.paidTotal || 0)}`
+                    : `Оформить рассрочку · ${fmtMoney(sale.total)} на ${sale.installmentMonths} мес.`}
               </button>
             </div>
           </div>
@@ -1045,6 +1451,43 @@ function TopupModal({ sale, kassaToken, payMethods, shiftId, onClose, onDone }: 
 
 // ── ShiftOpen ──────────────────────────────────────────────────────────────────
 
+type ShiftOpRow =
+  | { kind: 'sale'; ts: string; data: SaleRow }
+  | { kind: 'payment'; ts: string; data: ShiftPayment }
+  | { kind: 'movement'; ts: string; data: Movement }
+  | { kind: 'refund'; ts: string; data: Record<string, unknown> };
+
+function shiftOpLabel(op: ShiftOpRow): string {
+  if (op.kind === 'sale') return 'Продажа';
+  if (op.kind === 'payment') return op.data.kind === 'topup' ? 'Доплата' : 'Рассрочка';
+  if (op.kind === 'movement') return op.data.type === 'in' ? (op.data.source === 'refund' ? 'Возврат нал' : 'Внесение') : 'Изъятие';
+  return 'Возврат ⚡';
+}
+function shiftOpAmount(op: ShiftOpRow): number {
+  if (op.kind === 'sale') return op.data.total;
+  if (op.kind === 'payment') return op.data.amount;
+  if (op.kind === 'movement') return op.data.amount;
+  return Number(op.data.approved_amount ?? op.data.calc_amount ?? 0);
+}
+function shiftOpClient(op: ShiftOpRow): string {
+  if (op.kind === 'sale') return op.data.client_name ?? '—';
+  if (op.kind === 'payment') return op.data.crm_sales?.crm_clients?.full_name ?? '—';
+  if (op.kind === 'refund') { const cl = op.data.crm_clients as Record<string, unknown> | null; return cl ? String(cl.full_name) : '—'; }
+  return '—';
+}
+function shiftOpWhat(op: ShiftOpRow): string {
+  if (op.kind === 'sale') return `#${op.data.number}`;
+  if (op.kind === 'payment') return `Пр.#${op.data.crm_sales?.number ?? '?'}`;
+  if (op.kind === 'movement') return op.data.comment || '—';
+  return `Заявка #${String(op.data.number ?? '?')}`;
+}
+function shiftOpCashier(op: ShiftOpRow): string {
+  if (op.kind === 'sale') return op.data.cashier;
+  if (op.kind === 'payment') return op.data.created_by;
+  if (op.kind === 'movement') return op.data.created_by;
+  return String(op.data.created_by_name ?? '—');
+}
+
 function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, kassaMode, onClosed, onNewSale }: {
   shift: Shift; role: string; displayName: string;
   payMethods: PM[]; users: AppUser[]; kassaToken: string; kassaMode: string;
@@ -1059,6 +1502,10 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
   const [cashDocKind, setCashDocKind] = useState<'rko' | 'pko' | null>(null);
   const [refundModalId, setRefundModalId] = useState<string | null>(null);
   const [topupSale, setTopupSale] = useState<SaleRow | null>(null);
+  const [openSaleId, setOpenSaleId] = useState<string | null>(null);
+  const [opsSearch, setOpsSearch] = useState('');
+  const [opsFilter, setOpsFilter] = useState('all');
+  const [winW, setWinW] = useState(() => typeof window !== 'undefined' ? window.innerWidth : 1440);
   const canRko = useCan('finance.rko', 'create') || usePerm('finance.rko', 'edit');
   const canPko = useCan('finance.pko', 'create') || usePerm('finance.pko', 'edit');
   const canCloseShift = useCan('kassa.shift_open_close', 'create') || usePerm('kassa.shift', 'edit');
@@ -1071,6 +1518,12 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
   const [closeGuardData, setCloseGuardData] = useState<CloseGuardData | null>(null);
   const [closeGuardBusy, setCloseGuardBusy] = useState(false);
   const [overrideComment, setOverrideComment] = useState('');
+
+  useEffect(() => {
+    const onResize = () => setWinW(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   async function handleCloseShiftClick() {
     setCloseGuardBusy(true);
@@ -1085,6 +1538,7 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
       setOverrideComment('');
     }
   }
+
   const historyReceiptRef = useRef<HTMLIFrameElement>(null);
   const isSalesMode = kassaMode === 'sales';
 
@@ -1105,6 +1559,37 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
 
   useEffect(() => { load(); }, [load]);
 
+  // Unified ops list (sorted newest first)
+  const allOps: ShiftOpRow[] = [
+    ...sales.map(s => ({ kind: 'sale' as const, ts: s.created_at, data: s })),
+    ...shiftPayments.map(p => ({ kind: 'payment' as const, ts: p.paid_at, data: p })),
+    ...movements.map(m => ({ kind: 'movement' as const, ts: m.created_at, data: m })),
+    ...approvedRequests.map(r => ({ kind: 'refund' as const, ts: String(r.created_at ?? ''), data: r })),
+  ].sort((a, b) => b.ts.localeCompare(a.ts));
+
+  const filteredOps = allOps.filter(op => {
+    if (opsFilter !== 'all' && op.kind !== opsFilter) return false;
+    if (!opsSearch) return true;
+    const q = opsSearch.toLowerCase();
+    return shiftOpClient(op).toLowerCase().includes(q) ||
+      shiftOpWhat(op).toLowerCase().includes(q) ||
+      shiftOpCashier(op).toLowerCase().includes(q);
+  });
+
+  const movIn = movements.filter(m => m.type === 'in').reduce((s, m) => s + m.amount, 0);
+  const movOut = movements.filter(m => m.type === 'out').reduce((s, m) => s + m.amount, 0);
+
+  function handleOpDblClick(op: ShiftOpRow) {
+    if (op.kind === 'sale') { setOpenSaleId(op.data.id); return; }
+    if (op.kind === 'payment') {
+      const s = sales.find(x => x.id === op.data.sale_id);
+      if (s && canTopup && Number(s.debt_amount) > 0) setTopupSale(s);
+      else if (s) setOpenSaleId(s.id);
+      return;
+    }
+    if (op.kind === 'refund') { setRefundModalId(String(op.data.id)); return; }
+  }
+
   async function printSaleReceipt(sale: SaleRow) {
     if (!historyReceiptRef.current) return;
     const { data } = await api('GET', `/kviz/api/crm/sales/${sale.id}`, undefined, kassaToken);
@@ -1124,168 +1609,176 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
     historyReceiptRef.current.onload = () => historyReceiptRef.current?.contentWindow?.print();
   }
 
+  const isMobile = winW < 1024;
+  const bigBtn: React.CSSProperties = { minHeight: 48, fontSize: 14, fontWeight: 600, borderRadius: 10, border: 'none', cursor: 'pointer', width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontFamily: 'inherit' };
+
   return (
-    <div className="kassa-shift-open" style={{ display: 'flex', height: '100vh', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--surface-2)' }}>
-      {/* Left: shift info */}
-      <div className="kassa-shift-sidebar" style={{ width: 280, background: 'var(--surface)', borderRight: '1px solid var(--border)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--border)' }}>
-          <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 8 }}>Смена открыта</div>
-          <div style={S.infoRow}><span style={S.infoKey}>Дата</span><span>{shift.shift_date}</span></div>
-          <div style={S.infoRow}><span style={S.infoKey}>Открыл</span><span>{shift.opened_by}</span></div>
-          <div style={S.infoRow}><span style={S.infoKey}>Время</span><span>{fmtDT(shift.opened_at)}</span></div>
-          <div style={S.infoRow}><span style={S.infoKey}>Открытие</span><span>{fmtMoney(shift.opening_cash)}</span></div>
-          {shiftNow !== null && (
-            <div style={{ ...S.infoRow, alignItems: 'flex-start' }}>
-              <span style={S.infoKey}>Сейчас</span>
-              <span style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 6px', lineHeight: 1.5 }}>
-                <span>Нал <b style={{ color: 'var(--text)' }}>{fmtMoney(shiftNow.cash)}</b></span>
-                <span style={{ color: 'var(--text-3)' }}>·</span>
-                <span>Безнал <b style={{ color: 'var(--text)' }}>{fmtMoney(shiftNow.noncash)}</b></span>
-              </span>
-            </div>
-          )}
-          {canSafe && safeBalance !== null && (
-            <Tip id="kassa.safe">
-              <div style={S.infoRow}>
-                <span style={S.infoKey}>Сейф</span>
-                <b style={{ color: 'var(--text)' }}>{fmtMoney(safeBalance)}</b>
-              </div>
-            </Tip>
-          )}
-        </div>
-        <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <button style={{ ...S.saveBtn, width: '100%' }} onClick={onNewSale}>+ Новая продажа</button>
-          {!isSalesMode && (canRko || canPko) && (
-            <div style={{ display: 'flex', gap: 6 }}>
-              {canPko && <Tip id="finance.pko" pos="top"><button style={{ ...S.outlineBtn, flex: 1, fontSize: 12 }} onClick={() => setCashDocKind('pko')}>+ ПКО</button></Tip>}
-              {canRko && <Tip id="finance.rko" pos="top"><button style={{ ...S.outlineBtn, flex: 1, fontSize: 12 }} onClick={() => setCashDocKind('rko')}>− РКО</button></Tip>}
-            </div>
-          )}
-          {!isSalesMode && canSafe && canRko && (
-            <Tip id="kassa.safe.incasso" pos="top">
-              <button style={{ ...S.outlineBtn, width: '100%', fontSize: 12 }} onClick={() => setCashDocKind('rko')}>
-                Инкассация →
-              </button>
-            </Tip>
-          )}
-          {!isSalesMode && canSafe && canPko && (
-            <Tip id="kassa.safe.from" pos="top">
-              <button style={{ ...S.outlineBtn, width: '100%', fontSize: 12 }} onClick={() => setCashDocKind('pko')}>
-                ← Из сейфа
-              </button>
-            </Tip>
-          )}
-          {canCloseShift && (
-            <Tip id="kassa.shift.close">
-              <button style={{ ...S.outlineBtn, width: '100%', color: 'var(--danger)', borderColor: 'var(--danger)' }} disabled={closeGuardBusy} onClick={handleCloseShiftClick}>{closeGuardBusy ? '…' : 'Закрыть смену'}</button>
-            </Tip>
-          )}
-        </div>
-        {!isSalesMode && (
-        <div className="kassa-shift-sidebar-movements" style={{ flex: 1, overflowY: 'auto', padding: '10px 12px' }}>
-          <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', marginBottom: 6 }}>ДВИЖЕНИЯ НАЛИЧНЫХ</div>
-          {movements.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-3)' }}>Нет движений</div>}
-          {movements.map(m => (
-            <div key={m.id} style={{ padding: '6px 0', borderBottom: '1px solid var(--border)', fontSize: 12 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: m.type === 'in' ? 'var(--success)' : 'var(--danger)', fontWeight: 600 }}>
-                  {m.type === 'in' ? '+' : '−'}{fmtMoney(m.amount)}
-                </span>
-                <span style={{ color: 'var(--text-3)' }}>{fmtDT(m.created_at)}</span>
-              </div>
-              <div style={{ color: 'var(--text-2)' }}>{m.comment} · {m.created_by}</div>
-            </div>
-          ))}
-        </div>
-        )}
-      </div>
+    <div className="kassa-shift-open" style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', minHeight: '100vh', fontFamily: "'Manrope',system-ui,sans-serif", background: 'var(--surface-2)' }}>
 
-      {/* Right: sales list */}
-      <div className="kassa-shift-sales" style={{ flex: 1, overflow: 'auto', padding: '16px' }}>
-        <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 12 }}>Продажи в смене</div>
-        {sales.length === 0 && <div style={{ color: 'var(--text-3)', fontSize: 13 }}>Продажи не найдены</div>}
-        {sales.map(sale => (
-          <div key={sale.id} style={{ background: 'var(--surface)', borderRadius: 10, border: `1px solid ${Number(sale.debt_amount) > 0 ? 'var(--warning)' : 'var(--border)'}`, padding: '10px 14px', marginBottom: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div>
-              <div style={{ fontWeight: 600, fontSize: 14 }}>
-                #{sale.number} · {fmtMoney(sale.total)}
-                {Number(sale.debt_amount) > 0 && <span style={{ marginLeft: 6, fontSize: 11, background: 'var(--warning-soft)', color: 'var(--warning)', padding: '1px 5px', borderRadius: 4 }}>Долг {fmtMoney(Number(sale.debt_amount))}</span>}
-                {sale.status !== 'completed' && <span style={{ marginLeft: 6, fontSize: 11, background: 'var(--danger-soft)', color: 'var(--danger)', padding: '1px 5px', borderRadius: 4 }}>{sale.status}</span>}
+      {/* Left panel: shift info + action buttons */}
+      <div className="kassa-shift-sidebar" style={{
+        width: isMobile ? '100%' : '30%', maxWidth: isMobile ? undefined : 400, flexShrink: 0,
+        background: 'var(--surface)', borderRight: isMobile ? 'none' : '1px solid var(--border)',
+        borderBottom: isMobile ? '1px solid var(--border)' : 'none',
+        padding: isMobile ? '10px 14px' : '20px 20px',
+        display: 'flex', flexDirection: isMobile ? 'row' : 'column',
+        gap: isMobile ? 10 : 0, alignItems: isMobile ? 'flex-start' : 'stretch',
+        overflowX: isMobile ? 'auto' : 'hidden', overflowY: isMobile ? 'hidden' : 'auto',
+      }}>
+        {/* Shift info */}
+        <div style={{ flex: isMobile ? 1 : undefined }}>
+          <div style={{ fontWeight: 800, fontSize: isMobile ? 14 : 17, color: 'var(--accent)', marginBottom: isMobile ? 2 : 6 }}>
+            Смена №{shift.number}
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: isMobile ? 0 : 4 }}>
+            {shift.opened_by} · {fmtDT(shift.opened_at)}
+          </div>
+          {!isMobile && shiftNow !== null && (
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12, marginBottom: 4 }}>
+              <div style={{ background: 'var(--surface-2)', borderRadius: 8, padding: '8px 12px', flex: 1, minWidth: 90 }}>
+                <div style={{ fontSize: 11, color: 'var(--text-3)', marginBottom: 2 }}>Наличные</div>
+                <div style={{ fontWeight: 700 }}>{fmtMoney(shiftNow.cash)}</div>
               </div>
-              <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>
-                {sale.cashier}{sale.manager && sale.manager !== sale.cashier ? ` · Менеджер: ${sale.manager}` : ''} · {fmtDT(sale.created_at)}
+              <div style={{ background: 'var(--surface-2)', borderRadius: 8, padding: '8px 12px', flex: 1, minWidth: 90 }}>
+                <div style={{ fontSize: 11, color: 'var(--text-3)', marginBottom: 2 }}>Безнал</div>
+                <div style={{ fontWeight: 700 }}>{fmtMoney(shiftNow.noncash)}</div>
               </div>
-              <div style={{ fontSize: 12, color: 'var(--text-3)' }}>
-                {sale.crm_sale_payments.map(p => fmtMoney(p.amount)).join(' + ')}
-                {sale.discount_kind !== 'none' && ` · скидка (${sale.discount_kind})`}
-                {sale.pay_mode && sale.pay_mode !== 'full' && ` · ${sale.pay_mode === 'prepay' ? 'предоплата' : 'рассрочка'}`}
-              </div>
-            </div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-              {Number(sale.debt_amount) > 0 && canTopup && (
-                <button style={{ ...S.outlineBtn, fontSize: 12, borderColor: 'var(--warning)', color: 'var(--warning)' }} onClick={() => setTopupSale(sale)}>Доплата</button>
-              )}
-              {!isSalesMode && (
-                <button style={{ ...S.outlineBtn, fontSize: 12 }} onClick={() => printSaleReceipt(sale)}>Квитанция</button>
+              {canSafe && safeBalance !== null && (
+                <Tip id="kassa.safe">
+                  <div style={{ background: 'var(--surface-2)', borderRadius: 8, padding: '8px 12px', flex: 1, minWidth: 90 }}>
+                    <div style={{ fontSize: 11, color: 'var(--text-3)', marginBottom: 2 }}>Сейф</div>
+                    <div style={{ fontWeight: 700 }}>{fmtMoney(safeBalance)}</div>
+                  </div>
+                </Tip>
               )}
             </div>
-          </div>
-        ))}
+          )}
+          {!isMobile && !isSalesMode && (movIn > 0 || movOut > 0) && (
+            <div style={{ display: 'flex', gap: 10, fontSize: 12, marginTop: 6, marginBottom: 2 }}>
+              {movIn > 0 && <span style={{ color: 'var(--success)' }}>+{fmtMoney(movIn)}</span>}
+              {movOut > 0 && <span style={{ color: 'var(--danger)' }}>−{fmtMoney(movOut)}</span>}
+            </div>
+          )}
+        </div>
 
-        {shiftPayments.length > 0 && (
-          <div style={{ marginTop: 20 }}>
-            <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 8 }}>Доплаты и платежи рассрочки</div>
-            {shiftPayments.map(sp => {
-              const client = sp.crm_sales?.crm_clients;
-              const kindLabel = sp.kind === 'topup' ? 'Доплата' : 'Платёж рассрочки';
-              return (
-                <div key={sp.id} style={{ background: 'var(--surface)', borderRadius: 8, border: '1px solid var(--border)', padding: '8px 12px', marginBottom: 6, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>
-                      {kindLabel} · {fmtMoney(sp.amount)}
-                      {sp.crm_sales && <span style={{ color: 'var(--text-2)', fontWeight: 400 }}> · Пр.#{sp.crm_sales.number}</span>}
-                    </div>
-                    <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>
-                      {client?.full_name ?? '—'} · {sp.created_by} · {fmtDT(sp.paid_at)}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+        {/* Action buttons */}
+        {isMobile ? (
+          <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+            <button style={{ ...bigBtn, minWidth: 120, flex: 'none', background: 'var(--accent)', color: '#fff', fontSize: 13 }} onClick={onNewSale}>+ Продажа</button>
+            {canCloseShift && (
+              <Tip id="kassa.shift.close">
+                <button style={{ ...bigBtn, minWidth: 100, flex: 'none', background: 'var(--danger-soft)', color: 'var(--danger)', border: '1px solid var(--danger)', fontSize: 13 }} disabled={closeGuardBusy} onClick={handleCloseShiftClick}>
+                  {closeGuardBusy ? '…' : 'Закрыть'}
+                </button>
+              </Tip>
+            )}
           </div>
-        )}
-
-        {approvedRequests.length > 0 && (
-          <div style={{ marginTop: 20 }}>
-            <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 12, color: 'var(--warning)' }}>Возвраты к проведению</div>
-            {approvedRequests.map(rq => {
-              const r = rq as Record<string, unknown>;
-              const client = r.crm_clients as Record<string, unknown> | null;
-              return (
-                <div key={String(r.id)} style={{ background: 'var(--surface)', borderRadius: 10, border: '1.5px solid var(--warning)', padding: '10px 14px', marginBottom: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}
-                  onClick={() => setRefundModalId(String(r.id))}>
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: 14 }}>
-                      Заявка #{String(r.number)} · {fmtMoney(Number(r.approved_amount ?? r.calc_amount))}
-                    </div>
-                    <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 2 }}>
-                      {client ? String(client.full_name) : 'Клиент'} · {String(r.reason || '')}
-                    </div>
-                    <div style={{ fontSize: 12, color: 'var(--text-3)' }}>
-                      Согласовал: {String(r.decided_by_name || '')}
-                    </div>
-                  </div>
-                  <button style={{ ...S.saveBtn, background: 'var(--warning)', fontSize: 13, padding: '6px 14px', flexShrink: 0 }}
-                    onClick={e => { e.stopPropagation(); setRefundModalId(String(r.id)); }}>
-                    Открыть
-                  </button>
-                </div>
-              );
-            })}
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 20 }}>
+            <button style={{ ...bigBtn, background: 'var(--accent)', color: '#fff' }} onClick={onNewSale}>+ Новая продажа</button>
+            {!isSalesMode && canPko && (
+              <Tip id="finance.pko">
+                <button style={{ ...bigBtn, background: 'var(--surface-2)', color: 'var(--text)' }} onClick={() => setCashDocKind('pko')}>+ Внести</button>
+              </Tip>
+            )}
+            {!isSalesMode && canRko && (
+              <Tip id="finance.rko">
+                <button style={{ ...bigBtn, background: 'var(--surface-2)', color: 'var(--text)' }} onClick={() => setCashDocKind('rko')}>− Изъять</button>
+              </Tip>
+            )}
+            {!isSalesMode && canSafe && canRko && (
+              <Tip id="kassa.safe.incasso">
+                <button style={{ ...bigBtn, background: 'var(--surface-2)', color: 'var(--text)' }} onClick={() => setCashDocKind('rko')}>Инкассация →</button>
+              </Tip>
+            )}
+            {!isSalesMode && canSafe && canPko && (
+              <Tip id="kassa.safe.from">
+                <button style={{ ...bigBtn, background: 'var(--surface-2)', color: 'var(--text)' }} onClick={() => setCashDocKind('pko')}>← Из сейфа</button>
+              </Tip>
+            )}
+            {canCloseShift && (
+              <Tip id="kassa.shift.close">
+                <button style={{ ...bigBtn, background: 'var(--danger-soft)', color: 'var(--danger)', border: '1px solid var(--danger)' }} disabled={closeGuardBusy} onClick={handleCloseShiftClick}>
+                  {closeGuardBusy ? '…' : 'Закрыть смену'}
+                </button>
+              </Tip>
+            )}
           </div>
         )}
       </div>
 
+      {/* Right panel: unified ops table */}
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden' }}>
+        {/* Search + filter toolbar */}
+        <div style={{ display: 'flex', gap: 8, padding: '10px 14px', borderBottom: '1px solid var(--border)', background: 'var(--surface)', flexWrap: 'wrap' }}>
+          <input
+            value={opsSearch} onChange={e => setOpsSearch(e.target.value)}
+            placeholder="Поиск по клиенту, кассиру..."
+            style={{ flex: 1, minWidth: 160, padding: '7px 12px', border: '1px solid var(--border)', borderRadius: 8, fontSize: 13, background: 'var(--surface)', color: 'var(--text)', fontFamily: 'inherit' }}
+          />
+          <select value={opsFilter} onChange={e => setOpsFilter(e.target.value)}
+            style={{ padding: '7px 12px', border: '1px solid var(--border)', borderRadius: 8, fontSize: 13, background: 'var(--surface)', color: 'var(--text)', fontFamily: 'inherit' }}>
+            <option value="all">Все виды</option>
+            <option value="sale">Продажи</option>
+            <option value="payment">Платежи</option>
+            <option value="movement">Движения</option>
+            <option value="refund">Возвраты</option>
+          </select>
+        </div>
+        {/* Table */}
+        <div style={{ flex: 1, overflowY: 'auto' }}>
+          {filteredOps.length === 0 && (
+            <div style={{ padding: 24, color: 'var(--text-3)', textAlign: 'center', fontSize: 13 }}>Нет операций</div>
+          )}
+          {filteredOps.length > 0 && (
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+              <thead>
+                <tr style={{ background: 'var(--surface)', borderBottom: '2px solid var(--border)' }}>
+                  {['Время', 'Вид', 'Клиент', 'Что', 'Способ', 'Сумма', 'Кассир'].map(h => (
+                    <th key={h} style={{ padding: '8px 10px', textAlign: 'left', fontWeight: 600, color: 'var(--text-2)', whiteSpace: 'nowrap', position: 'sticky', top: 0, background: 'var(--surface)', zIndex: 1 }}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {filteredOps.map((op, i) => {
+                  const label = shiftOpLabel(op);
+                  const amount = shiftOpAmount(op);
+                  const isRefund = op.kind === 'refund';
+                  const isMovOut = op.kind === 'movement' && op.data.type === 'out';
+                  const isMovIn = op.kind === 'movement' && op.data.type === 'in';
+                  const amtColor = isMovOut ? 'var(--danger)' : isMovIn ? 'var(--success)' : 'var(--text)';
+                  const pmStr = op.kind === 'sale'
+                    ? op.data.crm_sale_payments.map(p => payMethods.find(m => String(m.id) === String(p.payment_method_id))?.name ?? '').filter(Boolean).join(', ')
+                    : '—';
+                  const debt = op.kind === 'sale' && Number(op.data.debt_amount) > 0;
+                  const canDblClick = op.kind !== 'movement';
+                  return (
+                    <tr key={i}
+                      title={canDblClick ? 'Двойной клик — открыть документ' : undefined}
+                      style={{ borderBottom: '1px solid var(--border)', cursor: canDblClick ? 'pointer' : 'default', background: i % 2 === 0 ? 'transparent' : 'var(--surface-2)' }}
+                      onDoubleClick={() => handleOpDblClick(op)}>
+                      <td style={{ padding: '8px 10px', whiteSpace: 'nowrap', color: 'var(--text-2)' }}>{fmtDT(op.ts)}</td>
+                      <td style={{ padding: '8px 10px', whiteSpace: 'nowrap' }}>
+                        <span style={{ padding: '2px 7px', borderRadius: 5, fontSize: 11, fontWeight: 600, background: isRefund ? 'var(--warning-soft)' : 'var(--surface-2)', color: isRefund ? 'var(--warning)' : 'var(--text-2)' }}>{label}</span>
+                      </td>
+                      <td style={{ padding: '8px 10px', maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{shiftOpClient(op)}</td>
+                      <td style={{ padding: '8px 10px', color: 'var(--text-2)' }}>
+                        {shiftOpWhat(op)}
+                        {debt && <span style={{ marginLeft: 5, fontSize: 11, background: 'var(--warning-soft)', color: 'var(--warning)', padding: '1px 5px', borderRadius: 4 }}>Долг</span>}
+                      </td>
+                      <td style={{ padding: '8px 10px', color: 'var(--text-3)', maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{pmStr}</td>
+                      <td style={{ padding: '8px 10px', fontWeight: 700, color: amtColor, whiteSpace: 'nowrap' }}>{fmtMoney(amount)}</td>
+                      <td style={{ padding: '8px 10px', color: 'var(--text-2)', whiteSpace: 'nowrap' }}>{shiftOpCashier(op)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+
+      {/* Modals */}
       {cashDocKind && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', zIndex: 200, display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end' }}
           onClick={e => { if (e.target === e.currentTarget) { setCashDocKind(null); load(); } }}>
@@ -1297,17 +1790,17 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
       {showClose && <CloseShiftWithDoc shift={shift} kassaToken={kassaToken} onDone={() => { setShowClose(false); onClosed(); }} onClose={() => setShowClose(false)} />}
       {closeGuardData && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', zIndex: 400, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-          <div style={{ background: 'var(--surface,#fff)', borderRadius: 12, padding: 20, width: '100%', maxWidth: 480, boxShadow: '0 20px 60px rgba(0,0,0,.2)', fontFamily: "'Manrope',system-ui,sans-serif", maxHeight: '90vh', overflowY: 'auto', boxSizing: 'border-box' as const }}>
+          <div style={{ background: 'var(--surface)', borderRadius: 12, padding: 20, width: '100%', maxWidth: 480, boxShadow: '0 20px 60px rgba(0,0,0,.2)', fontFamily: "'Manrope',system-ui,sans-serif", maxHeight: '90vh', overflowY: 'auto', boxSizing: 'border-box' as const }}>
             <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 14 }}>⚠️ Не закрыть смену</div>
             {closeGuardData.refunds.length > 0 && (
               <div style={{ marginBottom: 12 }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2,#64748b)', marginBottom: 6 }}>ОЖИДАЮТ ВОЗВРАТ ({closeGuardData.refunds.length})</div>
+                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', marginBottom: 6 }}>ОЖИДАЮТ ВОЗВРАТ ({closeGuardData.refunds.length})</div>
                 {closeGuardData.refunds.map(r => (
-                  <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '7px 10px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 7, marginBottom: 5, fontSize: 13 }}>
+                  <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '7px 10px', border: '1px solid var(--border)', borderRadius: 7, marginBottom: 5, fontSize: 13 }}>
                     <span>{r.client_name}</span>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                      <span style={{ fontWeight: 700, color: 'var(--danger,#ef4444)' }}>{r.amount.toLocaleString('ru')} ₸</span>
-                      <button style={{ padding: '3px 8px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 5, fontSize: 11, background: 'var(--surface,#fff)', cursor: 'pointer' }}
+                      <span style={{ fontWeight: 700, color: 'var(--danger)' }}>{r.amount.toLocaleString('ru')} ₸</span>
+                      <button style={{ padding: '3px 8px', border: '1px solid var(--border)', borderRadius: 5, fontSize: 11, background: 'var(--surface)', cursor: 'pointer' }}
                         onClick={() => window.parent?.postMessage({ type: 'open-tab', tab: 'bp' }, location.origin)}>Открыть</button>
                     </div>
                   </div>
@@ -1316,16 +1809,16 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
             )}
             {closeGuardData.bookings.length > 0 && (
               <div style={{ marginBottom: 12 }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2,#64748b)', marginBottom: 6 }}>ЗАПИСИ БЕЗ СТАТУСА ({closeGuardData.bookings.length})</div>
+                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', marginBottom: 6 }}>ЗАПИСИ БЕЗ СТАТУСА ({closeGuardData.bookings.length})</div>
                 {closeGuardData.bookings.map(b => {
                   const timeStr = new Date(b.starts_at).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Yekaterinburg' });
                   return (
-                    <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '7px 10px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 7, marginBottom: 5, fontSize: 13 }}>
+                    <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '7px 10px', border: '1px solid var(--border)', borderRadius: 7, marginBottom: 5, fontSize: 13 }}>
                       <div>
                         <div style={{ fontWeight: 600 }}>{b.client_name}</div>
-                        <div style={{ fontSize: 11, color: 'var(--text-2,#64748b)' }}>{timeStr} · {b.device_type_code}</div>
+                        <div style={{ fontSize: 11, color: 'var(--text-2)' }}>{timeStr} · {b.device_type_code}</div>
                       </div>
-                      <button style={{ padding: '3px 8px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 5, fontSize: 11, background: 'var(--surface,#fff)', cursor: 'pointer' }}
+                      <button style={{ padding: '3px 8px', border: '1px solid var(--border)', borderRadius: 5, fontSize: 11, background: 'var(--surface)', cursor: 'pointer' }}
                         onClick={() => window.parent?.postMessage({ type: 'open-tab', tab: 'schedule' }, location.origin)}>Открыть</button>
                     </div>
                   );
@@ -1333,16 +1826,17 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
               </div>
             )}
             <div style={{ display: 'flex', gap: 8, justifyContent: 'space-between', flexWrap: 'wrap' as const, alignItems: 'center' }}>
-              <button style={{ padding: '7px 14px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 7, background: 'var(--surface,#fff)', fontSize: 13, cursor: 'pointer' }} onClick={async () => {
+              <button style={{ padding: '7px 14px', border: '1px solid var(--border)', borderRadius: 7, background: 'var(--surface)', fontSize: 13, cursor: 'pointer' }} onClick={async () => {
                 const { ok, data } = await api('GET', `/kviz/api/crm/shifts/${shift.id}/close-check`, undefined, kassaToken);
                 if (ok) setCloseGuardData(data as CloseGuardData);
               }}>Обновить список</button>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' as const }}>
-                <button style={{ padding: '7px 14px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 7, background: 'var(--surface,#fff)', fontSize: 13, cursor: 'pointer' }} onClick={() => setCloseGuardData(null)}>Отмена</button>
+                <button style={{ padding: '7px 14px', border: '1px solid var(--border)', borderRadius: 7, background: 'var(--surface)', fontSize: 13, cursor: 'pointer' }} onClick={() => setCloseGuardData(null)}>Отмена</button>
                 {(canCloseOverride || closeGuardData.can_override) && (
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                    <input value={overrideComment} onChange={e => setOverrideComment(e.target.value)} placeholder="Комментарий (мин. 5 симв.)" style={{ padding: '6px 10px', border: '1px solid var(--border,#e2e8f0)', borderRadius: 7, fontSize: 12, width: 200 }} />
-                    <button disabled={overrideComment.trim().length < 5} style={{ padding: '7px 14px', border: 'none', borderRadius: 7, background: overrideComment.trim().length >= 5 ? 'var(--danger,#ef4444)' : '#ccc', color: '#fff', fontSize: 13, fontWeight: 700, cursor: overrideComment.trim().length >= 5 ? 'pointer' : 'default' }}
+                    <input value={overrideComment} onChange={e => setOverrideComment(e.target.value)} placeholder="Комментарий (мин. 5 симв.)" style={{ padding: '6px 10px', border: '1px solid var(--border)', borderRadius: 7, fontSize: 12, width: 200 }} />
+                    <button disabled={overrideComment.trim().length < 5}
+                      style={{ padding: '7px 14px', border: 'none', borderRadius: 7, background: overrideComment.trim().length >= 5 ? 'var(--danger)' : 'var(--text-3)', color: 'var(--surface)', fontSize: 13, fontWeight: 700, cursor: overrideComment.trim().length >= 5 ? 'pointer' : 'default' }}
                       onClick={() => { setCloseGuardData(null); setShowClose(true); }}>
                       Закрыть без проверки
                     </button>
@@ -1355,6 +1849,7 @@ function ShiftOpen({ shift, role, displayName, payMethods, users, kassaToken, ka
       )}
       {refundModalId && <RefundExecuteModal rqId={refundModalId} onClose={() => setRefundModalId(null)} onDone={() => { setRefundModalId(null); load(); }} />}
       {topupSale && <TopupModal sale={topupSale} kassaToken={kassaToken} payMethods={payMethods} shiftId={shift.id} onClose={() => setTopupSale(null)} onDone={() => { setTopupSale(null); load(); }} />}
+      {openSaleId && <SaleViewModal id={openSaleId} onClose={() => setOpenSaleId(null)} />}
       <iframe ref={historyReceiptRef} style={{ display: 'none' }} title="receipt" />
     </div>
   );
@@ -1406,6 +1901,8 @@ function ShiftClosed({ kassaToken, lastClosed, onOpened }: { kassaToken: string;
 
 type Screen = 'loading' | 'closed' | 'open' | 'sale' | 'done';
 
+const BRANCH_ID = '00000000-0000-0000-0000-000000000001';
+
 export default function KassaPage() {
   useOpenEntity(() => { /* 'sale' opening not yet implemented */ });
   const [screen, setScreen] = useState<Screen>('loading');
@@ -1426,6 +1923,16 @@ export default function KassaPage() {
   const [kassaToken, setKassaToken] = useState<string | null>(null);
   const [kassaMode, setKassaMode] = useState('');
   const [pastDayShift, setPastDayShift] = useState<Shift | null>(null);
+  const [saleView, setSaleView] = useState<'new' | 'legacy'>('new');
+  // Load view preference once displayName is available
+  useEffect(() => {
+    if (!displayName) return;
+    try { const v = localStorage.getItem(`kassa-sale-view-${displayName}`); if (v === 'new' || v === 'legacy') setSaleView(v); } catch { /* noop */ }
+  }, [displayName]);
+  function toggleSaleView(v: 'new' | 'legacy') {
+    setSaleView(v);
+    if (displayName) try { localStorage.setItem(`kassa-sale-view-${displayName}`, v); } catch { /* noop */ }
+  }
   const canClose = useCan('kassa.shift_open_close', 'create') || usePerm('kassa.shift', 'edit');
 
   async function loadState(token: string) {
@@ -1525,13 +2032,27 @@ export default function KassaPage() {
     <ShiftClosed kassaToken={kassaToken} lastClosed={lastClosed} onOpened={() => loadState(kassaToken)} />
   );
 
-  if (screen === 'sale' && shift) return (
-    <SaleScreen shift={shift} role={role} displayName={displayName} payMethods={payMethods} users={users}
-      kassaToken={kassaToken} kassaMode={kassaMode}
-      onCancel={() => setScreen('open')}
-      onDone={(num, html, saleId, clientId, hasPlan, payMode) => { setLastSaleNum(num); setLastReceiptHtml(html); setLastSaleId(saleId); setLastClientId(clientId); setLastHasPlan(hasPlan); setLastPayMode(payMode); setScreen('done'); }}
-    />
-  );
+  if (screen === 'sale' && shift) {
+    const saleDone = (num: number, html: string, saleId: string, clientId: string | null, hasPlan: boolean, payMode: string) => {
+      setLastSaleNum(num); setLastReceiptHtml(html); setLastSaleId(saleId); setLastClientId(clientId); setLastHasPlan(hasPlan); setLastPayMode(payMode); setScreen('done');
+    };
+    if (saleView === 'legacy') return (
+      <SaleScreenLegacy shift={shift} role={role} displayName={displayName} branchId={BRANCH_ID} payMethods={payMethods} users={users}
+        kassaToken={kassaToken} kassaMode={kassaMode}
+        onCancel={() => setScreen('open')}
+        onSwitchNew={() => toggleSaleView('new')}
+        onDone={saleDone}
+      />
+    );
+    return (
+      <SaleScreen shift={shift} role={role} displayName={displayName} branchId={BRANCH_ID} payMethods={payMethods} users={users}
+        kassaToken={kassaToken} kassaMode={kassaMode}
+        onCancel={() => setScreen('open')}
+        onSwitchLegacy={() => toggleSaleView('legacy')}
+        onDone={saleDone}
+      />
+    );
+  }
 
   if (screen === 'open' && shift) return (
     <ShiftOpen shift={shift} role={role} displayName={displayName} payMethods={payMethods} users={users}

@@ -191,6 +191,23 @@
   --stage-4-bg: #DBEAFE; --stage-4-sat: #1D4ED8; /* blue — beginning */
   --stage-5-bg: #FEF3C7; --stage-5-sat: #D97706; /* yellow — ≤60% */
   --stage-6-bg: #DCFCE7; --stage-6-sat: #16A34A; /* green — rest */
+
+  /* Kassa group card colors */
+  --grp-ab-bg: #d6eeee; --grp-ab-fg: #0b6e76;
+  --grp-us-bg: #ece3f7; --grp-us-fg: #6b3fa0;
+  --grp-me-bg: #fbe6d3; --grp-me-fg: #9a4a0c;
+  --grp-de-bg: #dbe8f9; --grp-de-fg: #1f5fae;
+  --grp-bo-bg: #fbeec4; --grp-bo-fg: #8a6400;
+
+  /* Kassa card palette (8 colors, used in crm_kassa_cards.color) */
+  --kcard-teal:   #d6eeee; --kcard-teal-fg:   #0b6e76;
+  --kcard-blue:   #dbe8f9; --kcard-blue-fg:   #1f5fae;
+  --kcard-violet: #ece3f7; --kcard-violet-fg: #6b3fa0;
+  --kcard-pink:   #fce7f3; --kcard-pink-fg:   #9d174d;
+  --kcard-orange: #fbe6d3; --kcard-orange-fg: #9a4a0c;
+  --kcard-yellow: #fbeec4; --kcard-yellow-fg: #8a6400;
+  --kcard-green:  #dcf5e4; --kcard-green-fg:  #166534;
+  --kcard-gray:   #f1f3f7; --kcard-gray-fg:   #46566b;
 }
 
 /* Dark theme */
@@ -287,6 +304,23 @@
   --stage-4-bg: #172554; --stage-4-sat: #60A5FA;
   --stage-5-bg: #3B2B00; --stage-5-sat: #FCD34D;
   --stage-6-bg: #052E16; --stage-6-sat: #4ADE80;
+
+  /* Kassa group card colors — dark */
+  --grp-ab-bg: #123a40; --grp-ab-fg: #8fe6e1;
+  --grp-us-bg: #30244a; --grp-us-fg: #d3b9f5;
+  --grp-me-bg: #43291a; --grp-me-fg: #fbc79a;
+  --grp-de-bg: #1a3050; --grp-de-fg: #a9cdfb;
+  --grp-bo-bg: #3b3113; --grp-bo-fg: #f8d978;
+
+  /* Kassa card palette — dark */
+  --kcard-teal:   #123a40; --kcard-teal-fg:   #8fe6e1;
+  --kcard-blue:   #1a3050; --kcard-blue-fg:   #a9cdfb;
+  --kcard-violet: #30244a; --kcard-violet-fg: #d3b9f5;
+  --kcard-pink:   #3b1230; --kcard-pink-fg:   #f9a8d4;
+  --kcard-orange: #43291a; --kcard-orange-fg: #fbc79a;
+  --kcard-yellow: #3b3113; --kcard-yellow-fg: #f8d978;
+  --kcard-green:  #052e16; --kcard-green-fg:  #4ade80;
+  --kcard-gray:   #1a273a; --kcard-gray-fg:   #a9b7c9;
 }
 
 @media (max-width: 1024px) {

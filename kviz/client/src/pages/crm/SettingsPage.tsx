@@ -52,7 +52,7 @@ interface PromoCode { id: string; code: string; discount_type: string; discount_
 interface PaymentMethod { id: string; name: string; kind: string; is_system: boolean; is_active: boolean; sort: number }
 interface AdSource { id: string; name: string; requires_referrer: boolean; is_active: boolean; sort: number }
 
-type Section = 'appearance' |'sounds' | 'summary' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'branches' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'labels' | 'task-types' | 'tasks' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs' | 'monitoring' | 'holidays' | 'important' | 'sounds-policy' | 'lead-fields';
+type Section = 'appearance' |'sounds' | 'summary' | 'staff' | 'departments' | 'org' | 'devices' | 'abonements' | 'services' | 'products' | 'suppliers' | 'warehouses' | 'promos' | 'payments' | 'sources' | 'classes' | 'branch' | 'branches' | 'cities' | 'service' | 'finance' | 'funnels' | 'lead-tags' | 'client-tags' | 'labels' | 'task-types' | 'tasks' | 'lost-reasons' | 'expense-items' | 'fb-users' | 'fb-sync' | 'scriptolog' | 'control' | 'control-lines' | 'control-schedule' | 'control-devices' | 'pbx' | 'tv' | 'lead-rules' | 'kassa-passwords' | 'kassa-cards' | 'automation' | 'aggregator' | 'vault' | 'security' | 'docs' | 'monitoring' | 'holidays' | 'important' | 'sounds-policy' | 'lead-fields';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -6557,6 +6557,140 @@ function LeadRulesSection() {
 }
 
 interface NavSectionDef { id: Section; label: string; Icon: LucideIcon; permKey?: string; tip?: string; anyPermKeys?: string[] }
+// ── KassaCardsSection ──────────────────────────────────────────────────────────
+
+const KCARD_COLORS = ['teal','blue','violet','pink','orange','yellow','green','gray'] as const;
+type KCardColor = typeof KCARD_COLORS[number];
+
+interface KassaCard {
+  id?: string; group_code: string; card_type: 'folder' | 'plan' | 'product';
+  item_id: string | null; title: string; color: KCardColor;
+  sort: number; is_hidden: boolean;
+}
+
+function KassaCardsSection() {
+  const canEdit = usePerm('settings.kassa_cards', 'edit');
+  const [cards, setCards] = useState<KassaCard[]>([]);
+  const [plans, setPlans] = useState<{ id: string; name: string; kind: string }[]>([]);
+  const [products, setProducts] = useState<{ id: string; name: string }[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  const load = useCallback(async () => {
+    const [cr, pr, pdr] = await Promise.all([
+      api('GET', '/kviz/api/crm/kassa-cards'),
+      api('GET', '/kviz/api/crm/plans'),
+      api('GET', '/kviz/api/crm/products'),
+    ]);
+    setPlans(Array.isArray(pr.data) ? pr.data : []);
+    const rawPd = Array.isArray(pdr.data) ? pdr.data : ((pdr.data as { products?: unknown[] })?.products ?? []);
+    setProducts(rawPd as { id: string; name: string }[]);
+    if (Array.isArray(cr.data)) {
+      setCards(cr.data as KassaCard[]);
+    } else {
+      // Build default from plans + products (not yet configured)
+      setCards([]);
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  // Build merged list: DB cards + unconfigured plans/products
+  const merged = useMemo(() => {
+    const configured = new Map(cards.filter(c => c.item_id).map(c => [c.item_id!, c]));
+    const result: KassaCard[] = [...cards];
+    // Add unconfigured plans
+    for (const p of plans) {
+      if (!configured.has(p.id)) {
+        result.push({ group_code: p.kind === 'abonement' ? 'abonement' : 'service', card_type: 'plan', item_id: p.id, title: p.name, color: 'teal', sort: 9999, is_hidden: false });
+      }
+    }
+    // Add unconfigured products
+    for (const p of products) {
+      if (!configured.has(p.id)) {
+        result.push({ group_code: 'product', card_type: 'product', item_id: p.id, title: p.name, color: 'gray', sort: 9999, is_hidden: false });
+      }
+    }
+    return result.sort((a, b) => a.sort - b.sort || a.title.localeCompare(b.title, 'ru'));
+  }, [cards, plans, products]);
+
+  function move(idx: number, dir: -1 | 1) {
+    const target = idx + dir;
+    if (target < 0 || target >= merged.length) return;
+    const updated = [...merged];
+    [updated[idx], updated[target]] = [updated[target], updated[idx]];
+    setCards(updated.map((c, i) => ({ ...c, sort: i })));
+  }
+
+  function setColor(itemId: string | null, group: string, color: KCardColor) {
+    setCards(cs => {
+      const existing = cs.find(c => c.item_id === itemId && c.group_code === group);
+      if (existing) return cs.map(c => c.item_id === itemId && c.group_code === group ? { ...c, color } : c);
+      const tmpl = merged.find(c => c.item_id === itemId && c.group_code === group);
+      if (!tmpl) return cs;
+      return [...cs, { ...tmpl, color }];
+    });
+  }
+
+  function toggleHide(itemId: string | null, group: string) {
+    setCards(cs => {
+      const existing = cs.find(c => c.item_id === itemId && c.group_code === group);
+      if (existing) return cs.map(c => c.item_id === itemId && c.group_code === group ? { ...c, is_hidden: !c.is_hidden } : c);
+      const tmpl = merged.find(c => c.item_id === itemId && c.group_code === group);
+      if (!tmpl) return cs;
+      return [...cs, { ...tmpl, is_hidden: true }];
+    });
+  }
+
+  async function save() {
+    setSaving(true); setMsg('');
+    const { ok } = await api('PUT', '/kviz/api/crm/kassa-cards', merged.map((c, i) => ({ ...c, sort: i })));
+    setSaving(false);
+    if (ok) { setMsg('Сохранено'); load(); } else setMsg('Ошибка сохранения');
+  }
+
+  const groupLabel = (g: string) => ({ abonement: 'Абонементы', service: 'Услуги', product: 'Мерч' }[g] ?? g);
+
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <div style={{ fontSize: 15, fontWeight: 700 }}>Карточки кассы</div>
+        {canEdit && <button style={{ padding: '7px 16px', background: 'var(--primary)', color: 'var(--surface)', border: 'none', borderRadius: 8, fontWeight: 700, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit' }} onClick={save} disabled={saving}>{saving ? '…' : 'Сохранить'}</button>}
+      </div>
+      {msg && <div style={{ marginBottom: 10, fontSize: 13, color: msg.startsWith('Ошибка') ? 'var(--danger)' : 'var(--success)' }}>{msg}</div>}
+      <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 12 }}>Порядок, цвет и видимость позиций в кассе. Перетяните или используйте стрелки.</div>
+      {merged.map((c, idx) => {
+        const cardState = cards.find(x => x.item_id === c.item_id && x.group_code === c.group_code);
+        const color: KCardColor = cardState?.color ?? c.color;
+        const hidden = cardState?.is_hidden ?? c.is_hidden;
+        return (
+          <div key={`${c.group_code}-${c.item_id ?? c.title}-${idx}`} style={{ display: 'flex', gap: 6, alignItems: 'center', padding: '7px 10px', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, marginBottom: 6, opacity: hidden ? 0.55 : 1 }}>
+            <span style={{ fontSize: 11, color: 'var(--text-3)', width: 72, flexShrink: 0 }}>{groupLabel(c.group_code)}</span>
+            <span style={{ flex: 1, fontSize: 13, fontWeight: 500 }}>{c.title}</span>
+            {/* Color swatch */}
+            <div style={{ display: 'flex', gap: 3, flexShrink: 0 }}>
+              {KCARD_COLORS.map(clr => (
+                <button key={clr} title={clr} onClick={() => canEdit && setColor(c.item_id, c.group_code, clr)}
+                  style={{ width: 18, height: 18, borderRadius: 4, border: color === clr ? '2px solid var(--text)' : '1px solid var(--border)', background: `var(--kcard-${clr})`, cursor: canEdit ? 'pointer' : 'default', padding: 0 }} />
+              ))}
+            </div>
+            {canEdit && (
+              <>
+                <button title={hidden ? 'Показать' : 'Скрыть'} onClick={() => toggleHide(c.item_id, c.group_code)}
+                  style={{ padding: '2px 6px', background: 'none', border: '1px solid var(--border)', borderRadius: 4, fontSize: 12, cursor: 'pointer', color: hidden ? 'var(--warning)' : 'var(--text-2)', fontFamily: 'inherit' }}>
+                  {hidden ? '👁 Скрыто' : '👁'}
+                </button>
+                <button onClick={() => move(idx, -1)} disabled={idx === 0} style={{ padding: '2px 5px', background: 'none', border: '1px solid var(--border)', borderRadius: 4, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' }}>↑</button>
+                <button onClick={() => move(idx, 1)} disabled={idx === merged.length - 1} style={{ padding: '2px 5px', background: 'none', border: '1px solid var(--border)', borderRadius: 4, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' }}>↓</button>
+              </>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 // ── KassaPasswordsSection ─────────────────────────────────────────────────────
 
 function KassaPasswordsSection() {
@@ -7941,6 +8075,7 @@ const NAV_GROUPS_DEF: NavGroupDef[] = [
     { id: 'payments',         label: 'Виды оплаты',  Icon: CreditCard, permKey: 'settings.payments' },
     { id: 'finance',          label: 'Финансы',       Icon: Banknote,   permKey: 'settings.finance' },
     { id: 'kassa-passwords',  label: 'Пароли кассы',  Icon: Lock,       permKey: 'settings.kassa_passwords' },
+    { id: 'kassa-cards',      label: 'Карточки кассы', Icon: CreditCard, permKey: 'settings.kassa_cards', tip: 'Порядок, цвет и видимость позиций в кассе R-Keeper.' },
   ]},
   { id: 'leads',  label: 'Заявки',        sections: [
     { id: 'funnels',       label: 'Воронки CRM',          Icon: Filter,        permKey: 'settings.funnels' },
@@ -9369,6 +9504,7 @@ export default function SettingsPage() {
         {section === 'pbx'              && <PbxSection />}
         {section === 'tv'               && <TvSection />}
         {section === 'kassa-passwords'  && <KassaPasswordsSection />}
+        {section === 'kassa-cards'      && <KassaCardsSection />}
         {section === 'automation'       && <AutomationSettings />}
         {section === 'fb-sync'          && <FbSyncSettings />}
         {section === 'bp-tools'         && <BpToolsSection />}

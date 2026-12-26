@@ -23,7 +23,7 @@
 | ТВ (результаты студии) | `modules/tv.md` | ТВ | 🟢 | 24.12.2026 | task 213: branch_ids на слайдах (SQL-213), вращение всегда, branch_id в studio_results из сессии/bulk |
 | Скриптолог (расширение) | `modules/scriptolog.md` | Скриптолог | 🟢 | 09.12.2026 | task 136: фикс дублей ~30 EasyChat-сообщений — insert-first + load без time-filter + futureScheduled-only orphan cancellation |
 | CRM: настройки и клиенты | `modules/crm-core.md` | CRM: настройки и клиенты | 🟢 | 26.12.2026 | task 235: GET /clients/:id/card параллельная загрузка, inbody .limit(2), loadClient → /card |
-| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 26.12.2026 | task 226: CashDocsJournal → DocWindow + DocList, вкладка «Движения» cash/safe, isDirty |
+| CRM: касса | `modules/crm-kassa.md` | CRM: касса | 🟢 | 26.12.2026 | task 227: 3-панельный SaleScreen, ShiftOpen 30/70, useSale, saleCalc тесты, CartPanel, карточки |
 | CRM: расписание | `modules/crm-schedule.md` | CRM: расписание | 🟢 | 26.12.2026 | task 234: client-labels-morning ежедневный слот в scheduler |
 | CRM: лиды и воронка | `modules/crm-leads.md` | CRM: лиды и воронка | 🟢 | 26.12.2026 | task 233: заморозка переносит карточку воронки на freeze.stage_id, возврат на прежний |
 | Чаты (EasyChat / ФитБейс Чат) | `modules/chats.md` | Чаты (EasyChat) | ⚪ | 05.11.2026 | Модуль создан, исследование: ФБЧ = своя разработка Fitbase, WhatsApp по QR, API не найден |
