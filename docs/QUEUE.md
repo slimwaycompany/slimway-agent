@@ -64,7 +64,7 @@
 | 228 | crm-kassa (crm-core, reports, bp) | Кешбэк бонусами, возврат тем же способом оплаты (после 227, SQL-228) | `docs/tasks/228-cashback-bonuses.md` | ✅ готово |
 | 239 | crm-core (crm-kassa, logins) | Вкладка «Акции», ограничения покупки, гибкие промокоды (после 228, SQL-239) | `docs/tasks/239-promos-and-promo-codes.md` | ✅ готово |
 | 236 | crm-core (ui) | Конструктор печатных форм (после 239, без SQL) | `docs/tasks/236-forms-constructor.md` | ✅ готово (см. Журнал) |
-| 240 | ui (feed, logins, tasks) | Профиль из 5 вкладок, достижения, звуки из файлов, «О программе» (после 236, SQL-240) | `docs/tasks/240-profile-achievements-sounds-about.md` | ✅ готово |
+| 240 | ui (feed, logins, tasks) | Профиль из 5 вкладок, достижения, звуки из файлов, «О программе» (после 236, SQL-240) | `docs/tasks/240-profile-achievements-sounds-about.md` | ✅ готово (9ea713c) |
 | 238 | feed (ui, tasks, team-chat) | Превью ссылок, крупные вложения, поиск как Spotlight (после 240, SQL-238) | `docs/tasks/238-link-previews-spotlight.md` | ⏳ ждёт |
 | 241 | reports (ui, logins, crm-kassa, crm-leads) | Дашборды (после 238, SQL-241) | `docs/tasks/241-dashboards.md` | ⏳ ждёт |
 | 199.1 | team-chat | Чат сотрудников: имена в списке, проверка ошибок при создании чата | `docs/tasks/199-1-team-chat-fix.md` | ✅ готово |
